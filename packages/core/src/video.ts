@@ -59,6 +59,18 @@ export type {
   VideoPreviewOptions,
   VideoPreviewRange,
 } from './video-preview.js';
+export {
+  checkDeliveryReportDestination,
+  DeliveryPublicationError,
+  deliveryReportPath,
+  withVideoDeliveryReport,
+} from './video-render-report.js';
+export {
+  createExportReview,
+  exportReviewMarksSchema,
+  exportReviewNotesSchema,
+  inspectExportReviewNotes,
+} from './video-export-review.js';
 export { renderVideo, renderCompiledVideo } from './video-render.js';
 export { create4K60Delivery } from './video-delivery.js';
 export type { Delivery4K60Options } from './video-delivery.js';

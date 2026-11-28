@@ -106,8 +106,9 @@ For an ordinary footage edit, follow the media workflow below.
    cache reuse, and estimated scratch space first. Use the SDK's
    [`create4K60Delivery`](../../docs/SDK.md#4k60-delivery-variants) for a native
    4K60 composition with interpolation on selected shots.
-   For an MP4 that may get audio revisions, keep the export and its JSON
-   report from `render --revision-evidence --json`.
+   Keep the MP4 and its adjacent `final.mp4.render.json`. If the report has
+   `revisionEvidenceUnavailable`, use a full render for later picture changes.
+   See [delivery reports](../../docs/CLI.md#delivery-reports).
    The CLI defaults to `quality` and runs directly. Use `--quality maximum`
    for slower MP4 encoding with the same AI algorithms as `quality`.
    Export an SRT or VTT
@@ -169,6 +170,10 @@ file path relative to the authored definition. See the
 
 ## Revise an edit
 
+- Use `opencut review export` to prepare timecoded checkpoints on the exact
+  delivery. Download human viewing and listening notes from the page and
+  check them against a revision with `opencut review notes`.
+  [Exact export review](../../docs/CLI.md#review-an-exact-export)
 - Use `opencut review` to compare named moments or find changed ranges
   from compatible timeline evidence. See the [review guide](../../docs/CLI.md#review-a-revision). Open the synchronized comparison
   and record viewing and listening separately from technical checks.
@@ -180,14 +185,14 @@ file path relative to the authored definition. See the
   and matching report. Use a `replace-source` patch to keep the shot's timing
   while changing the take, and choose embedded audio explicitly if needed.
   Put `replace-source` before any `trim` of that clip in the same patch.
-- For a local picture change, use `render --picture-from BASELINE.mp4 --render-report BASELINE.render.json --preflight`.
-  Check `checks`, `pendingChecks`, the changed and encoded frame ranges,
-  packet reuse and soundtrack decision before rendering to a new output.
-  An eligible revision still needs to verify timestamps on the actual segments
-  and delivery. Render with `--json` to capture the timing details and the
-  `fallback` command. If you run the fallback, keep its successful JSON report
-  with the MP4 identified by its `path` field for the next baseline. Use a
-  successful revision report to sample splice joins with
+- For a local picture change, use `render --picture-from BASELINE.mp4 --preflight`.
+  OpenCut finds the adjacent report. Use `--render-report` to select a report
+  stored elsewhere. Check `checks`, `pendingChecks`, the changed and encoded
+  frame ranges, packet reuse and soundtrack decision before rendering to a
+  new output. An eligible revision still verifies timestamps on the actual
+  segments and delivery. Use `--fallback` when a full picture render is
+  acceptable. Keep the new MP4 and its adjacent report for the next baseline.
+  Use a successful revision report to sample splice joins with
   `preview contact-sheet --around picture`.
   [Local picture revisions](../../docs/CLI.md#local-picture-revisions)
 - For an audio-only change, run `opencut remix --preflight` with the existing

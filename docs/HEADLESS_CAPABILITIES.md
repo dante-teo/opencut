@@ -8,6 +8,7 @@
 | Compare a delivered shot with its sources           | `review --source-comparison`                             |                                                                       |
 | Replace a take, adjust placement, or edit a caption | `timeline patch`                                         |                                                                       |
 | Review a definition frame, range, or contact sheet  | `preview frame`, `preview clip`, `preview contact-sheet` | `previewVideo().frame()`, `.clip()`, `.contactSheet()`                |
+| Review an exact export and validate timecoded notes | `review export`, `review notes`                          |                                                                       |
 | Review decoded MP4 frames and boundaries            | `preview contact-sheet EXPORT.mp4`                       |                                                                       |
 | Verify export timing, picture and audio packets     | `verify export`                                          |                                                                       |
 | Check the reported video frame rate                 | `probe --expect-fps`                                     | `probeMedia` for stream metadata                                      |
@@ -23,9 +24,10 @@
 | Plan cache reuse and estimate scratch space         | `render plan`                                            | `planVideoRender`                                                     |
 | Package and verify local dependencies               | `package`, `package verify`                              | `packageVideo`, `verifyVideoPackage`                                  |
 | Export MP4                                          | `render`                                                 | `renderVideo`, `renderCompiledVideo`                                  |
+| Save a fingerprinted report beside each delivery    | `render`, `remix`, `batch`                               | `deliveryReports: true` in `batchRenderVideo`                         |
 | Reuse rendered picture                              | `render --picture-cache`                                 | `pictureCacheDirectory` in render options                             |
 | Reuse encoded picture for an audio revision         | `remix`, `render --picture-version`                      | `pictureVersion` in render options                                    |
-| Encode changed ranges in a picture revision         | `render --picture-from --render-report`                  |                                                                       |
+| Encode changed ranges in a picture revision         | `render --picture-from`                                  |                                                                       |
 | Transcribe and align dialogue locally               | `transcribe`, `transcript align`, `transcript export`    | `transcriptCues`, `transcriptNarrationSegments` for using the sidecar |
 | Work with subtitles                                 | `subtitles export`                                       | `parseSubtitles`, `readSubtitleFile`, `writeSubtitleFile`             |
 | Build narration clips and cues together             | Author with the SDK in a definition                      | `buildNarration`                                                      |

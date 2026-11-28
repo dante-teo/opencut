@@ -77,6 +77,14 @@ from the current plan, and encodes the MP4. Export preflight checks the plan
 and required encoders. Render execution materializes the cache entries.
 See [picture reuse between exports](CLI.md#reuse-picture-between-exports).
 
+The CLI coordinates the verified MP4 and its delivery report under a
+destination lock shared across recipe caches. It stages the report on the
+output filesystem, then publishes the report and commits the MP4. A failed
+MP4 commit restores the prior report or removes the new report. Publication
+uses separate filesystem operations, so a forced stop between them can
+leave a mismatch. Picture revision checks the report against the MP4
+fingerprint before reusing packets. See [delivery reports](CLI.md#delivery-reports).
+
 A batch compiles each TypeScript variant in a fresh worker and passes the
 immutable composition to the shared renderer. Variants share source probes
 and recipe cache entries. Each slot owns its temporary render files and

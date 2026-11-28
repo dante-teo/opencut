@@ -23,9 +23,9 @@ Play `approved.mp4` before rendering the final.
 
 ```sh
 opencut render plan edit.video.ts --output final.mp4 --picture-cache ./render-cache --json
-opencut render edit.video.ts --output final.mp4 --picture-cache ./render-cache --json > final.render.json
-opencut verify export final.mp4 --against approved.mp4 --render-report final.render.json --output verification
-opencut preview contact-sheet final.mp4 --render-report final.render.json --around captions,picture --output final-qa.png
+opencut render edit.video.ts --output final.mp4 --picture-cache ./render-cache
+opencut verify export final.mp4 --against approved.mp4 --render-report final.mp4.render.json --output verification
+opencut preview contact-sheet final.mp4 --render-report final.mp4.render.json --around captions,picture --output final-qa.png
 opencut probe final.mp4 --json
 ```
 
@@ -40,7 +40,7 @@ ties the requested boundary samples to the bytes of `final.mp4`. Add
 to narrow a range with more than 16 unique samples.
 
 Before clearing recipe caches, run
-`opencut inspect dependencies edit.video.ts --render-report final.render.json --cleanup-plan --json`.
+`opencut inspect dependencies edit.video.ts --render-report final.mp4.render.json --cleanup-plan --json`.
 Use the most recent successful report for the delivered MP4, including
 one from `remix` or a picture revision. Review the `keep`, `eligible`, and
 `uncertain` lists with their reasons before moving files.

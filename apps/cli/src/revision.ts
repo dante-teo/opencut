@@ -3,6 +3,8 @@ import { lstatSync } from 'node:fs';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import {
   compileCachedVideo,
+  deliveryReportPath,
+  DeliveryPublicationError,
   fileFingerprintSchema,
   fingerprintFile,
   inspectVideoRevision,
@@ -19,6 +21,7 @@ import {
   reviewNotesSchema,
   reviewVideoRevisions,
   reviewSourcePicture,
+  withVideoDeliveryReport,
   parseSubtitleTime,
   previewVideo,
 } from '@opencut/core/video';
@@ -26,6 +29,7 @@ import type {
   ReviewVersion,
   RevisionRenderSettings,
 } from '@opencut/core/video';
+import { findSourceChange } from '@opencut/media';
 import type { RenderProgress } from '@opencut/media';
 import { writeRenderProgress } from './render-progress.js';
 import { parseFrameIndex } from './contact-sheet.js';
@@ -43,11 +47,7 @@ import {
   renderOptionTypes,
 } from './render-options.js';
 import { positiveIntegerOption, UsageError } from './usage.js';
-import {
-  loadVideo,
-  withDefinitionConsole,
-  writeRenderReport,
-} from './video.js';
+import { loadVideo, withDefinitionConsole } from './video.js';
 
 function parseRevisionReport(report: unknown) {
   const fields =
@@ -440,20 +440,16 @@ async function runSourceComparison(file: string, values: CommandOptions) {
 }
 
 export async function runRemix(file: string, values: CommandOptions) {
-  const {
-    output,
-    'picture-from': source,
-    'render-report': reportPath,
-  } = values;
+  const { output, 'picture-from': source } = values;
   if (
     !source?.toLowerCase().endsWith('.mp4') ||
-    !reportPath ||
     !output?.toLowerCase().endsWith('.mp4') ||
     !isVideoDefinitionPath(file)
   )
     throw new UsageError(commandUsage('remix'));
   await withCommandCancellation(async (signal) => {
     const baseline = resolve(source);
+    const reportPath = values['render-report'] ?? deliveryReportPath(baseline);
     function blocked(reason: string) {
       console.log(
         JSON.stringify(
@@ -482,7 +478,7 @@ export async function runRemix(file: string, values: CommandOptions) {
     const { evidence } = parseRevisionReport(report);
     if (!evidence) {
       blocked(
-        'The report has no compatible revision evidence. Use a saved picture version, or explicitly render the picture with render --picture-cache --revision-evidence --json.',
+        'The report has no compatible revision evidence. Use a saved picture version or a baseline from a new render.',
       );
       return;
     }
@@ -530,19 +526,31 @@ export async function runRemix(file: string, values: CommandOptions) {
     }
     process.stderr.write(JSON.stringify(preflight) + '\n');
     candidate.checkInputs();
-    const result = await renderCompiledVideo(video, output, {
-      ...settings,
-      signal,
-      pictureFrom,
-      audioMixCacheDirectory,
-      revisionEvidence: true,
-      onProgress: progress(values),
-    });
-    if (values.json) writeRenderReport(video, { ...result, preflight });
-    else
+    const result = await withVideoDeliveryReport(
+      video,
+      output,
+      { signal },
+      async (publish) => ({
+        ...(await renderCompiledVideo(video, output, {
+          ...settings,
+          signal,
+          pictureFrom,
+          audioMixCacheDirectory,
+          revisionEvidence: true,
+          publishOutput: (result, commit) =>
+            publish({ ...result, preflight }, commit),
+          onProgress: progress(values),
+        })),
+        preflight,
+      }),
+    );
+    if (values.json) console.log(JSON.stringify(result, null, 2));
+    else {
       console.log(
         'Reused verified picture and saved the revised mix to ' + result.path,
       );
+      console.log('Render report: ' + result.renderReport);
+    }
   });
 }
 
@@ -563,7 +571,10 @@ function fullRenderFallback(
 ) {
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
   let destination = resolve(output);
-  if (hasOutputEntry(destination)) {
+  if (
+    hasOutputEntry(destination) ||
+    hasOutputEntry(deliveryReportPath(destination))
+  ) {
     const ext = extname(destination);
     destination =
       destination.slice(0, -ext.length) + `-full-${randomUUID()}` + ext;
@@ -606,24 +617,22 @@ function fullRenderFallback(
     if (value !== undefined) args.push(`--${key}=${quote(String(value))}`);
   }
   if (settings?.burnSubtitles === false) args.push('--no-subtitles');
-  if (values.json || values['revision-evidence'])
-    args.push('--revision-evidence', '--json');
+  if (values['revision-evidence']) args.push('--revision-evidence');
+  if (values.json || values['revision-evidence']) args.push('--json');
   return args.join(' ');
 }
 
 export async function runPictureRevision(file: string, values: CommandOptions) {
-  const {
-    output,
-    'picture-from': baseline,
-    'render-report': reportPath,
-  } = values;
+  const { output, 'picture-from': baseline } = values;
   if (
     !baseline?.toLowerCase().endsWith('.mp4') ||
-    !reportPath ||
     !output?.toLowerCase().endsWith('.mp4') ||
     !isVideoDefinitionPath(file)
   )
     throw new UsageError(commandUsage('render'));
+  if (values.preflight && values.fallback)
+    throw new UsageError('Choose --preflight or --fallback.');
+  const reportPath = values['render-report'] ?? deliveryReportPath(baseline);
   const incompatibleOptions = [
     ...(Object.keys(renderOptionTypes) as (keyof typeof renderOptionTypes)[]),
     'picture-cache',
@@ -643,12 +652,29 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
         'render-report',
         reportPath,
         signal,
-      );
+      ).catch(async (error: unknown) => {
+        if (
+          !values.fallback ||
+          values['render-report'] !== undefined ||
+          !(error instanceof UsageError) ||
+          !(error.cause instanceof Error) ||
+          !('code' in error.cause) ||
+          error.cause.code !== 'ENOENT'
+        )
+          throw error;
+        // A legacy export can start a new baseline without a report.
+        await fingerprintFile(
+          baseline,
+          signal,
+          'checking picture revision baseline',
+          true,
+        );
+      });
       const { evidence, fingerprint } = parseRevisionReport(report);
       settings = evidence?.settings;
-      if (!evidence || !fingerprint)
+      if (report !== undefined && (!evidence || !fingerprint))
         throw new UsageError(
-          'Supply matching render JSON from render --revision-evidence --json.',
+          `Render report '${reportPath}' has no compatible revision evidence. Supply a matching report or render a new baseline.`,
         );
       const {
         audioMixEdit,
@@ -657,6 +683,7 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
         audioComparison,
       } = await readMixControls(values, signal);
       if (
+        evidence &&
         audioComparison !== undefined &&
         audioComparison !== (evidence.settings.audioComparison ?? 'after')
       )
@@ -670,22 +697,29 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
         signal,
         audioMixEdit,
         musicSelection,
-        quality: evidence.settings.quality,
-        preview: !evidence.settings.burnSubtitles,
+        quality: evidence?.settings.quality ?? ('quality' as const),
+        preview: evidence?.settings.burnSubtitles === false,
       };
       const video = values.preflight
         ? await withDefinitionConsole(() => compileCachedVideo(file, options))
         : await loadVideo(file, options);
-      const preflight = await planPictureRevision(
-        video,
-        baseline,
-        output,
-        evidence,
-        fingerprint,
-        signal,
-      );
-      plan = preflight.report;
-      if (values.preflight || plan.status === 'blocked') {
+      const revision = evidence &&
+        fingerprint && {
+          evidence,
+          preflight: await planPictureRevision(
+            video,
+            baseline,
+            output,
+            evidence,
+            fingerprint,
+            signal,
+          ),
+        };
+      plan = revision?.preflight.report;
+      if (
+        plan &&
+        (values.preflight || (plan.status === 'blocked' && !values.fallback))
+      ) {
         const blocked = plan.status === 'blocked';
         console.log(
           JSON.stringify(
@@ -697,21 +731,93 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
         if (blocked) process.exitCode = 1;
         return;
       }
-      const result = await renderPictureRevision(
+      const renderOptions = {
+        signal,
+        onProgress: progress(values),
+        audioMixCacheDirectory,
+      };
+      const result = await withVideoDeliveryReport(
         video,
         output,
-        evidence,
-        preflight,
-        {
-          signal,
-          onProgress: progress(values),
-          audioMixCacheDirectory,
+        { signal },
+        async (publish) => {
+          const preflight = revision?.preflight;
+          let reasons = preflight?.report.reasons ?? [
+            `No delivery report was found at '${reportPath}'. Baseline settings and audio reuse could not be verified.`,
+          ];
+          if (revision?.preflight.report.status === 'eligible') {
+            try {
+              return await renderPictureRevision(
+                video,
+                output,
+                revision.evidence,
+                revision.preflight,
+                { ...renderOptions, publishOutput: publish },
+              );
+            } catch (error) {
+              signal.throwIfAborted();
+              if (
+                !values.fallback ||
+                error instanceof DeliveryPublicationError ||
+                findSourceChange(error)
+              )
+                throw error;
+              reasons = [
+                error instanceof Error ? error.message : String(error),
+              ];
+            }
+          }
+          preflight?.checkInputs();
+          const audioFrom =
+            preflight?.report.audio === 'reuse'
+              ? {
+                  path: preflight.report.baseline,
+                  identity: preflight.identity,
+                }
+              : undefined;
+          const details = {
+            ...(preflight?.baselineMatches && {
+              revisionBaselineFingerprint: preflight.baselineFingerprint,
+            }),
+            revisionFallback: {
+              reasons,
+              ...(preflight && { preflight: preflight.report }),
+              audio: audioFrom ? ('reused' as const) : ('rendered' as const),
+            },
+          };
+          const rendered = await renderCompiledVideo(video, output, {
+            ...settings,
+            ...renderOptions,
+            ...(revision ? {} : { audioComparison }),
+            revisionEvidence: values['revision-evidence']
+              ? true
+              : 'best-effort',
+            publishOutput: (result, commit) =>
+              publish({ ...result, ...details }, commit),
+            audioFrom,
+          });
+          return { ...rendered, ...details };
         },
       );
-      if (values.json) writeRenderReport(video, result);
-      else console.log('Verified picture revision saved to ' + result.path);
+      if (values.json) console.log(JSON.stringify(result, null, 2));
+      else {
+        if ('revisionFallback' in result && result.revisionFallback) {
+          const reason = result.revisionFallback.reasons.join(' ');
+          if (revision) {
+            console.log('Rendered full picture. ' + reason);
+            console.log('Audio: ' + result.revisionFallback.audio);
+          } else {
+            console.log(reason);
+            console.log('Rendered full picture and audio to ' + result.path);
+          }
+        }
+        if (revision)
+          console.log('Verified picture revision saved to ' + result.path);
+        console.log('Render report: ' + result.renderReport);
+      }
     } catch (error) {
       signal.throwIfAborted();
+      if (findSourceChange(error)) throw error;
       const failedDuringRender = plan?.status === 'eligible';
       const reason = error instanceof Error ? error.message : String(error);
       const command = fallback();

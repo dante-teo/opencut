@@ -31,6 +31,7 @@ export async function runBatch(file: string, values: CommandOptions) {
     const manifest = await readJsonArgument('variants', variants, signal);
     const result = await batchRenderVideo(file, manifest, {
       outputDirectory,
+      deliveryReports: true,
       ...(selected && { only: selected }),
       concurrency,
       failFast: values['fail-fast'],

@@ -95,6 +95,14 @@ function verifyPacketTiming(
     );
 }
 
+export class PicturePacketBufferLimitError extends MediaError {
+  constructor(cause: unknown) {
+    super('The encoded picture exceeds the packet verification buffer.', {
+      cause,
+    });
+  }
+}
+
 /** Inspect packet boundaries and codec initialization data on a constant frame grid. */
 export async function inspectPicturePackets(
   file: string,
@@ -132,7 +140,16 @@ export async function inspectPicturePackets(
     64 * 1024 * 1024,
     600_000,
     { signal, stage: 'verifying encoded picture packets' },
-  );
+  ).catch((error: unknown) => {
+    if (
+      error instanceof MediaError &&
+      error.cause instanceof Error &&
+      'code' in error.cause &&
+      error.cause.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+    )
+      throw new PicturePacketBufferLimitError(error);
+    throw error;
+  });
   const { streams, packets } = JSON.parse(result.toString()) as {
     streams?: { extradata_hash?: string }[];
     packets?: EncodedPacket[];

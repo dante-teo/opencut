@@ -4,19 +4,17 @@ import type { RenderProgress } from '@opencut/media';
 import {
   analyzeVideoMix,
   beautyReports,
+  checkDeliveryReportDestination,
   compileVideo,
-  describeProjectContactTimeline,
   inspectProject,
   inspectVideoRecipes,
   inspectVideoLayout,
   isVideoDefinitionPath,
   planVideoRender,
   renderCompiledVideo,
+  withVideoDeliveryReport,
 } from '@opencut/core/video';
-import type {
-  CompiledVideo,
-  VideoProcessingProgress,
-} from '@opencut/core/video';
+import type { VideoProcessingProgress } from '@opencut/core/video';
 import { writeRenderProgress } from './render-progress.js';
 import { withCommandCancellation } from './cancellation.js';
 import { commandUsage, type CommandOptions } from './commands.js';
@@ -54,23 +52,6 @@ export async function withDefinitionConsole<T>(run: () => Promise<T>) {
   }
 }
 
-export function writeRenderReport(
-  video: Pick<CompiledVideo, 'path' | 'project'>,
-  result: object,
-) {
-  console.log(
-    JSON.stringify(
-      {
-        definitionPath: video.path,
-        contactTimeline: describeProjectContactTimeline(video.project),
-        ...result,
-      },
-      null,
-      2,
-    ),
-  );
-}
-
 export function runVideoCommand(
   command: VideoCommand,
   file: string,
@@ -85,10 +66,6 @@ export function runVideoCommand(
   )
     throw new UsageError(`Usage: ${commandUsage(command)}`);
 
-  if (values['revision-evidence'] && !values.json)
-    throw new UsageError(
-      '--revision-evidence requires --json so the report can be retained.',
-    );
   const pictureCacheDirectory = values['picture-cache'];
   const pictureVersion = values['picture-version'];
   if (pictureCacheDirectory !== undefined && !pictureCacheDirectory.trim())
@@ -169,6 +146,7 @@ async function executeVideoCommand(
     const { audioMixEdit, musicSelection, ...mixControls } =
       await readMixControls(values, signal);
     if (command === 'render plan') {
+      await checkDeliveryReportDestination(output!, controls.overwrite);
       const plan = await withDefinitionConsole(() =>
         planVideoRender(file, output!, {
           ...controls,
@@ -254,20 +232,30 @@ async function executeVideoCommand(
         ),
       );
     } else {
-      const result = await renderCompiledVideo(video, output!, {
-        ...controls,
-        revisionEvidence: values['revision-evidence'],
-        pictureCacheDirectory,
-        pictureVersion,
-        ...mixControls,
-        signal,
-        ...(onProgress && { onProgress }),
-      });
-      if (values.json)
-        writeRenderReport(video, {
-          ...result,
-          ...(recipeProcessing.length > 0 && { recipeProcessing }),
-        });
+      const result = await withVideoDeliveryReport(
+        video,
+        output!,
+        { overwrite: controls.overwrite, signal },
+        async (publish) => {
+          const processingDetails = () =>
+            recipeProcessing.length ? { recipeProcessing } : {};
+          const result = await renderCompiledVideo(video, output!, {
+            ...controls,
+            revisionEvidence: values['revision-evidence']
+              ? true
+              : 'best-effort',
+            publishOutput: (result, commit) =>
+              publish({ ...result, ...processingDetails() }, commit),
+            pictureCacheDirectory,
+            pictureVersion,
+            ...mixControls,
+            signal,
+            ...(onProgress && { onProgress }),
+          });
+          return { ...result, ...processingDetails() };
+        },
+      );
+      if (values.json) console.log(JSON.stringify(result, null, 2));
       else {
         for (const effect of beauty)
           if (effect.status === 'completed-with-limitations')
@@ -312,6 +300,7 @@ async function executeVideoCommand(
           );
         }
         console.log(`Saved ${result.frameCount} frames to ${result.path}`);
+        console.log(`Render report: ${result.renderReport}`);
       }
     }
   }).catch((error: unknown) => {

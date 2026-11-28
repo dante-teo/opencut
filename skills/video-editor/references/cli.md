@@ -109,10 +109,10 @@ or unreadable output. Read its diagnostic for the reason.
 
 Run `opencut render plan DEFINITION --output final.mp4 --json` with the
 intended cache and render options to check recipe and picture range reuse
-and current free space before rendering. The plan checks overwrite safety
-and required encoders. Scratch usage is estimated.
+and current free space before rendering. The plan checks collisions with the
+MP4 and its report, plus required encoders. Scratch usage is estimated.
 After export, use `opencut verify export final.mp4 --against approved.mp4
---render-report final.render.json --output verification` to save paired
+--render-report final.mp4.render.json --output verification` to save paired
 samples, full frame-clock results and luma checks. Use `--timestamps` to
 compare the preview and export at the same presentation times, including
 when their frame rates differ. Set `--expect-fps` for the delivery rate.
@@ -120,19 +120,29 @@ Add `--audio-master master.mp4` when delivery requires exact audio packet
 content and timing. See the
 [CLI verification reference](../../../docs/CLI.md#post-export-verification).
 
+## Review an exact export
+
+Use `opencut review export final.mp4 --marks marks.json --output export-review`
+and open its `index.html`. The page plays the exact MP4 and can jump to or
+loop named start and end times. Record what was watched or listened to and
+download the notes. Use `opencut review notes final.mp4 --notes review-notes.json
+--against revised.mp4 --json` to verify the notes and flag ranges for another
+check. Matching MP4 fingerprints keep notes current. For different exports,
+an unavailable candidate report still allows the audio check.
+See [reviewing an exact export](../../../docs/CLI.md#review-an-exact-export).
+
 ## Scripted audio revisions
 
-Keep the MP4 and the JSON report from a render with revision evidence.
+Keep the MP4 and its adjacent `review.mp4.render.json`.
 After an audio edit, check preflight before reusing the encoded picture.
 
 ```sh
-opencut render edit.video.ts -o review.mp4 --revision-evidence --json > review.render.json
-opencut remix edit.video.ts --picture-from review.mp4 --render-report review.render.json \
-  -o revised.mp4 --preflight --json
+opencut render edit.video.ts -o review.mp4
+opencut remix edit.video.ts --picture-from review.mp4 -o revised.mp4 --preflight --json
 ```
 
 If preflight reports `status: "reuse"`, run the same remix command without
-`--preflight` and save its JSON report for the next revision. Read the
+`--preflight` and keep the new MP4 and report for the next revision. Read the
 reported frame ranges and reasons if the decision is blocked. See
 [replacing audio using an existing export](../../../docs/CLI.md#replace-audio-using-an-existing-export).
 
@@ -145,18 +155,18 @@ from the render JSON.
 ```sh
 cache="$PWD/render-cache"
 opencut render edit.video.ts -o review.mp4 --picture-cache "$cache" \
-  --picture-version save --json > review.render.json
+  --picture-version save
 ```
 
 After the audio edit, keep the same video settings. Use the render plan
 to confirm `savedPicture.status: "reuse"` before rendering.
 
 ```sh
-id=$(jq -er '.pictureVersion.id' review.render.json)
+id=$(jq -er '.pictureVersion.id' review.mp4.render.json)
 opencut render plan edit.video.ts -o revised.mp4 --picture-cache "$cache" \
   --picture-version "$id" --json > revised.plan.json &&
 opencut render edit.video.ts -o revised.mp4 --picture-cache "$cache" \
-  --picture-version "$id" --json > revised.render.json
+  --picture-version "$id"
 ```
 
 If the cache entry is missing or invalid, restore the original cache or

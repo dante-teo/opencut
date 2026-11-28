@@ -3,6 +3,7 @@ import { stat } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import {
   inspectEncodedPicture,
+  PicturePacketBufferLimitError,
   MediaError,
   renderVideoTimeline,
   withExportProgress,
@@ -26,7 +27,9 @@ import {
 } from './video-revision.js';
 import type { RevisionEvidence } from './video-revision.js';
 import { fingerprintFile } from './video-integrity.js';
-import type { VideoTimelineOptions } from '@opencut/media';
+import type { FileFingerprint } from './video-integrity.js';
+import type { PublishVideoDelivery } from './video-render-report.js';
+import type { VideoTimelineOptions, VideoTimelineResult } from '@opencut/media';
 
 export type VideoRenderOptions = Omit<
   RenderControls,
@@ -40,8 +43,10 @@ export type VideoRenderOptions = Omit<
   processing?: VideoProcessingOptions | undefined;
   params?: VideoCompileOptions['params'];
   musicSelection?: VideoCompileOptions['musicSelection'];
-  revisionEvidence?: boolean | undefined;
+  revisionEvidence?: boolean | 'best-effort' | undefined;
+  publishOutput?: PublishVideoDelivery | undefined;
   pictureFrom?: VideoTimelineOptions['pictureFrom'] | undefined;
+  audioFrom?: VideoTimelineOptions['audioFrom'] | undefined;
 };
 
 export type CompiledVideoRenderOptions = Omit<
@@ -120,7 +125,9 @@ async function executeCompiledRender(
     pictureCacheDirectory,
     audioMixCacheDirectory,
     revisionEvidence,
+    publishOutput,
     pictureFrom,
+    audioFrom,
     ...options
   }: CompiledVideoRenderOptions = {},
 ) {
@@ -225,10 +232,49 @@ async function executeCompiledRender(
               )
             : undefined;
           let evidence: RevisionEvidence | undefined;
-          let fingerprint: { bytes: number; sha256: string } | undefined;
+          let evidenceUnavailable: string | undefined;
+          let fingerprint: FileFingerprint | undefined;
+          const maximumRecipeWarning =
+            quality === 'maximum' &&
+            video.recipes.some(({ steps }) =>
+              steps.some(
+                ({ parameters }) =>
+                  parameters.type === 'superResolution' ||
+                  isInterpolationStep(parameters),
+              ),
+            );
+          const describeDelivery = (result: VideoTimelineResult) => {
+            const warnings = [
+              ...(result.warnings ?? []),
+              ...(maximumRecipeWarning
+                ? [
+                    'Maximum uses the same AI interpolation and super-resolution settings as quality. Authored recipe overrides still apply.',
+                  ]
+                : []),
+              ...(evidenceUnavailable ? [evidenceUnavailable] : []),
+            ];
+            const beauty = beautyReports(video.recipes);
+            return {
+              ...result,
+              ...(warnings.length && { warnings }),
+              ...(beauty.length && { beauty }),
+              ...(graphicSampling.holdRenders && { graphicSampling }),
+              ...(evidence && { revisionEvidence: evidence }),
+              ...(evidenceUnavailable && {
+                revisionEvidenceUnavailable: evidenceUnavailable,
+                renderSettings: evidenceSettings,
+                backend: evidencePlan?.backend,
+              }),
+              ...(fingerprint && { outputFingerprint: fingerprint }),
+              ...(layout && { layout }),
+              ...(build && { build }),
+              ...(musicComparison && { musicComparison }),
+            };
+          };
           const result = await renderVideoTimeline({
             ...plan,
             ...(pictureFrom && { pictureFrom }),
+            ...(audioFrom && { audioFrom }),
             ...settings,
             quality,
             signal,
@@ -240,58 +286,47 @@ async function executeCompiledRender(
             ...(scratchDirectory && { scratchDirectory }),
             async onVerifiedOutput(staged, verifiedPicture) {
               if (evidencePlan) {
-                const encoded =
-                  verifiedPicture ??
-                  (await inspectEncodedPicture(staged, signal));
-                evidencePlan.checkInputs();
-                const rate = settings.outputFrameRate ?? plan.frameRate;
-                evidence = {
-                  version: 1,
-                  settings: evidenceSettings,
-                  timeline: evidencePlan.timeline,
-                  packetHash: encoded.packetHash,
-                  timingHash: encoded.timingHash,
-                  frameCount: encoded.frameCount,
-                  width: encoded.metadata.width,
-                  height: encoded.metadata.height,
-                  frameRate: rate,
-                };
-                if (!onVerifiedOutput) {
-                  const { bytes, sha256 } = await fingerprintFile(
-                    staged,
-                    signal,
-                  );
-                  fingerprint = { bytes, sha256 };
+                try {
+                  const encoded =
+                    verifiedPicture ??
+                    (await inspectEncodedPicture(staged, signal));
+                  evidence = {
+                    version: 1,
+                    backend: evidencePlan.backend,
+                    settings: evidenceSettings,
+                    timeline: evidencePlan.timeline,
+                    packetHash: encoded.packetHash,
+                    timingHash: encoded.timingHash,
+                    frameCount: encoded.frameCount,
+                    width: encoded.metadata.width,
+                    height: encoded.metadata.height,
+                    frameRate: settings.outputFrameRate ?? plan.frameRate,
+                  };
+                } catch (error) {
+                  if (
+                    revisionEvidence !== 'best-effort' ||
+                    !(error instanceof PicturePacketBufferLimitError)
+                  )
+                    throw error;
+                  evidenceUnavailable =
+                    error.message +
+                    ' A full render is required for future picture changes.';
                 }
+                evidencePlan.checkInputs();
               }
-              await onVerifiedOutput?.(staged);
+              fingerprint = await onVerifiedOutput?.(staged);
+              if (!fingerprint && (evidencePlan || publishOutput)) {
+                const { bytes, sha256 } = await fingerprintFile(staged, signal);
+                fingerprint = { bytes, sha256 };
+              }
             },
+            ...(publishOutput && {
+              publishOutput: (result, publish) =>
+                publishOutput(describeDelivery(result), publish),
+            }),
             output,
           });
-          if (
-            quality === 'maximum' &&
-            video.recipes.some(({ steps }) =>
-              steps.some(
-                ({ parameters }) =>
-                  parameters.type === 'superResolution' ||
-                  isInterpolationStep(parameters),
-              ),
-            )
-          )
-            (result.warnings ??= []).push(
-              'Maximum uses the same AI interpolation and super-resolution settings as quality. Authored recipe overrides still apply.',
-            );
-          const beauty = beautyReports(video.recipes);
-          return {
-            ...result,
-            ...(beauty.length && { beauty }),
-            ...(graphicSampling.holdRenders && { graphicSampling }),
-            ...(evidence && { revisionEvidence: evidence }),
-            ...(fingerprint && { outputFingerprint: fingerprint }),
-            ...(layout && { layout }),
-            ...(build && { build }),
-            ...(musicComparison && { musicComparison }),
-          };
+          return describeDelivery(result);
         },
         {
           scratch: scratchDirectory,

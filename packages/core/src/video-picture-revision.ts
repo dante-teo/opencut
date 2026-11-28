@@ -17,6 +17,7 @@ import type { PicturePackets, RenderProgress } from '@opencut/media';
 import { withRenderSources } from './render-sources.js';
 import { inspectVideoLayout, VideoLayoutError } from './video-layout.js';
 import { renderCompiledVideo } from './video-render.js';
+import type { PublishVideoDelivery } from './video-render-report.js';
 import type { CompiledVideo } from './video-compiler.js';
 import {
   compareRevisionTimelines,
@@ -177,7 +178,11 @@ export async function planPictureRevision(
   check(
     'candidate-delivery-settings',
     compatible,
-    'The encoder, picture settings, duration or project-to-delivery frame grid differ.',
+    evidence.backend &&
+      (evidence.backend.ffmpeg !== candidate.backend.ffmpeg ||
+        evidence.backend.ffprobe !== candidate.backend.ffprobe)
+      ? 'The FFmpeg or FFprobe version differs from the baseline. Full picture settings and coded boundaries need fresh verification.'
+      : 'The encoder, picture settings, duration or project-to-delivery frame grid differ.',
   );
   check(
     'picture-change-coverage',
@@ -192,9 +197,10 @@ export async function planPictureRevision(
     'checking picture revision baseline',
     true,
   );
+  const baselineMatches = matchesFingerprint(fingerprint, expected);
   check(
     'baseline-fingerprint',
-    matchesFingerprint(fingerprint, expected),
+    baselineMatches,
     'The baseline MP4 fingerprint does not match the render report.',
   );
   let picture: PicturePackets | undefined;
@@ -224,9 +230,11 @@ export async function planPictureRevision(
   }
   check('baseline-packet-grid-and-identity', packetGrid);
   check('baseline-random-access', randomAccess);
+  const baselineUnchanged =
+    fingerprint.identity === videoInputIdentity(baselinePath);
   check(
     'baseline-unchanged',
-    fingerprint.identity === videoInputIdentity(baselinePath),
+    baselineUnchanged,
     'The baseline changed during preflight.',
   );
   const segments: Segment[] = [];
@@ -280,6 +288,7 @@ export async function planPictureRevision(
         reusedBytes += Number(size);
     }
   }
+  const copyAudio = audioReuse && baselineUnchanged && baselineMatches;
   return {
     report: {
       event: 'picture-revision-preflight',
@@ -292,7 +301,7 @@ export async function planPictureRevision(
       affectedRanges,
       encodeRanges,
       copyRanges,
-      audio: audioReuse ? ('reuse' as const) : ('render' as const),
+      audio: copyAudio ? ('reuse' as const) : ('render' as const),
       framesToEncode: encodeRanges.reduce(
         (frames, range) => frames + length(range),
         0,
@@ -302,8 +311,14 @@ export async function planPictureRevision(
     segments,
     picture,
     identity: fingerprint.identity,
+    baselineMatches,
+    baselineFingerprint: {
+      bytes: fingerprint.bytes,
+      sha256: fingerprint.sha256,
+    },
     checkInputs: candidate.checkInputs,
     timeline,
+    backend: candidate.backend,
   };
 }
 
@@ -324,6 +339,7 @@ export async function renderPictureRevision(
     signal?: AbortSignal | undefined;
     onProgress?: ((event: RenderProgress) => void) | undefined;
     audioMixCacheDirectory?: string | undefined;
+    publishOutput?: PublishVideoDelivery;
   } = {},
 ) {
   const { report, picture, identity, segments } = preflight;
@@ -599,10 +615,7 @@ export async function renderPictureRevision(
       decodedMd5: hashes[i],
     }));
     const outputFingerprint = await fingerprintFile(staged, signal);
-    preflight.checkInputs();
-    checkBaseline();
-    await link(staged, path);
-    return {
+    const result = {
       path,
       width: evidence.width,
       height: evidence.height,
@@ -611,6 +624,7 @@ export async function renderPictureRevision(
       durationSeconds,
       revisionEvidence: {
         ...evidence,
+        backend: preflight.backend,
         timeline: preflight.timeline,
         packetHash: delivery.packetHash,
         timingHash: delivery.timingHash,
@@ -621,6 +635,7 @@ export async function renderPictureRevision(
         sha256: outputFingerprint.sha256,
       },
       preflight: report,
+      revisionBaselineFingerprint: preflight.baselineFingerprint,
       pictureRanges: segments.map(({ startFrame, endFrame, action }) => ({
         startFrame,
         endFrame,
@@ -635,6 +650,14 @@ export async function renderPictureRevision(
       },
       seconds: (performance.now() - clock) / 1000,
     };
+    const publish = async () => {
+      preflight.checkInputs();
+      checkBaseline();
+      await link(staged, path);
+    };
+    if (options.publishOutput) await options.publishOutput(result, publish);
+    else await publish();
+    return result;
   } catch (error) {
     if (!(error instanceof PictureTimestampError) || !timingLocation)
       throw error;

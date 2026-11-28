@@ -1,3 +1,4 @@
+import { compareAudioPackets } from './export-verification.js';
 import { countDecodedVideo } from './media-engine.js';
 import { prepareProfessionalMix } from './professional-mix.js';
 import type { AudioMixCache } from './professional-mix.js';
@@ -211,6 +212,15 @@ export interface VideoTimelineOptions extends RenderControls {
         timingHash: string;
       }
     | undefined;
+  /** Baseline whose whole audio stream has been verified against the timeline. */
+  audioFrom?: { path: string; identity: string } | undefined;
+  /** Optionally coordinate delivery artifacts before committing the verified MP4. */
+  publishOutput?:
+    | ((
+        result: VideoTimelineResult,
+        publish: () => Promise<void>,
+      ) => Promise<void>)
+    | undefined;
   /** Serialize build provenance in a custom MP4 format tag. */
   buildMetadata?: string;
   pictureCache?: PictureCache | undefined;
@@ -282,6 +292,7 @@ export interface VideoTimelineResult {
   metadata: MediaMetadata;
   warnings?: string[];
   pictureRanges?: PictureRange[];
+  audioReuse?: Awaited<ReturnType<typeof compareAudioPackets>>;
   pictureFrameRate?: VideoTimelineOptions['frameRate'];
   pictureStartFrame?: number;
   pictureVersion?: { id: string; status: 'saved' | 'reused' };
@@ -532,6 +543,15 @@ async function existingOutput(path: string) {
       return null;
     throw error;
   });
+}
+
+function checkExternalSource(
+  { path, identity }: { path: string; identity: string },
+  stage: 'audio reuse' | 'picture reuse',
+) {
+  const current = sourceIdentity(path);
+  if (current !== identity)
+    throw new SourceChangedError(path, stage, identity, current);
 }
 
 async function protectSourceFiles(
@@ -1588,24 +1608,14 @@ async function prepareTimeline(
   let videoMap = '[video]';
   if (external && scratch) {
     await protectSourceFiles(options, existing, external.path);
-    const check = () => {
-      const current = sourceIdentity(external.path);
-      if (current !== external.identity)
-        throw new SourceChangedError(
-          external.path,
-          'picture reuse',
-          external.identity,
-          current,
-        );
-    };
-    check();
+    checkExternalSource(external, 'picture reuse');
     const snapshot = join(await scratch.open(), 'external-picture.mp4');
     await copyFile(
       external.path,
       snapshot,
       constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL,
     );
-    check();
+    checkExternalSource(external, 'picture reuse');
     await accountRenderFile(snapshot);
     prepared.externalPicturePath = snapshot;
     prepared.sourcePicture = {
@@ -1779,9 +1789,12 @@ async function prepareTimeline(
     ? from + audioSampleAtFrame(outputFrameCount, outputRate)
     : audioSampleAtFrame(outputFrameCount, outputRate);
   const { professionalMix: mix, snapshotSource } = options;
-  const master = scratch && mix && mix.enabled !== false;
-  const matchMusic = scratch && options.musicComparison?.matchLoudness;
+  const reusedAudio = scratch && options.audioFrom;
+  const master = !reusedAudio && scratch && mix && mix.enabled !== false;
+  const matchMusic =
+    !reusedAudio && scratch && options.musicComparison?.matchLoudness;
   const analyzeChannels =
+    !reusedAudio &&
     scratch &&
     options.audioClips?.some(
       ({ channelMode, muted, volume }) =>
@@ -1798,63 +1811,70 @@ async function prepareTimeline(
     snapshotSource && ((path: string) => snapshotSource(path, audioStage));
   let audioMap = '[audio]';
   try {
-    analysis?.start();
-    const music = await prepareMusicComparison(
-      { ...options, ...(snapshotAudio && { snapshotSource: snapshotAudio }) },
-      readSource,
-      matchMusic ? await scratch.open() : undefined,
-    );
-    prepared.musicLoudness = music.musicLoudness;
-    if (music.warnings) warnings.push(...music.warnings);
-    if (master) {
-      const mastering = renderProgress(outputFrameCount, options.onProgress, {
-        stage: 'audio-mastering',
-      });
-      const result = await prepareProfessionalMix(
-        music.options,
-        mix,
-        await scratch.open(),
-        readSource,
-        { base: audioSampleAtFrame(frameCount, frameRate), from, to },
-        () => {
-          analysis?.update(outputFrameCount);
-          audioStage = 'audio mastering';
-          mastering.start();
-        },
-      );
-      mastering.update(outputFrameCount);
-      prepared.audioMix = result.report;
-      warnings.push(...result.report.warnings);
-      args.push('-i', result.path);
+    if (reusedAudio) {
+      await protectSourceFiles(options, existing, reusedAudio.path);
+      checkExternalSource(reusedAudio, 'audio reuse');
+      args.push('-i', reusedAudio.path);
       audioMap = `${input++}:a:0`;
     } else {
-      if (scratch)
-        warnings.push(
-          ...(await centeredChannelWarnings(music.options, readSource)),
-        );
-      analysis?.update(outputFrameCount);
-      audioStage = 'audio source snapshot';
-      await buildAudioGraph(
-        music.options,
-        {
-          filters,
-          readSource,
-          inputPathFor: snapshotAudio ?? inputPathFor,
-          openInput: (clip, path) => {
-            const existing = inputs.get(clip.clipId);
-            if (existing !== undefined) return existing;
-            args.push('-threads', '1', '-i', path);
-            return input++;
-          },
-        },
-        {
-          total: options.range
-            ? audioSampleAtFrame(frameCount, frameRate)
-            : audioSampleAtFrame(outputFrameCount, outputRate),
-          from,
-          to: options.range ? audioSampleAtFrame(endFrame, frameRate) : to,
-        },
+      analysis?.start();
+      const music = await prepareMusicComparison(
+        { ...options, ...(snapshotAudio && { snapshotSource: snapshotAudio }) },
+        readSource,
+        matchMusic ? await scratch.open() : undefined,
       );
+      prepared.musicLoudness = music.musicLoudness;
+      if (music.warnings) warnings.push(...music.warnings);
+      if (master) {
+        const mastering = renderProgress(outputFrameCount, options.onProgress, {
+          stage: 'audio-mastering',
+        });
+        const result = await prepareProfessionalMix(
+          music.options,
+          mix,
+          await scratch.open(),
+          readSource,
+          { base: audioSampleAtFrame(frameCount, frameRate), from, to },
+          () => {
+            analysis?.update(outputFrameCount);
+            audioStage = 'audio mastering';
+            mastering.start();
+          },
+        );
+        mastering.update(outputFrameCount);
+        prepared.audioMix = result.report;
+        warnings.push(...result.report.warnings);
+        args.push('-i', result.path);
+        audioMap = `${input++}:a:0`;
+      } else {
+        if (scratch)
+          warnings.push(
+            ...(await centeredChannelWarnings(music.options, readSource)),
+          );
+        analysis?.update(outputFrameCount);
+        audioStage = 'audio source snapshot';
+        await buildAudioGraph(
+          music.options,
+          {
+            filters,
+            readSource,
+            inputPathFor: snapshotAudio ?? inputPathFor,
+            openInput: (clip, path) => {
+              const existing = inputs.get(clip.clipId);
+              if (existing !== undefined) return existing;
+              args.push('-threads', '1', '-i', path);
+              return input++;
+            },
+          },
+          {
+            total: options.range
+              ? audioSampleAtFrame(frameCount, frameRate)
+              : audioSampleAtFrame(outputFrameCount, outputRate),
+            from,
+            to: options.range ? audioSampleAtFrame(endFrame, frameRate) : to,
+          },
+        );
+      }
     }
   } catch (error) {
     const change = findSourceChange(error);
@@ -1909,7 +1929,7 @@ async function prepareTimeline(
         ]),
     '-video_track_timescale',
     String(outputRate.numerator),
-    ...(prepared.audioMix
+    ...(prepared.audioMix || reusedAudio
       ? ['-c:a', 'copy']
       : [
           '-c:a',
@@ -2133,7 +2153,7 @@ async function executeVideoTimeline(
     const containerDurationMatches =
       actualDuration !== null &&
       Math.abs(actualDuration - durationSeconds) <= 0.0011;
-    if (options.range || options.pictureFrom) {
+    if (options.range || options.pictureFrom || options.audioFrom) {
       verifyDeliveryStreamTiming(metadata, durationSeconds, frameCount);
       if (!frameRateMatches)
         throw new PictureTimestampError({
@@ -2222,34 +2242,23 @@ async function executeVideoTimeline(
         status: 'saved',
       };
     }
-    await options.onVerifiedOutput?.(rendered, encodedPicture);
-    checkRenderSignal(options.signal);
-    verification.verifying();
-    try {
-      if (options.overwrite) {
-        const destination = await existingOutput(path);
-        if (destination && !destination.isFile())
-          throw new MediaError(
-            `Refusing to overwrite non-regular output '${path}'.`,
-          );
-        await protectSourceFiles(options, destination, picture?.path);
-        checkRenderSignal(options.signal);
-        // Same-filesystem rename replaces a complete file atomically.
-        await rename(rendered, path);
-      } else await link(rendered, path);
-    } catch (cause) {
-      if (cause instanceof MediaError) throw cause;
+    const audioReuse =
+      options.audioFrom &&
+      (await compareAudioPackets(
+        options.audioFrom.path,
+        rendered,
+        options.signal,
+        { includeTiming: true },
+      ));
+    if (audioReuse && !audioReuse.passed)
       throw new MediaError(
-        cause instanceof Error && 'code' in cause && cause.code === 'EEXIST'
-          ? `Refusing to overwrite existing output '${path}'.`
-          : `Cannot publish render '${path}'; check destination permissions and filesystem support for ${options.overwrite ? 'atomic rename' : 'hard links'}.`,
-        { cause },
+        'The approved audio packets did not survive the mux.',
       );
-    }
-    renderProgress(frameCount, options.onProgress, {
-      stage: 'ready',
-    }).update(frameCount);
-    return {
+    await options.onVerifiedOutput?.(rendered, encodedPicture);
+    if (options.audioFrom)
+      checkExternalSource(options.audioFrom, 'audio reuse');
+    checkRenderSignal(options.signal);
+    const result: VideoTimelineResult = {
       path,
       quality,
       codec,
@@ -2278,6 +2287,7 @@ async function executeVideoTimeline(
         !options.pictureFrom && {
           pictureVersion: { id: picture.id, status: picture.status },
         }),
+      ...(audioReuse && { audioReuse }),
       ...(prepared.audioMix && { audioMix: prepared.audioMix }),
       ...(prepared.musicLoudness && { musicLoudness: prepared.musicLoudness }),
       ...(centeredTracks.length && {
@@ -2288,6 +2298,39 @@ async function executeVideoTimeline(
         },
       }),
     };
+    const publish = async () => {
+      checkRenderSignal(options.signal);
+      if (options.audioFrom)
+        checkExternalSource(options.audioFrom, 'audio reuse');
+      try {
+        if (options.overwrite) {
+          const destination = await existingOutput(path);
+          if (destination && !destination.isFile())
+            throw new MediaError(
+              `Refusing to overwrite non-regular output '${path}'.`,
+            );
+          await protectSourceFiles(options, destination, picture?.path);
+          checkRenderSignal(options.signal);
+          // Same-filesystem rename replaces a complete file atomically.
+          await rename(rendered, path);
+        } else await link(rendered, path);
+      } catch (cause) {
+        if (cause instanceof MediaError) throw cause;
+        throw new MediaError(
+          cause instanceof Error && 'code' in cause && cause.code === 'EEXIST'
+            ? `Refusing to overwrite existing output '${path}'.`
+            : `Cannot publish render '${path}'; check destination permissions and filesystem support for ${options.overwrite ? 'atomic rename' : 'hard links'}.`,
+          { cause },
+        );
+      }
+    };
+    verification.verifying();
+    if (options.publishOutput) await options.publishOutput(result, publish);
+    else await publish();
+    renderProgress(frameCount, options.onProgress, {
+      stage: 'ready',
+    }).update(frameCount);
+    return result;
   } finally {
     await scratch.close();
   }

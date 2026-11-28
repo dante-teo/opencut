@@ -358,7 +358,7 @@ export async function checkpointRender<T extends object>(
   signal: AbortSignal | undefined,
   render: (
     scratch?: string,
-    onVerified?: (path: string) => Promise<void>,
+    onVerified?: (path: string) => Promise<FileFingerprint>,
   ) => Promise<T>,
 ): Promise<T & { outputFingerprint?: FileFingerprint }> {
   const build = checkpoints.get(video);
@@ -401,8 +401,10 @@ export async function checkpointRender<T extends object>(
       const result = await render(scratch, async (staged) => {
         const { bytes, sha256 } = await fingerprintFile(staged, signal);
         await syncPath(staged);
-        receipt.verified = { bytes, sha256 };
+        const verified = { bytes, sha256 };
+        receipt.verified = verified;
         await writeCheckpoint(path, receipt);
+        return verified;
       });
       await syncPath(parent);
       receipt.state = 'rendered';

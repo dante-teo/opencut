@@ -220,8 +220,15 @@ test(
     assert.equal(warm.ok, true);
     assert.equal(finished(eventsOf(run.stderr), 'completed'), 0);
     assert.equal(finished(eventsOf(run.stderr), 'cache-hit'), 4);
-    for (const { id, output } of warm.variants)
+    for (const variant of warm.variants) {
+      assert.equal(variant.status, 'completed');
+      const { id, output, render } = variant;
       assert.deepEqual(await readFile(output), bytes.get(id));
+      assert.equal(render.renderReport, output + '.render.json');
+      const report = JSON.parse(await readFile(render.renderReport, 'utf8'));
+      assert.deepEqual(report.outputFingerprint, render.outputFingerprint);
+      assert.equal(report.revisionEvidence.frameCount, render.frameCount);
+    }
 
     const singleOutput = join(directory, 'single.mp4');
     const single = await exec(process.execPath, [

@@ -77,6 +77,7 @@ export type RevisionTimeline = z.infer<typeof timeline>;
 
 export const revisionEvidenceSchema = z.object({
   version: z.literal(1),
+  backend: z.object({ ffmpeg: z.string(), ffprobe: z.string() }).optional(),
   settings: revisionRenderSettingsSchema,
   timeline,
   packetHash: sha,
@@ -305,7 +306,16 @@ export async function describeRevisionPlan(
     picture,
     audio,
   };
-  return { timeline: description, checkInputs, inspected };
+  const [ffmpeg, ffprobe] = backend.split('\0');
+  return {
+    timeline: description,
+    checkInputs,
+    inspected,
+    backend: {
+      ffmpeg: ffmpeg!.split('\n')[0]!,
+      ffprobe: ffprobe!.split('\n')[0]!,
+    },
+  };
 }
 
 /** Use the same bound graphic and audio dependencies as a normal render. */

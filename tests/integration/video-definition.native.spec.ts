@@ -148,7 +148,9 @@ test('T44 public CLI renders and previews a 20-second TypeScript definition', as
     assert.equal(replaced.status, 1, replaced.stderr);
     assert.match(replaced.stderr, /Refusing to overwrite/);
     assert.equal(await hash(join(directory, 'ts.mp4')), outputBeforeOverwrite);
-    assert.equal((await readdir(directory)).length, 6);
+    const files = await readdir(directory);
+    assert.equal(files.length, 7);
+    assert.ok(files.includes('ts.mp4.render.json'));
 
     assert.deepEqual(await Promise.all(sources.map(hash)), before);
   } finally {

@@ -25,7 +25,7 @@ subprocesses.
 ## Encoder selection and render progress
 
 ```sh
-opencut render edit.video.ts --output portrait.mp4 --width 2160 --height 3840 --fps 60 --codec hevc --encoder auto --json > portrait.render.json
+opencut render edit.video.ts --output portrait.mp4 --width 2160 --height 3840 --fps 60 --codec hevc --encoder auto
 opencut render edit.video.ts --output hardware.mp4 --codec hevc --encoder videotoolbox
 ```
 
@@ -72,8 +72,8 @@ exit 0 and the final JSON result on stdout before using the output.
 
 ```sh
 opencut preview contact-sheet edit.video.ts --frames 59,60 --timestamps 3/2 --retry-source-change --output edit-qa.png
-opencut render edit.video.ts --output final.mp4 --picture-cache ./render-cache --json > final.render.json
-opencut preview contact-sheet final.mp4 --render-report final.render.json --around cuts,captions,picture --from 55 --to 75 --output export-qa.png
+opencut render edit.video.ts --output final.mp4 --picture-cache ./render-cache
+opencut preview contact-sheet final.mp4 --render-report final.mp4.render.json --around cuts,captions,picture --from 55 --to 75 --output export-qa.png
 opencut preview contact-sheet final.mp4 --definition edit.video.ts --frames 59,60 --output decoded-qa.png
 ```
 
@@ -152,7 +152,8 @@ opencut render plan edit.video.ts --output portrait.mp4 --recipe-cache ./recipes
 
 Use the intended render options and parameters, including `--overwrite` when
 planning to replace an existing delivery. Planning uses the same authored-input
-protection as rendering. The plan reads current recipes and cache receipts,
+protection and report collision check as rendering. A report left beside a moved
+MP4 still occupies its path. The plan reads current recipes and cache receipts,
 checks required FFmpeg encoders and prints JSON. It does not create
 build receipts, cache files or an export. As with other definition commands,
 the TypeScript definition and its imports are trusted executable code.
@@ -192,7 +193,7 @@ render stages affect actual usage.
 
 ```sh
 opencut inspect dependencies edit.video.ts --json
-opencut inspect dependencies edit.video.ts --recipe-cache ./recipes --artifact-root ./render-cache --artifact-root ./exports --render-report portrait.render.json --json
+opencut inspect dependencies edit.video.ts --recipe-cache ./recipes --artifact-root ./render-cache --artifact-root ./exports --render-report portrait.mp4.render.json --json
 ```
 
 The command evaluates the trusted TypeScript definition and its imports.
@@ -255,7 +256,7 @@ artifacts and other dependencies.
 ### Plan recipe cache cleanup
 
 ```sh
-opencut inspect dependencies edit.video.ts --recipe-cache ./recipes --artifact-root ./exports --render-report final.render.json --cleanup-plan --json
+opencut inspect dependencies edit.video.ts --recipe-cache ./recipes --artifact-root ./exports --render-report final.mp4.render.json --cleanup-plan --json
 ```
 
 `cleanupPlan` lists absolute paths under `keep`, `eligible`, and `uncertain`,
@@ -279,11 +280,40 @@ receipts. Check `incompleteReceipts` and `unreadableBuildInputs` when the
 plan reports incomplete records. `--artifact-root` broadens the inventory.
 Only verified entries in the selected recipe cache can appear in `eligible`.
 
+## Delivery reports
+
+`render`, `remix`, and `batch` write a report beside each completed MP4.
+For `final.mp4`, keep `final.mp4.render.json` with the video. The report
+records the export fingerprint, editable definition, encoding settings, and
+OpenCut, FFmpeg, and FFprobe versions. Revision evidence records the timeline
+dependencies and encoded picture hashes for later reuse.
+
+With `--json`, a single render or remix also prints the report and gives its
+path in `renderReport`. Batch JSON lists each completed variant's report path
+in `variants[].render.renderReport`. If you redirect stdout, use a separate
+filename. The shell creates a redirected file before OpenCut checks the
+automatic report path. Pass `--render-report` to commands that accept it when
+you keep a report elsewhere, including JSON saved from earlier versions.
+
+If an export exceeds the packet verification buffer, the report still keeps
+the fingerprint and render settings. `revisionEvidenceUnavailable` gives the
+reason. Use a full render for later picture changes to that delivery. Pass
+`--revision-evidence` to require complete evidence. The render fails before
+publishing if that scan hits the buffer limit.
+
+Choose a new output path if an unrelated file occupies the report path.
+`render --overwrite` can replace a regular MP4 and its existing OpenCut
+report. OpenCut stages the report before committing the MP4 and restores the
+previous report if the MP4 commit fails. If the process is forcibly stopped
+during publication, check the pair with
+[`inspect dependencies --render-report`](#read-only-dependency-inventory)
+before reusing it. A mismatched pair is reported as an unverified export.
+
 ## Post-export verification
 
 ```sh
 opencut verify export final.mp4 --against approved-preview.mp4 \
-  --render-report final.render.json --timestamps 39.6 --expect-fps 60 \
+  --render-report final.mp4.render.json --timestamps 39.6 --expect-fps 60 \
   --audio-master approved-preview.mp4 --output final-verification
 ```
 
@@ -369,18 +399,18 @@ MP4 with its render report by [capturing revision evidence](#replace-audio-using
 ```sh
 cache="$PWD/render-cache"
 opencut render edit.video.ts -o approved.mp4 --picture-cache "$cache" \
-  --picture-version save --json > approved.render.json
+  --picture-version save
 ```
 
 After revising music, effects or dialogue, read `pictureVersion.id` from the
 report. Plan the new export with the same cache and video settings.
 
 ```sh
-id=$(jq -er '.pictureVersion.id' approved.render.json)
+id=$(jq -er '.pictureVersion.id' approved.mp4.render.json)
 opencut render plan edit.video.ts -o revised.mp4 --picture-cache "$cache" \
   --picture-version "$id" --json > revision.plan.json &&
 opencut render edit.video.ts -o revised.mp4 --picture-cache "$cache" \
-  --picture-version "$id" --json > revised.render.json
+  --picture-version "$id"
 ```
 
 A successful plan reports `savedPicture.status: "reuse"`. The render copies
@@ -403,8 +433,11 @@ reused. The new encoded picture covers the whole export.
 
 ### Local picture revisions
 
-Keep the approved MP4 and the JSON from the same `render --revision-evidence`
-command. The revision inherits its delivery settings from that report.
+Choose the approved MP4 with `--picture-from`. OpenCut finds the adjacent
+`<export>.mp4.render.json` and inherits its delivery settings. You can
+also point to a saved report with `--render-report`. If the report contains
+`revisionEvidenceUnavailable`, run a full `render` from the revised definition
+to a new path.
 Set the frame rate in the definition and leave `--fps` unset when rendering
 the baseline for a local picture revision. An optional
 `--keyframe-interval <frames>` on a full render sets the maximum distance
@@ -412,12 +445,10 @@ between keyframes. Software encoders use closed groups at the chosen
 interval, which gives later edits more independent starting points.
 
 ```sh
-opencut render edit.video.ts -o approved.mp4 --revision-evidence --json > approved.render.json
-opencut render revised.video.ts -o revised.mp4 --picture-from approved.mp4 \
-  --render-report approved.render.json --preflight --json
-opencut render revised.video.ts -o revised.mp4 --picture-from approved.mp4 \
-  --render-report approved.render.json --json > revised.render.json
-opencut preview contact-sheet revised.mp4 --render-report revised.render.json \
+opencut render edit.video.ts -o approved.mp4
+opencut render revised.video.ts -o revised.mp4 --picture-from approved.mp4 --preflight --json
+opencut render revised.video.ts -o revised.mp4 --picture-from approved.mp4 --fallback
+opencut preview contact-sheet revised.mp4 --render-report revised.mp4.render.json \
   --around cuts,captions,picture --from 350 --to 645 --output revision-qa.png
 ```
 
@@ -451,20 +482,28 @@ the full timeline. `timing.segment`, when present, gives the affected
 half-open frame range. `timing.timestamp` gives the expected and measured
 values and their units. A segment's timestamps are relative to that segment.
 
-The `fallback` field contains a full-render command. If you saved the JSON
-from the failed render above, print the command from it.
+Run the revision with `--fallback` to allow a full picture render when
+local reuse is blocked or a splice fails verification. The report explains
+why the full render was needed. When the baseline fingerprint, timeline,
+and mix checks allow audio reuse, OpenCut copies the original AAC and
+verifies its payloads and timestamps. When the adjacent report is missing,
+`--fallback` uses default delivery settings and renders the audio from the
+current definition. Every completed fallback writes a fresh report.
+
+For a failure reported without `--fallback`, the `fallback` field offers a
+standalone full render. If you saved the error JSON as `revision-error.json`,
+print the command from it.
 
 ```sh
-jq -r '.fallback' revised.render.json
+jq -r '.fallback' revision-error.json
 ```
 
 Run the printed command from the same working directory so relative input
 paths still resolve. It carries over the project options and any settings
-available from the baseline report. If the requested MP4 path is occupied,
-including by a dangling symlink, the command selects a new path beside it.
-If the failed command used `--json`, the fallback includes
-`--revision-evidence`. Save its output to a fresh report file and keep it
-with the MP4 named in the report's `path` field for the next revision.
+available from the baseline report. If the requested MP4 or report path is
+occupied, including by a dangling symlink, the command selects a new path
+beside it.
+Keep the newly written MP4 and report together for the next revision.
 
 ### Vertical 4K60 delivery
 
@@ -489,7 +528,7 @@ video's embedded audio when `soundtrack` is omitted.
 ```sh
 opencut render vertical-4k60.video.ts --params vertical.params.json \
   --output vertical.mp4 --codec hevc --encoder software --keyframe-interval 120 \
-  --revision-evidence --json > vertical.render.json
+  --json
 ```
 
 ## React and SVG graphics
@@ -533,11 +572,49 @@ browser status for React assets. `doctor --json` reports the pinned Anime.js
 version, graphics availability, and the browser setup command. `--picture-cache` retains reusable
 graphic source frames.
 
+## Review an exact export
+
+```sh
+opencut review export approved.mp4 --marks marks.json --output export-review
+opencut review notes approved.mp4 --notes review-notes.json --json
+opencut review notes approved.mp4 --notes review-notes.json --against revised.mp4 --json
+```
+
+Open `export-review/index.html` to play a byte-for-byte copy of the entire
+export. The review directory works offline and can be moved together.
+The browser needs playback support for the MP4's codecs. Select a checkpoint
+to jump to its start, or turn on **Loop range**. You can edit the start and
+end in seconds to record feedback for a different range.
+
+```json
+[{ "name": "Breakfast question and reply", "start": "0:25", "end": "0:33" }]
+```
+
+After watching or listening, add a note and click **Download notes** before
+closing the page. The notes record the export fingerprint, time range,
+feedback, and what the reviewer checked. `review notes` verifies the
+fingerprint against the supplied MP4. With `--against`, matching MP4
+fingerprints keep the notes `current`, even if an adjacent report is stale.
+
+For different exports, OpenCut compares audio packet contents and timing
+across the full export. It uses a matching candidate report to find changed
+or re-encoded picture ranges when the report identifies the original MP4 as
+its revision baseline. A missing, stale, or malformed adjacent report leaves
+the picture check unverified and the audio check still runs.
+
+Use `--candidate-report` to select a report stored elsewhere. OpenCut always
+validates an explicitly selected report and reports an error if it is invalid
+or belongs to another MP4.
+
+Viewing notes marked `needs-review` cover changed, re-encoded, or unverified
+picture. Listening notes need another check if audio differs or the revised
+export ends before the note's range does.
+
 ## Review a revision
 
 ```zsh
 opencut review edit.video.ts --against approved.video.ts --marks marks.json --output review
-opencut review edit.video.ts --against approved.mp4 --render-report approved.render.json --output changes --json
+opencut review edit.video.ts --against approved.mp4 --render-report approved.mp4.render.json --output changes --json
 ```
 
 Open `index.html` to play both versions together and switch between their audio.
@@ -573,8 +650,8 @@ Notes can also have a source `timestamp` and version ID (`before` or an
 
 When both versions provide compatible timeline evidence, the index identifies
 picture and audio changes by frame range. A TypeScript definition provides
-evidence from its compiled timeline. For an MP4, supply the matching report
-from `render --revision-evidence --json`. Use `--render-report` for the baseline
+evidence from its compiled timeline. For an MP4, supply the matching
+delivery report. Use `--render-report` for the baseline
 and `--candidate-report` for the first candidate. An MP4 needs a constant
 frame rate and a zero video start time.
 
@@ -608,7 +685,7 @@ OpenCut can identify their role in the report.
 
 ```sh
 opencut review approved.mp4 --source-comparison --definition edit.video.ts \
-  --timestamp 9.2 --source-clip hat --render-report approved.render.json \
+  --timestamp 9.2 --source-clip hat --render-report approved.mp4.render.json \
   --output source-review --json
 ```
 
@@ -624,11 +701,9 @@ editor-supplied correspondence as unverified.
 ## Replace audio using an existing export
 
 ```zsh
-opencut render edit.video.ts --revision-evidence --output approved.mp4 --json > approved.render.json
-opencut remix revised.video.ts --picture-from approved.mp4 --render-report approved.render.json \
-  --output revised.mp4 --preflight --json
-opencut remix revised.video.ts --picture-from approved.mp4 --render-report approved.render.json \
-  --output revised.mp4 --json > revised.render.json
+opencut render edit.video.ts --output approved.mp4
+opencut remix revised.video.ts --picture-from approved.mp4 --output revised.mp4 --preflight --json
+opencut remix revised.video.ts --picture-from approved.mp4 --output revised.mp4
 ```
 
 The report captures visual dependencies and output settings together with
@@ -916,8 +991,8 @@ samples the composition on a 30 fps grid even if the export is set to 60.
 opencut probe source.mp4 --json > source.probe.json
 opencut inspect processed.video.ts --json > processed.inspect.json
 opencut timeline inspect processed.video.ts --frame 60 --json > sample.json
-opencut render baseline.video.ts -o baseline.mp4 --fps 60 --json > baseline.render.json
-opencut render processed.video.ts -o processed.mp4 --fps 60 --json > processed.render.json
+opencut render baseline.video.ts -o baseline.mp4 --fps 60
+opencut render processed.video.ts -o processed.mp4 --fps 60
 opencut probe processed.mp4 --expect-fps 60 --json > delivery.probe.json
 opencut preview contact-sheet baseline.mp4 --frames 59,60,61 --output baseline.png
 opencut preview contact-sheet processed.mp4 --frames 59,60,61 --output processed.png

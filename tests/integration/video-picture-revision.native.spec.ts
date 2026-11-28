@@ -198,7 +198,7 @@ process.stdout.write(output);
   assert.ok(textFailure.stderr.includes(failed.reasons[0]));
   assert.equal(
     textFailure.stderr.trimEnd().split('\n').at(-1),
-    failed.fallback.replace(/ --revision-evidence --json$/, ''),
+    failed.fallback.replace(/ --json$/, ''),
   );
 
   const failProbe = (fault: string) =>
@@ -272,6 +272,7 @@ process.stdout.write(output);
   assert.match(blocked.fallback, /revised-full-[\da-f-]+\.mp4/);
 
   await rm(output);
+  await rm(output + '.render.json');
   const missingTarget = 'missing.mp4';
   await symlink(missingTarget, output);
   const blockedSymlink = render([...args, '--preflight'], 1);

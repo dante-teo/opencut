@@ -298,12 +298,12 @@ delivery specs, and per-shot cadence before rendering it.
 
 ```sh
 opencut render plan delivery.video.ts --output master.mp4 --json
-opencut render delivery.video.ts --output master.mp4 --json > master.render.json
+opencut render delivery.video.ts --output master.mp4
 ```
 
-The render report lets [export verification](CLI.md#post-export-verification)
-sample both sides of timeline cuts when comparing the master with the
-approved preview.
+The CLI writes `master.mp4.render.json` beside the MP4. Pass it to
+[export verification](CLI.md#post-export-verification) to sample both sides
+of timeline cuts when comparing the master with the approved preview.
 
 Graphics components should lay out against the supplied canvas and use time
 for motion. Three.js and motion-blurred graphics retain their original surface
@@ -432,8 +432,10 @@ Fix a failed entry and pass its ID in `only` to retry it. Results are in
 manifest order. Each has an ID, output path, elapsed time, and status.
 Completed results contain the verified render and its build record in
 `render.build`. The record includes any frame range or size cap applied by
-the renderer. Failures contain the phase, error code, and message.
-Cancellations record the reason.
+the renderer. Pass `deliveryReports: true` to save a
+[delivery report](CLI.md#delivery-reports) next to each completed MP4. Read
+its path from the variant's `render.renderReport`. Failures contain the phase,
+error code, and message. Cancellations record the reason.
 Pass an `AbortSignal` to cancel active and queued work, or enable `failFast`
 to stop on a variant failure. An exception from `onProgress` cancels the batch
 and rejects the call after cleanup. Invalid manifests and duplicate output

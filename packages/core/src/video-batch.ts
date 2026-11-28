@@ -20,6 +20,8 @@ import type {
   VideoProcessingOptions,
   VideoProcessingProgress,
 } from './video-processing.js';
+import { withVideoDeliveryReport } from './video-render-report.js';
+import type { PublishVideoDelivery } from './video-render-report.js';
 import { renderCompiledVideo } from './video-render.js';
 import type { CompiledVideoRenderOptions } from './video-render.js';
 
@@ -54,7 +56,9 @@ export type VideoVariantResult = VariantResultBase &
   (
     | {
         status: 'completed';
-        render: Awaited<ReturnType<typeof renderCompiledVideo>>;
+        render: Awaited<ReturnType<typeof renderCompiledVideo>> & {
+          renderReport?: string;
+        };
       }
     | { status: 'failed'; phase: Phase; error: BatchError }
     | { status: 'cancelled'; reason: 'aborted' | 'fail-fast' }
@@ -69,6 +73,7 @@ export type VideoBatchProgress = { id: string; output: string } & (
 
 export interface VideoBatchOptions {
   outputDirectory: string;
+  deliveryReports?: boolean;
   /** Select IDs from the manifest to run again or render on their own. */
   only?: readonly string[];
   concurrency?: number | undefined;
@@ -293,13 +298,26 @@ export async function batchRenderVideo(
       signal.throwIfAborted();
       phase = 'rendering';
       emit({ ...event, status: phase });
-      const rendered = await renderCompiledVideo(video, output, {
-        ...render,
-        signal,
-        onProgress(progress) {
-          emit({ ...event, status: 'render', progress });
-        },
-      });
+      const renderVariant = (publishOutput?: PublishVideoDelivery) =>
+        renderCompiledVideo(video, output, {
+          ...render,
+          ...(publishOutput && {
+            revisionEvidence: 'best-effort',
+            publishOutput,
+          }),
+          signal,
+          onProgress(progress) {
+            emit({ ...event, status: 'render', progress });
+          },
+        });
+      const rendered = options.deliveryReports
+        ? await withVideoDeliveryReport(
+            video,
+            output,
+            { signal },
+            renderVariant,
+          )
+        : await renderVariant();
       return { ...timed(), status: 'completed', render: rendered };
     } catch (error) {
       if (signal.aborted) return cancelled();

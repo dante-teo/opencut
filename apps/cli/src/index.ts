@@ -74,7 +74,10 @@ async function executeCommand(
     case 'render': {
       if (
         command === 'render' &&
-        (values['picture-from'] || values['render-report'] || values.preflight)
+        (values['picture-from'] !== undefined ||
+          values['render-report'] !== undefined ||
+          values.preflight ||
+          values.fallback)
       ) {
         const { runPictureRevision } = await import('./revision.js');
         return runPictureRevision(file, values);
@@ -85,6 +88,11 @@ async function executeCommand(
     case 'batch': {
       const { runBatch } = await import('./video-batch.js');
       return runBatch(file, values);
+    }
+    case 'review export':
+    case 'review notes': {
+      const { runExportReview } = await import('./export-review.js');
+      return runExportReview(command, file, values);
     }
     case 'review':
     case 'remix': {

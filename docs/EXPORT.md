@@ -30,10 +30,10 @@ builds a 60 fps composition and applies interpolation to selected shots.
 Choose an output path in an existing directory. The renderer stages output
 beside the destination and publishes it after encoding and verification. An
 existing file is refused unless explicitly authorized with `--overwrite`.
-With overwrite enabled, a failed or cancelled render leaves the prior file
-in place. Sources are read only. Foreground cancellation uses SIGINT or
-SIGTERM in the CLI, or an AbortSignal in the SDK. Forced termination can
-leave a staging directory behind.
+With overwrite enabled, failure or cancellation before the MP4 commit leaves
+the prior MP4 in place. Sources are read only. Foreground cancellation uses
+SIGINT or SIGTERM in the CLI, or an AbortSignal in the SDK. Forced termination
+can leave a staging directory behind.
 
 Probe errors identify the affected file and stage and include the tool's
 exit status and diagnostic when available. A missing QuickTime chapter
@@ -50,7 +50,8 @@ sampling and playback limits.
 Use [layout assertions](VIDEO_DEFINITIONS.md#layout-assertions) to check
 placement before encoding. Run [`render plan`](CLI.md#read-only-render-plan)
 with the intended export options to check composition and delivery specs,
-shot cadence, cache reuse, required encoders, and available scratch space.
+shot cadence, cache reuse, required encoders, available scratch space, and
+collisions with an existing MP4 or delivery report.
 
 During rendering, the CLI reports the current stage, elapsed
 time, and time since the last reported progress. It reports **Ready** after
@@ -61,11 +62,16 @@ MP4 with an approved preview by timecode, including when their frame rates
 differ. It checks the full delivery frame clock and can check packet content
 and timing against an approved audio master.
 
-Keep the JSON from the completed render, remix, or picture revision with
-the delivered MP4. Pass that report to `inspect dependencies --render-report`
-to check the export's fingerprint and inventory the files used by the
-definition. Add `--cleanup-plan` to review which recipe cache directories
-can be cleared after delivery. [Dependency inventory and cleanup](CLI.md#read-only-dependency-inventory)
+Keep the CLI's [delivery report](CLI.md#delivery-reports) beside the exported
+MP4. For `final.mp4`, OpenCut writes `final.mp4.render.json` automatically.
+Pass it to `inspect dependencies --render-report` to check the fingerprint
+and inventory the files used by the definition. Add `--cleanup-plan` to review
+which recipe cache directories can be cleared after delivery.
+[Dependency inventory and cleanup](CLI.md#read-only-dependency-inventory)
+
+Use [`review export`](CLI.md#review-an-exact-export) to share an offline player
+for the exact MP4 with timecoded checkpoints. Reviewers can download their
+notes and check them against the next revision.
 
 ## SDR color across picture ranges
 

@@ -126,6 +126,7 @@ export {
   inspectEncodedPicture,
   inspectPicturePackets,
   PictureTimestampError,
+  PicturePacketBufferLimitError,
   randomAccessFrames,
   renderReviewClip,
   verifyDeliveryStreamTiming,

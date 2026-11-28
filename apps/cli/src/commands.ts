@@ -18,6 +18,7 @@ const optionTypes = {
   'revision-evidence': { type: 'boolean' },
   'picture-from': { type: 'string' },
   preflight: { type: 'boolean' },
+  fallback: { type: 'boolean' },
   'metadata-only': { type: 'boolean' },
   'source-comparison': { type: 'boolean' },
   'source-clip': { type: 'string' },
@@ -112,6 +113,14 @@ const renderOptions = [
 ];
 
 const commands = {
+  'review export': {
+    args: '<export.mp4> --output <new-directory> [--marks <marks.json>]',
+    options: ['output', 'marks'],
+  },
+  'review notes': {
+    args: '<export.mp4> --notes <notes.json> [--against <new.mp4> [--candidate-report <report.json>]]',
+    options: ['notes', 'against', 'candidate-report'],
+  },
   review: {
     args: `<definition.video.ts|export.mp4> (--source-comparison --definition <definition.video.ts> (--timestamp <time> | --from <frame> --to <frame>) [--source-clip <id>] [--source-mapping <mapping.json>] | --against <definition.video.ts|export.mp4>) --output <new-directory> [--marks <marks.json>] [--notes <notes.json>] [--candidate <definition.video.ts|export.mp4> ...] [--music-option <track-id> ...] [--against-music <track-id>] [--render-report <report.json>] [--candidate-report <report.json>] [--size <64..1920>] ${mixUsage} ${params}`,
     options: [
@@ -140,7 +149,7 @@ const commands = {
     ],
   },
   remix: {
-    args: `${definition} --picture-from <export.mp4> --render-report <report.json> --output <new.mp4> [--preflight] [--audio-bitrate <kbps>] [--audio-rate <44100|48000>] [--audio-channels <1|2>] ${mixUsage} ${params}`,
+    args: `${definition} --picture-from <export.mp4> [--render-report <report.json>] --output <new.mp4> [--preflight] [--audio-bitrate <kbps>] [--audio-rate <44100|48000>] [--audio-channels <1|2>] ${mixUsage} ${params}`,
     options: [
       'picture-from',
       'render-report',
@@ -225,11 +234,12 @@ const commands = {
     ],
   },
   render: {
-    args: `${definition} --output <new.mp4> [--picture-cache <directory> [--picture-version <save|id>]] [--retry-source-change] [--revision-evidence] [--picture-from <baseline.mp4> --render-report <report.json> [--preflight]] ${qualityOption} ${mixUsage} ${params}`,
+    args: `${definition} --output <new.mp4> [--picture-cache <directory> [--picture-version <save|id>]] [--retry-source-change] [--revision-evidence] [--picture-from <baseline.mp4> [--render-report <report.json>] [--preflight | --fallback]] ${qualityOption} ${mixUsage} ${params}`,
     options: [
       ...renderOptions,
       'retry-source-change',
       'revision-evidence',
+      'fallback',
       'picture-from',
       'render-report',
       'preflight',
