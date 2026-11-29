@@ -1,3 +1,4 @@
+import { nativeKernels } from '@opencut/media/native-kernels';
 import { z } from 'zod';
 import {
   inspectEncodedPicture,
@@ -88,7 +89,6 @@ export const revisionEvidenceSchema = z.object({
   frameRate: frameRateSchema,
 });
 export type RevisionEvidence = z.infer<typeof revisionEvidenceSchema>;
-type Range = z.infer<typeof span>;
 type Dependency = z.infer<typeof dependency>;
 type EvidenceControls = RenderControls & { burnSubtitles?: boolean };
 
@@ -346,35 +346,6 @@ export async function inspectVideoRevision(
   );
 }
 
-function intersectingChanges(
-  before: Dependency[],
-  after: Dependency[],
-  frame: number,
-) {
-  const active = (items: Dependency[]) =>
-    items.filter(
-      ({ startFrame, endFrame }) => startFrame <= frame && endFrame > frame,
-    );
-  const left = active(before);
-  const right = active(after);
-  if (
-    hashJson(left.map(({ key }) => key)) ===
-    hashJson(right.map(({ key }) => key))
-  )
-    return [];
-  const differences = [
-    ...left.filter((a) => !right.some((b) => a.id === b.id && a.key === b.key)),
-    ...right.filter((b) => !left.some((a) => a.id === b.id && a.key === b.key)),
-  ];
-  return [
-    ...new Set(
-      (differences.length ? differences : [...left, ...right]).map(
-        ({ kind, id }) => kind + ' ' + id,
-      ),
-    ),
-  ];
-}
-
 export function compareRevisionTimelines(
   before: RevisionTimeline,
   after: RevisionTimeline,
@@ -388,62 +359,10 @@ export function compareRevisionTimelines(
       reason: 'Project frame rates differ.',
       ranges: [],
     };
-  const cuts = new Set([0, before.frameCount, after.frameCount]);
-  for (const { startFrame, endFrame } of [
-    ...before.picture,
-    ...after.picture,
-    ...before.audio,
-    ...after.audio,
-  ]) {
-    cuts.add(startFrame);
-    cuts.add(endFrame);
-  }
-  const ranges: (Range & {
-    affects: 'picture' | 'audio' | 'both';
-    reasons: string[];
-  })[] = [];
-  const edges = [...cuts].sort((a, b) => a - b);
-  for (let i = 0; i < edges.length - 1; i++) {
-    const startFrame = edges[i]!;
-    const endFrame = edges[i + 1]!;
-    const picture = intersectingChanges(
-      before.picture,
-      after.picture,
-      startFrame,
-    );
-    const audio = intersectingChanges(before.audio, after.audio, startFrame);
-    if (before.pictureSettingsKey !== after.pictureSettingsKey)
-      picture.push('picture render settings');
-    if (before.audioSettingsKey !== after.audioSettingsKey)
-      audio.push('mix or audio output settings');
-    if (startFrame >= Math.min(before.frameCount, after.frameCount)) {
-      picture.push('timeline duration');
-      audio.push('timeline duration');
-    }
-    if (!picture.length && !audio.length) continue;
-    const affects =
-      picture.length && audio.length
-        ? 'both'
-        : picture.length
-          ? 'picture'
-          : 'audio';
-    const reasons = [...picture, ...audio].sort();
-    const last = ranges.at(-1);
-    if (
-      last?.endFrame === startFrame &&
-      last.affects === affects &&
-      JSON.stringify(last.reasons) === JSON.stringify(reasons)
-    )
-      last.endFrame = endFrame;
-    else ranges.push({ startFrame, endFrame, affects, reasons });
-  }
-  const pictureAnchors = (timeline: RevisionTimeline) =>
-    timeline.picture.flatMap(({ alignmentKey, startFrame, endFrame }) =>
-      alignmentKey ? [[alignmentKey, startFrame, endFrame]] : [],
-    );
-  const aligned =
-    before.frameCount === after.frameCount &&
-    hashJson(pictureAnchors(before)) === hashJson(pictureAnchors(after));
+  const { aligned, ranges } = nativeKernels().compareRevisionRanges(
+    before,
+    after,
+  );
   return {
     alignment: aligned ? ('same-grid' as const) : ('manual' as const),
     ...(!aligned && {

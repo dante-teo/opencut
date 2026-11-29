@@ -1,3 +1,5 @@
+import { nativeKernels } from './native-kernels.js';
+import { useRustPicture } from './picture-backend.js';
 import type { VideoTimelineOptions, VisualTimelineClip } from './render.js';
 
 export const maxPictureInputs = 32;
@@ -8,11 +10,34 @@ interface Range {
   endFrame: number;
 }
 
+function clipRange({
+  clipId: id,
+  timelineStartFrame: startFrame,
+  frameCount,
+}: VisualTimelineClip) {
+  return { id, startFrame, endFrame: startFrame + frameCount };
+}
+function transitionRange({ layers }: Transitions[number]) {
+  const { startFrame, endFrame } = layers[0]!.ramp;
+  return { startFrame, endFrame, members: layers.map(({ clipId }) => clipId) };
+}
+
 export function selectPictureInputs(
   clips: readonly VisualTimelineClip[],
   transitions: Transitions,
   { startFrame, endFrame }: Range,
 ): { visualClips: VisualTimelineClip[]; visualTransitions: Transitions } {
+  if (useRustPicture()) {
+    const selected = nativeKernels().selectPictureInputs(
+      clips.map(clipRange),
+      transitions.map(transitionRange),
+      { startFrame, endFrame },
+    );
+    return {
+      visualClips: selected.clips.map((i) => clips[i]!),
+      visualTransitions: selected.transitions.map((i) => transitions[i]!),
+    };
+  }
   const overlaps = (start: number, end: number) =>
     start < endFrame && startFrame < end;
   const visualTransitions = transitions.filter(({ layers }) =>
@@ -36,6 +61,16 @@ export function boundPictureInputs(
   transitions: Transitions,
   { startFrame, endFrame }: Range,
 ) {
+  if (useRustPicture()) {
+    return nativeKernels().boundPictureInputs(
+      [
+        ...clips.map(clipRange),
+        ...transitions.flatMap(({ layers }) => layers.map(({ ramp }) => ramp)),
+      ],
+      { startFrame, endFrame },
+      maxPictureInputs,
+    );
+  }
   const starts = new Map<number, string[]>();
   const ends = new Map<number, string[]>();
   function include(key: string, from: number, to: number) {

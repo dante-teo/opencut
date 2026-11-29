@@ -148,6 +148,8 @@ function stageRustLicenses(path) {
       'metadata',
       '--format-version',
       '1',
+      '--filter-platform',
+      'aarch64-apple-darwin',
       '--manifest-path',
       join(root, 'Cargo.toml'),
       '--locked',
@@ -155,6 +157,14 @@ function stageRustLicenses(path) {
     ]),
   );
   const output = join(path, 'licenses', 'rust');
+  // These crates omit the repository's MIT license from their crates.io archives.
+  const napiWithoutLicense = new Set([
+    'napi@2.16.17',
+    'napi-build@2.1.3',
+    'napi-derive@2.16.13',
+    'napi-derive-backend@1.0.75',
+    'napi-sys@2.4.0',
+  ]);
   mkdirSync(output, { recursive: true });
   for (const dependency of packages.filter(({ source }) => source !== null)) {
     const source = dirname(dependency.manifest_path);
@@ -170,8 +180,18 @@ function stageRustLicenses(path) {
         .map((entry) => entry.name),
     );
     if (dependency.license_file) licenses.add(dependency.license_file);
-    if (!licenses.size)
-      throw new Error('Missing Rust license files for ' + dependency.name);
+    if (!licenses.size) {
+      if (
+        dependency.repository !== 'https://github.com/napi-rs/napi-rs' ||
+        dependency.license !== 'MIT' ||
+        !napiWithoutLicense.has(`${dependency.name}@${dependency.version}`)
+      )
+        throw new Error('Missing Rust license files for ' + dependency.name);
+      copyFileSync(
+        join(import.meta.dirname, 'licenses/napi-rs.txt'),
+        join(target, 'LICENSE'),
+      );
+    }
     for (const file of licenses)
       copyFileSync(resolve(source, file), join(target, basename(file)));
   }
@@ -191,9 +211,13 @@ function auditNative(path) {
     if (run(file, ['--version']).trim() !== version)
       throw new Error('Native binary version does not match OpenCut: ' + file);
   }
-  if (run(binaries[0], ['--protocol']).trim() !== `${version} 1`)
+  if (run(binaries[0], ['--protocol']).trim() !== `${version} 4`)
     throw new Error('Native media engine protocol does not match OpenCut.');
   const modules = join(path, 'node_modules');
+  const kernels = join(modules, '@opencut/media/dist/opencut-kernels.node');
+  if (!existsSync(kernels))
+    throw new Error('Missing OpenCut Rust kernel addon.');
+  run(process.execPath, ['-e', 'require(process.argv[1])', kernels]);
   const addons = readdirSync(modules, { recursive: true })
     .filter((name) => /\.(node|dylib)$/.test(name))
     .map((name) => join(modules, name));

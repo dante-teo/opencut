@@ -1,8 +1,8 @@
 import {
-  evaluateVisual,
-  transitionOpacity,
-  visualDefaults,
-} from '@opencut/shared';
+  createRenderVisualSampler,
+  nativeKernels,
+} from '@opencut/media/native-kernels';
+import { transitionOpacity, visualDefaults } from '@opencut/shared';
 import type { Project, TimelineClip } from './project.js';
 import { audioFadeGain, baseAudioGain, keyframeGain } from './audio.js';
 import { clipSpeed, sampleClipSourceTime } from './clip-timing.js';
@@ -244,42 +244,38 @@ export function createTimelineEvaluator(
     entries.push(transition);
     transitions.set(transition.trackId, entries);
   }
+  const kernels = nativeKernels();
+  const evaluateVisual = createRenderVisualSampler();
+  const trackSamples = [...tracks].map(([id, clips]) => {
+    const ramps = transitions.get(id) ?? [];
+    return {
+      clips,
+      ramps,
+      subtitles: id.startsWith('subtitle:'),
+      index: new kernels.TimelineTrack(
+        clips.map(({ timelineStart: start, timelineEnd: end }) => ({
+          start,
+          end,
+        })),
+        ramps.map(({ startFrame: start, endFrame: end }) => ({ start, end })),
+      ),
+    };
+  });
   return (time: RationalTime): TimelineEvaluation => {
     timeSchema.parse(time);
     const activeClips: EvaluatedTimelineClip[] = [];
     const visualClips: EvaluatedTimelineClip[] = [];
-    const frame = needsFrameSampling
-      ? (BigInt(time.numerator) * BigInt(rate.numerator)) /
-        (BigInt(time.denominator) * BigInt(rate.denominator))
-      : null;
-    const sampled =
-      frame !== null && frame <= BigInt(Number.MAX_SAFE_INTEGER)
-        ? frameTime(Number(frame), rate)
-        : time;
-    for (const [id, entries] of tracks) {
-      const at = sampleVisuals && id.startsWith('subtitle:') ? sampled : time;
-      let low = 0,
-        high = entries.length;
-      while (low < high) {
-        const middle = (low + high) >>> 1;
-        if (compareTimes(entries[middle]!.timelineEnd, at) <= 0)
-          low = middle + 1;
-        else high = middle;
-      }
-      const nominal = entries[low];
-      const clip =
-        nominal && compareTimes(nominal.timelineStart, at) <= 0
-          ? nominal
-          : undefined;
+    const position = needsFrameSampling
+      ? kernels.framePosition(time, rate)
+      : undefined;
+    const frame = position?.safe ? position.floor : undefined;
+    const sampled = frame === undefined ? time : frameTime(frame, rate);
+    for (const { clips, ramps, subtitles, index } of trackSamples) {
+      const at = sampleVisuals && subtitles ? sampled : time;
+      const match = index.sample(at, frame);
+      const clip = match.clip == null ? undefined : clips[match.clip];
       const transition =
-        frame !== null
-          ? transitions
-              .get(id)
-              ?.find(
-                ({ startFrame, endFrame }) =>
-                  frame >= BigInt(startFrame) && frame < BigInt(endFrame),
-              )
-          : undefined;
+        match.transition == null ? undefined : ramps[match.transition];
       if (clip) {
         const gain = baseAudioGain(clip);
         const local =
@@ -312,7 +308,7 @@ export function createTimelineEvaluator(
         activeClips.push(sample);
         if (!transition && clip.trackType === 'video') visualClips.push(sample);
       }
-      if (transition) {
+      if (transition && frame !== undefined) {
         for (const { clip: participant, direction } of transition.layers) {
           const detached = structuredClone(participant);
           const visual = evaluateVisual(
@@ -323,7 +319,7 @@ export function createTimelineEvaluator(
           );
           const opacity =
             visual.opacity *
-            transitionOpacity(Number(frame), { ...transition, direction });
+            transitionOpacity(frame, { ...transition, direction });
           const sample = Object.assign(detached, {
             visual: { ...visual, opacity },
             sourceTime: stillAssets.has(participant.assetId)

@@ -1,3 +1,4 @@
+import { nativeKernels } from '@opencut/media/native-kernels';
 import { link, lstat, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import {
@@ -63,8 +64,6 @@ export class PictureRevisionTimingError extends MediaError {
 }
 
 const length = ({ startFrame, endFrame }: Range) => endFrame - startFrame;
-const overlaps = (a: Range, b: Range) =>
-  a.startFrame < b.endFrame && b.startFrame < a.endFrame;
 
 function merge(ranges: Range[]) {
   const result: Range[] = [];
@@ -210,7 +209,7 @@ export async function planPictureRevision(
   if (!reasons.length) {
     packetGrid = false;
     try {
-      picture = await inspectPicturePackets(baselinePath, signal);
+      picture = await inspectPicturePackets(baselinePath, signal, true);
       if (!matchesRevisionPicture(picture, evidence))
         throw new MediaError(
           'The baseline video stream or packet grid does not match the render report.',
@@ -237,19 +236,9 @@ export async function planPictureRevision(
     baselineUnchanged,
     'The baseline changed during preflight.',
   );
-  const segments: Segment[] = [];
-  if (!reasons.length) {
-    const edges = [...access, evidence.frameCount];
-    for (const [i, endFrame] of edges.slice(1).entries()) {
-      const range = { startFrame: edges[i]!, endFrame };
-      const action = changed.some((other) => overlaps(range, other))
-        ? 'encode'
-        : 'copy';
-      const previous = segments.at(-1);
-      if (previous?.action === action) previous.endFrame = endFrame;
-      else segments.push({ ...range, action });
-    }
-  }
+  const segments = reasons.length
+    ? []
+    : nativeKernels().planPictureSplice(access, changed, evidence.frameCount);
   const copyRanges = segments.filter(({ action }) => action === 'copy');
   const encodeRanges = segments.filter(({ action }) => action === 'encode');
   check(
@@ -439,7 +428,7 @@ export async function renderPictureRevision(
             }),
           settings,
         );
-      const encoded = await inspectPicturePackets(part, signal);
+      const encoded = await inspectPicturePackets(part, signal, true);
       if (
         encoded.frameCount !== length(segment) ||
         encoded.extradataHash !== picture.extradataHash ||

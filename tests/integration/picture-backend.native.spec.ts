@@ -1,0 +1,315 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import type { VideoDefinition } from '@opencut/sdk';
+import { fixtureDirectory } from '../fixture-paths.js';
+import { ffmpeg, verifyVideoTimestamps } from './media-comparison.js';
+
+const run = promisify(execFile);
+const cli = fileURLToPath(
+  new URL('../../apps/cli/dist/index.js', import.meta.url),
+);
+const rate = { numerator: 24000, denominator: 1001 };
+const width = 160;
+const height = 96;
+const duration = 24;
+
+test(
+  'Rust and legacy picture backends match previews, exports and reused cache ranges',
+  { timeout: 120_000 },
+  async (t) => {
+    await mkdir(fixtureDirectory, { recursive: true });
+    const directory = await mkdtemp(join(fixtureDirectory, 'picture-backend-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const path = (name: string) => join(directory, name);
+    const project = path('edit.video.ts');
+    const poster =
+      '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="60"><rect x="2" y="3" width="50" height="40" fill="#69a2fc" opacity=".78"/><text x="5" y="31" font-size="12" fill="white">静态</text></svg>';
+    const mask =
+      '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="60"><ellipse cx="52" cy="30" rx="47" ry="24" fill="white" opacity=".85"/></svg>';
+    await Promise.all([
+      writeFile(path('Mark.svg'), poster),
+      writeFile(path('Mask.svg'), mask),
+      writeFile(path('label.ts'), "export const label = 'Picture parity';"),
+      writeFile(
+        path('Widget.tsx'),
+        `
+      import { useGraphicFrame } from '@opencut/graphics/react';
+      export default function Widget() {
+        const frame = useGraphicFrame();
+        return <svg width="100" height="60"><rect x={frame / 2} y="10" width="65" height="32" fill="#ff5800" fillOpacity=".7"/><circle cx="62" cy="25" r="11" fill="#31ffc4"/></svg>;
+      }
+    `,
+      ),
+    ]);
+    ffmpeg([
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc2=s=192x108:r=24000/1001',
+      '-frames:v',
+      '104',
+      '-c:v',
+      'libx264',
+      '-pix_fmt',
+      'yuv420p',
+      '-g',
+      '12',
+      path('Video.mp4'),
+    ]);
+    const definition: VideoDefinition = {
+      version: 3,
+      canvas: {
+        width,
+        height,
+        frameRate: rate,
+        durationFrames: duration,
+        backgroundColor: '#203040',
+      },
+      assets: {
+        video: { kind: 'video', path: 'Video.mp4' },
+        widget: {
+          kind: 'graphic',
+          renderer: 'react',
+          path: 'Widget.tsx',
+          width: 100,
+          height: 60,
+          durationFrames: duration,
+        },
+        mark: { kind: 'graphic', renderer: 'svg', path: 'Mark.svg' },
+        mask: { kind: 'graphic', renderer: 'svg', path: 'Mask.svg' },
+      },
+      tracks: [
+        {
+          type: 'video',
+          id: 'video-track',
+          clips: [
+            { id: 'first', asset: 'video', at: 0, sourceIn: 61, sourceOut: 73 },
+            {
+              id: 'second',
+              asset: 'video',
+              at: 12,
+              sourceIn: 80,
+              sourceOut: 92,
+              visual: {
+                sourceWindow: { x: 3, y: 5, width: 160, height: 92 },
+                fit: 'contain',
+                rotation: 7,
+              },
+              grade: {
+                exposure: 0.14,
+                saturation: 0.9,
+                temperature: 0,
+                tint: 0,
+                contrast: 1,
+                curve: [],
+              },
+            },
+          ],
+        },
+        {
+          type: 'video',
+          id: 'graphics',
+          clips: [
+            {
+              asset: 'widget',
+              at: 0,
+              sourceOut: duration,
+              visual: { scale: 0.7, opacity: 0.8 },
+              keyframes: {
+                x: [
+                  {
+                    time: { numerator: 0, denominator: 1 },
+                    value: -17.25,
+                    easing: 'ease-in-out',
+                  },
+                  {
+                    time: { numerator: 3, denominator: 4 },
+                    value: 16.25,
+                    easing: 'linear',
+                  },
+                ],
+              },
+            },
+          ],
+        },
+        {
+          type: 'video',
+          id: 'matte',
+          clips: [{ asset: 'mask', at: 0, duration }],
+        },
+        {
+          type: 'video',
+          clips: [
+            {
+              asset: 'mark',
+              at: 3,
+              duration: 18,
+              visual: { x: 44, y: -20, scale: 0.5 },
+            },
+          ],
+        },
+        {
+          type: 'text',
+          clips: [
+            {
+              at: 2,
+              duration: 18,
+              text: { content: 'Picture parity', fontSize: 16 },
+              visual: { y: 23, rotation: -5 },
+            },
+          ],
+        },
+      ],
+      visualGroups: [
+        {
+          id: 'glass',
+          tracks: ['graphics', 'matte'],
+          matte: 'matte',
+          blend: 'screen',
+          blur: 1.25,
+          backdropBlur: 2,
+          x: 4,
+          scale: 0.92,
+          rotation: 2,
+          opacity: 0.85,
+          clip: { x: 8, y: 4, width: 144, height: 84 },
+        },
+      ],
+      transitions: [
+        {
+          id: 'transition',
+          kind: 'cross-dissolve',
+          from: 'first',
+          to: 'second',
+          frames: 6,
+          style: { kind: 'blur', radius: 3 },
+        },
+      ],
+    };
+    await writeFile(
+      project,
+      `import { defineVideo } from '@opencut/sdk';\nimport { label } from './label.ts';\nexport default defineVideo({ ...${JSON.stringify(definition)}, name: label });\n`,
+    );
+    async function cliRun(backend: 'legacy' | 'rust', args: string[]) {
+      const { stdout } = await run(process.execPath, [cli, ...args, '--json'], {
+        env: { ...process.env, OPENCUT_PICTURE_BACKEND: backend },
+        maxBuffer: 4 * 1024 * 1024,
+        timeout: 60_000,
+      });
+      return JSON.parse(stdout);
+    }
+    const decodedHash = (file: string) =>
+      ffmpeg([
+        '-i',
+        file,
+        '-map',
+        '0:v:0',
+        '-pix_fmt',
+        'rgb24',
+        '-f',
+        'hash',
+        '-hash',
+        'sha256',
+        'pipe:1',
+      ]).toString();
+    const uncached = new Map<string, string>();
+    for (const backend of ['legacy', 'rust'] as const) {
+      for (const frame of [0, 11, 12, 18, 23]) {
+        const output = path(`${backend}-${frame}.png`);
+        await cliRun(backend, [
+          'preview',
+          'frame',
+          project,
+          '--frame',
+          String(frame),
+          '-o',
+          output,
+        ]);
+        const hash = decodedHash(output);
+        if (backend === 'legacy') uncached.set(String(frame), hash);
+        else
+          assert.equal(
+            hash,
+            uncached.get(String(frame)),
+            `preview frame ${frame}`,
+          );
+      }
+      const output = path(`${backend}.mp4`);
+      await cliRun(backend, [
+        'render',
+        project,
+        '--quality',
+        'fast',
+        '--encoder',
+        'software',
+        '-o',
+        output,
+      ]);
+      verifyVideoTimestamps(output, rate, duration);
+      const hash = decodedHash(output);
+      if (backend === 'legacy') uncached.set('export', hash);
+      else assert.equal(hash, uncached.get('export'), 'decoded export');
+    }
+
+    const cache = path("cache with 'quotes'");
+    const cold = await cliRun('legacy', [
+      'render',
+      project,
+      '--quality',
+      'fast',
+      '--encoder',
+      'software',
+      '--picture-cache',
+      cache,
+      '-o',
+      path('legacy-cold.mp4'),
+    ]);
+    const warm = await cliRun('rust', [
+      'render',
+      project,
+      '--quality',
+      'fast',
+      '--encoder',
+      'software',
+      '--picture-cache',
+      cache,
+      '-o',
+      path('rust-warm.mp4'),
+    ]);
+    const newCache = await cliRun('rust', [
+      'render',
+      project,
+      '--quality',
+      'fast',
+      '--encoder',
+      'software',
+      '--picture-cache',
+      path('rust-cache'),
+      '-o',
+      path('rust-cold.mp4'),
+    ]);
+    assert.ok(cold.pictureRanges.length >= 4);
+    assert.ok(
+      cold.pictureRanges.every(
+        ({ status }: { status: string }) => status === 'rendered',
+      ),
+    );
+    assert.deepEqual(
+      warm.pictureRanges,
+      cold.pictureRanges.map((range: object) => ({
+        ...range,
+        status: 'reused',
+      })),
+    );
+    assert.deepEqual(newCache.pictureRanges, cold.pictureRanges);
+    const cached = decodedHash(path('legacy-cold.mp4'));
+    assert.equal(decodedHash(path('rust-warm.mp4')), cached);
+    assert.equal(decodedHash(path('rust-cold.mp4')), cached);
+    verifyVideoTimestamps(path('rust-cold.mp4'), rate, duration);
+  },
+);

@@ -17,6 +17,8 @@ const result = spawnSync(
     targetDir,
     '-p',
     'opencut-media-engine',
+    '-p',
+    'opencut-kernels',
   ],
   {
     cwd: root,
@@ -31,12 +33,21 @@ if (result.status !== 0)
     `Cargo could not build the media engine (${result.signal ?? result.status}).`,
   );
 
-const name = 'opencut-media-engine';
-const output = `dist/${name}`;
-const stage = `${output}.${process.pid}.build`;
-try {
-  copyFileSync(`${targetDir}release/${name}`, stage);
-  renameSync(stage, output);
-} finally {
-  rmSync(stage, { force: true });
+const library =
+  {
+    darwin: 'libopencut_kernels.dylib',
+    win32: 'opencut_kernels.dll',
+  }[process.platform] ?? 'libopencut_kernels.so';
+for (const [name, file] of [
+  ['opencut-media-engine', 'opencut-media-engine'],
+  ['opencut-kernels.node', library],
+]) {
+  const output = `dist/${name}`;
+  const stage = `${output}.${process.pid}.build`;
+  try {
+    copyFileSync(`${targetDir}release/${file}`, stage);
+    renameSync(stage, output);
+  } finally {
+    rmSync(stage, { force: true });
+  }
 }

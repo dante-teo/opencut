@@ -1,3 +1,5 @@
+import { schedulePictureDecode } from './picture-decode.js';
+import { openPictureCompositor, runPictureCommand } from './picture-backend.js';
 import { compareAudioPackets } from './export-verification.js';
 import { countDecodedVideo } from './media-engine.js';
 import { prepareProfessionalMix } from './professional-mix.js';
@@ -23,6 +25,7 @@ import type {
   ProfessionalMix,
   TextLayer,
   VisualAnimation,
+  VisualGroup,
   TransitionRamp,
 } from '@opencut/shared';
 import {
@@ -80,6 +83,7 @@ import { stageTransformLayer } from './transform-layer.js';
 import type { GraphicLayer } from './graphics.js';
 import {
   describeEncodedPicture,
+  inspectEncodedPicture,
   inspectPicturePackets,
   PictureTimestampError,
   verifyDeliveryStreamTiming,
@@ -103,9 +107,6 @@ import {
   selectPictureInputs,
 } from './bounded-picture.js';
 import { maxRenderedSubtitleCues, maxTimelineClips } from '@opencut/shared';
-import { compositeGroup, transparentGroupSurface } from './visual-group.js';
-import type { GroupSurfaces } from './visual-group.js';
-import type { VisualGroup } from '@opencut/shared';
 
 interface VisualTimelineProperties {
   trackId?: string;
@@ -981,14 +982,13 @@ async function prepareTimeline(
       'Use a picture cache and select `save` or a saved picture version ID.',
     );
   if (options.pictureCache) encoders.add('ffv1');
+  const clock = { start: startFrame, end: endFrame, numerator, denominator };
+  const compositor = openPictureCompositor(filters, width, height, clock);
   if (!pictureCache && !external)
-    filters.push(
-      `color=c=${opaqueCanvasColor(options.backgroundColor ?? '#000000')}:s=${width}x${height}:r=${rate},` +
-        `format=rgba,trim=end_frame=${rangeFrameCount},settb=1/${numerator},setpts=(N+${startFrame})*${denominator}[canvas0]`,
+    compositor.background(
+      opaqueCanvasColor(options.backgroundColor ?? '#000000'),
     );
   const heldFrames = new Map<string, HeldFrame>();
-  const framesync = 'eof_action=pass:repeatlast=0';
-  const holdLastFrame = 'repeatlast=1';
   const transformsLayer = (clip: VisualTimelineClip) =>
     !!(clip.grade || clip.crop) ||
     usesLayerTransform(clip.rotation, !!clip.animation);
@@ -1168,7 +1168,7 @@ async function prepareTimeline(
       filters.push(
         `[${layerInput}:v]format=rgba,settb=1/${numerator},setpts=(N+${layerStart})*${denominator}[${label}]`,
       );
-      return { x: 0, y: 0, sync: hold ? holdLastFrame : framesync };
+      return { x: 0, y: 0, hold };
     };
     if (clip.text) {
       checkRenderSignal(options.signal);
@@ -1199,7 +1199,7 @@ async function prepareTimeline(
       filters.push(
         `[${textInput}:v]format=rgba,settb=1/${numerator},setpts=0[${label}]`,
       );
-      return { x, y, sync: holdLastFrame };
+      return { x, y, hold: true };
     }
     const { graphic } = clip;
     if (graphic) {
@@ -1316,25 +1316,35 @@ async function prepareTimeline(
       throw new MediaError(
         `Clip '${clip.clipId}' source out exceeds the current video duration or its duration is unknown. Re-import the media and trim to a known video range.`,
       );
-    const clipOffset = layerStart - clip.timelineStartFrame;
-    const sourceFirst = clip.sourceStartFrame + clipOffset;
     const { retiming } = clip;
-    // Keep preroll timestamps so indexed and sequential decoding sample the
-    // same source frame even across variable-frame-rate gaps.
-    const candidateSeekFrame =
-      (png || transformed || checkPictureSeek) &&
-      !still &&
-      !retiming &&
-      inRange &&
-      source.startTimeSeconds === 0 &&
-      video.startTimeSeconds === 0 &&
-      /\.(mp4|mov)$/i.test(source.path)
-        ? Math.max(0, sourceFirst - Math.ceil((2 * numerator) / denominator))
-        : 0;
     const inputPath = held?.path ?? (await inputPathFor(source.path));
-    const seekSeconds = (candidateSeekFrame * denominator) / numerator;
+    const { sequential, indexed, seekSeconds, sourceFirst } =
+      schedulePictureDecode({
+        clock,
+        timelineStart: clip.timelineStartFrame,
+        layerStart,
+        layerFrames,
+        sourceStart: clip.sourceStartFrame,
+        still,
+        // Preserve preroll so indexed and sequential decoding agree across VFR gaps.
+        canSeek:
+          !!(png || transformed || checkPictureSeek) &&
+          inRange &&
+          source.startTimeSeconds === 0 &&
+          video.startTimeSeconds === 0 &&
+          /\.(mp4|mov)$/i.test(source.path),
+        ...(retiming && {
+          retiming: {
+            ...retiming.speed,
+            sourceOriginNs: retiming.sourceOriginNs,
+            ...(retiming.localSourceOriginNs !== undefined && {
+              localSourceOriginNs: retiming.localSourceOriginNs,
+            }),
+          },
+        }),
+      });
     const useIndexedSeek =
-      candidateSeekFrame > 0 &&
+      indexed !== undefined &&
       (!checkPictureSeek ||
         (await checkPictureSeek(
           inputPath,
@@ -1343,30 +1353,7 @@ async function prepareTimeline(
           sourceFirst,
           frameRate,
         )));
-    const frameSampling = (indexed = false) =>
-      `fps=${rate}${indexed ? '' : ':start_time=0'}:round=${retiming ? 'near' : 'up'}:eof_action=pass,tpad=stop_mode=clone:stop=1`;
-    const sequentialSampling = `setpts=PTS-STARTPTS,${frameSampling()},trim=start_frame=${sourceFirst}:end_frame=${sourceFirst + layerFrames}`;
-    let sampling: string;
-    if (still) {
-      sampling = 'trim=end_frame=1';
-    } else if (retiming) {
-      // Sample on the project grid before trimming. Two nanoseconds cover
-      // PTS rounding and truncation of the shared source origin.
-      const frameNs = `(1000000000*${denominator}/${numerator})`;
-      const origin = retiming.localSourceOriginNs ?? retiming.sourceOriginNs;
-      const start =
-        retiming.localSourceOriginNs === undefined
-          ? clip.timelineStartFrame
-          : 0;
-      sampling =
-        'setpts=PTS-STARTPTS,settb=1/1000000000,' +
-        `setpts=(ceil((PTS-(${origin})-2)*${retiming.speed.denominator}/${retiming.speed.numerator}/${frameNs})-${start})*${frameNs},` +
-        `${frameSampling()},trim=start_frame=${clipOffset}:end_frame=${clipOffset + layerFrames}`;
-    } else if (useIndexedSeek) {
-      sampling = `${frameSampling(true)},trim=start_pts=${sourceFirst}:end_pts=${sourceFirst + layerFrames}`;
-    } else {
-      sampling = sequentialSampling;
-    }
+    const sampling = useIndexedSeek ? indexed : sequential;
     if (transformed) {
       return transform({
         kind: 'media',
@@ -1383,7 +1370,7 @@ async function prepareTimeline(
             ...(useIndexedSeek && {
               seek: {
                 seconds: seekSeconds,
-                fallbackFilter: sequentialSampling,
+                fallbackFilter: sequential,
               },
             }),
           },
@@ -1419,53 +1406,16 @@ async function prepareTimeline(
     return {
       x: geometry.x,
       y: geometry.y,
-      sync: still ? holdLastFrame : framesync,
+      hold: still,
     };
   };
 
-  // Overlay counts from zero while its input timestamps use project time.
-  const enabled = (start: number, end: number) =>
-    `gte(n,${start - startFrame})*lt(n,${end - startFrame})`;
-  let canvas = 'canvas0';
-  let canvasId = 0;
-  const clock = { start: startFrame, end: endFrame, numerator, denominator };
   const groups = new Map(
     options.visualGroups?.flatMap((style, id) =>
       style.tracks.map((track) => [track, { style, id }] as const),
     ),
   );
-  let group: GroupSurfaces | undefined;
-  function completeGroup() {
-    if (!group) return;
-    canvas = compositeGroup(filters, group, width, height, clock);
-    group = undefined;
-  }
-  function groupSurface(
-    requested: { style: VisualGroup; id: number },
-    trackId: string | undefined,
-  ) {
-    if (!group) {
-      const { style, id } = requested;
-      const content = `group${id}content`;
-      const matte = style.matte ? `group${id}matte` : undefined;
-      filters.push(transparentGroupSurface(content, width, height, clock));
-      if (matte)
-        filters.push(transparentGroupSurface(matte, width, height, clock));
-      group = { style, id, backdrop: canvas, content, matte };
-    }
-    canvas = trackId === group.style.matte ? group.matte! : group.content;
-  }
-  const overlay = (
-    label: string,
-    { x, y, sync }: { x: number; y: number; sync: string },
-    gate: string,
-  ) => {
-    const next = `canvas${++canvasId}`;
-    filters.push(
-      `[${canvas}][${label}]overlay=x=${x}:y=${y}:${sync}:format=rgb:alpha=straight:enable='${gate}'[${next}]`,
-    );
-    canvas = next;
-  };
+  let groupId: number | undefined;
   // Save the fully composited backdrop before bringing in another batch of
   // sources. RGB FFV1 preserves the canvas through subsequent blends and mattes.
   function stageBackdrop() {
@@ -1477,7 +1427,10 @@ async function prepareTimeline(
         '-filter_complex_threads',
         '1',
         '-filter_complex',
-        [...filters.splice(0), `[${canvas}]format=bgr0[backdrop]`].join(';'),
+        [
+          ...filters.splice(0),
+          `[${compositor.canvas}]format=bgr0[backdrop]`,
+        ].join(';'),
         '-map',
         '[backdrop]',
         '-an',
@@ -1504,25 +1457,16 @@ async function prepareTimeline(
       );
       try {
         await staging.stage(pass, options.signal);
-        await runMediaTool(
-          'ffmpeg',
-          [...pass.args, destination],
-          4 * 1024 * 1024,
-          600_000,
-          {
-            signal: options.signal,
-            writesFile: true,
-          },
-        );
+        await runPictureCommand([...pass.args, destination], {
+          signal: options.signal,
+          writesFile: true,
+        });
         await accountRenderFile(destination);
       } finally {
         await staging.close();
       }
     });
-    canvas = `canvas${++canvasId}`;
-    filters.push(
-      `[${backdrop}:v]format=rgba,settb=1/${numerator},setpts=(N+${startFrame})*${denominator}[${canvas}]`,
-    );
+    compositor.resumeBackdrop(backdrop);
   }
   const inputsFor = (clip: VisualTimelineClip) =>
     Number(!options.snapshotSource || overlapsRange(clip)) +
@@ -1539,9 +1483,12 @@ async function prepareTimeline(
   }
   for (const [index, clip] of inlineClips.entries()) {
     const requested = groups.get(clip.trackId ?? '');
-    if (group && group.id !== requested?.id) completeGroup();
+    if (groupId !== undefined && groupId !== requested?.id) {
+      compositor.finishGroup();
+      groupId = undefined;
+    }
     if (
-      !group &&
+      groupId === undefined &&
       input > 1 &&
       input + (requested ? groupInputs.get(requested.id)! : inputsFor(clip)) >
         maxPictureInputs
@@ -1549,53 +1496,41 @@ async function prepareTimeline(
       if (scratch) stageBackdrop();
       else encoders.add('ffv1');
     }
-    if (requested) groupSurface(requested, clip.trackId);
+    if (requested) {
+      groupId = requested.id;
+      compositor.beginGroup(requested.id, requested.style, clip.trackId);
+    }
     const label = `layer${index}`;
     // A transition can contribute even when its owner's base clip is off-range.
     const placement =
       !options.snapshotSource || overlapsRange(clip)
         ? await prepareLayer(clip, label, `layer-${index}`)
         : undefined;
-    if (placement) {
-      const gate = enabled(
+    if (placement)
+      compositor.overlay(
+        label,
+        placement,
         clip.timelineStartFrame,
         clip.timelineStartFrame + clip.frameCount,
+        windows.get(clip.clipId),
       );
-      const replaced = (windows.get(clip.clipId) ?? [])
-        .map(
-          ({ startFrame, endFrame }) => `*(1-${enabled(startFrame, endFrame)})`,
-        )
-        .join('');
-      overlay(label, placement, gate + replaced);
-    }
     for (const [j, transition] of (byOwner.get(clip.clipId) ?? []).entries()) {
       const group = `transition${index}_${j}`;
       const [first, second] = transition.layers;
       const { startFrame: start, endFrame: end } = first!.ramp;
       if (start >= endFrame || end <= startFrame) continue;
-      const gate = enabled(start, end);
       if (!second) {
         const placement = await prepareLayer(first!, group, group, first!.ramp);
-        if (placement) overlay(group, placement, gate);
+        if (placement) compositor.overlay(group, placement, start, end);
         continue;
       }
       await prepareLayer(first!, group + 'out', group + '-out', first!.ramp);
       await prepareLayer(second, group + 'in', group + '-in', second.ramp);
-      // Both inputs are fitted to the canvas. Blend weighted premultiplied color
-      // and alpha, then composite the result once at this track's position.
-      filters.push(
-        `[${group}out]format=gbrap,premultiply=inplace=1[${group}a]`,
-        `[${group}in]format=gbrap,premultiply=inplace=1[${group}b]`,
-        `[${group}a][${group}b]blend=all_mode=addition:shortest=1,unpremultiply=inplace=1,format=rgba[${group}]`,
-      );
-      overlay(group, { x: 0, y: 0, sync: framesync }, gate);
+      compositor.blendTransition(group, start, end);
     }
-    if (group) {
-      if (clip.trackId === group.style.matte) group.matte = canvas;
-      else group.content = canvas;
-    }
+    compositor.endLayer(clip.trackId);
   }
-  completeGroup();
+  compositor.finishGroup();
   const scale = `scale=${outputWidth}:${outputHeight}`;
   // RGB has no chroma grid. Choose the 4:2:0 sample placement explicitly so
   // FFmpeg cannot inherit different placements as the visible layers change.
@@ -1603,7 +1538,7 @@ async function prepareTimeline(
     `${scale}:in_range=pc:out_range=${pictureColor.colorRange}:out_color_matrix=${pictureColor.colorSpace}` +
     `:out_chroma_loc=${pictureColor.chromaLocation},setsar=1,${deliveryColorFilter}`;
   let picture =
-    `[${canvas}]settb=1/${numerator},setpts=N*${denominator},` +
+    `[${compositor.canvas}]settb=1/${numerator},setpts=N*${denominator},` +
     (png ? `${scale},setsar=1,format=rgb24` : toDeliveryColor);
   let videoMap = '[video]';
   if (external && scratch) {
@@ -1694,16 +1629,10 @@ async function prepareTimeline(
             );
             await staging.stage(segment, options.signal);
             composition?.start();
-            await runMediaTool(
-              'ffmpeg',
-              [...segment.args, destination],
-              4 * 1024 * 1024,
-              600_000,
-              {
-                signal: options.signal,
-                writesFile: true,
-              },
-            );
+            await runPictureCommand([...segment.args, destination], {
+              signal: options.signal,
+              writesFile: true,
+            });
           } finally {
             await staging.close();
           }
@@ -2110,7 +2039,7 @@ async function executeVideoTimeline(
     });
     progress.start();
     checkRenderSignal(options.signal);
-    await runMediaTool('ffmpeg', args, 4 * 1024 * 1024, 600_000, {
+    await runPictureCommand(args, {
       signal: options.signal,
       ...(prepared.sourcePicture ? {} : { onStdout: progress.chunk }),
       videoToolboxEncoder: prepared.encoder?.selected === 'videotoolbox',
@@ -2207,7 +2136,7 @@ async function executeVideoTimeline(
     checkRenderSignal(options.signal);
     let encodedPicture: ReturnType<typeof describeEncodedPicture> | undefined;
     if (options.pictureFrom) {
-      const actual = await inspectPicturePackets(rendered, options.signal);
+      const actual = await inspectEncodedPicture(rendered, options.signal);
       const timingChanged =
         actual.timingHash !== options.pictureFrom.timingHash;
       if (
@@ -2220,13 +2149,16 @@ async function executeVideoTimeline(
             options.signal,
           );
           if (expected.timingHash === options.pictureFrom.timingHash)
-            verifyMuxedPictureTiming(expected, actual);
+            verifyMuxedPictureTiming(
+              expected,
+              await inspectPicturePackets(rendered, options.signal),
+            );
         }
         throw new MediaError(
           'Mux changed the encoded video packets or timing.',
         );
       }
-      encodedPicture = describeEncodedPicture(actual);
+      encodedPicture = actual;
     }
     let picture = prepared.sourcePicture;
     if (prepared.savePicture) {
@@ -2383,13 +2315,10 @@ export async function renderTimelineFrame(options: VideoTimelineOptions) {
     const prepared = await prepareTimeline(options, 'png', scratch);
     await scratch.stage(prepared, options.signal);
     const rendered = join(await scratch.open(), 'frame.png');
-    await runMediaTool(
-      'ffmpeg',
-      [...prepared.args, '-update', '1', rendered],
-      4 * 1024 * 1024,
-      600_000,
-      { signal: options.signal },
-    );
+    await runPictureCommand([...prepared.args, '-update', '1', rendered], {
+      signal: options.signal,
+      writesFile: true,
+    });
     const metadata = await probeMedia(rendered, options.signal, {
       stage: 'verifying rendered PNG',
     });

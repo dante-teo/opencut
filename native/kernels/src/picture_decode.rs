@@ -1,0 +1,192 @@
+use napi_derive::napi;
+
+use crate::compositor::{PictureClock, PixelRect};
+
+#[napi(object)]
+pub struct Speed {
+    pub numerator: i64,
+    pub denominator: i64,
+    pub source_origin_ns: f64,
+    pub local_source_origin_ns: Option<f64>,
+}
+
+#[napi(object)]
+pub struct DecodeWindow {
+    pub clock: PictureClock,
+    pub timeline_start: i64,
+    pub layer_start: i64,
+    pub layer_frames: i64,
+    pub source_start: i64,
+    pub still: bool,
+    pub can_seek: bool,
+    pub retiming: Option<Speed>,
+}
+
+#[napi(object)]
+pub struct DecodeSchedule {
+    pub sequential: String,
+    pub indexed: Option<String>,
+    pub seek_seconds: f64,
+    pub source_first: i64,
+}
+
+#[napi]
+pub fn picture_decode_schedule(window: DecodeWindow) -> DecodeSchedule {
+    let DecodeWindow {
+        clock,
+        timeline_start,
+        layer_start,
+        layer_frames,
+        source_start,
+        still,
+        can_seek,
+        retiming,
+    } = window;
+    let PictureClock {
+        numerator,
+        denominator,
+        ..
+    } = clock;
+    let offset = layer_start - timeline_start;
+    let source_first = source_start + offset;
+    let sample = |indexed: bool, nearest: bool| {
+        let origin = if indexed { "" } else { ":start_time=0" };
+        let rounding = if nearest { "near" } else { "up" };
+        format!(
+            "fps={numerator}/{denominator}{origin}:round={rounding}:eof_action=pass,tpad=stop_mode=clone:stop=1"
+        )
+    };
+    let sequential = if still {
+        "trim=end_frame=1".to_owned()
+    } else if let Some(speed) = &retiming {
+        let frame_ns = format!("(1000000000*{denominator}/{numerator})");
+        let start = if speed.local_source_origin_ns.is_some() {
+            0
+        } else {
+            timeline_start
+        };
+        let origin = speed
+            .local_source_origin_ns
+            .unwrap_or(speed.source_origin_ns);
+        let end = offset + layer_frames;
+        let (speed_n, speed_d) = (speed.numerator, speed.denominator);
+        let sampling = sample(false, true);
+        format!(
+            "setpts=PTS-STARTPTS,settb=1/1000000000,setpts=(ceil((PTS-({origin})-2)*{speed_d}/{speed_n}/{frame_ns})-{start})*{frame_ns},{sampling},trim=start_frame={offset}:end_frame={end}"
+        )
+    } else {
+        let sampling = sample(false, false);
+        let end = source_first + layer_frames;
+        format!("setpts=PTS-STARTPTS,{sampling},trim=start_frame={source_first}:end_frame={end}")
+    };
+    let preroll = (2 * numerator + denominator - 1) / denominator;
+    let seek_frame = if can_seek && !still && retiming.is_none() {
+        (source_first - preroll).max(0)
+    } else {
+        0
+    };
+    let indexed = (seek_frame > 0).then(|| {
+        let sampling = sample(true, false);
+        let end = source_first + layer_frames;
+        format!("{sampling},trim=start_pts={source_first}:end_pts={end}")
+    });
+    DecodeSchedule {
+        sequential,
+        indexed,
+        seek_seconds: seek_frame as f64 * denominator as f64 / numerator as f64,
+        source_first,
+    }
+}
+
+#[napi(object)]
+pub struct DecodeInput {
+    pub path: String,
+    pub stream: u32,
+    pub width: u32,
+    pub height: u32,
+    pub matrix: String,
+    pub window: Option<PixelRect>,
+    pub filter: Option<String>,
+    pub seek: Vec<String>,
+    pub frames: u32,
+}
+
+#[napi(object)]
+pub struct RawDecoder {
+    pub args: Vec<String>,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[napi]
+pub fn raw_picture_decoder(input: DecodeInput) -> RawDecoder {
+    let DecodeInput {
+        path,
+        stream,
+        width,
+        height,
+        matrix,
+        window,
+        filter,
+        seek,
+        frames,
+    } = input;
+    let (w, h) = (f64::from(width), f64::from(height));
+    let ratio = 1_f64
+        .min(8192. / w)
+        .min(8192. / h)
+        .min((3840. * 2160. / (w * h)).sqrt());
+    let (width, height) = (
+        (w * ratio).floor().max(1.) as u32,
+        (h * ratio).floor().max(1.) as u32,
+    );
+    let is_still = filter.is_none();
+    let mut filters = Vec::new();
+    filters.extend(filter);
+    if !seek.is_empty() {
+        filters.push("setpts=PTS-STARTPTS".into());
+    }
+    if let Some(PixelRect {
+        x,
+        y,
+        width,
+        height,
+    }) = window
+    {
+        filters.push(format!(
+            "scale=in_color_matrix={matrix},format=rgba,crop={width}:{height}:{x}:{y}:exact=1"
+        ));
+    }
+    filters.extend([
+        format!("scale={width}:{height}:in_color_matrix={matrix}"),
+        "format=rgba".into(),
+    ]);
+    let mut args = vec!["-threads".into(), "1".into()];
+    if !seek.is_empty() {
+        args.push("-copyts".into());
+        args.extend(seek);
+    }
+    args.extend([
+        "-i".into(),
+        path,
+        "-map".into(),
+        format!("0:{stream}"),
+        "-vf".into(),
+        filters.join(","),
+        "-frames:v".into(),
+        if is_still { 1 } else { frames }.to_string(),
+        "-an".into(),
+        "-fps_mode".into(),
+        "passthrough".into(),
+        "-threads".into(),
+        "1".into(),
+        "-f".into(),
+        "rawvideo".into(),
+        "pipe:1".into(),
+    ]);
+    RawDecoder {
+        width,
+        height,
+        args,
+    }
+}

@@ -15,48 +15,85 @@ identity and stage a private copy for the duration of the operation.
   audio, and publishes completed output. It also provides standalone media
   processing and the optional dialogue-separation backend. Its bundled Rust
   media engine runs decoded-frame verification, presentation indexing and
-  the analysis used by audio-dependent graphics.
+  analysis for audio-dependent graphics, and dialogue profiling. A Rust Node
+  addon handles exact timeline sampling, revision planning and RGB frame checks.
 - `@opencut/sdk` exposes the definition workflow. The CLI uses the same core
-  functions; foreground rendering runs in the CLI process and starts only the
-  subprocesses needed for that invocation.
+  functions and coordinates the workers for each foreground render.
 
 ## Native execution
 
-TypeScript owns composition and timeline evaluation, including rational
-source sampling, clip and transition ranges, stream selection, effect
-ordering, mix routing, output profiles and render plans. The graphics
-runtime evaluates React, SVG and authored animations on that timeline.
-The media package passes the result of those decisions to FFmpeg and,
-for supported native jobs, an OpenCut Rust executable.
+New engine, media, and CLI logic belongs in Rust. TypeScript is the authoring
+interface for `.video.ts` declarations, React and SVG widgets, and animation,
+with runtime adapters connecting Node and the graphics renderers to Rust.
 
-The executable accepts one typed request with the OpenCut release, the
-protocol version, an optional FFmpeg allocation limit, and a job. A
-graphics audio job receives the prepared mix path, exact sample count
-and analysis window settings. The worker decodes that mix to mono
-48 kHz float PCM and analyzes it as samples arrive. It reuses a ring,
-Hann weights, an FFT plan and a scratch buffer. A video index job
-receives the pinned asset path and stream index. It reads decoded frame
-timestamps in the demuxer time base and checks that the presentation
-clock stays ordered. An export verification job counts decoded frames
-before TypeScript verifies the final stream metadata and publishes
-the output.
+Node loads executable TypeScript definitions and resolves their imports, parameters,
+and assets. TypeScript validates the project and assembles the render plan,
+including layer ordering, mix routing, and output profiles. React components
+render in Chromium, including inline SVG. Standalone SVG uses its browser-free
+rasterizer. The renderer passes completed surfaces to the media pipeline.
 
-The codec and DSP processes exchange bytes through pipes. Audio feature
-rows use little-endian float32 values, with a 64 MiB response limit. The
-frame index carries integer PTS, duration and relative presentation ticks,
-with a 32 MiB limit. The Rust-to-Node pipe carries feature values and
-timestamps. Node owns each completed response and retains it for the caller
-or existing analysis cache. The Rust job and codec share a
-private process group. The parent enforces cancellation and timeout, can
-sample that group's memory under the render budget, and keeps an owner
-pipe open. If the parent exits, EOF stops the group. If the Rust worker
-fails, Node stops its codec subprocess. Tool diagnostics remain on stderr.
+The bundled Rust Node addon provides synchronous timeline operations for the SDK,
+the planner, and the renderer. It compares rational times, maps clip source
+positions, snaps to the project frame grid, selects active clips and transitions,
+and finds keyframe segments. TypeScript shares the interpolation and easing
+functions with the authoring and graphics code. The addon applies color grades
+directly to the renderer's RGBA buffer and preserves the alpha channel. It also
+partitions picture cache ranges in layer order, identifies changed intervals
+between revisions, and chooses which coded picture ranges to copy or re-encode.
+Cache keys still include the original layer order, graphic identity, and font
+raster. Export review compares decoded RGB frames through the same addon.
+
+The Rust picture engine is the default for previews, watched playback, cached
+ranges and exports. The Node adapter supplies pinned media paths and requests
+widget, SVG and text raster surfaces. The addon schedules decoders on the
+project grid, assembles the layer stack, and drives transforms on the existing
+Skia canvas. The worker runs FFmpeg for decoding, blending, color conversion
+and encoding. It owns both sides of transformed-layer codec pipes and
+supervises the codec processes as a group. The current path retains lossless
+intermediates for transformed layers and bounded overlapping stacks.
+
+Picture cache entries are materialized in timeline order through the shared
+media cache transaction. Rust verifies the packet count of new ranges and
+builds the lossless playlist. The legacy reference uses the same
+materialization flow and produces compatible cache entries and delivery
+reports.
+
+The Rust media engine executable accepts a typed request with the OpenCut release,
+protocol version, optional FFmpeg allocation limit, and job. Graphics audio jobs
+stream mono 48 kHz float PCM through a reusable ring buffer and FFT plan. The
+frame index streams decoded timestamps in the demuxer time base, and frame
+verification counts decoded frames before TypeScript verifies the final stream
+metadata. Encoded picture inspection streams ffprobe packet records, checks
+presentation and decode timing, and produces the same hashes as existing delivery
+reports. Picture revision can also check which H.264 or HEVC packets begin
+independently decodable ranges. Summary requests transfer only hashes and counts,
+while revision requests can include the detailed packet index.
+
+For audio delivery checks, the worker streams ffprobe packets in demux order
+and returns comparisons by audio track, including exact clock comparisons
+across different stream time bases. The probe requests only the fields needed
+for the comparison, so stream tags such as handler names stay out of the
+packet parser.
+
+Dialogue profiling streams K-weighted stereo PCM into 100 ms windows. The addon detects speech phrases and computes
+dialogue leveling and music ducking on the existing 48 kHz sample grid. The
+mix passes authored gain samples into the analysis, and FFmpeg applies the
+resulting automation.
+
+Audio feature rows use little-endian float32 values with a 64 MiB response limit.
+The frame index carries integer PTS, duration, and relative presentation ticks
+with a 32 MiB limit. Node owns each completed response and retains it for the
+caller or existing cache. The Rust worker and its codec share a private process
+group. Node enforces cancellation and timeouts, can sample that group's memory
+under the render budget, and keeps an owner pipe open. If the parent exits, EOF
+stops the group. If the worker fails, Node stops its codec subprocess. Tool
+diagnostics remain on stderr.
 
 A short-lived executable fits these jobs because each consumes one
 prepared source and produces a bounded result. It links against the
 system runtime and uses the same FFmpeg and ffprobe on PATH as OpenCut.
-Homebrew ships the worker with OpenCut. Source builds use Cargo and lock
-dependency versions in `Cargo.lock`. Changing FFT implementations changes
+Homebrew ships the worker and the Node addon with OpenCut. Source builds use
+Cargo and lock dependency versions in `Cargo.lock`. Changing FFT implementations changes
 the audio analysis key, so graphics rebuild with the matching features.
 See [performance benchmarks](CLI.md#performance-benchmarks).
 

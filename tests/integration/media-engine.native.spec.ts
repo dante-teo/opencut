@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import {
+  inspectEncodedPicture,
+  inspectPicturePackets,
+  randomAccessFrames,
+} from '../../packages/media/dist/index.js';
 import { once } from 'node:events';
 import {
   mkdir,
@@ -43,6 +49,95 @@ test('native media jobs reject an incompatible protocol before opening inputs', 
   assert.match(stderr, /Incompatible OpenCut media engine/);
 });
 
+test('packet inspection retains legacy delivery hashes and safe access frames', async (t) => {
+  await mkdir(fixtureDirectory, { recursive: true });
+  const directory = await mkdtemp(join(fixtureDirectory, 'engine-packets-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'picture.mp4');
+  execFileSync('ffmpeg', [
+    '-v',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    'testsrc2=s=96x64:r=30',
+    '-frames:v',
+    '15',
+    '-c:v',
+    'libx264',
+    '-g',
+    '5',
+    '-sc_threshold',
+    '0',
+    '-bf',
+    '2',
+    '-x264-params',
+    'b-adapt=0',
+    path,
+  ]);
+  const legacy = JSON.parse(
+    execFileSync(
+      'ffprobe',
+      [
+        '-v',
+        'error',
+        '-select_streams',
+        'v:0',
+        '-show_packets',
+        '-show_streams',
+        '-show_data_hash',
+        'sha256',
+        '-show_entries',
+        'packet=pts,dts,duration,size,data_hash:stream=time_base,extradata_hash',
+        '-of',
+        'json',
+        path,
+      ],
+      { encoding: 'utf8' },
+    ),
+  ) as {
+    packets: {
+      pts: number;
+      dts: number;
+      duration: number;
+      size: string;
+      data_hash: string;
+    }[];
+    streams: { time_base: string; extradata_hash: string }[];
+  };
+  const digest = (value: unknown) =>
+    createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  const {
+    packets,
+    streams: [stream],
+  } = legacy;
+  assert.ok(packets[0]!.dts < 0);
+  assert.ok(packets.some(({ pts }, i) => i > 0 && pts < packets[i - 1]!.pts));
+  const summary = await inspectEncodedPicture(path);
+  assert.equal(summary.frameCount, 15);
+  assert.equal(
+    summary.packetHash,
+    digest([
+      stream!.extradata_hash,
+      packets.map(({ size, data_hash }) => [size, data_hash]),
+    ]),
+  );
+  assert.equal(
+    summary.timingHash,
+    digest([
+      stream!.time_base,
+      packets.map(({ pts, dts, duration }) => [pts, dts, duration]),
+    ]),
+  );
+  const detailed = await inspectPicturePackets(path, undefined, true);
+  assert.equal(detailed.packets.length, summary.frameCount);
+  assert.equal(detailed.packetHash, summary.packetHash);
+  assert.equal(detailed.timingHash, summary.timingHash);
+  assert.deepEqual(await randomAccessFrames(path, detailed), [0, 5, 10]);
+  const withoutAccess = await inspectPicturePackets(path);
+  assert.deepEqual(await randomAccessFrames(path, withoutAccess), [0, 5, 10]);
+});
+
 function hasExited(pid: number) {
   try {
     process.kill(pid, 0);
@@ -62,6 +157,75 @@ async function awaitCondition<T>(check: () => T | Promise<T>) {
   } while (Date.now() < deadline);
   assert.fail('Timed out waiting for the native media job to change state.');
 }
+
+test(
+  'raw picture codecs flush on data EOF and stop when their owner pipe closes',
+  { timeout: 15_000 },
+  async (t) => {
+    await mkdir(fixtureDirectory, { recursive: true });
+    const directory = await mkdtemp(join(fixtureDirectory, 'picture-codec-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const marker = join(directory, 'flushed');
+    await writeFile(
+      join(directory, 'ffmpeg'),
+      `#!/usr/bin/env node
+import { writeFileSync } from 'node:fs';
+for await (const chunk of process.stdin) process.stdout.write(chunk);
+writeFileSync(process.env.OPENCUT_TEST_FLUSH, String(process.pid));
+setInterval(() => {}, 1000);
+`,
+      { mode: 0o755 },
+    );
+    const [release, protocol] = execFileSync(engine, ['--protocol'], {
+      encoding: 'utf8',
+    })
+      .trim()
+      .split(' ');
+    const child = spawn(
+      engine,
+      [
+        '--job',
+        JSON.stringify({
+          release,
+          protocol: Number(protocol),
+          job: { kind: 'pictureCodec', args: [], input: true },
+        }),
+      ],
+      {
+        detached: true,
+        stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
+        env: {
+          ...process.env,
+          PATH: [directory, process.env.PATH ?? ''].join(delimiter),
+          OPENCUT_TEST_FLUSH: marker,
+        },
+      },
+    );
+    const closed = once(child, 'close');
+    let output = '';
+    child.stdout!.setEncoding('utf8').on('data', (chunk: string) => {
+      output += chunk;
+    });
+    child.stdin!.end('frame bytes');
+    try {
+      const codec = await awaitCondition(async () => {
+        const pid = await readFile(marker, 'utf8').catch(() => '');
+        if (child.exitCode !== null || child.signalCode !== null)
+          assert.fail('The picture codec stopped when raw stdin ended.');
+        return Number(pid) || undefined;
+      });
+      await awaitCondition(() => output.length > 0);
+      assert.equal(output, 'frame bytes');
+      child.stdio[3]!.destroy();
+      const [, signal] = await closed;
+      assert.equal(signal, 'SIGKILL');
+      await awaitCondition(() => hasExited(codec));
+    } finally {
+      child.stdio[3]!.destroy();
+      await closed;
+    }
+  },
+);
 
 test(
   'the public render stops verification after interruption, owner exit and worker failure',

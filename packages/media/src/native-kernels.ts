@@ -1,0 +1,287 @@
+import type { visualGeometry } from '@opencut/shared';
+import type {
+  DialogueActivity,
+  DialogueInterval,
+  DialogueWindow,
+} from './dialogue-analysis.js';
+import { createRequire } from 'node:module';
+import { evaluateVisual } from '@opencut/shared';
+import type {
+  ColorGrade,
+  KeyframeLocator,
+  MixGainPoint,
+  VisualGroup,
+  VisualKeyframes,
+  VisualTransform,
+  VisualKeyframe,
+} from '@opencut/shared';
+
+type Time = { numerator: number; denominator: number };
+type ExactPosition = { numerator: bigint; denominator: bigint };
+type Interval<T> = { start: T; end: T };
+
+type FrameRange = { startFrame: number; endFrame: number };
+type RevisionDependency = FrameRange & {
+  id: string;
+  key: string;
+  kind: string;
+  alignmentKey?: string | undefined;
+};
+type RevisionRanges = {
+  frameCount: number;
+  pictureSettingsKey: string;
+  audioSettingsKey: string;
+  picture: RevisionDependency[];
+  audio: RevisionDependency[];
+};
+
+type PictureClock = Time & { start: number; end: number };
+type PicturePlacement = { x: number; y: number; hold: boolean };
+
+interface Kernels {
+  paintPictureLayer(
+    context: object,
+    image: object | undefined,
+    plan: {
+      width: number;
+      height: number;
+      media?: ReturnType<typeof visualGeometry>;
+      text?: {
+        x: number;
+        y: number;
+        offsetX: number;
+        offsetY: number;
+        angle: number;
+        scale: number;
+        opacity: number;
+      };
+      transition?: {
+        x: number;
+        y: number;
+        scale: number;
+        alpha: number;
+        clip: { left: number; top: number; right: number; bottom: number };
+        blur?: string;
+        color?: string;
+        colorOpacity: number;
+        skipMask: boolean;
+      };
+    },
+  ): void;
+  pictureDecodeSchedule(window: {
+    clock: PictureClock;
+    timelineStart: number;
+    layerStart: number;
+    layerFrames: number;
+    sourceStart: number;
+    still: boolean;
+    canSeek: boolean;
+    retiming?:
+      | (Time & { sourceOriginNs: number; localSourceOriginNs?: number })
+      | undefined;
+  }): {
+    sequential: string;
+    indexed?: string;
+    seekSeconds: number;
+    sourceFirst: number;
+  };
+  rawPictureDecoder(input: {
+    path: string;
+    stream: number;
+    width: number;
+    height: number;
+    matrix: string;
+    window?:
+      { x: number; y: number; width: number; height: number } | undefined;
+    filter?: string | undefined;
+    seek: string[];
+    frames: number;
+  }): { args: string[]; width: number; height: number };
+  selectPictureInputs(
+    clips: (FrameRange & { id: string })[],
+    transitions: (FrameRange & { members: string[] })[],
+    range: FrameRange,
+  ): { clips: number[]; transitions: number[] };
+  boundPictureInputs(
+    layers: FrameRange[],
+    range: FrameRange,
+    maxInputs: number,
+  ): FrameRange[];
+  PictureCacheExecution: new (
+    planned: FrameRange[],
+    rate: Time,
+  ) => {
+    commit(
+      path: string,
+      reused: boolean,
+    ): FrameRange & { status: 'reused' | 'rendered' };
+    finish(): string;
+  };
+  PictureCompositor: new (
+    width: number,
+    height: number,
+    clock: PictureClock,
+  ) => {
+    canvas: string;
+    background(color: string): string;
+    finishGroup(): void;
+    beginGroup(id: number, style: VisualGroup, track?: string): void;
+    endLayer(track?: string): void;
+    resumeBackdrop(input: number): void;
+    overlay(
+      label: string,
+      placement: PicturePlacement,
+      from: number,
+      to: number,
+      excluded: FrameRange[],
+    ): void;
+    blendTransition(label: string, from: number, to: number): void;
+    takeFilters(): string[];
+  };
+  compareLuma(
+    expected: Buffer,
+    actual: Buffer,
+    width: number,
+    height: number,
+  ): {
+    error: number;
+    expectedMean: number;
+    actualMean: number;
+    regions: { expected: number[]; actual: number[] };
+  };
+  detectDialogue(
+    windows: DialogueWindow[],
+    pre: number,
+    length: number,
+    gainAt: (sample: number) => number,
+  ): DialogueActivity;
+  dialogueCurve(
+    windows: DialogueWindow[],
+    activity: DialogueActivity,
+    settings: {
+      target: number;
+      intensity: number;
+      pre: number;
+      length: number;
+    },
+    gainAt: (sample: number) => number,
+  ): MixGainPoint[];
+  musicCurve(
+    activity: DialogueInterval[],
+    settings: {
+      depthDb: number;
+      attackMs: number;
+      holdMs: number;
+      releaseMs: number;
+    },
+    length: number,
+  ): MixGainPoint[];
+  picturePartitions(
+    layers: FrameRange[],
+    start: number,
+    end: number,
+  ): (FrameRange & { active: number[] })[];
+  compareRevisionRanges(
+    before: RevisionRanges,
+    after: RevisionRanges,
+  ): {
+    aligned: boolean;
+    ranges: (FrameRange & {
+      affects: 'picture' | 'audio' | 'both';
+      reasons: string[];
+    })[];
+  };
+  planPictureSplice(
+    access: number[],
+    changed: FrameRange[],
+    end: number,
+  ): (FrameRange & { action: 'copy' | 'encode' })[];
+  gradeRgba(pixels: Buffer, grade: ColorGrade): void;
+  compareTimelineTimes(left: Time, right: Time): -1 | 0 | 1;
+  framePosition(
+    time: Time,
+    rate: Time,
+  ): {
+    floor: number;
+    ceil: number;
+    aligned: boolean;
+    safe: boolean;
+  };
+  planClipFrames(
+    start: Time,
+    end: Time,
+    sourceIn: Time,
+    sourceOut: Time,
+    hasSpeed: boolean,
+    rate: Time,
+  ): {
+    start: number;
+    sourceStart: number;
+    count: number;
+    retimed: boolean;
+    unsafeEdge?: string;
+  };
+  mapTimelinePosition(
+    time: Time,
+    from: Time,
+    to: Time,
+    rate: Time,
+  ): ExactPosition;
+  KeyframeChannel: new (times: Time[]) => {
+    locate(
+      time: Time,
+      start: Time,
+    ): { right: number; progress?: ExactPosition };
+  };
+  TimelineTrack: new (
+    clips: Interval<Time>[],
+    transitions: Interval<number>[],
+  ) => {
+    sample(
+      time: Time,
+      frame?: number,
+    ): {
+      clip?: number;
+      transition?: number;
+    };
+  };
+}
+
+const require = createRequire(import.meta.url);
+let kernels: Kernels | undefined;
+
+export function nativeKernels(): Kernels {
+  return (kernels ??= require('../dist/opencut-kernels.node') as Kernels);
+}
+
+/** Compile each immutable animation channel once for this render or evaluation. */
+export function createRenderVisualSampler() {
+  const channels = new WeakMap<
+    readonly VisualKeyframe[],
+    InstanceType<Kernels['KeyframeChannel']>
+  >();
+  const locate: KeyframeLocator = (keys, time, start) => {
+    let channel = channels.get(keys);
+    if (!channel) {
+      channel = new (nativeKernels().KeyframeChannel)(
+        keys.map(({ time }) => time),
+      );
+      channels.set(keys, channel);
+    }
+    const { right, progress } = channel.locate(time, start);
+    return {
+      right,
+      progress: progress
+        ? Number(progress.numerator) / Number(progress.denominator)
+        : 0,
+    };
+  };
+  return function sample<T extends VisualTransform>(
+    visual: T,
+    keys: VisualKeyframes | undefined,
+    time: Time,
+    start?: Time,
+  ): T {
+    return evaluateVisual(visual, keys, time, start, locate);
+  };
+}

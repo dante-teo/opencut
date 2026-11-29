@@ -46,6 +46,19 @@ Run `pnpm test:consistency` for frame and audio alignment and preview
 recovery. The suite compares graded exports and frame previews across a long
 variable-frame-rate gap against sequential decoding.
 
+## Picture backend parity
+
+The Rust picture backend is the default for preview and export. The
+[picture backend parity test](../tests/integration/picture-backend.native.spec.ts)
+runs both backends against the same `.video.ts` definition with a React widget,
+inline SVG, standalone SVG with text, a transformed title, source cropping,
+a transition, and a visual group with a matte. It compares decoded preview
+and export pixels, checks exact project timestamps, and verifies that Rust
+reuses cache entries written by the legacy backend.
+
+For a local comparison, use `OPENCUT_PICTURE_BACKEND=legacy` for the reference
+run and the default backend for the second run.
+
 ## Video-as-Code conformance
 
 Run `pnpm test:conformance` with FFmpeg and ffprobe on PATH. The command

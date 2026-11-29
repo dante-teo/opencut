@@ -1,4 +1,9 @@
 mod audio;
+mod audio_packets;
+mod dialogue;
+mod packets;
+mod picture_render;
+mod probe_records;
 mod video;
 
 use std::error::Error;
@@ -8,7 +13,7 @@ use std::process::{self, ChildStdout, Command, Stdio};
 
 use serde::Deserialize;
 
-const PROTOCOL: u32 = 1;
+const PROTOCOL: u32 = 4;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 #[derive(Deserialize)]
@@ -21,7 +26,12 @@ struct Request {
 }
 
 #[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 enum Job {
     GraphicAudio {
         path: PathBuf,
@@ -31,9 +41,36 @@ enum Job {
         waveform: usize,
         bins: usize,
     },
+    CompareAudioPackets {
+        approved: PathBuf,
+        delivered: PathBuf,
+        include_timing: bool,
+    },
+    DialogueProfile {
+        path: PathBuf,
+    },
     FrameIndex {
         path: PathBuf,
         stream: u32,
+    },
+    PicturePackets {
+        path: PathBuf,
+        time_base: String,
+        details: bool,
+        access_codec: Option<String>,
+    },
+    PictureCodec {
+        args: Vec<String>,
+        input: bool,
+        max_file_bytes: Option<u64>,
+    },
+    RenderPicture {
+        plan: PathBuf,
+    },
+    VerifyPictureRange {
+        path: PathBuf,
+        start: u32,
+        end: u32,
     },
     CountVideo {
         path: PathBuf,
@@ -53,10 +90,10 @@ fn media_tool(tool: &str, max_allocation_bytes: Option<u32>) -> Command {
     command
 }
 
-fn process_output(
+fn process_output<T>(
     mut command: Command,
-    consume: impl FnOnce(ChildStdout) -> Result<()>,
-) -> Result<()> {
+    consume: impl FnOnce(ChildStdout) -> Result<T>,
+) -> Result<T> {
     let tool = command.get_program().to_string_lossy().into_owned();
     let mut child = command.spawn().map_err(|err| {
         if err.kind() == io::ErrorKind::NotFound {
@@ -70,11 +107,11 @@ fn process_output(
         let _ = child.kill();
     }
     let status = child.wait()?;
-    result?;
+    let value = result?;
     if !status.success() {
         return Err(format!("{tool} failed ({status}).").into());
     }
-    Ok(())
+    Ok(value)
 }
 
 fn application_version() -> Result<String> {
@@ -87,7 +124,7 @@ fn application_version() -> Result<String> {
 }
 
 #[cfg(unix)]
-fn watch_owner() -> Result<()> {
+fn watch_owner_input(mut owner: impl Read + Send + 'static) -> Result<()> {
     // Node starts a fresh session. Reject a shared group before starting the
     // guard, so a direct invocation cannot signal the caller's other jobs.
     let pid = process::id() as libc::pid_t;
@@ -97,16 +134,31 @@ fn watch_owner() -> Result<()> {
     std::thread::Builder::new()
         .name("opencut-owner".into())
         .spawn(move || {
-            // The parent's write end stays open until the job exits. The media
-            // tool inherits /dev/null, so it cannot keep this channel alive.
-            let _ = io::stdin().read(&mut [0]);
+            // Codec streams use a separate owner pipe so normal raw stdin
+            // EOF can still flush the encoder.
+            let _ = owner.read(&mut [0]);
             unsafe { libc::killpg(pid, libc::SIGKILL) };
         })?;
     Ok(())
 }
 
+#[cfg(unix)]
+fn watch_owner(raw_codec: bool) -> Result<()> {
+    if raw_codec {
+        use std::os::fd::FromRawFd;
+        const OWNER_FD: libc::c_int = 3;
+        if unsafe { libc::fcntl(OWNER_FD, libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        // Node reserves descriptor three for this worker's owner pipe.
+        watch_owner_input(unsafe { std::fs::File::from_raw_fd(OWNER_FD) })
+    } else {
+        watch_owner_input(io::stdin())
+    }
+}
+
 #[cfg(not(unix))]
-fn watch_owner() -> Result<()> {
+fn watch_owner(_: bool) -> Result<()> {
     Err("The OpenCut native media engine requires a Unix process group.".into())
 }
 
@@ -130,7 +182,7 @@ fn run() -> Result<()> {
                 )
                 .into());
             }
-            watch_owner()?;
+            watch_owner(matches!(&request.job, Job::PictureCodec { .. }))?;
             let limit = request.max_allocation_bytes;
             let mut output = BufWriter::with_capacity(64 * 1024, io::stdout().lock());
             match request.job {
@@ -160,6 +212,51 @@ fn run() -> Result<()> {
                         ]);
                     process_output(command, |pcm| audio::measure(pcm, &mut output, settings))?;
                 }
+                Job::CompareAudioPackets {
+                    approved,
+                    delivered,
+                    include_timing,
+                } => {
+                    let scan = |path: &std::path::Path| {
+                        let mut command = media_tool("ffprobe", limit);
+                        let entries = if include_timing {
+                            "packet=stream_index,size,data_hash,pts,dts,duration:stream=index,codec_name,time_base"
+                        } else {
+                            "packet=stream_index,size,data_hash:stream=index,codec_name"
+                        };
+                        // Field selection alone keeps tags and side data out of compact records.
+                        command
+                            .args([
+                                "-select_streams",
+                                "a",
+                                "-show_data_hash",
+                                "sha256",
+                                "-show_entries",
+                                entries,
+                                "-of",
+                                "compact=p=1:nk=0",
+                            ])
+                            .arg(path);
+                        let name = path.to_string_lossy();
+                        process_output(command, |input| {
+                            audio_packets::scan(input, &name, include_timing)
+                        })
+                    };
+                    let expected = scan(&approved)?;
+                    let actual = scan(&delivered)?;
+                    audio_packets::compare(&expected, &actual, include_timing, &mut output)?;
+                }
+                Job::DialogueProfile { path } => {
+                    let mut command = media_tool("ffmpeg", limit);
+                    command.args(["-nostdin", "-xerror", "-filter_threads", "1", "-i"])
+                        .arg(path)
+                        .args([
+                            "-map", "0:a:0", "-af",
+                            "biquad=b0=1.53512485958697:b1=-2.69169618940638:b2=1.19839281085285:a1=-1.69065929318241:a2=0.73248077421585:precision=f64,biquad=b0=1:b1=-2:b2=1:a1=-1.99004745483398:a2=0.99007225036621:precision=f64",
+                            "-ar", "12000", "-ac", "2", "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1",
+                        ]);
+                    process_output(command, |samples| dialogue::profile(samples, &mut output))?;
+                }
                 Job::FrameIndex { path, stream } => {
                     let mut command = media_tool("ffprobe", limit);
                     command
@@ -174,6 +271,59 @@ fn run() -> Result<()> {
                         ])
                         .arg(path);
                     process_output(command, |frames| video::index(frames, &mut output))?;
+                }
+                Job::PicturePackets {
+                    path,
+                    time_base,
+                    details,
+                    access_codec,
+                } => {
+                    let mut command = media_tool("ffprobe", limit);
+                    command.args([
+                        "-select_streams", "v:0", "-show_packets", "-show_streams",
+                        "-show_data_hash", "sha256", "-show_entries",
+                        "packet=pts,dts,duration,size,data_hash,pos,flags:stream=extradata_hash",
+                        "-of", "compact=p=1:nk=0",
+                    ]).arg(&path);
+                    if let Err(error) = process_output(command, |input| {
+                        packets::inspect(
+                            input,
+                            &mut output,
+                            &path,
+                            &time_base,
+                            details,
+                            access_codec.as_deref(),
+                        )
+                    }) {
+                        packets::report_early_stop(error, &mut output)?;
+                    }
+                }
+                Job::PictureCodec {
+                    args,
+                    input,
+                    max_file_bytes,
+                } => {
+                    picture_render::codec(args, limit, input, max_file_bytes)?;
+                }
+                Job::RenderPicture { plan } => {
+                    picture_render::render(&plan, limit, &mut output)?;
+                }
+                Job::VerifyPictureRange { path, start, end } => {
+                    let mut command = media_tool("ffprobe", limit);
+                    command
+                        .args([
+                            "-count_packets",
+                            "-select_streams",
+                            "v:0",
+                            "-show_entries",
+                            "stream=nb_read_packets",
+                            "-of",
+                            "csv=p=0",
+                        ])
+                        .arg(path);
+                    process_output(command, |source| {
+                        picture_render::verify_range(source, start, end)
+                    })?;
                 }
                 Job::CountVideo { path } => {
                     let mut command = media_tool("ffprobe", limit);

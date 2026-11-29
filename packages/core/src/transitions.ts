@@ -1,3 +1,4 @@
+import { nativeKernels } from '@opencut/media/native-kernels';
 import { z } from 'zod';
 import { clipTimelineEnd, clipSourceTime } from './clip-timing.js';
 import { cubicBezier } from './motion-schema.js';
@@ -61,12 +62,10 @@ export function transitionOwner(transition: Transition) {
 }
 
 function boundaryFrame(time: RationalTime, rate: FrameRate) {
-  const ticks = BigInt(time.numerator) * BigInt(rate.numerator);
-  const size = BigInt(time.denominator) * BigInt(rate.denominator);
-  const frame = ticks / size;
-  if (ticks % size || frame > BigInt(Number.MAX_SAFE_INTEGER))
+  const position = nativeKernels().framePosition(time, rate);
+  if (!position.aligned || !position.safe)
     throw new RangeError('The transition edge must be on a project frame.');
-  return Number(frame);
+  return position.floor;
 }
 
 export function resolveTransition<Clip extends TimelineClip>(

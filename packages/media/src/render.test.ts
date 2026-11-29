@@ -16,7 +16,11 @@ import type { VideoTimelineOptions } from './render.js';
 import { probeMedia } from './probe.js';
 import type { MediaMetadata, MediaStream } from './probe.js';
 import { MediaError, runMediaTool } from './process.js';
-import { countDecodedVideo } from './media-engine.js';
+import {
+  countDecodedVideo,
+  runPictureRender,
+  verifyPictureRange,
+} from './media-engine.js';
 
 vi.mock('./probe.js', async (original) => ({
   ...(await original<typeof import('./probe.js')>()),
@@ -26,7 +30,11 @@ vi.mock('./process.js', async (original) => ({
   ...(await original<typeof import('./process.js')>()),
   runMediaTool: vi.fn(),
 }));
-vi.mock('./media-engine.js', () => ({ countDecodedVideo: vi.fn() }));
+vi.mock('./media-engine.js', () => ({
+  countDecodedVideo: vi.fn(),
+  runPictureRender: vi.fn(),
+  verifyPictureRange: vi.fn(),
+}));
 
 const stream: MediaStream = {
   index: 2,
@@ -112,6 +120,27 @@ beforeEach(async () => {
     path.endsWith('render.mp4') ? { ...verified, path } : { ...source, path },
   );
   vi.mocked(countDecodedVideo).mockImplementation(async () => count);
+  vi.mocked(runPictureRender).mockImplementation(async (plan, control) => {
+    const { args } = JSON.parse(await readFile(plan, 'utf8')) as {
+      args: string[];
+    };
+    await runMediaTool('ffmpeg', args, 4 * 1024 * 1024, 600_000, control);
+  });
+  vi.mocked(verifyPictureRange).mockImplementation(
+    async (path, start, end, signal) => {
+      const packets = await runMediaTool(
+        'ffprobe',
+        ['-count_packets', path],
+        undefined,
+        600_000,
+        { signal },
+      );
+      if (Number(packets.toString()) !== end - start)
+        throw new MediaError(
+          `Picture range [${start}, ${end}) has an unexpected frame count.`,
+        );
+    },
+  );
   vi.mocked(runMediaTool).mockImplementation(async (_, args) => {
     await writeFile(args.at(-1)!, 'verified output');
     return Buffer.alloc(0);
@@ -376,7 +405,7 @@ describe('video timeline executor safety', () => {
     ]);
   });
 
-  it('publishes only verified output and passes literal paths to the existing subprocess utility', async () => {
+  it('publishes only verified output and preserves literal paths in the picture plan', async () => {
     const result = await renderVideoTimeline(options);
     expect(result).toMatchObject({
       path: options.output,

@@ -90,6 +90,7 @@ export {
   compareAudioPackets,
   compareExportFrames,
 } from './export-verification.js';
+export type { AudioPacketComparison } from './export-verification.js';
 export { rasterizeTextLayer, validateEmbeddedFont } from './text.js';
 export type { TextRaster } from './text.js';
 export { runRecipeProcess, recipeBackendVersion } from './recipe-process.js';

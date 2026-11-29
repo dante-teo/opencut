@@ -1,11 +1,12 @@
+import { startPictureCodec } from './media-engine.js';
+import { useRustPicture } from './picture-backend.js';
+import { createRenderVisualSampler, nativeKernels } from './native-kernels.js';
 import { rm } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { pipeline } from 'node:stream/promises';
 import type { Canvas, Image, SKRSContext2D } from '@napi-rs/canvas';
 import {
-  evaluateVisual,
   drawMediaLayer,
-  gradePixels,
   transformTextLayer,
   transitionLayerGeometry,
   transitionProgress,
@@ -16,13 +17,12 @@ import type {
   VisualAnimation,
   VisualTransform,
   ColorGrade,
-  SourceWindow,
   TransitionRamp,
 } from '@opencut/shared';
 import { checkRenderSignal, MediaError } from './process.js';
 import { renderToolCommand, trackRenderProcess } from './render-budget.js';
-import { sourceWindowFilter } from './source-window.js';
-import { indexedSeekArgs } from './video-filter.js';
+import { rawPictureDecoder } from './picture-decode.js';
+import type { PictureDecoderInput } from './picture-decode.js';
 
 type TransformSource =
   | { kind: 'text'; rasterize: () => Promise<Buffer>; x: number; y: number }
@@ -36,21 +36,7 @@ type TransformSource =
         onCacheHit?: () => void,
       ): Promise<Buffer>;
     }
-  | {
-      kind: 'media';
-      path: string;
-      stream: number;
-      width: number;
-      height: number;
-      aspect: number;
-      matrix: string;
-      window?: SourceWindow;
-      /** Project-frame sampling and range filters. Still images need neither. */
-      sampling?: {
-        filter: string;
-        seek?: { seconds: number; fallbackFilter: string };
-      };
-    };
+  | ({ kind: 'media' } & PictureDecoderInput);
 
 export interface TransformLayerOptions {
   width: number;
@@ -67,63 +53,20 @@ export interface TransformLayerOptions {
   onIntermediateProgress?: (chunk: Buffer) => void;
 }
 
-function rawSource(
-  source: Extract<TransformSource, { kind: 'media' }>,
-  frames: number,
-) {
-  const { path, stream, width, height, matrix, sampling } = source;
-  const limit = Math.min(
-    1,
-    8192 / width,
-    8192 / height,
-    Math.sqrt((3840 * 2160) / (width * height)),
-  );
-  const decodeWidth = Math.max(1, Math.floor(width * limit));
-  const decodeHeight = Math.max(1, Math.floor(height * limit));
-  const filters = [
-    sampling?.filter,
-    sampling?.seek ? 'setpts=PTS-STARTPTS' : undefined,
-    source.window && sourceWindowFilter(source.window, matrix),
-    `scale=${decodeWidth}:${decodeHeight}:in_color_matrix=${matrix}`,
-    'format=rgba',
-  ];
-  return {
-    width: decodeWidth,
-    height: decodeHeight,
-    still: !sampling,
-    aspect: source.aspect,
-    args: [
-      '-threads',
-      '1',
-      ...(sampling?.seek
-        ? ['-copyts', ...indexedSeekArgs(sampling.seek.seconds)]
-        : []),
-      '-i',
-      path,
-      '-map',
-      `0:${stream}`,
-      '-vf',
-      filters.filter(Boolean).join(','),
-      '-frames:v',
-      String(sampling ? frames : 1),
-      '-an',
-      '-fps_mode',
-      'passthrough',
-      '-threads',
-      '1',
-      '-f',
-      'rawvideo',
-      'pipe:1',
-    ],
-  };
-}
-
 function ffmpeg(
   args: string[],
   signal: AbortSignal,
   decode: boolean,
   progress?: (chunk: Buffer) => void,
 ) {
+  checkRenderSignal(signal);
+  if (useRustPicture())
+    return startPictureCodec(
+      ['-v', 'error', '-nostdin', '-xerror', ...args],
+      signal,
+      decode,
+      progress,
+    );
   const command = renderToolCommand(
     'ffmpeg',
     ['-v', 'error', '-nostdin', '-xerror', ...args],
@@ -307,13 +250,22 @@ async function writeTransformLayer(
     visual,
     animation,
   } = options;
+  const grade = options.grade;
+  const applyGrade = grade
+    ? (pixels: Uint8ClampedArray) =>
+        nativeKernels().gradeRgba(
+          Buffer.from(pixels.buffer, pixels.byteOffset, pixels.byteLength),
+          grade,
+        )
+    : undefined;
   const output = createCanvas(width, height);
   const ctx = output.getContext('2d');
   // The default filter can repeat samples at very small fractional offsets.
   if (animation && source.kind !== 'text') ctx.imageSmoothingQuality = 'high';
   const raster =
     source.kind === 'text' ? await loadImage(await source.rasterize()) : null;
-  const raw = source.kind === 'media' ? rawSource(source, frameCount) : null;
+  const raw =
+    source.kind === 'media' ? rawPictureDecoder(source, frameCount) : null;
   const media = raw && {
     ...raw,
     canvas: createCanvas(raw.width, raw.height),
@@ -361,6 +313,10 @@ async function writeTransformLayer(
 
   const decoder = media && ffmpeg(media.args, signal, true);
 
+  const paint = useRustPicture()
+    ? nativeKernels().paintPictureLayer
+    : undefined;
+  const evaluateVisual = createRenderVisualSampler();
   async function* frames() {
     const decoded =
       media && decoder
@@ -377,7 +333,7 @@ async function writeTransformLayer(
           throw new IncompleteTransformFrames(
             'FFmpeg returned fewer transform frames than expected.',
           );
-        if (options.grade) gradePixels(media.pixels.data, options.grade);
+        applyGrade?.(media.pixels.data);
         sourceCtx!.putImageData(media.pixels, 0, 0);
       }
       if (source.kind === 'graphic' && (!graphic || !source.still)) {
@@ -386,12 +342,12 @@ async function writeTransformLayer(
           staticTransform = undefined;
           graphicBytes = bytes;
           const image = await loadImage(bytes);
-          if (options.grade) {
+          if (applyGrade) {
             const canvas = createCanvas(image.width, image.height);
             const ctx = canvas.getContext('2d');
             ctx.drawImage(image, 0, 0);
             const pixels = ctx.getImageData(0, 0, image.width, image.height);
-            gradePixels(pixels.data, options.grade);
+            applyGrade(pixels.data);
             ctx.putImageData(pixels, 0, 0);
             graphic = canvas;
           } else graphic = image;
@@ -412,40 +368,78 @@ async function writeTransformLayer(
         },
         animation?.start,
       );
-      ctx.clearRect(0, 0, width, height);
-      ctx.save();
-      if (options.ramp)
-        transitionTransform(
-          ctx,
-          options.ramp,
-          transitionProgress(startFrame + i, options.ramp),
+      const frameIndex = startFrame + i;
+      const text = raster && source.kind === 'text' ? source : undefined;
+      const input = text ? raster : (media?.canvas ?? graphic);
+      const aspect = source.kind === 'graphic' ? source.aspect : media?.aspect;
+      const geometry =
+        input && aspect !== undefined
+          ? visualGeometry(
+              width,
+              height,
+              aspect,
+              1,
+              sampled,
+              animation ? 'subpixel' : 'even',
+            )
+          : undefined;
+      const ramp = options.ramp;
+      if (paint) {
+        const progress = ramp ? transitionProgress(frameIndex, ramp) : 0;
+        const style = ramp?.style;
+        const incoming = ramp?.direction === 'in';
+        const radius =
+          style?.kind === 'blur'
+            ? style.radius * (incoming ? 1 - progress : progress)
+            : 0;
+        paint(ctx, input ?? undefined, {
           width,
           height,
-        );
-      if (raster && source.kind === 'text') {
-        ctx.save();
-        transformTextLayer(ctx, width, height, sampled);
-        ctx.drawImage(raster, source.x, source.y);
-        ctx.restore();
+          ...(geometry && { media: geometry }),
+          ...(text && {
+            text: {
+              x: text.x,
+              y: text.y,
+              offsetX: sampled.x ?? 0,
+              offsetY: sampled.y ?? 0,
+              angle: (((sampled.rotation ?? 0) % 360) * Math.PI) / 180,
+              scale: sampled.scale ?? 1,
+              opacity: sampled.opacity ?? 1,
+            },
+          }),
+          ...(ramp && {
+            transition: {
+              ...transitionLayerGeometry(progress, ramp, width, height),
+              ...(radius > 0 && { blur: `blur(${radius}px)` }),
+              ...(style?.kind === 'dip-to-color' &&
+                !incoming && { color: style.color }),
+              colorOpacity: 1 - Math.abs(2 * progress - 1),
+              skipMask:
+                style?.kind === 'push' || (style?.kind === 'slide' && incoming),
+            },
+          }),
+        });
       } else {
-        const input = media?.canvas ?? graphic;
-        if (input) {
-          const aspect =
-            source.kind === 'graphic' ? source.aspect : media!.aspect;
-          const geometry = visualGeometry(
+        ctx.clearRect(0, 0, width, height);
+        ctx.save();
+        if (ramp)
+          transitionTransform(
+            ctx,
+            ramp,
+            transitionProgress(frameIndex, ramp),
             width,
             height,
-            aspect,
-            1,
-            sampled,
-            animation ? 'subpixel' : 'even',
           );
-          if (geometry.visible) drawMediaLayer(ctx, input, geometry);
-        }
+        if (text && raster) {
+          ctx.save();
+          transformTextLayer(ctx, width, height, sampled);
+          ctx.drawImage(raster, text.x, text.y);
+          ctx.restore();
+        } else if (input && geometry?.visible)
+          drawMediaLayer(ctx, input, geometry);
+        ctx.restore();
+        if (ramp) finishTransition(ctx, frameIndex, ramp, width, height);
       }
-      ctx.restore();
-      if (options.ramp)
-        finishTransition(ctx, startFrame + i, options.ramp, width, height);
       const pixels = ctx.getImageData(0, 0, width, height).data;
       const frame = Buffer.from(
         pixels.buffer,

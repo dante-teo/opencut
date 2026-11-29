@@ -1,3 +1,4 @@
+import { nativeKernels } from '@opencut/media/native-kernels';
 import { z } from 'zod';
 
 const natural = z.int().nonnegative();
@@ -17,13 +18,11 @@ export const frameRateSchema = z.strictObject({
 export type RationalTime = z.infer<typeof timeSchema>;
 export type FrameRate = z.infer<typeof frameRateSchema>;
 
-/** Cross-multiply with bigint so even large safe-integer components compare exactly. */
+/** Cross-multiply with wide integers to compare large rational components exactly. */
 export function compareTimes(a: RationalTime, b: RationalTime): -1 | 0 | 1 {
   timeSchema.parse(a);
   timeSchema.parse(b);
-  const left = BigInt(a.numerator) * BigInt(b.denominator);
-  const right = BigInt(b.numerator) * BigInt(a.denominator);
-  return left < right ? -1 : left > right ? 1 : 0;
+  return nativeKernels().compareTimelineTimes(a, b);
 }
 
 /** Zero-based frame boundary in seconds, including fractional rates such as 30000/1001. */

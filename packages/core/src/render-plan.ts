@@ -1,3 +1,4 @@
+import { nativeKernels } from '@opencut/media/native-kernels';
 import { checkVisualGroups } from './visual-groups.js';
 import { maximumVisualScale, maxTimelineClips } from '@opencut/shared';
 import type {
@@ -93,32 +94,8 @@ export interface AudioRenderClip extends Omit<
   assetId: string;
 }
 
-function framePosition(time: RationalTime, rate: FrameRate) {
-  return {
-    ticks: BigInt(time.numerator) * BigInt(rate.numerator),
-    tickSize: BigInt(time.denominator) * BigInt(rate.denominator),
-  };
-}
-
 export function frameAtOrAfter(time: RationalTime, rate: FrameRate): number {
-  const { ticks, tickSize } = framePosition(time, rate);
-  return Number((ticks + tickSize - 1n) / tickSize);
-}
-
-function exactFrame(
-  time: RationalTime,
-  rate: FrameRate,
-  label: string,
-): number {
-  const { ticks, tickSize } = framePosition(time, rate);
-  if (ticks % tickSize !== 0n)
-    throw new RenderError(
-      `${label} is between project frames. Align timeline and source points to project-frame boundaries before rendering.`,
-    );
-  const frame = ticks / tickSize;
-  if (frame > BigInt(Number.MAX_SAFE_INTEGER))
-    throw new RenderError(`${label} exceeds the supported frame range.`);
-  return Number(frame);
+  return nativeKernels().framePosition(time, rate).ceil;
 }
 
 function sourceOriginNanoseconds(
@@ -225,13 +202,20 @@ export function planProjectRender(
         });
       continue;
     }
-    const needsRationalSampling =
-      clip.speed !== undefined ||
-      [clip.timelineStart, clip.sourceIn, clip.sourceOut].some((time) => {
-        const { ticks, tickSize } = framePosition(time, frameRate);
-        return ticks % tickSize !== 0n;
-      });
-    const retiming: RenderTimeMapping | undefined = needsRationalSampling
+    const { start, sourceStart, count, retimed, unsafeEdge } =
+      nativeKernels().planClipFrames(
+        clip.timelineStart,
+        clip.timelineEnd,
+        clip.sourceIn,
+        clip.sourceOut,
+        clip.speed !== undefined,
+        frameRate,
+      );
+    if (unsafeEdge)
+      throw new RenderError(
+        `Clip '${clip.id}' ${unsafeEdge} exceeds the supported frame range.`,
+      );
+    const retiming: RenderTimeMapping | undefined = retimed
       ? {
           timelineStart: clip.timelineStart,
           timelineEnd: clip.timelineEnd,
@@ -240,20 +224,6 @@ export function planProjectRender(
           speed: clipSpeed(clip),
         }
       : undefined;
-    const start = retiming
-      ? sampledFrame(clip.timelineStart)
-      : exactFrame(
-          clip.timelineStart,
-          frameRate,
-          `Clip '${clip.id}' timeline start`,
-        );
-    const sourceStart = retiming
-      ? 0
-      : exactFrame(clip.sourceIn, frameRate, `Clip '${clip.id}' source in`);
-    const count = retiming
-      ? sampledFrame(clip.timelineEnd) - start
-      : exactFrame(clip.sourceOut, frameRate, `Clip '${clip.id}' source out`) -
-        sourceStart;
     const freezeFrame = freezes.get(clip.assetId);
     if (clip.kind === 'graphic') previousMedia = undefined;
     if (!freezeFrame && clip.kind !== 'graphic') {

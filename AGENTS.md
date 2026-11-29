@@ -1,7 +1,11 @@
 # Repository instructions
 
 - Use pnpm (never npm/npx); keep `pnpm-lock.yaml` synchronized with manifests.
-- Use TypeScript, strict checking and ESM.
+- Use Rust for OpenCut internals. Implement new engine, media, and CLI logic
+  in Rust and move existing internal logic to Rust when working on that area.
+- Keep TypeScript minimal and limited to `.video.ts` project declarations,
+  React and SVG widgets, animation authoring, and the runtime glue those
+  interfaces require. Use strict checking and ESM for that TypeScript.
 - Follow existing conventions, work on one task at a time and avoid unrelated changes.
 - For UI/UX, avoid unnecessary secondary labels and descriptions. Let layout,
   grouping and visual hierarchy explain the interface; add supporting text only

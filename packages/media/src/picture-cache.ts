@@ -1,3 +1,6 @@
+import { verifyPictureRange } from './media-engine.js';
+import { useRustPicture } from './picture-backend.js';
+import { nativeKernels } from './native-kernels.js';
 import { createHash } from 'node:crypto';
 import { opaqueCanvasColor } from '@opencut/shared';
 import type { TextLayer } from '@opencut/shared';
@@ -84,10 +87,6 @@ export async function planPictureRanges({
   rasterize,
 }: CachePlan) {
   const { width, height, frameRate, signal } = options;
-  const boundaries = new Set([startFrame, endFrame]);
-  const include = (boundary: number) => {
-    if (boundary > startFrame && boundary < endFrame) boundaries.add(boundary);
-  };
   const sources = new Map(options.sourceMetadata);
   const identities = new Map<string, string>();
   const layers = new Map<VisualTimelineClip, { key: string; still: boolean }>();
@@ -178,18 +177,25 @@ export async function planPictureRanges({
           : clip.sourceStartFrame + offset,
     ];
   };
-  const active = (start: number, end: number, frame: number) =>
-    start <= frame && frame < end;
-  for (const clip of visualClips) {
-    include(clip.timelineStartFrame);
-    include(clip.timelineStartFrame + clip.frameCount);
-    for (const { layers } of byOwner.get(clip.clipId) ?? []) {
-      const { startFrame, endFrame } = layers[0]!.ramp;
-      include(startFrame);
-      include(endFrame);
-    }
-  }
-  const edges = [...boundaries].sort((a, b) => a - b);
+  const layersInOrder = visualClips.flatMap((clip) => [
+    {
+      clip,
+      transition: undefined,
+      startFrame: clip.timelineStartFrame,
+      endFrame: clip.timelineStartFrame + clip.frameCount,
+    },
+    ...(byOwner.get(clip.clipId) ?? []).map(({ layers }) => ({
+      clip,
+      transition: layers,
+      startFrame: layers[0]!.ramp.startFrame,
+      endFrame: layers[0]!.ramp.endFrame,
+    })),
+  ]);
+  const partitions = nativeKernels().picturePartitions(
+    layersInOrder,
+    startFrame,
+    endFrame,
+  );
   const ranges: {
     key: string;
     startFrame: number;
@@ -207,10 +213,8 @@ export async function planPictureRanges({
     opaqueCanvasColor(options.backgroundColor ?? '#000000'),
     ...(options.visualGroups?.length ? [options.visualGroups] : []),
   ];
-  for (let i = 1; i < edges.length; i++) {
+  for (const { startFrame: start, endFrame: end, active } of partitions) {
     checkRenderSignal(signal);
-    const start = edges[i - 1]!;
-    const end = edges[i]!;
     const count = end - start;
     const composition = [];
     const pending = new Set<string>();
@@ -226,26 +230,23 @@ export async function planPictureRanges({
           pending.add(pendingSources.get(path)!);
       return layerKey(clip, start);
     };
-    for (const clip of visualClips) {
-      const at = clip.timelineStartFrame;
-      if (active(at, at + clip.frameCount, start))
-        composition.push(['layer', await activeKey(clip)]);
-      for (const { layers } of byOwner.get(clip.clipId) ?? []) {
-        const { startFrame, endFrame } = layers[0]!.ramp;
-        if (active(startFrame, endFrame, start))
-          composition.push([
-            'transition',
-            start - startFrame,
-            endFrame - startFrame,
-            await Promise.all(
-              layers.map(async (layer) => [
-                layer.ramp.direction,
-                ...(layer.ramp.style ? [layer.ramp.style] : []),
-                await activeKey(layer),
-              ]),
-            ),
-          ]);
-      }
+    for (const layerIndex of active) {
+      const { clip, transition, startFrame, endFrame } =
+        layersInOrder[layerIndex]!;
+      if (!transition) composition.push(['layer', await activeKey(clip)]);
+      else
+        composition.push([
+          'transition',
+          start - startFrame,
+          endFrame - startFrame,
+          await Promise.all(
+            transition.map(async (layer) => [
+              layer.ramp.direction,
+              ...(layer.ramp.style ? [layer.ramp.style] : []),
+              await activeKey(layer),
+            ]),
+          ),
+        ]);
     }
     const key = digest(JSON.stringify([settings, count, composition]));
     ranges.push({
@@ -342,53 +343,68 @@ export async function cachePicture(
   ) => Promise<void>,
   onRange?: (range: PictureRange) => void,
 ) {
+  const cursor = useRustPicture()
+    ? new (nativeKernels().PictureCacheExecution)(planned, frameRate)
+    : undefined;
   let concat = '';
   const ranges: PictureRange[] = [];
-  for (const { key, startFrame: start, endFrame: end } of planned) {
-    const count = end - start;
+  for (const { key, startFrame, endFrame } of planned) {
+    checkRenderSignal(signal);
     const { path, reused } = await cache.materialize(
       key,
       async (destination) => {
-        await encode(start, end, destination);
-        const packets = await runMediaTool(
-          'ffprobe',
-          [
-            '-v',
-            'error',
-            '-count_packets',
-            '-select_streams',
-            'v:0',
-            '-show_entries',
-            'stream=nb_read_packets',
-            '-of',
-            'csv=p=0',
-            destination,
-          ],
-          undefined,
-          600_000,
-          {
-            signal,
-            stage: `verifying picture range [${start}, ${end}) in '${destination}'`,
-          },
-        );
-        if (Number(packets.toString().trim()) !== count)
-          throw new MediaError(
-            `Picture range [${start}, ${end}) has an unexpected frame count.`,
-          );
+        await encode(startFrame, endFrame, destination);
+        if (cursor)
+          await verifyPictureRange(destination, startFrame, endFrame, signal);
+        else await verifyLegacyRange(destination, startFrame, endFrame, signal);
         return probeMedia(destination, signal);
       },
     );
-    if (/[\r\n]/.test(path))
-      throw new MediaError('Picture cache paths cannot contain line breaks.');
-    const duration = (count * frameRate.denominator) / frameRate.numerator;
-    concat += `file '${path.replaceAll("'", "'\\''")}'\nduration ${duration.toFixed(6)}\n`;
-    const range: PictureRange = {
-      startFrame: start,
-      endFrame: end,
-      status: reused ? 'reused' : 'rendered',
-    };
+    let range: PictureRange;
+    if (cursor) range = cursor.commit(path, reused);
+    else {
+      if (/[\r\n]/.test(path))
+        throw new MediaError('Picture cache paths cannot contain line breaks.');
+      const duration =
+        ((endFrame - startFrame) * frameRate.denominator) / frameRate.numerator;
+      concat += `file '${path.replaceAll("'", "'\\''")}'\nduration ${duration.toFixed(6)}\n`;
+      range = { startFrame, endFrame, status: reused ? 'reused' : 'rendered' };
+    }
     ranges.push(range);
     onRange?.(range);
   }
-  return { concat, ranges };
+  return { concat: cursor ? cursor.finish() : concat, ranges };
+}
+
+async function verifyLegacyRange(
+  path: string,
+  start: number,
+  end: number,
+  signal?: AbortSignal,
+) {
+  const packets = await runMediaTool(
+    'ffprobe',
+    [
+      '-v',
+      'error',
+      '-count_packets',
+      '-select_streams',
+      'v:0',
+      '-show_entries',
+      'stream=nb_read_packets',
+      '-of',
+      'csv=p=0',
+      path,
+    ],
+    undefined,
+    600_000,
+    {
+      signal,
+      stage: `verifying picture range [${start}, ${end}) in '${path}'`,
+    },
+  );
+  if (Number(packets.toString().trim()) !== end - start)
+    throw new MediaError(
+      `Picture range [${start}, ${end}) has an unexpected frame count.`,
+    );
 }

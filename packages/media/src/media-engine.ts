@@ -1,4 +1,9 @@
+import type { MediaToolControl } from './process.js';
+import type { AudioPacketComparison } from './export-verification.js';
+import type { DialogueProfile } from './dialogue-analysis.js';
+import type { EncodedPacket } from './revision-media.js';
 import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { endianness } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import manifest from '../package.json' with { type: 'json' };
@@ -8,9 +13,13 @@ import {
   MediaError,
   onlyMissingChapterDiagnostic,
 } from './process.js';
-import { renderAllocationLimit, trackRenderProcess } from './render-budget.js';
+import {
+  renderAllocationLimit,
+  renderFileLimit,
+  trackRenderProcess,
+} from './render-budget.js';
 
-const protocol = 1;
+const protocol = 4;
 const executable = new URL('../dist/opencut-media-engine', import.meta.url);
 const reinstall = 'Reinstall OpenCut or rebuild @opencut/media with Cargo.';
 const maxAudioBytes = 64 * 1024 * 1024;
@@ -25,8 +34,32 @@ type Job =
       waveform: number;
       bins: number;
     }
+  | {
+      kind: 'compareAudioPackets';
+      approved: string;
+      delivered: string;
+      includeTiming: boolean;
+    }
+  | { kind: 'dialogueProfile'; path: string }
   | { kind: 'frameIndex'; path: string; stream: number }
+  | {
+      kind: 'picturePackets';
+      path: string;
+      timeBase: string;
+      details: boolean;
+      accessCodec?: string;
+    }
+  | {
+      kind: 'pictureCodec';
+      args: string[];
+      input: boolean;
+      maxFileBytes?: number;
+    }
+  | { kind: 'renderPicture'; plan: string }
+  | { kind: 'verifyPictureRange'; path: string; start: number; end: number }
   | { kind: 'countVideo'; path: string };
+
+class ResponseLimitError extends MediaError {}
 
 export async function inspectMediaEngine() {
   const helper = await inspectNativeExecutable(executable, protocol);
@@ -38,111 +71,223 @@ export async function inspectMediaEngine() {
       };
 }
 
+function jobArguments(job: Job) {
+  return [
+    '--job',
+    JSON.stringify({
+      protocol,
+      release: manifest.version,
+      maxAllocationBytes: renderAllocationLimit(),
+      job,
+    }),
+  ];
+}
+
+/** Keep the owner pipe open until close and reap the whole group after a worker failure. */
+function superviseNativeJob(
+  child: ChildProcess,
+  owner: NonNullable<ChildProcess['stdio'][number]>,
+  signal: AbortSignal | undefined,
+  diagnosticLimit: number,
+) {
+  let closed = false;
+  let stopping = false;
+  let failure: Error | undefined;
+  let spawnError: Error | undefined;
+  let diagnostics = '';
+  function stop(error?: Error) {
+    failure ??= error;
+    if (closed || child.pid === undefined || stopping) return;
+    stopping = true;
+    try {
+      process.kill(-child.pid, 'SIGKILL');
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code !== 'ESRCH') {
+        failure ??= new MediaError('Cannot stop the native media job.', {
+          cause,
+        });
+        child.kill('SIGKILL');
+      }
+    }
+  }
+  const cancel = () => stop();
+  const untrack = trackRenderProcess(child.pid, stop, true);
+  child.on('error', (error) => {
+    spawnError ??= error;
+  });
+  child.once('exit', (code) => {
+    if (code !== 0 && child.pid !== undefined) {
+      // Even if the worker exited, a codec may still hold the job's pipes.
+      stop();
+    }
+  });
+  child.stderr!.setEncoding('utf8').on('data', (chunk: string) => {
+    diagnostics = (diagnostics + chunk).slice(-diagnosticLimit);
+  });
+  owner.on('error', (error: NodeJS.ErrnoException) => {
+    if (error.code !== 'EPIPE') stop(error);
+  });
+  const done = new Promise<{
+    code: number | null;
+    killedBy: NodeJS.Signals | null;
+    diagnostics: string;
+    failure: Error | undefined;
+    spawnError: Error | undefined;
+  }>((resolve) => {
+    child.once('close', (code, killedBy) => {
+      closed = true;
+      untrack();
+      owner.destroy();
+      signal?.removeEventListener('abort', cancel);
+      resolve({
+        code,
+        killedBy,
+        diagnostics: diagnostics.trim(),
+        failure,
+        spawnError,
+      });
+    });
+  });
+  signal?.addEventListener('abort', cancel, { once: true });
+  if (signal?.aborted) cancel();
+  return {
+    stop,
+    done,
+    get stopping() {
+      return stopping;
+    },
+  };
+}
+
+function exceededFileLimit(
+  killedBy: NodeJS.Signals | null,
+  diagnostics: string,
+) {
+  return (
+    killedBy === 'SIGXFSZ' ||
+    /SIGXFSZ|File too large|signal: 25/i.test(diagnostics)
+  );
+}
+
+export function startPictureCodec(
+  args: string[],
+  signal: AbortSignal,
+  decode: boolean,
+  progress?: (chunk: Buffer) => void,
+) {
+  checkRenderSignal(signal);
+  const maxFileBytes = decode ? undefined : renderFileLimit();
+  const job = jobArguments({
+    kind: 'pictureCodec',
+    args,
+    input: !decode,
+    ...(maxFileBytes !== undefined && { maxFileBytes }),
+  });
+  // The raw input pipe can finish independently of the owner pipe.
+  const child = spawn(fileURLToPath(executable), job, {
+    detached: true,
+    stdio: [
+      decode ? 'ignore' : 'pipe',
+      decode || progress ? 'pipe' : 'ignore',
+      'pipe',
+      'pipe',
+    ],
+    windowsHide: true,
+  });
+  const worker = superviseNativeJob(child, child.stdio[3]!, signal, 16384);
+  if (progress) child.stdout!.on('data', progress);
+  const closed = worker.done.then(
+    ({ code, killedBy, diagnostics, failure, spawnError }) => {
+      if (exceededFileLimit(killedBy, diagnostics))
+        throw new MediaError('Render exceeded its temporary disk budget.');
+      const error = failure ?? spawnError;
+      if (code !== 0 || error)
+        throw new MediaError(
+          `FFmpeg transform ${decode ? 'decode' : 'encode'} failed: ${diagnostics || error?.message || code}`,
+        );
+    },
+  );
+  return { child, closed };
+}
+
 async function runMediaJob(
   job: Job,
   stage: string,
   maxBytes: number,
   signal?: AbortSignal,
   destination?: Buffer,
+  timeoutMs = 600_000,
+  controls?: Pick<MediaToolControl, 'onStdout' | 'videoToolboxEncoder'>,
 ): Promise<Buffer> {
   checkRenderSignal(signal);
-  const request = {
-    protocol,
-    release: manifest.version,
-    maxAllocationBytes: renderAllocationLimit(),
-    job,
-  };
-  return new Promise((resolve, reject) => {
-    const child = spawn(
-      fileURLToPath(executable),
-      ['--job', JSON.stringify(request)],
-      { detached: true, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
-    );
-    let failure: Error | undefined;
-    let closed = false;
-    let diagnostics = '';
-    let received = 0;
-    const chunks: Buffer[] = [];
-    function stop(error?: Error) {
-      failure ??= error;
-      if (closed || child.pid === undefined) return;
-      try {
-        // The worker and its codec subprocess share a private group.
-        process.kill(-child.pid, 'SIGKILL');
-      } catch (cause) {
-        if ((cause as NodeJS.ErrnoException).code !== 'ESRCH') {
-          failure ??= new MediaError('Cannot stop the native media job.', {
-            cause,
-          });
-          child.kill('SIGKILL');
-        }
-      }
-    }
-    const cancel = () => stop();
-    const untrack = trackRenderProcess(child.pid, stop, true);
-    const timeout = setTimeout(
-      () =>
-        stop(new MediaError(`OpenCut media engine timed out while ${stage}.`)),
-      600_000,
-    );
-    child.on('error', (cause: NodeJS.ErrnoException) => {
-      failure ??= new MediaError(
-        `Cannot run the OpenCut media engine while ${stage}. ${reinstall}`,
-        { cause },
-      );
-    });
-    child.once('exit', (code) => {
-      // A crashed worker can leave its codec holding stderr open. Stop the
-      // group on exit so close still runs and releases the render budget.
-      if (code !== 0) stop();
-    });
-    child.stderr.setEncoding('utf8').on('data', (part: string) => {
-      diagnostics = (diagnostics + part).slice(-8192);
-    });
-    child.stdout.on('data', (chunk: Buffer) => {
-      if (failure || signal?.aborted) return;
-      if (received + chunk.length > maxBytes) {
-        stop(
-          new MediaError(
-            `OpenCut media engine exceeded its response limit while ${stage}.`,
-          ),
-        );
-        return;
-      }
-      if (destination) chunk.copy(destination, received);
-      else chunks.push(chunk);
-      received += chunk.length;
-    });
-    // Keep an idle owner pipe open. After a crash its EOF stops the whole job.
-    child.stdin.on('error', (error: NodeJS.ErrnoException) => {
-      if (error.code !== 'EPIPE') stop(error);
-    });
-    child.once('close', (code, killedBy) => {
-      closed = true;
-      clearTimeout(timeout);
-      untrack();
-      child.stdin.destroy();
-      signal?.removeEventListener('abort', cancel);
-      try {
-        checkRenderSignal(signal);
-        if (failure) throw failure;
-        const details = diagnostics.trim();
-        if (code !== 0 || (details && !onlyMissingChapterDiagnostic(details)))
-          throw new MediaError(
-            `OpenCut media engine failed while ${stage}: ${details || killedBy || `exit status ${code}`}`,
-          );
-        resolve(
-          destination !== undefined
-            ? destination.subarray(0, received)
-            : Buffer.concat(chunks, received),
-        );
-      } catch (error) {
-        reject(error);
-      }
-    });
-    signal?.addEventListener('abort', cancel, { once: true });
-    if (signal?.aborted) cancel();
+  const child = spawn(fileURLToPath(executable), jobArguments(job), {
+    detached: true,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
   });
+  const worker = superviseNativeJob(child, child.stdin, signal, 8192);
+  const timeout = setTimeout(
+    () =>
+      worker.stop(
+        new MediaError(`OpenCut media engine timed out while ${stage}.`),
+      ),
+    timeoutMs,
+  );
+  let received = 0;
+  const chunks: Buffer[] = [];
+  child.stdout.on('data', (chunk: Buffer) => {
+    if (worker.stopping || signal?.aborted) return;
+    if (received + chunk.length > maxBytes) {
+      worker.stop(
+        new ResponseLimitError(
+          `OpenCut media engine exceeded its response limit while ${stage}.`,
+        ),
+      );
+      return;
+    }
+    try {
+      controls?.onStdout?.(chunk);
+    } catch (cause) {
+      worker.stop(
+        new MediaError(`OpenCut progress handler failed while ${stage}.`, {
+          cause,
+        }),
+      );
+      return;
+    }
+    if (destination) chunk.copy(destination, received);
+    else chunks.push(chunk);
+    received += chunk.length;
+  });
+  const { code, killedBy, diagnostics, failure, spawnError } =
+    await worker.done.finally(() => clearTimeout(timeout));
+  checkRenderSignal(signal);
+  if (failure) throw failure;
+  if (spawnError)
+    throw new MediaError(
+      `Cannot run the OpenCut media engine while ${stage}. ${reinstall}`,
+      { cause: spawnError },
+    );
+  const details = controls?.videoToolboxEncoder
+    ? diagnostics
+        .split(/\r?\n/)
+        .filter(
+          (line) =>
+            line.trim() !==
+            'IOServiceMatchingfailed for: AppleM2ScalerParavirtDriver',
+        )
+        .join('\n')
+        .trim()
+    : diagnostics;
+  if (code !== 0 && exceededFileLimit(killedBy, details))
+    throw new MediaError('Render exceeded its temporary disk budget.');
+  if (code !== 0 || (details && !onlyMissingChapterDiagnostic(details)))
+    throw new MediaError(
+      `OpenCut media engine failed while ${stage}: ${details || killedBy || `exit status ${code}`}`,
+    );
+  return destination
+    ? destination.subarray(0, received)
+    : Buffer.concat(chunks, received);
 }
 
 export async function analyzeGraphicAudio(
@@ -238,4 +383,114 @@ export async function countDecodedVideo(path: string, signal?: AbortSignal) {
       'OpenCut media engine returned an incomplete frame count.',
     );
   return Number(result.readBigUInt64LE());
+}
+
+type PacketInspection =
+  | {
+      status: 'ready';
+      extradataHash: string;
+      step: number;
+      packetHash: string;
+      timingHash: string;
+      frameCount: number;
+      packets?: EncodedPacket[];
+      randomAccess?: number[];
+    }
+  | {
+      status: 'timing';
+      field: 'pts' | 'dts' | 'duration';
+      expected: number;
+      actual: number;
+      frame: number;
+    }
+  | { status: 'missing' }
+  | { status: 'limit' };
+
+export async function scanPicturePackets(
+  path: string,
+  timeBase: string,
+  details: boolean,
+  accessCodec: string | undefined,
+  signal?: AbortSignal,
+): Promise<PacketInspection> {
+  try {
+    const bytes = await runMediaJob(
+      {
+        kind: 'picturePackets',
+        path,
+        timeBase,
+        details,
+        ...(accessCodec !== undefined && { accessCodec }),
+      },
+      'verifying encoded picture packets',
+      details ? 64 * 1024 * 1024 : 4 * 1024 * 1024,
+      signal,
+    );
+    return JSON.parse(bytes.toString('utf8')) as PacketInspection;
+  } catch (error) {
+    if (error instanceof ResponseLimitError) return { status: 'limit' };
+    throw error;
+  }
+}
+
+export async function analyzeDialogueProfile(
+  path: string,
+  signal?: AbortSignal,
+): Promise<DialogueProfile> {
+  const result = await runMediaJob(
+    { kind: 'dialogueProfile', path },
+    'profiling dialogue',
+    64 * 1024 * 1024,
+    signal,
+    undefined,
+    120_000,
+  );
+  return JSON.parse(result.toString()) as DialogueProfile;
+}
+
+export async function compareEncodedAudio(
+  approved: string,
+  delivered: string,
+  includeTiming: boolean,
+  signal?: AbortSignal,
+): Promise<Omit<AudioPacketComparison, 'approvedMaster'>> {
+  const result = await runMediaJob(
+    { kind: 'compareAudioPackets', approved, delivered, includeTiming },
+    'hashing audio packets',
+    32 * 1024 * 1024,
+    signal,
+  );
+  return JSON.parse(result.toString()) as Omit<
+    AudioPacketComparison,
+    'approvedMaster'
+  >;
+}
+
+export async function runPictureRender(
+  plan: string,
+  control: MediaToolControl,
+) {
+  await runMediaJob(
+    { kind: 'renderPicture', plan },
+    control.stage ?? 'rendering picture',
+    4 * 1024 * 1024,
+    control.signal,
+    undefined,
+    600_000,
+    control,
+  );
+}
+
+export async function verifyPictureRange(
+  path: string,
+  start: number,
+  end: number,
+  signal?: AbortSignal,
+) {
+  await runMediaJob(
+    { kind: 'verifyPictureRange', path, start, end },
+    `verifying picture range [${start}, ${end}) in '${path}'`,
+    128,
+    signal,
+  );
 }

@@ -97,7 +97,7 @@ test('packet buffer exhaustion keeps a verified delivery and explains unavailabl
 import { spawnSync } from 'node:child_process';
 const args = process.argv.slice(2);
 if (args.includes('packet=pts,dts,duration,size,data_hash,pos,flags:stream=extradata_hash')) {
-  // Whitespace before the normal response exercises the same stdout limit as a long packet list.
+  // An oversized record exercises the native packet reader's limit.
   const chunk = Buffer.alloc(1024 * 1024, 32);
   for (let i = 0; i < 65; i++) process.stdout.write(chunk);
 } else {

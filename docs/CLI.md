@@ -347,8 +347,9 @@ and export's before-to-after luma change over an 8×8 grid. Both default to
 
 Use `--audio-master` when delivery requires exact encoded audio reuse.
 Re-encoding can produce different packets even when playback sounds the same.
-OpenCut checks every encoded audio packet track by track. The report
-gives separate verdicts for packet content and timing, with the first differing
+OpenCut checks every encoded audio packet track by track. This check ignores
+stream tags such as MP4 audio handler names. The report gives separate
+verdicts for packet content and timing, with the first differing
 packet and both presentation times in seconds. Timing compares presentation
 timestamps, decode timestamps, and packet durations as exact fractions.
 Matching packet bytes with shifted timestamps fail the timing check. A passing

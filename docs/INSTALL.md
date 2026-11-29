@@ -4,7 +4,7 @@
 
 OpenCut runs on Apple Silicon with macOS 15 or later. The Homebrew formula
 installs Node.js 24 and FFmpeg as dependencies. The release bundles the
-Rust media engine. Cargo is a build-time dependency.
+Rust media engine and Node addon. Cargo is a build-time dependency.
 
 ```sh
 brew install dante-teo/tap/opencut
@@ -114,8 +114,8 @@ Use a fresh output directory for a local rebuild, for example
 archive, Homebrew formula, and `SHA256SUMS`.
 
 The staging tool bundles the SDK, core, media runtime, native addons, Noto
-fonts, the Rust media engine, VideoToolbox workers and the macOS RSS helper.
-It checks the Rust protocol and the Mach-O architecture,
+fonts, the Rust media engine and Node addon, VideoToolbox workers and the macOS RSS helper.
+It checks the Rust protocol, loads the addon, and checks the Mach-O architecture,
 deployment target, library paths and executable versions. The CLI archive
 uses sorted paths and fixed timestamps and retains its dependencies' license
 notices and package manifests. Rust dependency licenses are under

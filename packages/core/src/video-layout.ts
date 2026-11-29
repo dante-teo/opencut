@@ -1,3 +1,4 @@
+import { createRenderVisualSampler } from '@opencut/media/native-kernels';
 import {
   orientedSource,
   rasterizeTextLayer,
@@ -5,7 +6,6 @@ import {
 } from '@opencut/media';
 import type { VisualTimelineClip } from '@opencut/media';
 import {
-  evaluateVisual,
   transitionLayerGeometry,
   transitionProgress,
   usesLayerTransform,
@@ -75,6 +75,7 @@ async function resolveLayout(
   clip: VisualTimelineClip,
   frame: number,
   groups: ReadonlyMap<string, VisualGroup>,
+  evaluateVisual: ReturnType<typeof createRenderVisualSampler>,
   signal?: AbortSignal,
   ramp?: TransitionRamp,
 ): Promise<Layout> {
@@ -359,6 +360,7 @@ export async function inspectVideoLayout(
   video: CompiledVideo,
   options: { burnSubtitles?: boolean; signal?: AbortSignal | undefined } = {},
 ) {
+  const sampleVisual = createRenderVisualSampler();
   const { signal, burnSubtitles = true } = options;
   const checks: LayoutCheck[] = [];
   const assertions = video.layoutAssertions;
@@ -402,13 +404,15 @@ export async function inspectVideoLayout(
         transition,
         frame,
         groups,
+        sampleVisual,
         signal,
         transition.ramp,
       );
-    if (clip.animation) return resolveLayout(plan, clip, frame, groups, signal);
+    if (clip.animation)
+      return resolveLayout(plan, clip, frame, groups, sampleVisual, signal);
     let layout = staticLayouts.get(clip);
     if (!layout) {
-      layout = resolveLayout(plan, clip, frame, groups, signal);
+      layout = resolveLayout(plan, clip, frame, groups, sampleVisual, signal);
       staticLayouts.set(clip, layout);
     }
     return layout;

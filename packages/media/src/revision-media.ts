@@ -1,6 +1,5 @@
-import { countDecodedVideo } from './media-engine.js';
-import { createHash } from 'node:crypto';
-import { open, writeFile } from 'node:fs/promises';
+import { countDecodedVideo, scanPicturePackets } from './media-engine.js';
+import { writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { MediaError, runMediaTool } from './process.js';
 import { probeMedia, sameFrameRate } from './probe.js';
@@ -11,7 +10,7 @@ import type { RenderProgress } from './render-progress.js';
 
 type Rate = { numerator: number; denominator: number };
 
-type EncodedPacket = {
+export type EncodedPacket = {
   pts: number;
   dts: number;
   duration: number;
@@ -20,6 +19,22 @@ type EncodedPacket = {
   pos: string;
   flags: string;
 };
+
+export interface PicturePackets {
+  extradataHash: string;
+  step: number;
+  packetHash: string;
+  timingHash: string;
+  frameCount: number;
+  metadata: NonNullable<MediaMetadata['video']> & {
+    timeBase: string;
+    width: number;
+    height: number;
+    frameRateRatio: string;
+  };
+  packets: EncodedPacket[];
+  access?: { path: string; frames: number[] };
+}
 
 const packetTimingFields = {
   pts: 'Video presentation timestamp (PTS)',
@@ -96,16 +111,55 @@ function verifyPacketTiming(
 }
 
 export class PicturePacketBufferLimitError extends MediaError {
-  constructor(cause: unknown) {
-    super('The encoded picture exceeds the packet verification buffer.', {
-      cause,
-    });
+  constructor(cause?: unknown) {
+    super(
+      'The encoded picture exceeds the packet verification buffer.',
+      cause === undefined ? undefined : { cause },
+    );
   }
 }
 
-/** Inspect packet boundaries and codec initialization data on a constant frame grid. */
-export async function inspectPicturePackets(
+async function verifiedPacketScan(
+  path: string,
+  timeBase: string,
+  details: boolean,
+  accessCodec: string | undefined,
+  signal?: AbortSignal,
+) {
+  const unit = `ticks (${timeBase} seconds per tick)`;
+  const result = await scanPicturePackets(
+    path,
+    timeBase,
+    details,
+    accessCodec,
+    signal,
+  );
+  switch (result.status) {
+    case 'limit':
+      throw new PicturePacketBufferLimitError();
+    case 'missing':
+      throw new MediaError(
+        'Picture packets lack timestamps, durations, or codec initialization data.',
+      );
+    case 'timing':
+      throw new PictureTimestampError(
+        {
+          field: packetTimingFields[result.field],
+          expected: result.expected,
+          actual: result.actual,
+          unit,
+        },
+        result.frame,
+      );
+    case 'ready':
+      return result;
+  }
+}
+
+async function inspectPicture(
   file: string,
+  details: boolean,
+  includeAccess: boolean,
   signal?: AbortSignal,
 ) {
   const path = resolve(file);
@@ -120,96 +174,63 @@ export async function inspectPicturePackets(
       'Picture needs a video stream with a valid frame rate and time base.',
     );
   verifyStreamStartTime('Video', video.startTimeSeconds);
-  const result = await runMediaTool(
-    'ffprobe',
-    [
-      '-v',
-      'error',
-      '-select_streams',
-      'v:0',
-      '-show_packets',
-      '-show_streams',
-      '-show_data_hash',
-      'sha256',
-      '-show_entries',
-      'packet=pts,dts,duration,size,data_hash,pos,flags:stream=extradata_hash',
-      '-of',
-      'json',
-      path,
-    ],
-    64 * 1024 * 1024,
-    600_000,
-    { signal, stage: 'verifying encoded picture packets' },
-  ).catch((error: unknown) => {
-    if (
-      error instanceof MediaError &&
-      error.cause instanceof Error &&
-      'code' in error.cause &&
-      error.cause.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
-    )
-      throw new PicturePacketBufferLimitError(error);
-    throw error;
-  });
-  const { streams, packets } = JSON.parse(result.toString()) as {
-    streams?: { extradata_hash?: string }[];
-    packets?: EncodedPacket[];
-  };
-  const extra = streams?.[0]?.extradata_hash;
-  if (
-    !extra ||
-    !packets?.length ||
-    packets.some(
-      ({ pts, dts, duration, data_hash }) =>
-        ![pts, dts, duration].every(Number.isSafeInteger) ||
-        duration <= 0 ||
-        !data_hash,
-    )
-  )
-    throw new MediaError(
-      'Picture packets lack timestamps, durations, or codec initialization data.',
-    );
-  const step = packets[0]!.duration;
-  const firstDts = packets[0]!.dts;
   const [n, d] = video.timeBase.split('/').map(Number) as [number, number];
   if (!Number.isSafeInteger(n) || !Number.isSafeInteger(d) || n <= 0 || d <= 0)
     throw new MediaError(`Invalid video time base '${video.timeBase}'.`);
-  const unit = `ticks (${video.timeBase} seconds per tick)`;
-  const presentationTimes = packets.map(({ pts }) => pts).sort((a, b) => a - b);
-  for (const [frame, pts] of presentationTimes.entries())
-    verifyPacketTiming('pts', frame * step, pts, unit, frame);
-  for (const [index, { pts, dts, duration }] of packets.entries()) {
-    const frame = pts / step;
-    verifyPacketTiming('dts', firstDts + index * step, dts, unit, frame);
-    verifyPacketTiming('duration', step, duration, unit, frame);
-  }
-  if (!sameFrameRate(video.frameRateRatio, d, n * step))
+  const result = await verifiedPacketScan(
+    path,
+    video.timeBase,
+    details,
+    includeAccess ? (video.codec ?? '') : undefined,
+    signal,
+  );
+  if (!sameFrameRate(video.frameRateRatio, d, n * result.step))
     throw new PictureTimestampError({
       field: 'Video frame rate',
-      expected: `${d}/${n * step}`,
+      expected: `${d}/${n * result.step}`,
       actual: video.frameRateRatio,
       unit: 'fps',
     });
-  const digest = (value: unknown) =>
-    createHash('sha256').update(JSON.stringify(value)).digest('hex');
   return {
-    extradataHash: extra,
-    packets,
-    step,
-    packetHash: digest([
-      extra,
-      packets.map(({ size, data_hash }) => [size, data_hash]),
-    ]),
-    timingHash: digest([
-      video.timeBase,
-      packets.map(({ pts, dts, duration }) => [pts, dts, duration]),
-    ]),
-    frameCount: packets.length,
+    extradataHash: result.extradataHash,
+    step: result.step,
+    packetHash: result.packetHash,
+    timingHash: result.timingHash,
+    frameCount: result.frameCount,
+    packets: result.packets,
+    randomAccess: result.randomAccess,
     metadata: {
       ...video,
+      timeBase: video.timeBase,
       width: video.width,
       height: video.height,
       frameRateRatio: video.frameRateRatio,
     },
+  };
+}
+
+/** Inspect packet boundaries and codec initialization data on a constant frame grid. */
+export async function inspectPicturePackets(
+  file: string,
+  signal?: AbortSignal,
+  includeAccess = false,
+): Promise<PicturePackets> {
+  const { packets, randomAccess, ...picture } = await inspectPicture(
+    file,
+    true,
+    includeAccess,
+    signal,
+  );
+  if (!packets)
+    throw new MediaError(
+      'OpenCut returned an incomplete picture packet index.',
+    );
+  return {
+    ...picture,
+    packets,
+    ...(randomAccess && {
+      access: { path: resolve(file), frames: randomAccess },
+    }),
   };
 }
 
@@ -218,7 +239,9 @@ export async function inspectEncodedPicture(
   file: string,
   signal?: AbortSignal,
 ) {
-  return describeEncodedPicture(await inspectPicturePackets(file, signal));
+  return describeEncodedPicture(
+    await inspectPicture(file, false, false, signal),
+  );
 }
 
 export function describeEncodedPicture({
@@ -226,11 +249,12 @@ export function describeEncodedPicture({
   timingHash,
   frameCount,
   metadata,
-}: PicturePackets) {
+}: Pick<
+  PicturePackets,
+  'packetHash' | 'timingHash' | 'frameCount' | 'metadata'
+>) {
   return { packetHash, timingHash, frameCount, metadata };
 }
-
-export type PicturePackets = Awaited<ReturnType<typeof inspectPicturePackets>>;
 
 export function verifyMuxedPictureTiming(
   expected: PicturePackets,
@@ -269,61 +293,30 @@ export async function randomAccessFrames(
   picture: PicturePackets,
   signal?: AbortSignal,
 ) {
-  const { packets, step, metadata } = picture;
-  const suffixMin = Array<number>(packets.length + 1);
-  suffixMin[packets.length] = Infinity;
-  for (let i = packets.length - 1; i >= 0; i--)
-    suffixMin[i] = Math.min(packets[i]!.pts, suffixMin[i + 1]!);
-  let prefixMax = -Infinity;
-  const starts: number[] = [];
-  const file = await open(path, 'r');
-  try {
-    for (const [index, packet] of packets.entries()) {
-      signal?.throwIfAborted();
-      const boundary =
-        packet.pts > prefixMax && packet.pts === suffixMin[index];
-      prefixMax = Math.max(prefixMax, packet.pts);
-      if (!boundary || !packet.flags.includes('K')) continue;
-      const offset = Number(packet.pos);
-      const size = Number(packet.size);
-      if (
-        !Number.isSafeInteger(offset) ||
-        offset < 0 ||
-        !Number.isSafeInteger(size) ||
-        size < 6
-      )
-        continue;
-      const header = Buffer.alloc(6);
-      for (let nal = 0; nal + header.length <= size;) {
-        const { bytesRead } = await file.read(
-          header,
-          0,
-          header.length,
-          offset + nal,
-        );
-        if (bytesRead !== header.length) break;
-        // OpenCut MP4 outputs use four-byte NAL lengths. A packet with a
-        // different layout must fail this probe and fall back to a full render.
-        const length = header.readUInt32BE();
-        if (length < 2 || nal + 4 + length > size) break;
-        const type =
-          metadata.codec === 'h264' ? header[4]! & 31 : (header[4]! >> 1) & 63;
-        const slices =
-          metadata.codec === 'h264' ? type >= 1 && type <= 5 : type < 32;
-        if (slices) {
-          const independent =
-            metadata.codec === 'h264' ? type === 5 : type >= 16 && type <= 21;
-          if (independent) starts.push(packet.pts / step);
-          break;
-        }
-        nal += 4 + length;
-      }
-    }
-  } finally {
-    await file.close();
-  }
-  return starts;
+  signal?.throwIfAborted();
+  const file = resolve(path);
+  if (picture.access?.path === file) return [...picture.access.frames];
+  const scanned = await verifiedPacketScan(
+    file,
+    picture.metadata.timeBase,
+    false,
+    picture.metadata.codec ?? '',
+    signal,
+  );
+  if (
+    scanned.packetHash !== picture.packetHash ||
+    scanned.timingHash !== picture.timingHash
+  )
+    throw new MediaError(
+      'Picture packets changed during random access inspection.',
+    );
+  if (!scanned.randomAccess)
+    throw new MediaError(
+      'OpenCut returned an incomplete picture access index.',
+    );
+  return scanned.randomAccess;
 }
+
 export interface ReviewClipOptions {
   source: string;
   output: string;

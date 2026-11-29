@@ -8,6 +8,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./native-kernels": {
+      "types": "./dist/native-kernels.d.ts",
+      "import": "./dist/native-kernels.js"
+    },
     "./render-options": {
       "types": "./dist/render-options.d.ts",
       "import": "./dist/render-options.js"

@@ -723,6 +723,65 @@ test('export verification publishes paired samples, checks boundary luma and com
   );
 });
 
+test('export verification matches an MP4 with a pipe in the audio handler name against itself', async (t) => {
+  const directory = await mkdtemp(join(fixtureDirectory, 'audio-handler-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'video.mp4');
+  const handler = 'News|index=42';
+  ffmpeg([
+    '-f',
+    'lavfi',
+    '-i',
+    'color=c=gray:s=96x128:r=24:d=0.5',
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=frequency=440:duration=0.5',
+    '-c:v',
+    'libx264',
+    '-c:a',
+    'aac',
+    '-metadata:s:a:0',
+    `handler_name=${handler}`,
+    path,
+  ]);
+  assert.equal(
+    command('ffprobe', [
+      '-v',
+      'error',
+      '-select_streams',
+      'a:0',
+      '-show_entries',
+      'stream_tags=handler_name',
+      '-of',
+      'default=nw=1:nk=1',
+      path,
+    ])
+      .toString()
+      .trim(),
+    handler,
+  );
+
+  const report = json(
+    'verify',
+    'export',
+    path,
+    '--against',
+    path,
+    '--audio-master',
+    path,
+    '--output',
+    join(directory, 'report'),
+    '--frames',
+    '0',
+  ).data;
+  assert.equal(report.ok, true);
+  assert.equal(report.audio.content.passed, true);
+  assert.equal(report.audio.timing.passed, true);
+  assert.equal(report.audio.tracks.length, 1);
+  assert.ok(report.audio.tracks[0].actualPackets > 0);
+});
+
 test('export verification pairs 30 and 60 fps by time and detects unsampled clock and audio shifts', async (t) => {
   const directory = await mkdtemp(
     join(fixtureDirectory, 'cross-rate-verification-'),

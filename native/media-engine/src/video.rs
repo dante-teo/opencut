@@ -1,12 +1,12 @@
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufReader, Read, Write};
 
 use serde::Deserialize;
 
 use crate::Result;
+use crate::probe_records::{MAX_RECORD_BYTES, MAX_SAFE_TICK, read_record};
 
-const MAX_SAFE_TICK: i64 = (1 << 53) - 1;
 const MAX_RECORDS: usize = (32 * 1024 * 1024 - 8) / 24;
-const MAX_LINE: u64 = 64 * 1024;
+const MAX_COUNT_BYTES: usize = 64 * 1024;
 const UNAVAILABLE: i64 = i64::MIN;
 
 fn optional_tick(value: &str) -> Result<Option<i64>> {
@@ -27,14 +27,11 @@ pub fn index(source: impl Read, mut output: impl Write) -> Result<()> {
     let mut previous = 0;
     let mut count = 0;
     loop {
-        line.clear();
-        let bytes = Read::by_ref(&mut reader)
-            .take(MAX_LINE + 1)
-            .read_line(&mut line)?;
+        let bytes = read_record(&mut reader, &mut line)?;
         if bytes == 0 {
             break;
         }
-        if bytes as u64 > MAX_LINE {
+        if bytes > MAX_RECORD_BYTES {
             return Err("FFprobe returned an oversized MP4 frame record.".into());
         }
         let mut fields = line.trim_end().split('|');
@@ -92,8 +89,10 @@ pub fn count(source: impl Read, mut output: impl Write) -> Result<()> {
     }
 
     let mut data = Vec::new();
-    source.take(MAX_LINE + 1).read_to_end(&mut data)?;
-    if data.len() as u64 > MAX_LINE {
+    source
+        .take((MAX_COUNT_BYTES + 1) as u64)
+        .read_to_end(&mut data)?;
+    if data.len() > MAX_COUNT_BYTES {
         return Err("FFprobe returned an oversized decoded frame count.".into());
     }
     let response: Counts = serde_json::from_slice(&data)?;

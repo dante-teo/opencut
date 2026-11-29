@@ -123,6 +123,15 @@ export function renderAllocationLimit() {
   return budget && Math.min(budget.maxNativeBytes, 2_147_483_647);
 }
 
+export function renderFileLimit() {
+  const limit = storage.getStore()?.remainingBytes;
+  if (limit !== undefined && limit < 1024)
+    throw new MediaError(
+      'Render has less than 1024 bytes of temporary disk budget remaining.',
+    );
+  return limit === undefined ? undefined : Math.floor(limit / 1024) * 1024;
+}
+
 /** Bound individual writes at the OS level before charging the finished file. */
 export function renderToolCommand(
   tool: string,
@@ -136,19 +145,15 @@ export function renderToolCommand(
     (tool === 'ffmpeg' || tool === 'ffprobe') && allocation !== undefined
       ? ['-max_alloc', String(allocation), ...args]
       : args;
-  if (!writesFile || budget.remainingBytes === undefined)
-    return { tool, args: bounded };
-  if (budget.remainingBytes < 1024)
-    throw new MediaError(
-      'Render has less than 1024 bytes of temporary disk budget remaining.',
-    );
+  const limit = writesFile ? renderFileLimit() : undefined;
+  if (limit === undefined) return { tool, args: bounded };
   return {
     tool: '/bin/bash',
     args: [
       '-c',
       'ulimit -f "$1" || exit 125; shift; exec "$@"',
       'opencut-render',
-      String(Math.floor(budget.remainingBytes / 1024)),
+      String(limit / 1024),
       tool,
       ...bounded,
     ],

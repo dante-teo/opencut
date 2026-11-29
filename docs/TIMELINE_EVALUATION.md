@@ -69,7 +69,8 @@ Overlapping cues stack upward. Lane heights stay fixed within a connected
 overlap group, so a tall cue in a separate group leaves the later stack's
 positions unchanged.
 
-Times use existing safe-integer rationals and bigint intermediate arithmetic.
+Times use safe-integer rational fields and exact intermediate arithmetic,
+including wide integers in the Rust timeline kernel.
 Frame queries multiply the absolute frame index by the project frame period;
 there is no floating-point accumulation or conversion through source FPS. Mixed
 source rates do not change source-time mapping. This is a request for a media

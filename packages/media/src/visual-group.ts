@@ -1,6 +1,6 @@
 import type { VisualGroup } from '@opencut/shared';
 
-export interface GroupSurfaces {
+interface GroupSurfaces {
   style: VisualGroup;
   backdrop: string;
   content: string;
@@ -8,16 +8,16 @@ export interface GroupSurfaces {
   id: number;
 }
 
-export function transparentGroupSurface(
+function transparentGroupSurface(
   label: string,
   width: number,
   height: number,
-  { start, end, numerator, denominator }: GroupClock,
+  { start, end, numerator, denominator }: PictureClock,
 ) {
   return `color=c=black@0:s=${width}x${height}:r=${numerator}/${denominator},format=rgba,trim=end_frame=${end - start},settb=1/${numerator},setpts=(N+${start})*${denominator}[${label}]`;
 }
 
-interface GroupClock {
+export interface PictureClock {
   start: number;
   end: number;
   numerator: number;
@@ -25,12 +25,12 @@ interface GroupClock {
 }
 
 /** Flatten one isolated subtree and merge it into the current program backdrop. */
-export function compositeGroup(
+function compositeGroup(
   filters: string[],
   { style, backdrop, content, matte, id }: GroupSurfaces,
   width: number,
   height: number,
-  clock: GroupClock,
+  clock: PictureClock,
 ) {
   const name = (kind: string) => `group${id}${kind}`;
   let foreground = content;
@@ -119,4 +119,98 @@ export function compositeGroup(
   }
   overlay(background, foreground, name('output'));
   return name('output');
+}
+
+interface Placement {
+  x: number;
+  y: number;
+  hold: boolean;
+}
+
+interface Span {
+  startFrame: number;
+  endFrame: number;
+}
+
+export function legacyPictureCompositor(
+  filters: string[],
+  width: number,
+  height: number,
+  clock: PictureClock,
+) {
+  const { start, end, numerator, denominator } = clock;
+  const enabled = (from: number, to: number) =>
+    `gte(n,${from - start})*lt(n,${to - start})`;
+  let canvas = 'canvas0';
+  let canvasId = 0;
+  let group: GroupSurfaces | undefined;
+  function overlay(
+    label: string,
+    { x, y, hold }: Placement,
+    from: number,
+    to: number,
+    excluded: readonly Span[] = [],
+  ) {
+    const sync = hold ? 'repeatlast=1' : 'eof_action=pass:repeatlast=0';
+    const gate =
+      enabled(from, to) +
+      excluded
+        .map(
+          ({ startFrame, endFrame }) => `*(1-${enabled(startFrame, endFrame)})`,
+        )
+        .join('');
+    const next = `canvas${++canvasId}`;
+    filters.push(
+      `[${canvas}][${label}]overlay=x=${x}:y=${y}:${sync}:format=rgb:alpha=straight:enable='${gate}'[${next}]`,
+    );
+    canvas = next;
+  }
+  return {
+    get canvas() {
+      return canvas;
+    },
+    background(color: string) {
+      filters.push(
+        `color=c=${color}:s=${width}x${height}:r=${numerator}/${denominator},` +
+          `format=rgba,trim=end_frame=${end - start},settb=1/${numerator},setpts=(N+${start})*${denominator}[canvas0]`,
+      );
+    },
+    beginGroup(id: number, style: VisualGroup, track?: string) {
+      if (!group) {
+        const content = `group${id}content`;
+        const matte = style.matte ? `group${id}matte` : undefined;
+        filters.push(transparentGroupSurface(content, width, height, clock));
+        if (matte)
+          filters.push(transparentGroupSurface(matte, width, height, clock));
+        group = { id, style, backdrop: canvas, content, matte };
+      }
+      canvas = track === group.style.matte ? group.matte! : group.content;
+    },
+    endLayer(track?: string) {
+      if (!group) return;
+      if (track === group.style.matte) group.matte = canvas;
+      else group.content = canvas;
+    },
+    finishGroup() {
+      if (!group) return;
+      canvas = compositeGroup(filters, group, width, height, clock);
+      group = undefined;
+    },
+    resumeBackdrop(input: number) {
+      canvas = `canvas${++canvasId}`;
+      filters.push(
+        `[${input}:v]format=rgba,settb=1/${numerator},setpts=(N+${start})*${denominator}[${canvas}]`,
+      );
+    },
+    overlay,
+    blendTransition(label: string, from: number, to: number) {
+      // Blend weighted premultiplied color and alpha before overlaying the pair.
+      filters.push(
+        `[${label}out]format=gbrap,premultiply=inplace=1[${label}a]`,
+        `[${label}in]format=gbrap,premultiply=inplace=1[${label}b]`,
+        `[${label}a][${label}b]blend=all_mode=addition:shortest=1,unpremultiply=inplace=1,format=rgba[${label}]`,
+      );
+      overlay(label, { x: 0, y: 0, hold: false }, from, to);
+    },
+  };
 }

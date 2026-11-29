@@ -141,13 +141,17 @@ const delivery = file.includes('/.opencut-picture-revision-') && file.endsWith('
 const metadata = args.includes('-show_format');
 const packets = args.includes('-show_packets');
 let output = result.stdout;
-if (args.includes('json') && (metadata || packets)) {
+if (packets && args.includes('compact=p=1:nk=0')) {
+  if (fault === 'join' && file.endsWith('/joined.mp4')) {
+    output = output.replace('|pts=24|', '|pts=25|');
+  } else if (delivery && fault === 'dts') {
+    output = output.replace(/\\|dts=(-?\\d+)\\|/g, (_, value) => '|dts=' + (Number(value) - 1) + '|');
+  }
+} else if (args.includes('json') && metadata) {
   const data = JSON.parse(output);
   if (fault === 'segment' && metadata && file.endsWith('/part-1.mp4')) {
     data.streams.find((stream) => stream.codec_type === 'video').start_time = '0.016667';
-  } else if (fault === 'join' && packets && file.endsWith('/joined.mp4')) {
-    data.packets.find((packet) => packet.pts === 24).pts = 25;
-  } else if (delivery && metadata) {
+  } else if (delivery) {
     const audio = data.streams.find((stream) => stream.codec_type === 'audio');
     const video = data.streams.find((stream) => stream.codec_type === 'video');
     if (fault === 'audio-start') audio.start_time = '0.02';
@@ -155,8 +159,6 @@ if (args.includes('json') && (metadata || packets)) {
     if (fault === 'video-end') video.duration_ts = 30;
     if (fault === 'container-duration') data.format.duration = '0.5';
     if (fault === 'frame-rate') video.avg_frame_rate = '30/1';
-  } else if (delivery && packets && fault === 'dts') {
-    for (const packet of data.packets) packet.dts -= 1;
   }
   output = JSON.stringify(data);
 }

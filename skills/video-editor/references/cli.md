@@ -117,7 +117,8 @@ samples, full frame-clock results and luma checks. Use `--timestamps` to
 compare the preview and export at the same presentation times, including
 when their frame rates differ. Set `--expect-fps` for the delivery rate.
 Add `--audio-master master.mp4` when delivery requires exact audio packet
-content and timing. See the
+content and timing. The audio check ignores stream tags such as MP4 audio
+handler names. See the
 [CLI verification reference](../../../docs/CLI.md#post-export-verification).
 
 ## Review an exact export

@@ -1,3 +1,4 @@
+import { nativeKernels } from '@opencut/media/native-kernels';
 import type { z } from 'zod';
 import {
   addTimes,
@@ -43,20 +44,7 @@ function mapPosition(
   to: RationalTime,
   rate: ClipSpeed,
 ) {
-  const timeDenominator = BigInt(time.denominator);
-  const fromDenominator = BigInt(from.denominator);
-  const toDenominator = BigInt(to.denominator);
-  const offsetDenominator =
-    timeDenominator * fromDenominator * BigInt(rate.denominator);
-  return {
-    numerator:
-      (BigInt(time.numerator) * fromDenominator -
-        BigInt(from.numerator) * timeDenominator) *
-        BigInt(rate.numerator) *
-        toDenominator +
-      BigInt(to.numerator) * offsetDenominator,
-    denominator: offsetDenominator * toDenominator,
-  };
+  return nativeKernels().mapTimelinePosition(time, from, to, rate);
 }
 
 export function clipDuration(clip: ClipTiming): RationalTime {

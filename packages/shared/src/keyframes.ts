@@ -145,11 +145,13 @@ export function keyframeProgress(
   return Number(elapsed.n * span.d) / Number(elapsed.d * span.n);
 }
 
-export function sampleKeyframes(
+export type KeyframeLocator = (
   keys: readonly VisualKeyframe[],
   time: KeyframeTime,
-  start: KeyframeTime = zero,
-): number {
+  start: KeyframeTime,
+) => { right: number; progress: number };
+
+const locateKeyframe: KeyframeLocator = (keys, time, start) => {
   const offset = difference(time, start);
   const relative = (key: KeyframeTime) =>
     offset.n * BigInt(key.denominator) - BigInt(key.numerator) * offset.d;
@@ -160,16 +162,31 @@ export function sampleKeyframes(
     if (relative(keys[mid]!.time) >= 0n) lo = mid + 1;
     else hi = mid;
   }
-  if (lo === 0) return curveValue(keys[0]!);
-  const left = keys[lo - 1]!;
-  const startValue = curveValue(left);
+  const left = keys[lo - 1];
   const right = keys[lo];
+  if (!left || !right) return { right: lo, progress: 0 };
+  const span = difference(right.time, left.time);
+  return {
+    right: lo,
+    progress:
+      Number(relative(left.time) * BigInt(right.time.denominator)) /
+      Number(offset.d * span.n),
+  };
+};
+
+export function sampleKeyframes(
+  keys: readonly VisualKeyframe[],
+  time: KeyframeTime,
+  start: KeyframeTime = zero,
+  locate = locateKeyframe,
+): number {
+  const { right: index, progress: t } = locate(keys, time, start);
+  if (index === 0) return curveValue(keys[0]!);
+  const left = keys[index - 1]!;
+  const startValue = curveValue(left);
+  const right = keys[index];
   if (!right) return startValue;
   const endValue = curveValue(right);
-  const span = difference(right.time, left.time);
-  const t =
-    Number(relative(left.time) * BigInt(right.time.denominator)) /
-    Number(offset.d * span.n);
   if (typeof left.easing !== 'string') {
     const [from, to] = left.curve ?? [0, 1];
     const a = ease(from, left.easing);
@@ -197,6 +214,7 @@ export function evaluateVisual<T extends VisualTransform>(
   keyframes: VisualKeyframes | undefined,
   time: KeyframeTime,
   start?: KeyframeTime,
+  locate?: KeyframeLocator,
 ): T {
   if (!keyframes) return visual;
   const result = { ...visual };
@@ -205,7 +223,7 @@ export function evaluateVisual<T extends VisualTransform>(
     if (keys?.length)
       result[property] = clampVisualValue(
         property,
-        sampleKeyframes(keys, time, start),
+        sampleKeyframes(keys, time, start, locate),
       );
   }
   return result;
