@@ -48,9 +48,8 @@ variable-frame-rate gap against sequential decoding.
 
 ## Picture backend parity
 
-The Rust picture backend is the default for preview and export. The
-[picture backend parity test](../tests/integration/picture-backend.native.spec.ts)
-runs both backends against the same `.video.ts` definition with a React widget,
+The Rust picture backend is the default for preview and export. The repository
+test at `tests/integration/picture-backend.native.spec.ts` runs both backends against the same `.video.ts` definition with a React widget,
 inline SVG, standalone SVG with text, a transformed title, source cropping,
 a transition, and a visual group with a matte. It compares decoded preview
 and export pixels, checks exact project timestamps, and verifies that Rust
