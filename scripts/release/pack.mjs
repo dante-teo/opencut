@@ -206,6 +206,7 @@ function auditNative(path) {
       'video-interpolate',
     ].map((name) => join(path, 'node_modules/@opencut/media/dist', name)),
     join(path, 'dist/system-probe'),
+    join(path, 'dist/opencut-live-preview'),
   ];
   for (const file of binaries) {
     if (run(file, ['--version']).trim() !== version)
@@ -213,6 +214,17 @@ function auditNative(path) {
   }
   if (run(binaries[0], ['--protocol']).trim() !== `${version} 4`)
     throw new Error('Native media engine protocol does not match OpenCut.');
+  for (const file of [
+    'live-adapter.js',
+    'live-web/index.html',
+    'live-web/style.css',
+    'live-web/app.js',
+    'live-web/protocol.js',
+    'live-web/timeline.js',
+  ]) {
+    if (!existsSync(join(path, 'dist', file)))
+      throw new Error('Missing bundled Live Preview file: ' + file);
+  }
   const modules = join(path, 'node_modules');
   const kernels = join(modules, '@opencut/media/dist/opencut-kernels.node');
   if (!existsSync(kernels))

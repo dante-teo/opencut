@@ -39,6 +39,33 @@ export function evenlySpacedFrames(start: number, end: number, count: number) {
 
 /** Inspect and render a compiled definition on its project frame grid. */
 export function previewVideo(video: CompiledVideo) {
+  return createVideoPreview(video, false);
+}
+
+/** Create renderers for a revision whose sources are already private snapshots. */
+export function previewPinnedVideo(
+  video: CompiledVideo,
+  pinnedPlan: Awaited<ReturnType<CompiledVideo['resolveRender']>>,
+) {
+  const { frame, clip } = createVideoPreview(video, false, pinnedPlan);
+  return {
+    frame,
+    clip,
+    full(output: string, options?: Parameters<typeof clip>[2]) {
+      return createVideoPreview(video, true, pinnedPlan).clip(
+        { startFrame: 0, endFrame: video.frameCount },
+        output,
+        options,
+      );
+    },
+  };
+}
+
+function createVideoPreview(
+  video: CompiledVideo,
+  fullPlayback: boolean,
+  pinnedPlan?: Awaited<ReturnType<CompiledVideo['resolveRender']>>,
+) {
   const { project, path, frameCount } = video;
   const { frameRate } = project.settings;
   const base = {
@@ -72,21 +99,34 @@ export function previewVideo(video: CompiledVideo) {
     async frame(
       position: PreviewPosition,
       output: string,
-      options: VideoPreviewOptions = {},
+      options: VideoPreviewOptions &
+        Pick<RenderControls, 'audioComparison'> & {
+          previewAtSize?: boolean;
+        } = {},
     ) {
       const frame = previewFrameIndex(position, frameRate);
       const selection = range(frame, frame + 1);
       const quality = options.quality ?? 'fast';
       const revision = await video.forQuality(quality, true, options.signal);
-      const result = await withRenderSources(revision, options.signal, (plan) =>
-        renderTimelineFrame({
-          ...plan,
-          signal: options.signal,
-          maxDimension: options.maxDimension,
-          quality,
-          output,
-          range: selection,
-        }),
+      const { previewAtSize, audioComparison } = options;
+      const result = await withRenderSources(
+        revision,
+        options.signal,
+        (plan) =>
+          renderTimelineFrame({
+            ...plan,
+            signal: options.signal,
+            maxDimension: options.maxDimension,
+            previewAtSize,
+            audioComparison,
+            quality,
+            output,
+            range: selection,
+          }),
+        {
+          audioComparison,
+          ...(revision === video && pinnedPlan && { pinnedPlan }),
+        },
       );
       return previewFrameSchema.parse({
         ...base,
@@ -182,8 +222,9 @@ export function previewVideo(video: CompiledVideo) {
         selection.endFrame,
       );
       if (
+        !fullPlayback &&
         BigInt(endFrame - startFrame) * BigInt(frameRate.denominator) >
-        30n * BigInt(frameRate.numerator)
+          30n * BigInt(frameRate.numerator)
       )
         throw new VideoPreviewRangeError(
           'Preview clips are limited to 30 seconds; select a shorter range.',
@@ -244,7 +285,11 @@ export function previewVideo(video: CompiledVideo) {
             output,
             range: { startFrame, endFrame },
           }),
-        { ...audioControls, pictureCacheDirectory },
+        {
+          ...audioControls,
+          pictureCacheDirectory,
+          ...(revision === video && pinnedPlan && { pinnedPlan }),
+        },
       );
       const result = previewClipSchema.parse({
         ...base,

@@ -73,6 +73,7 @@ export async function withRenderBudget<T>(
 export async function withDefaultRenderBudget<T>(
   signal: AbortSignal | undefined,
   render: () => Promise<T>,
+  limits: { maxTemporaryBytes?: number } = {},
 ) {
   if (storage.getStore() || !['darwin', 'linux'].includes(process.platform))
     return render();
@@ -84,6 +85,7 @@ export async function withDefaultRenderBudget<T>(
   const { nativeBudgetBytes } = hostRenderResources();
   return withRenderBudget(
     {
+      ...limits,
       maxNativeBytes:
         pressure === 'warning'
           ? Math.floor(nativeBudgetBytes / 2)

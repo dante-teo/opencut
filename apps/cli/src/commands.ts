@@ -83,6 +83,9 @@ const optionTypes = {
   count: { type: 'string' },
   columns: { type: 'string' },
   watch: { type: 'boolean' },
+  ui: { type: 'boolean' },
+  'no-open': { type: 'boolean' },
+  'watch-file': { type: 'string', multiple: true },
   directory: { type: 'string' },
   result: { type: 'string' },
   json: { type: 'boolean' },
@@ -270,8 +273,17 @@ const commands = {
     ],
   },
   preview: {
-    args: `${definition} --watch [--size <64..1920>] ${qualityOption} ${mixUsage} ${params}`,
-    options: ['watch', 'size', 'params', ...previewOptions, ...mixOptions],
+    args: `${definition} --watch [--json | --ui [--no-open] [--watch-file <path>]…] [--size <64..1920>] ${qualityOption} ${mixUsage} ${params}`,
+    options: [
+      'watch',
+      'ui',
+      'no-open',
+      'watch-file',
+      'size',
+      'params',
+      ...previewOptions,
+      ...mixOptions,
+    ],
   },
   'preview frame': {
     args: `${definition} ${position} --output <new.png> [--size <64..1920>] ${qualityOption} ${params}`,
@@ -427,6 +439,7 @@ function isSubcommand(name: Command, group: string) {
 }
 
 export function commandUsage(command: Command) {
+  if (command === 'preview') return 'opencut preview ' + commands.preview.args;
   if (command === 'doctor') return 'opencut doctor [--json [--compact]]';
   const { args } = commands[command];
   return `opencut ${command}${args ? ' ' + args : ''} [--json]`;
@@ -502,6 +515,12 @@ export function printHelp(positionals: string[], json: boolean | undefined) {
           scope === 'batch'
             ? processingOptionHelp.replace(' --recipe-workers <count>', '')
             : processingOptionHelp,
+        ]
+      : []),
+    ...(!scope || scope === 'preview'
+      ? [
+          '  --ui opens a local browser and requires --watch. --ui and --json are mutually exclusive.',
+          '  --no-open and repeatable --watch-file require --ui. Watch file paths are relative to the definition.',
         ]
       : []),
   ].join('\n');

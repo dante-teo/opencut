@@ -20,6 +20,7 @@ import { withCommandCancellation } from './cancellation.js';
 import { readParams } from './json-argument.js';
 import { readMixControls } from './mix-options.js';
 import { writeRenderProgress } from './render-progress.js';
+import { runLivePreview } from './live-preview.js';
 import { loadVideo, withDefinitionConsole } from './video.js';
 
 function printWatchStatus(
@@ -70,6 +71,10 @@ export async function runInspectionCommand(
   );
   const processing = parseProcessingControls(values);
   if (command === 'preview') {
+    if (values.ui && values.json)
+      throw new UsageError('--ui and --json are mutually exclusive.');
+    if (!values.ui && (values['no-open'] || values['watch-file']))
+      throw new UsageError('--no-open and --watch-file require --ui.');
     if (!values.watch) throw new UsageError(`Usage: ${commandUsage(command)}`);
     const maxDimension = Number(values.size ?? 640);
     if (
@@ -78,6 +83,10 @@ export async function runInspectionCommand(
       maxDimension > 1920
     )
       throw new UsageError('--size must be between 64 and 1920.');
+    if (values.ui)
+      return withCommandCancellation((signal) =>
+        runLivePreview(file, values, maxDimension, quality, processing, signal),
+      );
     return withCommandCancellation(async (signal) => {
       const watcher = await watchVideo(file, {
         ...(await readMixControls(values, signal)),

@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>OpenCut Live Preview</title>
+    <link rel="stylesheet" href="static/style.css" />
+    <script type="module" src="static/app.js"></script>
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand">Open<span>Cut</span></div>
+      <h1 id="project">Live Preview</h1>
+      <div id="connection" class="connection" role="status">Connecting</div>
+    </header>
+    <main>
+      <section class="monitor" aria-label="Video preview">
+        <div id="picture" class="picture">
+          <p id="placeholder">Waiting for the project…</p>
+        </div>
+        <div class="alerts">
+          <div id="status" role="status"></div>
+          <details id="error" hidden>
+            <summary>Preview error</summary>
+            <pre id="diagnostics"></pre>
+            <button id="retry" type="button">Retry preview</button>
+          </details>
+        </div>
+        <div class="transport" aria-label="Playback controls">
+          <div class="buttons">
+            <button
+              id="previous"
+              type="button"
+              title="Previous frame (←)"
+              aria-label="Previous frame"
+            >
+              ‹
+            </button>
+            <button
+              id="play"
+              class="play"
+              type="button"
+              title="Play or pause (Space)"
+              aria-label="Play"
+            >
+              ▶
+            </button>
+            <button
+              id="next"
+              type="button"
+              title="Next frame (→)"
+              aria-label="Next frame"
+            >
+              ›
+            </button>
+          </div>
+          <output id="time">00:00.000 / 00:00.000</output>
+          <label class="volume" for="volume">Volume</label>
+          <input
+            id="volume"
+            type="range"
+            min="0"
+            max="1"
+            step="0.01"
+            value="1"
+          />
+        </div>
+      </section>
+      <section class="editor" aria-label="Timeline">
+        <header class="editor-bar">
+          <h2>Timeline</h2>
+          <div class="zoom">
+            <label for="zoom">Zoom</label>
+            <input
+              id="zoom"
+              type="range"
+              min="0"
+              max="7"
+              step="0.1"
+              value="3"
+            />
+          </div>
+        </header>
+        <div
+          id="timeline"
+          class="timeline"
+          tabindex="0"
+          aria-label="Project timeline"
+        >
+          <div id="sheet" class="sheet"></div>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

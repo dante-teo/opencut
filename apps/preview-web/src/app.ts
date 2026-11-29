@@ -1,0 +1,724 @@
+import { clamp, clock, contains, protocol, seconds } from './protocol.js';
+import type {
+  Media,
+  Position,
+  Snapshot,
+  Timeline,
+  Version,
+} from './protocol.js';
+import { TimelineView } from './timeline.js';
+
+const byId = <T extends HTMLElement = HTMLElement>(id: string) =>
+  document.getElementById(id) as T;
+const picture = byId('picture');
+const placeholder = byId('placeholder');
+const status = byId('status');
+const error = byId<HTMLDetailsElement>('error');
+const play = byId<HTMLButtonElement>('play');
+const previous = byId<HTMLButtonElement>('previous');
+const next = byId<HTMLButtonElement>('next');
+const volume = byId<HTMLInputElement>('volume');
+const zoom = byId<HTMLInputElement>('zoom');
+const connection = byId('connection');
+const clientId = crypto.randomUUID();
+
+type Display = {
+  node: HTMLVideoElement | HTMLImageElement;
+  media: Media;
+};
+let snapshot: Snapshot | null = null;
+let shown: Version | null = null;
+let display: Display | null = null;
+let actual: Position | null = null;
+let target: Position | null = null;
+let playing = false;
+let message = '';
+let localError = '';
+let task: { generation: number; abort: AbortController } | null = null;
+let requestId = 0;
+let seekTimer: number | undefined;
+let activeSeek = false;
+
+const timeline = new TimelineView(
+  byId('timeline'),
+  byId('sheet'),
+  (frame, model, settled) => {
+    seek(frame, model, settled);
+  },
+);
+timeline.zoom(Number(zoom.value));
+
+const controls = { 'Content-Type': 'application/json' };
+async function post(endpoint: string, body: object, signal?: AbortSignal) {
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: controls,
+    body: JSON.stringify(body),
+    ...(signal && { signal }),
+  });
+  if (!response.ok) {
+    const detail = (await response.json().catch(() => ({}))) as {
+      message?: string;
+    };
+    throw new RequestFailure(
+      response.status,
+      detail.message ?? 'Live Preview could not complete this request.',
+    );
+  }
+  return response;
+}
+class RequestFailure extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const own = new Map<string, number>();
+const players = Array.from({ length: 2 }, () => {
+  const node = document.createElement('video');
+  node.playsInline = true;
+  node.preload = 'auto';
+  return node;
+});
+const playbackListeners = new WeakMap<HTMLVideoElement, AbortController>();
+let leaseRequests = Promise.resolve();
+function lease(hold: string[] = [], release: string[] = []) {
+  const request = {
+    protocol,
+    clientId,
+    generation: shown?.generation,
+    hold,
+    release,
+  };
+  const pending = leaseRequests.then(() =>
+    post('lease', request, AbortSignal.timeout(5000)),
+  );
+  leaseRequests = pending.then(
+    () => {},
+    () => {},
+  );
+  return pending;
+}
+function retain(media: Media) {
+  own.set(media.resource, (own.get(media.resource) ?? 0) + 1);
+}
+function release(media: Media) {
+  const remaining = (own.get(media.resource) ?? 1) - 1;
+  if (remaining) own.set(media.resource, remaining);
+  else {
+    own.delete(media.resource);
+    void lease([], [media.resource]).catch(() => {});
+  }
+}
+function sendPresence() {
+  void lease([...own.keys()]).catch(() => {});
+}
+setInterval(sendPresence, 15_000);
+addEventListener('pagehide', (event) => {
+  if (!event.persisted)
+    navigator.sendBeacon(
+      'lease',
+      new Blob(
+        [
+          JSON.stringify({
+            protocol,
+            clientId,
+            close: true,
+          }),
+        ],
+        { type: 'application/json' },
+      ),
+    );
+});
+addEventListener('pageshow', sendPresence);
+
+function renderState() {
+  const pending = snapshot?.candidate ?? null;
+  const model =
+    shown?.timeline ?? pending?.timeline ?? snapshot?.lastGood?.timeline;
+  timeline.show(shown, pending);
+  byId('project').textContent = model?.name ?? 'Live Preview';
+  picture.dataset.pending = String(
+    Boolean(shown && pending && shown.generation !== pending.generation),
+  );
+  const hasFrames = Boolean(model?.frameCount);
+  play.disabled = !hasFrames;
+  previous.disabled = !hasFrames;
+  next.disabled = !hasFrames;
+  play.textContent = playing ? 'Ⅱ' : '▶';
+  play.setAttribute('aria-label', playing ? 'Pause' : 'Play');
+  const diagnostics = localError || snapshot?.error?.message || '';
+  if (!diagnostics) error.open = false;
+  byId('diagnostics').textContent = diagnostics;
+  error.hidden = !diagnostics;
+  status.textContent =
+    message ||
+    (shown &&
+    pending?.generation !== shown.generation &&
+    pending &&
+    !diagnostics
+      ? 'Preparing updated preview…'
+      : '');
+  placeholder.hidden = display !== null;
+  placeholder.textContent =
+    shown && !shown.timeline.frameCount
+      ? 'The timeline is empty.'
+      : diagnostics
+        ? 'Preview unavailable'
+        : 'Preparing a preview…';
+  if (model) renderPosition(model);
+  else timeline.move(actual, target);
+}
+
+function renderPosition(model: Timeline) {
+  const frame = clamp(actual, model);
+  const stamp = clock(seconds(frame, model.frameRate));
+  const duration = clock(seconds(model.frameCount, model.frameRate));
+  byId('time').textContent =
+    stamp + ' / ' + duration + (model.frameCount ? ' · F' + frame : '');
+  timeline.move(actual, target);
+}
+
+function preferred() {
+  const candidate = snapshot?.candidate;
+  const good = snapshot?.lastGood;
+  if (!shown && good?.full && candidate?.generation !== good.generation)
+    return good;
+  return (candidate?.revision ? candidate : null) ?? good ?? shown;
+}
+
+function invalidateTask() {
+  task?.abort.abort();
+  task = null;
+}
+
+function update() {
+  const version = preferred();
+  if (task && task.generation !== version?.generation) invalidateTask();
+  renderState();
+  if (!version?.revision || task || activeSeek || localError) return;
+  if (
+    shown?.generation !== version.generation &&
+    shown?.revision === version.revision &&
+    !target
+  ) {
+    shown = version;
+    if (display) display.node.dataset.generation = String(version.generation);
+    sendPresence();
+    renderState();
+  }
+  const current =
+    display?.node instanceof HTMLVideoElement ? display.node : null;
+  if (shown?.generation === version.generation && !target) {
+    if (!playing && !current) return;
+    if (playing && current && !current.paused) return;
+  }
+  const abort = new AbortController();
+  task = { generation: version.generation, abort };
+  void prepare(version, abort.signal)
+    .catch((cause: unknown) => {
+      if (abort.signal.aborted) return;
+      if (
+        cause instanceof RequestFailure &&
+        [409, 410, 503].includes(cause.status)
+      ) {
+        window.setTimeout(update, 160);
+        return;
+      }
+      localError = cause instanceof Error ? cause.message : String(cause);
+      message = '';
+      renderState();
+    })
+    .finally(() => {
+      if (task?.abort === abort) task = null;
+    });
+}
+
+async function request(
+  version: Version,
+  frame: number,
+  kind: 'frame' | 'window',
+  signal: AbortSignal,
+) {
+  const id = ++requestId;
+  const response = await post(
+    'preview',
+    {
+      protocol,
+      clientId,
+      requestId: id,
+      generation: version.generation,
+      kind,
+      frame,
+    },
+    signal,
+  );
+  const media = (await response.json()) as Media;
+  retain(media);
+  if (
+    signal.aborted ||
+    id !== requestId ||
+    media.protocol !== protocol ||
+    media.sessionId !== snapshot?.sessionId ||
+    media.generation !== version.generation ||
+    media.requestId !== id ||
+    media.revision !== version.revision ||
+    !contains(media, frame)
+  ) {
+    release(media);
+    signal.throwIfAborted();
+    throw new RequestFailure(409, 'Preview request was superseded.');
+  }
+  return media;
+}
+
+function targetFrame(version: Version) {
+  return clamp(target ?? actual, version.timeline);
+}
+
+function dispose(current: Display | null) {
+  if (!current) return;
+  if (current.node instanceof HTMLVideoElement) {
+    playbackListeners.get(current.node)?.abort();
+    current.node.pause();
+    current.node.removeAttribute('src');
+    current.node.load();
+  } else current.node.removeAttribute('src');
+  current.node.remove();
+  release(current.media);
+}
+
+function commit(version: Version, frame: number, next: Display | null) {
+  const previous = display;
+  display = next;
+  shown = version;
+  actual = version.timeline.frameCount
+    ? { frame, rate: version.timeline.frameRate }
+    : null;
+  target = null;
+  message = '';
+  if (next) {
+    next.node.dataset.generation = String(version.generation);
+    next.node.dataset.frame = String(frame);
+    next.node.dataset.kind = next.media.kind;
+    delete next.node.dataset.staged;
+  }
+  dispose(previous);
+  sendPresence();
+  renderState();
+}
+
+function stage<T extends HTMLVideoElement | HTMLImageElement>(node: T) {
+  node.dataset.staged = '';
+  picture.append(node);
+  return node;
+}
+
+function waitFor(
+  node: HTMLImageElement | HTMLVideoElement,
+  events: string[],
+  ready: () => boolean,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  if (ready()) return Promise.resolve();
+  return new Promise<void>((resolve, reject) => {
+    const listeners = new AbortController();
+    const finish = (error?: unknown) => {
+      listeners.abort();
+      if (error) reject(error);
+      else resolve();
+    };
+    const options = { signal: listeners.signal };
+    const check = () => {
+      if (ready()) finish();
+    };
+    node.addEventListener(
+      'error',
+      () => finish(new Error('The browser could not open the preview media.')),
+      options,
+    );
+    signal.addEventListener('abort', () => finish(signal.reason), options);
+    for (const name of events) node.addEventListener(name, check, options);
+    check();
+  });
+}
+
+async function showFrame(version: Version, signal: AbortSignal) {
+  const frame = targetFrame(version);
+  const media = await request(version, frame, 'frame', signal);
+  const image = stage(new Image());
+  image.alt = '';
+  const next = { node: image, media };
+  let committed = false;
+  try {
+    const ready = waitFor(
+      image,
+      ['load'],
+      () => image.complete && image.naturalWidth > 0,
+      AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+    );
+    image.src = 'media/' + media.resource;
+    await ready;
+    if (image.decode) await image.decode();
+    signal.throwIfAborted();
+    commit(version, frame, next);
+    committed = true;
+  } finally {
+    if (!committed) dispose(next);
+  }
+}
+
+async function buffer(
+  node: HTMLVideoElement,
+  media: Media,
+  frame: number,
+  rate: Timeline['frameRate'],
+  signal: AbortSignal,
+) {
+  const timeout = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
+  await waitFor(node, ['loadedmetadata'], () => node.readyState >= 1, timeout);
+  // Center inside the requested frame to avoid a decoder selecting its prior neighbor.
+  const time = seconds(frame - media.start + 0.25, rate);
+  if (Math.abs(node.currentTime - time) > 0.001) node.currentTime = time;
+  await waitFor(
+    node,
+    ['seeked', 'loadeddata', 'canplay', 'progress'],
+    () => {
+      if (node.seeking || node.readyState < 2) return false;
+      for (let index = 0; index < node.buffered.length; index++)
+        if (
+          node.buffered.start(index) <= time &&
+          node.buffered.end(index) >=
+            Math.min(time + 0.1, node.duration - 0.001)
+        )
+          return true;
+      return false;
+    },
+    timeout,
+  );
+}
+
+function stopAtCurrentFrame() {
+  if (display?.node instanceof HTMLVideoElement) display.node.pause();
+}
+
+async function choosePlayback(
+  version: Version,
+  frame: number,
+  signal: AbortSignal,
+) {
+  const current =
+    snapshot?.candidate?.generation === version.generation
+      ? snapshot.candidate
+      : snapshot?.lastGood?.generation === version.generation
+        ? snapshot.lastGood
+        : version;
+  const full = current?.full;
+  if (full && contains(full, frame)) {
+    try {
+      await lease([full.resource]);
+      retain(full);
+      if (signal.aborted) {
+        release(full);
+        signal.throwIfAborted();
+      }
+      return full;
+    } catch (cause) {
+      if (!(cause instanceof RequestFailure) || cause.status !== 410)
+        throw cause;
+    }
+  }
+  return request(version, frame, 'window', signal);
+}
+
+async function showPlayback(version: Version, signal: AbortSignal) {
+  const rate = version.timeline.frameRate;
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+    const frame = targetFrame(version);
+    if (
+      attempt >= 2 ||
+      !display ||
+      (display.node instanceof HTMLVideoElement && display.node.paused)
+    ) {
+      stopAtCurrentFrame();
+      message = 'Buffering…';
+      renderState();
+    }
+    const media = await choosePlayback(version, frame, signal);
+    const video = stage(players.find((player) => player !== display?.node)!);
+    video.muted = true;
+    video.src = 'media/' + media.resource;
+    const next = { media, node: video };
+    let committed = false;
+    let cleared = false;
+    const clearStaging = () => {
+      if (committed || cleared) return;
+      cleared = true;
+      dispose(next);
+    };
+    signal.addEventListener('abort', clearStaging, { once: true });
+    try {
+      await buffer(video, media, frame, rate, signal);
+      const latest = targetFrame(version);
+      if (!contains(media, latest)) continue;
+      // Freeze the old video and audio before the final positioning and swap.
+      stopAtCurrentFrame();
+      if (latest !== frame) await buffer(video, media, latest, rate, signal);
+      signal.throwIfAborted();
+      commit(version, latest, next);
+      committed = true;
+      video.volume = Number(volume.value);
+      video.muted = video.volume === 0;
+      watchPlayback(video);
+      try {
+        await video.play();
+      } catch (cause) {
+        if (signal.aborted || display?.node !== video) return;
+        playing = false;
+        message =
+          cause instanceof DOMException && cause.name === 'NotAllowedError'
+            ? 'Press Play to resume.'
+            : 'Playback paused.';
+        renderState();
+      }
+      return;
+    } finally {
+      signal.removeEventListener('abort', clearStaging);
+      clearStaging();
+    }
+  }
+}
+
+async function prepare(version: Version, signal: AbortSignal) {
+  if (!version.timeline.frameCount) {
+    playing = false;
+    commit(version, 0, null);
+    return;
+  }
+  if (playing) await showPlayback(version, signal);
+  else await showFrame(version, signal);
+  if (preferred()?.generation !== version.generation && !signal.aborted)
+    queueMicrotask(() => {
+      window.setTimeout(update, 0);
+    });
+}
+
+function watchPlayback(video: HTMLVideoElement) {
+  playbackListeners.get(video)?.abort();
+  const lifetime = new AbortController();
+  playbackListeners.set(video, lifetime);
+  const options = { signal: lifetime.signal };
+  const position = (mediaTime: number) => {
+    if (!shown || display?.node !== video || video.paused) return;
+    const { media } = display;
+    const model = shown.timeline;
+    const rate = model.frameRate;
+    const frame = Math.min(
+      media.end - 1,
+      media.start +
+        Math.floor((mediaTime * rate.numerator) / rate.denominator + 0.02),
+    );
+    if (actual?.frame !== frame) {
+      actual = { frame, rate };
+      video.dataset.frame = String(frame);
+      renderPosition(model);
+    }
+  };
+  if (typeof video.requestVideoFrameCallback === 'function') {
+    let callback: number;
+    const frame: VideoFrameRequestCallback = (_, metadata) => {
+      if (display?.node !== video) return;
+      position(metadata.mediaTime);
+      callback = video.requestVideoFrameCallback(frame);
+    };
+    callback = video.requestVideoFrameCallback(frame);
+    lifetime.signal.addEventListener(
+      'abort',
+      () => video.cancelVideoFrameCallback(callback),
+      { once: true },
+    );
+  } else
+    video.addEventListener(
+      'timeupdate',
+      () => position(video.currentTime),
+      options,
+    );
+  video.addEventListener(
+    'waiting',
+    () => {
+      if (display?.node !== video || !playing) return;
+      message = 'Buffering…';
+      renderState();
+    },
+    options,
+  );
+  video.addEventListener(
+    'playing',
+    () => {
+      if (display?.node !== video) return;
+      message = '';
+      renderState();
+    },
+    options,
+  );
+  video.addEventListener(
+    'ended',
+    () => {
+      if (!shown || display?.node !== video || !playing) return;
+      const { media } = display;
+      const { frameCount, frameRate: rate } = shown.timeline;
+      actual = { frame: media.end - 1, rate };
+      if (media.end < frameCount) {
+        target = { frame: media.end, rate };
+        message = 'Buffering…';
+      } else {
+        playing = false;
+      }
+      invalidateTask();
+      update();
+    },
+    options,
+  );
+  video.addEventListener(
+    'error',
+    () => {
+      if (display?.node !== video) return;
+      localError = 'The browser lost the current playback file.';
+      renderState();
+    },
+    options,
+  );
+}
+
+function seek(frame: number, model: Timeline, settled: boolean) {
+  if (!model.frameCount) return;
+  const clamped = Math.max(0, Math.min(model.frameCount - 1, frame));
+  target = { frame: clamped, rate: model.frameRate };
+  activeSeek = !settled;
+  message = '';
+  localError = '';
+  invalidateTask();
+  stopAtCurrentFrame();
+  renderState();
+  clearTimeout(seekTimer);
+  if (settled) update();
+  else
+    seekTimer = window.setTimeout(() => {
+      activeSeek = false;
+      update();
+    }, 85);
+}
+
+function toggle() {
+  const model = shown?.timeline ?? preferred()?.timeline;
+  if (!model?.frameCount) return;
+  const resumeExisting =
+    !playing &&
+    !target &&
+    shown?.generation === preferred()?.generation &&
+    display?.node instanceof HTMLVideoElement &&
+    contains(display.media, clamp(actual, model)) &&
+    !display.node.ended;
+  playing = !playing;
+  message = '';
+  localError = '';
+  invalidateTask();
+  if (playing) {
+    // Safari grants audible playback permission per element during a gesture.
+    for (const player of players) {
+      if (player === display?.node) continue;
+      void player.play().catch(() => {});
+      player.pause();
+    }
+  }
+  if (resumeExisting && display?.node instanceof HTMLVideoElement) {
+    void display.node.play().catch(() => {
+      playing = false;
+      message = 'Press Play to resume.';
+      renderState();
+    });
+    renderState();
+    return;
+  }
+  if (!playing) stopAtCurrentFrame();
+  else if (clamp(actual, model) >= model.frameCount - 1 && !target)
+    target = { frame: 0, rate: model.frameRate };
+  update();
+}
+
+function step(delta: number) {
+  const model = shown?.timeline ?? preferred()?.timeline;
+  if (!model) return;
+  playing = false;
+  seek(clamp(target ?? actual, model) + delta, model, true);
+}
+
+play.addEventListener('click', toggle);
+previous.addEventListener('click', () => step(-1));
+next.addEventListener('click', () => step(1));
+zoom.addEventListener('input', () => {
+  timeline.zoom(Number(zoom.value));
+});
+volume.addEventListener('input', () => {
+  if (display?.node instanceof HTMLVideoElement) {
+    display.node.volume = Number(volume.value);
+    display.node.muted = display.node.volume === 0;
+  }
+});
+document.addEventListener('keydown', (event) => {
+  if (
+    (event.target as HTMLElement).closest('input, button, summary, details') ||
+    event.metaKey ||
+    event.ctrlKey
+  )
+    return;
+  if (event.code === 'Space') {
+    event.preventDefault();
+    if (!event.repeat) toggle();
+  } else if (event.code === 'ArrowLeft' || event.code === 'ArrowRight') {
+    event.preventDefault();
+    step(event.code === 'ArrowLeft' ? -1 : 1);
+  }
+});
+byId('retry').addEventListener('click', () => {
+  localError = '';
+  void post('retry', {}).catch(() => {});
+});
+
+const events = new EventSource('events');
+events.addEventListener('error', () => {
+  connection.textContent = 'Reconnecting';
+  connection.dataset.connected = 'false';
+});
+events.addEventListener('open', () => {
+  connection.textContent = 'Live';
+  connection.dataset.connected = 'true';
+  sendPresence();
+});
+events.addEventListener('message', (event: MessageEvent<string>) => {
+  const latest = JSON.parse(event.data) as Snapshot;
+  if (latest.protocol !== protocol) {
+    localError =
+      'This preview page and service use different protocol versions. Reload the page.';
+    renderState();
+    return;
+  }
+  if (
+    snapshot?.sessionId === latest.sessionId &&
+    latest.generation < snapshot.generation
+  )
+    return;
+  if (
+    snapshot?.generation !== latest.generation ||
+    snapshot?.error?.message !== latest.error?.message
+  )
+    localError = '';
+  snapshot = latest;
+  update();
+});
+renderState();

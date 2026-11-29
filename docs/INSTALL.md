@@ -4,7 +4,8 @@
 
 OpenCut runs on Apple Silicon with macOS 15 or later. The Homebrew formula
 installs Node.js 24 and FFmpeg as dependencies. The release bundles the
-Rust media engine and Node addon. Cargo is a build-time dependency.
+Rust media engine, Node addon, and browser Live Preview. Cargo is a build-time
+dependency.
 
 ```sh
 brew install dante-teo/tap/opencut
@@ -37,15 +38,17 @@ opencut render opening-card.video.ts -o final.mp4
 
 ## Move from OpenCut Review
 
-OpenCut Review, the Electron preview app, has been retired. To watch an
-existing `.video.ts` project as you edit, run:
+OpenCut Review, the Electron preview app, has been retired. To open an existing
+project in the browser and see updates as you edit, run:
 
 ```sh
-opencut preview edit.video.ts --watch
+opencut preview edit.video.ts --watch --ui
 ```
 
-Open the MP4 path printed by OpenCut in your video player. For a preview
-file you can keep or share, use [a clip preview](VIDEO_DEFINITIONS.md#inspect-preview-and-render).
+See [Live Preview controls and options](CLI.md#live-preview). Use
+`opencut preview edit.video.ts --watch` to print MP4 paths as the project
+changes. For a preview file you can keep or share, use
+[a clip preview](VIDEO_DEFINITIONS.md#inspect-preview-and-render).
 
 ## Use the bundled SDK from a Node project
 

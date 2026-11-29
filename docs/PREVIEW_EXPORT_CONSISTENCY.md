@@ -55,6 +55,22 @@ Run `pnpm test:consistency` for frame and audio alignment and preview
 recovery. The suite compares graded exports and frame previews across a long
 variable-frame-rate gap against sequential decoding.
 
+## Browser Live Preview
+
+The browser requests actual PNG frames and H.264/AAC playback from the shared
+renderer. Both use the full project's frame grid. A short MP4 reports an
+absolute half-open project frame range, and graphics, transitions and mixing
+retain their project context. Live Preview composites at its working size when
+supported and keeps the authored composition dimensions for graphics with
+exact sampling or motion blur. Inspect exact frame timing independently from
+pixel differences introduced by output size and lossy MP4 encoding.
+
+A tab keeps the last valid frame or playback while authoring or compilation
+fails. A decoded PNG can replace a paused frame before the matching playback
+file is ready. During play, the next version needs decoded video and buffered
+audio/video at the current position before it takes over. Switching progressive
+MP4 files can briefly buffer at a window boundary.
+
 ## Picture backend parity
 
 The Rust picture backend is the default for preview and export. The repository

@@ -1,0 +1,1340 @@
+use crate::{
+    adapter::{self, Adapter, Event, Launch, Op, Output, Reply, Request},
+    model::{self, Failure, Kind, Media, PROTOCOL, Snapshot, Version},
+    watch::{self, FileWatch, Inputs},
+};
+use serde::Deserialize;
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    fs, io,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::{
+    sync::{mpsc, oneshot, watch as channel},
+    time::{Instant, MissedTickBehavior},
+};
+
+const DEBOUNCE: Duration = Duration::from_millis(180);
+const LEASE: Duration = Duration::from_secs(120);
+const DELIVERY_LEASE: Duration = Duration::from_secs(30);
+const MAX_CLIENTS: usize = 16;
+const MAX_REVISIONS: usize = 6;
+const MAX_RESOURCES: usize = 192;
+const MEDIA_BYTES: u64 = 768 * 1024 * 1024;
+const STORAGE_FULL: &str =
+    "Live Preview media storage is full. Close unused preview tabs or use a smaller preview size.";
+
+pub fn opaque_id() -> io::Result<String> {
+    let mut bytes = [0; 24];
+    getrandom::fill(&mut bytes).map_err(io::Error::other)?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+pub struct Resource {
+    pub path: PathBuf,
+    pub kind: Kind,
+    pub length: u64,
+    settings: model::Settings,
+    touched: Instant,
+}
+
+impl Drop for Resource {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+pub type Resources = Arc<Mutex<HashMap<String, Arc<Resource>>>>;
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct Key {
+    revision: String,
+    kind: Kind,
+    start: u64,
+    end: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewRequest {
+    pub protocol: u8,
+    pub client_id: String,
+    pub request_id: u64,
+    pub generation: u64,
+    pub kind: Kind,
+    pub frame: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LeaseRequest {
+    pub protocol: u8,
+    pub client_id: String,
+    pub generation: Option<u64>,
+    #[serde(default)]
+    pub hold: Vec<String>,
+    #[serde(default)]
+    pub release: Vec<String>,
+    #[serde(default)]
+    pub close: bool,
+}
+
+pub type Rejection = (u16, String);
+type Answer<T> = oneshot::Sender<Result<T, Rejection>>;
+
+pub enum Control {
+    Preview(PreviewRequest, Answer<Media>),
+    Lease(LeaseRequest, Answer<()>),
+    Retry,
+}
+
+struct Pending {
+    client: String,
+    id: u64,
+    generation: u64,
+    key: Key,
+    answer: Answer<Media>,
+}
+
+struct Client {
+    seen: Instant,
+    latest: u64,
+    generation: Option<u64>,
+    resources: HashMap<String, Instant>,
+}
+
+struct Active {
+    id: u64,
+    generation: u64,
+    started: Instant,
+    cancelled: Option<Instant>,
+    job: Job,
+}
+
+enum Job {
+    Evaluate,
+    Resolve,
+    Render(RenderJob),
+    Release,
+}
+
+enum RenderJob {
+    Interactive(Pending),
+    Warm(Key),
+    Full(Key),
+}
+
+impl Job {
+    fn op(&self) -> Op {
+        match self {
+            Self::Evaluate => Op::Evaluate,
+            Self::Resolve => Op::Resolve,
+            Self::Render(render) => match render.key().kind {
+                Kind::Frame => Op::Frame,
+                Kind::Window => Op::Window,
+                Kind::Full => Op::Full,
+            },
+            Self::Release => Op::Release,
+        }
+    }
+
+    fn range(&self) -> (u64, u64) {
+        match self {
+            Self::Render(render) => (render.key().start, render.key().end),
+            _ => (0, 0),
+        }
+    }
+}
+
+impl RenderJob {
+    fn key(&self) -> &Key {
+        match self {
+            Self::Interactive(Pending { key, .. }) | Self::Warm(key) | Self::Full(key) => key,
+        }
+    }
+}
+
+struct Resolved {
+    version: Version,
+    inputs: Inputs,
+    handle: bool,
+    full: FullPlayback,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FullPlayback {
+    Pending,
+    WaitingForStorage(u64),
+    Attempted,
+}
+
+enum Registration {
+    Stored,
+    NoSpace(u64),
+}
+
+pub struct Session {
+    launch: Launch,
+    snapshot: Snapshot,
+    updates: channel::Sender<Arc<Snapshot>>,
+    resources: Resources,
+    cache: HashMap<Key, String>,
+    clients: HashMap<String, Client>,
+    queue: Vec<Pending>,
+    warm: Option<(u64, Key)>,
+    revisions: BTreeMap<u64, Resolved>,
+    release: Vec<u64>,
+    active: Option<Active>,
+    adapter: Option<Adapter>,
+    watcher: FileWatch,
+    inputs: Inputs,
+    last_inputs: Inputs,
+    dirty: Option<Instant>,
+    resolving: bool,
+    next_id: u64,
+    restarted: bool,
+    timings: bool,
+}
+
+pub struct Service {
+    pub updates: channel::Receiver<Arc<Snapshot>>,
+    pub resources: Resources,
+    pub controls: mpsc::Sender<Control>,
+    pub shutdown: oneshot::Sender<()>,
+    pub task: tokio::task::JoinHandle<()>,
+}
+
+impl Session {
+    pub fn start(launch: Launch, paths: Vec<PathBuf>, session_id: String) -> io::Result<Service> {
+        let adapter = Adapter::start(&launch)?;
+        let (mut session, changes) = Self::new(launch, paths, session_id);
+        session.adapter = Some(adapter);
+        let updates = session.updates.subscribe();
+        let resources = session.resources.clone();
+        let (controls, control_rx) = mpsc::channel(64);
+        let (shutdown, stop) = oneshot::channel();
+        let task = tokio::spawn(session.run(control_rx, changes, stop));
+        Ok(Service {
+            updates,
+            resources,
+            controls,
+            shutdown,
+            task,
+        })
+    }
+
+    fn new(launch: Launch, paths: Vec<PathBuf>, session_id: String) -> (Self, mpsc::Receiver<()>) {
+        let snapshot = Snapshot {
+            protocol: PROTOCOL,
+            session_id,
+            generation: 0,
+            candidate: None,
+            last_good: None,
+            error: None,
+        };
+        let (updates, _) = channel::channel(Arc::new(snapshot.clone()));
+        let (notify, changes) = mpsc::channel(1);
+        let session = Self {
+            adapter: None,
+            launch,
+            snapshot,
+            updates,
+            resources: Resources::default(),
+            cache: HashMap::new(),
+            clients: HashMap::new(),
+            queue: Vec::new(),
+            warm: None,
+            revisions: BTreeMap::new(),
+            release: Vec::new(),
+            active: None,
+            watcher: FileWatch::new(paths, notify),
+            inputs: Inputs::new(),
+            last_inputs: Inputs::new(),
+            dirty: Some(Instant::now()),
+            resolving: false,
+            next_id: 0,
+            restarted: false,
+            timings: std::env::var_os("OPENCUT_LIVE_TIMINGS").is_some(),
+        };
+        (session, changes)
+    }
+
+    async fn run(
+        mut self,
+        mut controls: mpsc::Receiver<Control>,
+        mut changes: mpsc::Receiver<()>,
+        mut shutdown: oneshot::Receiver<()>,
+    ) {
+        let mut tick = tokio::time::interval(Duration::from_millis(400));
+        tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        loop {
+            if let Err(error) = self.dispatch().await {
+                self.adapter_failed(error).await;
+            }
+            let deadline = self.dirty.filter(|deadline| *deadline > Instant::now());
+            let outcome = tokio::select! {
+                biased;
+                _ = &mut shutdown => break,
+                event = receive(&mut self.adapter) => match event {
+                    Ok(event) => self.reply(event).await,
+                    Err(error) => { self.adapter_failed(error).await; Ok(()) }
+                },
+                value = controls.recv() => match value {
+                    Some(control) => self.control(control).await,
+                    None => break,
+                },
+                Some(()) = changes.recv() => self.scan().await,
+                _ = tick.tick() => self.maintain().await,
+                _ = wait_deadline(deadline) => Ok(()),
+            };
+            if let Err(error) = outcome {
+                self.adapter_failed(error).await;
+            }
+        }
+        if let Some(adapter) = self.adapter.take() {
+            adapter.stop().await;
+        }
+        self.resources.lock().unwrap().clear();
+    }
+
+    fn publish(&self) {
+        self.updates.send_replace(Arc::new(self.snapshot.clone()));
+    }
+
+    fn report(&mut self, generation: u64, message: String, retryable: bool) {
+        let message = message.chars().take(12_000).collect();
+        self.snapshot.error = Some(Failure {
+            generation,
+            message,
+            retryable,
+        });
+        self.publish();
+    }
+
+    async fn scan(&mut self) -> io::Result<()> {
+        if self.watcher.scan() {
+            self.invalidate().await?;
+        }
+        Ok(())
+    }
+
+    async fn invalidate(&mut self) -> io::Result<()> {
+        self.dirty = Some(Instant::now() + DEBOUNCE);
+        self.resolving = false;
+        self.warm = None;
+        if let Some(candidate) = self.snapshot.candidate.take() {
+            if candidate.revision.is_none() {
+                self.release.push(candidate.generation);
+            }
+            self.publish();
+        }
+        if self.active.as_ref().is_some_and(|active| {
+            active.generation == self.snapshot.generation && !matches!(active.job, Job::Release)
+        }) {
+            self.cancel().await?;
+        }
+        Ok(())
+    }
+
+    async fn cancel(&mut self) -> io::Result<()> {
+        if let Some(active) = &mut self.active {
+            if active.cancelled.is_none() {
+                active.cancelled = Some(Instant::now());
+                self.adapter
+                    .as_mut()
+                    .expect("active adapter")
+                    .send(&Request {
+                        protocol: PROTOCOL,
+                        request_id: active.id,
+                        generation: active.generation,
+                        op: Op::Cancel,
+                        start: 0,
+                        end: 0,
+                    })
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn maintain(&mut self) -> io::Result<()> {
+        self.clients
+            .retain(|_, client| client.seen.elapsed() < LEASE);
+        let now = Instant::now();
+        for client in self.clients.values_mut() {
+            client.resources.retain(|_, expires| *expires > now);
+        }
+        self.trim_revisions();
+        if self
+            .active
+            .as_ref()
+            .and_then(|active| active.cancelled)
+            .is_some_and(|since| since.elapsed() > Duration::from_secs(6))
+        {
+            return Err(io::Error::other("Preview adapter did not cancel its task."));
+        }
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|active| match &active.job {
+                Job::Render(RenderJob::Interactive(request)) => request.answer.is_closed(),
+                _ => false,
+            })
+        {
+            self.cancel().await?;
+        }
+        self.scan().await
+    }
+
+    fn trim_revisions(&mut self) {
+        // Always retain the latest presentable and candidate handles. A browser
+        // can pin a previous revision for additional requests while paused there.
+        let active = self.active.as_ref().map(|job| job.generation);
+        let good = self
+            .snapshot
+            .last_good
+            .as_ref()
+            .map(|version| version.generation);
+        let candidate = self
+            .snapshot
+            .candidate
+            .as_ref()
+            .map(|version| version.generation);
+        let clients = &self.clients;
+        let queue = &self.queue;
+        self.revisions.retain(|generation, revision| {
+            let keep = Some(*generation) == good
+                || Some(*generation) == candidate
+                || Some(*generation) == active
+                || clients
+                    .values()
+                    .any(|client| client.generation == Some(*generation))
+                || queue
+                    .iter()
+                    .any(|request| request.generation == *generation);
+            if !keep && revision.handle {
+                self.release.push(*generation);
+            }
+            keep
+        });
+    }
+
+    async fn dispatch(&mut self) -> io::Result<()> {
+        if self.adapter.is_none() {
+            return Ok(());
+        }
+        if self.active.is_some() {
+            return Ok(());
+        }
+        self.queue.retain(|request| !request.answer.is_closed());
+        let mut index = 0;
+        while index < self.queue.len() {
+            if self.lookup(&self.queue[index].key).is_some() {
+                let request = self.queue.remove(index);
+                let generation = request.generation;
+                self.deliver(request);
+                self.presentable(generation);
+            } else {
+                index += 1;
+            }
+        }
+        self.warm =
+            self.warm.take().filter(|(generation, key)| {
+                self.snapshot.candidate.as_ref().is_some_and(|version| {
+                    version.generation == *generation && version.full.is_none()
+                }) && self.lookup(key).is_none()
+            });
+        let (job, generation) = if let Some(generation) = self.release.pop() {
+            (Job::Release, generation)
+        } else if let Some(deadline) = self.dirty {
+            if deadline > Instant::now() {
+                return Ok(());
+            }
+            self.dirty = None;
+            self.trim_revisions();
+            self.snapshot.generation += 1;
+            self.snapshot.error = None;
+            self.inputs.clear();
+            self.publish();
+            (Job::Evaluate, self.snapshot.generation)
+        } else if self.resolving {
+            self.resolving = false;
+            (Job::Resolve, self.snapshot.generation)
+        } else if let Some(index) = self
+            .queue
+            .iter()
+            .position(|entry| entry.key.kind == Kind::Frame)
+            .or_else(|| (!self.queue.is_empty()).then_some(0))
+        {
+            let request = self.queue.remove(index);
+            let generation = request.generation;
+            if !self
+                .revisions
+                .get(&generation)
+                .is_some_and(|revision| revision.handle)
+            {
+                reject(
+                    request.answer,
+                    409,
+                    "That preview revision is no longer available.",
+                );
+                return Ok(());
+            }
+            (Job::Render(RenderJob::Interactive(request)), generation)
+        } else if let Some((generation, key)) = self.warm.take() {
+            (Job::Render(RenderJob::Warm(key)), generation)
+        } else if let Some(full) = self.next_full_render() {
+            full
+        } else {
+            return Ok(());
+        };
+        let id = self.next_id + 1;
+        self.next_id = id;
+        let (start, end) = job.range();
+        let request = Request {
+            protocol: PROTOCOL,
+            request_id: id,
+            generation,
+            op: job.op(),
+            start,
+            end,
+        };
+        self.active = Some(Active {
+            id,
+            generation,
+            started: Instant::now(),
+            cancelled: None,
+            job,
+        });
+        self.adapter.as_mut().unwrap().send(&request).await
+    }
+
+    fn next_full_render(&mut self) -> Option<(Job, u64)> {
+        let version = self
+            .snapshot
+            .candidate
+            .as_ref()
+            .or(self.snapshot.last_good.as_ref())?;
+        let generation = version.generation;
+        let resolved = self.revisions.get(&generation)?;
+        if !resolved.handle || resolved.full == FullPlayback::Attempted {
+            return None;
+        }
+        let key = make_key(version, Kind::Full, 0)?;
+        let cached = self.lookup(&key).is_some();
+        if !cached {
+            if let FullPlayback::WaitingForStorage(bytes) = resolved.full {
+                let resources = self.resources.lock().unwrap();
+                if !can_reserve(&resources, &self.protected_resources(), bytes) {
+                    return None;
+                }
+            }
+        }
+        self.revisions.get_mut(&generation)?.full = FullPlayback::Attempted;
+        if cached {
+            self.finish_full(generation, &key);
+            return None;
+        }
+        Some((Job::Render(RenderJob::Full(key)), generation))
+    }
+
+    async fn reply(&mut self, reply: Reply) -> io::Result<()> {
+        let Some(active) = &self.active else {
+            return Ok(());
+        };
+        if reply.generation != active.generation || reply.request_id != active.id {
+            return Err(io::Error::other(
+                "Preview adapter answered an unexpected request.",
+            ));
+        }
+        if let Event::Input { path, identity } = reply.event {
+            if active.cancelled.is_none() && active.generation == self.snapshot.generation {
+                self.watcher.record(path.clone());
+                self.inputs.entry(path).or_insert(identity);
+            }
+            return Ok(());
+        }
+        let active = self.active.take().unwrap();
+        if self.timings && !matches!(active.job, Job::Release) {
+            eprintln!(
+                "Live Preview {} {:?} {}ms{}",
+                active.generation,
+                active.job.op(),
+                active.started.elapsed().as_millis(),
+                if active.cancelled.is_some() {
+                    " cancelled"
+                } else {
+                    ""
+                },
+            );
+        }
+        if active.cancelled.is_some() {
+            self.discard(&active);
+            if let Job::Render(RenderJob::Interactive(request)) = active.job {
+                let still_current = self
+                    .clients
+                    .get(&request.client)
+                    .is_some_and(|client| client.latest == request.id);
+                if self.dirty.is_none() && still_current && !request.answer.is_closed() {
+                    self.queue.push(request);
+                }
+            }
+            return Ok(());
+        }
+        let generation = active.generation;
+        if active.generation == self.snapshot.generation
+            && !matches!(active.job, Job::Release)
+            && self.dirty.is_none()
+            && !watch::unchanged(&self.inputs)
+        {
+            self.discard(&active);
+            self.watcher.scan();
+            self.invalidate().await?;
+            return Ok(());
+        }
+        match (active.job, reply.event) {
+            (
+                Job::Evaluate,
+                Event::Done {
+                    result: Some(Output::Declared { timeline, empty }),
+                },
+            ) => {
+                debug_assert!(!empty || timeline.frame_count == 0);
+                let version = self.version(generation, timeline, None);
+                self.snapshot.candidate = Some(version);
+                self.resolving = true;
+                self.publish();
+            }
+            (
+                Job::Resolve,
+                Event::Done {
+                    result: Some(Output::Resolved { timeline, revision }),
+                },
+            ) => {
+                self.trim_revisions();
+                if self.revisions.len() >= MAX_REVISIONS {
+                    self.release.push(generation);
+                    self.snapshot.candidate = None;
+                    self.report(
+                        generation,
+                        "Too many earlier revisions are open in this session.".into(),
+                        true,
+                    );
+                    return Ok(());
+                }
+                let version = self.version(generation, timeline, Some(revision));
+                self.revisions.insert(
+                    generation,
+                    Resolved {
+                        version: version.clone(),
+                        inputs: self.inputs.clone(),
+                        handle: true,
+                        full: FullPlayback::Pending,
+                    },
+                );
+                self.snapshot.candidate = Some(version.clone());
+                self.watcher.retain(&self.inputs, &self.last_inputs);
+                if version.timeline.frame_count == 0 {
+                    self.presentable(generation);
+                }
+                self.publish();
+            }
+            (
+                Job::Render(render),
+                Event::Done {
+                    result: Some(Output::Media(settings)),
+                },
+            ) => self.finish_render(active.id, generation, render, settings),
+            (Job::Release, Event::Done { .. }) => {}
+            (job, Event::Error { cancelled, message }) => {
+                match job {
+                    Job::Evaluate | Job::Resolve => {
+                        self.release.push(generation);
+                        self.snapshot.candidate = None;
+                        self.watcher.retain(&self.inputs, &self.last_inputs);
+                    }
+                    Job::Render(render) => {
+                        self.remove_output(active.id, render.key().kind);
+                        let RenderJob::Interactive(request) = render else {
+                            return Ok(());
+                        };
+                        reject(request.answer, 422, &message);
+                    }
+                    Job::Release => {}
+                }
+                if !cancelled {
+                    self.report(generation, message, true);
+                }
+            }
+            _ => {
+                return Err(io::Error::other(
+                    "Unexpected response from the preview adapter.",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn version(
+        &self,
+        generation: u64,
+        timeline: model::Timeline,
+        revision: Option<String>,
+    ) -> Version {
+        let old = self.snapshot.last_good.as_ref();
+        Version {
+            generation,
+            diff: model::diff(old.map(|version| &version.timeline), &timeline),
+            base_generation: old.map(|version| version.generation),
+            revision,
+            timeline,
+            full: None,
+        }
+    }
+
+    fn presentable(&mut self, generation: u64) {
+        if self
+            .snapshot
+            .candidate
+            .as_ref()
+            .is_some_and(|version| version.generation == generation)
+        {
+            let resolved = &self.revisions[&generation];
+            if self.snapshot.last_good.as_ref().is_some_and(|version| {
+                version.generation == generation
+                    && version.full.is_some() == resolved.version.full.is_some()
+            }) && self.snapshot.error.is_none()
+            {
+                return;
+            }
+            self.snapshot.last_good = Some(resolved.version.clone());
+            self.last_inputs = resolved.inputs.clone();
+            self.watcher.retain(&self.inputs, &self.last_inputs);
+            if self
+                .snapshot
+                .error
+                .as_ref()
+                .is_some_and(|error| error.generation == generation)
+            {
+                self.snapshot.error = None;
+            }
+            self.publish();
+        }
+    }
+
+    fn finish_render(
+        &mut self,
+        id: u64,
+        generation: u64,
+        render: RenderJob,
+        settings: model::Settings,
+    ) {
+        let message = match self.register(id, render.key(), settings) {
+            Ok(Registration::Stored) => {
+                match render {
+                    RenderJob::Interactive(request) => {
+                        self.deliver(request);
+                        self.presentable(generation);
+                    }
+                    RenderJob::Warm(_) => self.presentable(generation),
+                    RenderJob::Full(key) => self.finish_full(generation, &key),
+                }
+                return;
+            }
+            Ok(Registration::NoSpace(bytes)) => {
+                if matches!(render, RenderJob::Full(_)) && bytes <= MEDIA_BYTES {
+                    if let Some(revision) = self.revisions.get_mut(&generation) {
+                        revision.full = FullPlayback::WaitingForStorage(bytes);
+                    }
+                }
+                STORAGE_FULL.to_owned()
+            }
+            Err(error) => error.to_string(),
+        };
+        if let RenderJob::Interactive(request) = render {
+            reject(request.answer, 507, &message);
+            self.report(generation, message, true);
+        }
+    }
+
+    fn discard(&mut self, active: &Active) {
+        match &active.job {
+            Job::Evaluate | Job::Resolve => self.release.push(active.generation),
+            Job::Render(render) => {
+                self.remove_output(active.id, render.key().kind);
+                if matches!(render, RenderJob::Full(_)) {
+                    if let Some(revision) = self.revisions.get_mut(&active.generation) {
+                        revision.full = FullPlayback::Pending;
+                    }
+                }
+            }
+            Job::Release => {}
+        }
+    }
+
+    fn remove_output(&self, id: u64, kind: Kind) {
+        let _ = fs::remove_file(adapter::output_path(
+            &self.launch.directory,
+            id,
+            kind.extension(),
+        ));
+    }
+
+    async fn adapter_failed(&mut self, error: io::Error) {
+        if let Some(active) = self.active.take() {
+            self.discard(&active);
+        }
+        if let Some(adapter) = self.adapter.take() {
+            adapter.stop().await;
+        }
+        let _ = fs::remove_dir_all(self.launch.directory.join("adapter"));
+        for revision in self.revisions.values_mut() {
+            revision.handle = false;
+        }
+        for request in self.queue.drain(..) {
+            reject(request.answer, 503, "The preview adapter disconnected.");
+        }
+        self.release.clear();
+        self.warm = None;
+        self.resolving = false;
+        self.snapshot.candidate = None;
+        self.dirty = None;
+        self.report(
+            self.snapshot.generation,
+            format!("Preview adapter disconnected: {error}"),
+            true,
+        );
+        if !self.restarted {
+            self.restarted = true;
+            self.restart();
+        }
+    }
+
+    fn restart(&mut self) {
+        if self.adapter.is_none() {
+            match Adapter::start(&self.launch) {
+                Ok(adapter) => self.adapter = Some(adapter),
+                Err(error) => {
+                    self.report(self.snapshot.generation, error.to_string(), true);
+                    return;
+                }
+            }
+        }
+        self.dirty = Some(Instant::now() + DEBOUNCE);
+    }
+
+    async fn control(&mut self, control: Control) -> io::Result<()> {
+        match control {
+            Control::Preview(request, answer) => self.enqueue(request, answer).await?,
+            Control::Lease(request, answer) => {
+                let result = self.lease(request);
+                let _ = answer.send(result);
+            }
+            Control::Retry => {
+                self.invalidate().await?;
+                self.restart();
+            }
+        }
+        Ok(())
+    }
+
+    fn client(&mut self, id: &str) -> Result<&mut Client, Rejection> {
+        if id.len() < 16
+            || id.len() > 64
+            || !id
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+        {
+            return Err((400, "Invalid preview client.".into()));
+        }
+        if self.clients.len() >= MAX_CLIENTS && !self.clients.contains_key(id) {
+            return Err((429, "Too many Live Preview tabs.".into()));
+        }
+        let client = self.clients.entry(id.into()).or_insert_with(|| Client {
+            seen: Instant::now(),
+            latest: 0,
+            generation: None,
+            resources: HashMap::new(),
+        });
+        client.seen = Instant::now();
+        Ok(client)
+    }
+
+    fn lease(&mut self, request: LeaseRequest) -> Result<(), Rejection> {
+        if request.protocol != PROTOCOL || request.hold.len() > 8 || request.release.len() > 16 {
+            return Err((400, "Invalid preview lease.".into()));
+        }
+        if request.close {
+            self.clients.remove(&request.client_id);
+            return Ok(());
+        }
+        let resources = self.resources.clone();
+        let client = self.client(&request.client_id)?;
+        let registry = resources.lock().unwrap();
+        if request.hold.iter().any(|id| !registry.contains_key(id)) {
+            return Err((410, "Preview file expired.".into()));
+        }
+        client.generation = request.generation;
+        client
+            .resources
+            .retain(|id, _| !request.release.contains(id));
+        let expires = Instant::now() + LEASE;
+        client
+            .resources
+            .extend(request.hold.into_iter().map(|id| (id, expires)));
+        Ok(())
+    }
+
+    async fn enqueue(&mut self, request: PreviewRequest, answer: Answer<Media>) -> io::Result<()> {
+        if request.protocol != PROTOCOL || request.kind == Kind::Full {
+            reject(answer, 400, "Invalid preview request.");
+            return Ok(());
+        }
+        let client = match self.client(&request.client_id) {
+            Ok(client) => client,
+            Err(error) => {
+                let _ = answer.send(Err(error));
+                return Ok(());
+            }
+        };
+        if request.request_id <= client.latest {
+            reject(
+                answer,
+                409,
+                "A newer preview request replaced this request.",
+            );
+            return Ok(());
+        }
+        client.latest = request.request_id;
+        let Some(revision) = self.revisions.get(&request.generation) else {
+            reject(answer, 409, "That preview revision is no longer available.");
+            return Ok(());
+        };
+        let Some(key) = make_key(&revision.version, request.kind, request.frame) else {
+            reject(answer, 422, "Select a frame within the project.");
+            return Ok(());
+        };
+        if request.kind == Kind::Frame
+            && self.snapshot.candidate.as_ref().is_some_and(|candidate| {
+                candidate.generation == request.generation && candidate.full.is_none()
+            })
+        {
+            self.warm = make_key(&revision.version, Kind::Window, request.frame)
+                .filter(|window| self.lookup(window).is_none())
+                .map(|window| (request.generation, window));
+        }
+        let pending = Pending {
+            client: request.client_id,
+            id: request.request_id,
+            generation: request.generation,
+            key,
+            answer,
+        };
+        self.queue.retain(|queued| queued.client != pending.client);
+        let cached = self.lookup(&pending.key).is_some();
+        let preempt = self
+            .active
+            .as_ref()
+            .is_some_and(|active| match &active.job {
+                Job::Render(RenderJob::Full(_)) => !cached || self.warm.is_some(),
+                Job::Render(RenderJob::Warm(key)) => !cached && key != &pending.key,
+                Job::Render(RenderJob::Interactive(current)) => {
+                    current.client == pending.client
+                        || (current.key.kind == Kind::Window && pending.key.kind == Kind::Frame)
+                }
+                _ => false,
+            });
+        if cached {
+            self.deliver(pending);
+            self.presentable(request.generation);
+        } else {
+            self.queue.push(pending);
+        }
+        if preempt {
+            self.cancel().await?;
+        }
+        Ok(())
+    }
+
+    fn deliver(&mut self, request: Pending) {
+        let Some(media) = self.media(request.generation, request.id, &request.key) else {
+            reject(request.answer, 410, "Preview file expired.");
+            return;
+        };
+        if let Some(client) = self.clients.get_mut(&request.client) {
+            if client.latest == request.id && !request.answer.is_closed() {
+                let resource = media.resource.clone();
+                if request.answer.send(Ok(media)).is_ok() {
+                    // Unacknowledged deliveries expire even when the tab stays
+                    // connected and continues sending requests after a scrub.
+                    let expires = Instant::now() + DELIVERY_LEASE;
+                    client
+                        .resources
+                        .entry(resource)
+                        .and_modify(|deadline| *deadline = (*deadline).max(expires))
+                        .or_insert(expires);
+                }
+            }
+        }
+    }
+
+    fn lookup(&self, key: &Key) -> Option<(String, Arc<Resource>)> {
+        let id = self.cache.get(key)?;
+        self.resources
+            .lock()
+            .unwrap()
+            .get(id)
+            .cloned()
+            .map(|file| (id.clone(), file))
+    }
+
+    fn media(&self, generation: u64, id: u64, key: &Key) -> Option<Media> {
+        let (resource, file) = self.lookup(key)?;
+        Some(Media {
+            protocol: PROTOCOL,
+            session_id: self.snapshot.session_id.clone(),
+            generation,
+            request_id: id,
+            revision: key.revision.clone(),
+            resource,
+            kind: key.kind,
+            start: key.start,
+            end: key.end,
+            settings: file.settings.clone(),
+        })
+    }
+
+    fn protected_resources(&self) -> HashSet<&str> {
+        self.clients
+            .values()
+            .flat_map(|client| client.resources.keys().map(String::as_str))
+            .chain(
+                [&self.snapshot.candidate, &self.snapshot.last_good]
+                    .into_iter()
+                    .filter_map(|version| Some(version.as_ref()?.full.as_ref()?.resource.as_str())),
+            )
+            .collect()
+    }
+
+    fn register(
+        &mut self,
+        id: u64,
+        key: &Key,
+        settings: model::Settings,
+    ) -> io::Result<Registration> {
+        let path = adapter::output_path(&self.launch.directory, id, key.kind.extension());
+        let file = fs::metadata(&path)?;
+        let resource = Arc::new(Resource {
+            path,
+            kind: key.kind,
+            length: file.len(),
+            settings,
+            touched: Instant::now(),
+        });
+        let id = opaque_id()?;
+        {
+            let mut resources = self.resources.lock().unwrap();
+            if !reserve(&mut resources, &self.protected_resources(), file.len()) {
+                return Ok(Registration::NoSpace(file.len()));
+            }
+            resources.insert(id.clone(), resource);
+        }
+        self.cache.insert(key.clone(), id);
+        let registry = self.resources.lock().unwrap();
+        self.cache.retain(|_, id| registry.contains_key(id));
+        Ok(Registration::Stored)
+    }
+
+    fn finish_full(&mut self, generation: u64, key: &Key) {
+        let media = self.media(generation, 0, key);
+        let Some(resolved) = self.revisions.get_mut(&generation) else {
+            return;
+        };
+        resolved.version.full = media;
+        if self
+            .snapshot
+            .candidate
+            .as_ref()
+            .is_some_and(|version| version.generation == generation)
+        {
+            self.snapshot.candidate = Some(resolved.version.clone());
+            self.presentable(generation);
+        } else if let Some(good) = self.snapshot.last_good.as_mut() {
+            if good.generation == generation {
+                good.full = resolved.version.full.clone();
+                self.publish();
+            }
+        }
+    }
+}
+
+fn fits(bytes: u64, count: usize, additional: u64) -> bool {
+    bytes.saturating_add(additional) <= MEDIA_BYTES && count < MAX_RESOURCES
+}
+
+fn evictable(id: &str, file: &Arc<Resource>, protected: &HashSet<&str>) -> bool {
+    !protected.contains(id) && Arc::strong_count(file) == 1
+}
+
+fn can_reserve(
+    resources: &HashMap<String, Arc<Resource>>,
+    protected: &HashSet<&str>,
+    additional: u64,
+) -> bool {
+    let (bytes, count) = resources
+        .iter()
+        .filter(|(id, file)| !evictable(id, file, protected))
+        .fold((0, 0), |(bytes, count), (_, file)| {
+            (bytes + file.length, count + 1)
+        });
+    fits(bytes, count, additional)
+}
+
+fn reserve(
+    resources: &mut HashMap<String, Arc<Resource>>,
+    protected: &HashSet<&str>,
+    additional: u64,
+) -> bool {
+    let mut bytes: u64 = resources.values().map(|file| file.length).sum();
+    if fits(bytes, resources.len(), additional) {
+        return true;
+    }
+    if !can_reserve(resources, protected, additional) {
+        return false;
+    }
+    let mut free: Vec<_> = resources
+        .iter()
+        .filter(|(id, file)| evictable(id, file, protected))
+        .map(|(id, file)| (file.touched, id.clone()))
+        .collect();
+    free.sort_unstable();
+    for (_, id) in free {
+        bytes -= resources.remove(&id).unwrap().length;
+        if fits(bytes, resources.len(), additional) {
+            return true;
+        }
+    }
+    false
+}
+
+fn make_key(version: &Version, kind: Kind, frame: u64) -> Option<Key> {
+    let revision = version.revision.clone()?;
+    if frame >= version.timeline.frame_count {
+        return None;
+    }
+    let (start, end) = match kind {
+        Kind::Frame => (frame, frame + 1),
+        Kind::Window => model::window(frame, &version.timeline),
+        Kind::Full => (0, version.timeline.frame_count),
+    };
+    Some(Key {
+        revision,
+        kind,
+        start,
+        end,
+    })
+}
+
+fn reject<T>(answer: Answer<T>, status: u16, message: &str) {
+    let _ = answer.send(Err((status, message.to_string())));
+}
+
+async fn receive(adapter: &mut Option<Adapter>) -> io::Result<Reply> {
+    match adapter {
+        Some(adapter) => adapter.receive().await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn wait_deadline(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline).await,
+        None => std::future::pending().await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings() -> model::Settings {
+        model::Settings {
+            width: 640,
+            height: 360,
+            quality: "fast".into(),
+            composition: "preview-size".into(),
+        }
+    }
+
+    fn resolve_revision(session: &mut Session, generation: u64) {
+        let timeline = model::Timeline {
+            name: "Preview".into(),
+            frame_rate: model::Rate {
+                numerator: 30,
+                denominator: 1,
+            },
+            frame_count: 400,
+            width: 640,
+            height: 360,
+            tracks: vec![],
+            markers: vec![],
+        };
+        let version = session.version(generation, timeline, Some(generation.to_string()));
+        session.snapshot.generation = generation;
+        session.snapshot.candidate = Some(version.clone());
+        session.revisions.insert(
+            generation,
+            Resolved {
+                version,
+                inputs: Inputs::new(),
+                handle: true,
+                full: FullPlayback::Pending,
+            },
+        );
+    }
+
+    fn finish_output(
+        session: &mut Session,
+        id: u64,
+        generation: u64,
+        render: RenderJob,
+        bytes: u64,
+    ) {
+        let path =
+            adapter::output_path(&session.launch.directory, id, render.key().kind.extension());
+        fs::File::create(path).unwrap().set_len(bytes).unwrap();
+        session.finish_render(id, generation, render, settings());
+    }
+
+    #[tokio::test]
+    async fn full_playback_retries_after_release_without_interrupting_short_previews() {
+        let temp = tempfile::tempdir().unwrap();
+        let launch = Launch {
+            node: PathBuf::new(),
+            script: PathBuf::new(),
+            settings: String::new(),
+            directory: temp.path().into(),
+        };
+        let (mut session, _) = Session::new(launch, vec![], "test".into());
+
+        resolve_revision(&mut session, 1);
+        let (Job::Render(first), 1) = session.next_full_render().unwrap() else {
+            panic!("Expected the first full playback job");
+        };
+        let full_bytes = MEDIA_BYTES * 2 / 3;
+        finish_output(&mut session, 1, 1, first, full_bytes);
+        let old = session
+            .snapshot
+            .last_good
+            .as_ref()
+            .unwrap()
+            .full
+            .as_ref()
+            .unwrap()
+            .resource
+            .clone();
+        let stream = session.resources.lock().unwrap()[&old].clone();
+        let reader = "1111111111111111";
+        session
+            .lease(LeaseRequest {
+                protocol: PROTOCOL,
+                client_id: reader.into(),
+                generation: Some(1),
+                hold: vec![old],
+                release: vec![],
+                close: false,
+            })
+            .unwrap();
+
+        resolve_revision(&mut session, 2);
+        let (Job::Render(blocked), 2) = session.next_full_render().unwrap() else {
+            panic!("Expected an initial attempt for the new full preview");
+        };
+        finish_output(&mut session, 2, 2, blocked, full_bytes);
+        assert_eq!(
+            session.revisions[&2].full,
+            FullPlayback::WaitingForStorage(full_bytes)
+        );
+        assert!(session.next_full_render().is_none());
+        assert!(session.snapshot.error.is_none());
+        assert!(!adapter::output_path(temp.path(), 2, "mp4").exists());
+
+        let mut shorts = Vec::new();
+        for (id, kind) in [(3, Kind::Frame), (4, Kind::Window)] {
+            let (answer, received) = oneshot::channel();
+            session
+                .enqueue(
+                    PreviewRequest {
+                        protocol: PROTOCOL,
+                        client_id: "2222222222222222".into(),
+                        request_id: id,
+                        generation: 2,
+                        kind,
+                        frame: 20,
+                    },
+                    answer,
+                )
+                .await
+                .unwrap();
+            let request = session.queue.pop().unwrap();
+            finish_output(&mut session, id, 2, RenderJob::Interactive(request), 128);
+            let media = received.await.unwrap().unwrap();
+            assert_eq!(media.kind, kind);
+            shorts.push(media.resource);
+        }
+        assert_eq!(session.snapshot.last_good.as_ref().unwrap().generation, 2);
+        assert!(session.snapshot.error.is_none());
+        assert!(session.next_full_render().is_none());
+
+        session
+            .lease(LeaseRequest {
+                protocol: PROTOCOL,
+                client_id: reader.into(),
+                generation: None,
+                hold: vec![],
+                release: vec![],
+                close: true,
+            })
+            .unwrap();
+        assert!(session.next_full_render().is_none());
+        drop(stream);
+
+        let (Job::Render(retry), 2) = session.next_full_render().unwrap() else {
+            panic!("Expected the same generation to retry once storage frees up");
+        };
+        finish_output(&mut session, 5, 2, retry, full_bytes);
+        assert!(session.snapshot.candidate.as_ref().unwrap().full.is_some());
+        assert!(session.snapshot.error.is_none());
+        assert!(session.next_full_render().is_none());
+        let resources = session.resources.lock().unwrap();
+        assert!(shorts.iter().all(|id| resources.contains_key(id)));
+    }
+    #[test]
+    fn storage_preserves_explicit_leases_and_streams() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut resources = HashMap::new();
+        for (idx, name) in ["leased", "streamed", "free"].into_iter().enumerate() {
+            let path = temp.path().join(name);
+            fs::write(&path, b"fixture").unwrap();
+            resources.insert(
+                name.into(),
+                Arc::new(Resource {
+                    path,
+                    length: MEDIA_BYTES / 3,
+                    kind: Kind::Window,
+                    settings: settings(),
+                    touched: Instant::now() + Duration::from_millis(idx as u64),
+                }),
+            );
+        }
+        let in_flight = resources["streamed"].clone();
+        let protected = HashSet::from(["leased"]);
+        assert!(reserve(&mut resources, &protected, MEDIA_BYTES / 3));
+        assert!(!temp.path().join("free").exists());
+        assert!(!reserve(&mut resources, &protected, MEDIA_BYTES));
+        assert!(temp.path().join("leased").exists());
+        assert!(in_flight.path.exists());
+    }
+}

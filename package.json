@@ -1,6 +1,6 @@
 {
   "name": "opencut",
-  "version": "0.21.1",
+  "version": "0.22.0",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.20.0",
@@ -19,6 +19,7 @@
     "format:check": "prettier --check .",
     "test": "pnpm build:packages && pnpm --filter @opencut/cli build && vitest run",
     "test:conformance": "pnpm build && node --import tsx scripts/conformance.ts",
+    "test:live-preview": "node --import tsx --test tests/integration/live-preview.browser.spec.ts",
     "test:consistency": "pnpm build && node --import tsx --test tests/integration/video-definition.native.spec.ts tests/integration/video-watch.native.spec.ts",
     "fixtures:generate": "tsx scripts/fixtures.ts generate",
     "fixtures:validate": "tsx scripts/fixtures.ts validate",
@@ -33,6 +34,7 @@
     "@types/node": "24.19.2",
     "eslint": "9.39.5",
     "eslint-config-prettier": "10.1.8",
+    "playwright-core": "1.64.1",
     "prettier": "3.9.10",
     "tar": "7.5.23",
     "tsx": "4.23.15",

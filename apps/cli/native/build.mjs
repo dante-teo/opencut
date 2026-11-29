@@ -1,4 +1,5 @@
 import process from 'node:process';
+import { fileURLToPath, URL } from 'node:url';
 import { warn } from 'node:console';
 import { spawnSync } from 'node:child_process';
 import {
@@ -60,3 +61,39 @@ if (process.platform === 'darwin') {
 }
 
 copyFileSync('native/transcript.py', 'dist/transcript.py');
+
+const previewWeb = new URL('../../preview-web/', import.meta.url);
+const web = spawnSync(
+  'pnpm',
+  ['exec', 'tsc', '-p', fileURLToPath(new URL('tsconfig.json', previewWeb))],
+  { stdio: 'inherit' },
+);
+if (web.error) throw web.error;
+if (web.status !== 0)
+  throw new Error('Could not build Live Preview browser assets.');
+for (const file of ['index.html', 'style.css'])
+  copyFileSync(new URL(file, previewWeb), 'dist/live-web/' + file);
+
+const live = spawnSync(
+  'cargo',
+  [
+    'build',
+    '--manifest-path',
+    '../../Cargo.toml',
+    '--target-dir',
+    '../../target',
+    '--locked',
+    '--release',
+    '-p',
+    'opencut-live-preview',
+  ],
+  { stdio: 'inherit' },
+);
+if (live.error) throw live.error;
+if (live.status !== 0)
+  throw new Error('Could not build the Live Preview service.');
+copyFileSync(
+  '../../target/release/opencut-live-preview',
+  'dist/opencut-live-preview',
+);
+chmodSync('dist/opencut-live-preview', 0o755);

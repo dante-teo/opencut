@@ -1,0 +1,160 @@
+/** Internal bridge between the local preview service and the existing renderer. */
+import { resolve, dirname } from 'node:path';
+import { resolveTransition } from './transitions.js';
+import { frameAtOrAfter } from './render-plan.js';
+import { listTimeline } from './timeline-view.js';
+import { subtitleLanes } from './subtitles.js';
+import { compileDeclaredTimeline } from './video-compiler.js';
+import type { Project } from './project.js';
+import type { ParsedVideoDefinition } from './video-definition.js';
+import {
+  compileResolvedVideo,
+  evaluateVideoInput,
+  prepareEvaluatedVideo,
+} from './video-files.js';
+import { identifyVideoInput } from './video-input.js';
+import { hashJson } from './video-integrity.js';
+
+export {
+  copyVideoInput,
+  identifyVideoInput,
+  videoInputIdentity,
+} from './video-input.js';
+export type { VideoInput } from './video-input.js';
+export { previewPinnedVideo } from './video-preview.js';
+export { hashJson } from './video-integrity.js';
+
+export async function evaluateLiveVideo(
+  file: string,
+  options: Parameters<typeof evaluateVideoInput>[1],
+) {
+  const input = await evaluateVideoInput(file, {
+    ...options,
+    scriptWorker: {},
+  });
+  const add = (file: string, kind: 'media' | 'font' | 'graphic') =>
+    input.record(identifyVideoInput(resolve(dirname(input.path), file), kind));
+  for (const asset of Object.values(input.definition.assets ?? {})) {
+    if (asset.path)
+      add(asset.path, asset.kind === 'graphic' ? 'graphic' : 'media');
+    if (asset.kind === 'graphic') {
+      const resources =
+        asset.renderer === 'svg' ? asset.fonts : asset.resources;
+      for (const file of Object.values(resources ?? {}))
+        add(file, asset.renderer === 'svg' ? 'font' : 'graphic');
+    }
+  }
+  for (const font of Object.values(input.definition.fonts ?? {}))
+    if ('path' in font) add(font.path, 'font');
+
+  const project = await compileDeclaredTimeline(input, options);
+  const timeline = liveTimeline(project, input.definition);
+  return {
+    timeline,
+    empty:
+      project.settings.durationFrames === undefined &&
+      project.clips.length === 0 &&
+      !project.subtitles?.cues.length,
+    async resolve(signal: AbortSignal) {
+      const controls = { ...options, signal };
+      return compileResolvedVideo(
+        await prepareEvaluatedVideo(input, controls),
+        controls,
+      );
+    },
+  };
+}
+
+export function liveTimeline(
+  project: Project,
+  definition: ParsedVideoDefinition,
+) {
+  const { frameRate, width, height } = project.settings;
+  const timeline = listTimeline(project);
+  const frame = (time: Parameters<typeof frameAtOrAfter>[0]) =>
+    frameAtOrAfter(time, frameRate);
+  // The authored and compiled clip arrays have the same track/clip traversal.
+  const explicit = new Set(
+    definition.tracks.flatMap(({ clips }) =>
+      clips.flatMap(({ id }) => (id ? [id] : [])),
+    ),
+  );
+  const assets = new Map(project.assets.map((asset) => [asset.id, asset]));
+  type TrackKind = ParsedVideoDefinition['tracks'][number]['type'] | 'subtitle';
+  const tracks = timeline.tracks.map(({ clips, ...track }, index) => ({
+    id: track.id,
+    name: track.name,
+    kind: definition.tracks[index]!.type as TrackKind,
+    stable: definition.tracks[index]!.id !== undefined,
+    signature: hashJson(track),
+    items: clips.map(({ timelineStart, timelineEnd, ...clip }) => {
+      const asset =
+        clip.assetId === undefined ? undefined : assets.get(clip.assetId);
+      return {
+        id: 'clip:' + clip.id,
+        stable: explicit.has(clip.id),
+        label: clip.text?.content ?? asset?.name ?? clip.id,
+        kind: clip.text
+          ? 'text'
+          : asset?.metadata?.kind === 'graphic'
+            ? 'graphic'
+            : 'clip',
+        start: frame(timelineStart),
+        end: frame(timelineEnd),
+        signature: hashJson([
+          { ...clip, trackId: undefined },
+          clip.assetId && definition.assets?.[clip.assetId],
+          track.volume,
+          track.muted,
+        ]),
+      };
+    }),
+  }));
+  const subtitles = timeline.subtitles;
+  const subtitleStyle = hashJson(subtitles?.style ?? null);
+  for (const [index, cues] of subtitleLanes(subtitles?.cues ?? []).entries()) {
+    tracks.push({
+      id: 'subtitles:' + index,
+      name: index ? 'Subtitles ' + (index + 1) : 'Subtitles',
+      kind: 'subtitle',
+      stable: true,
+      signature: subtitleStyle,
+      items: cues.map(({ id, start, end, ...cue }) => ({
+        id: 'subtitle:' + id,
+        stable: true,
+        kind: 'subtitle',
+        label: cue.text,
+        start: frame(start),
+        end: frame(end),
+        signature: hashJson([subtitleStyle, cue]),
+      })),
+    });
+  }
+  const clips = new Map(project.clips.map((clip) => [clip.id, clip]));
+  const trackById = new Map(tracks.map((track) => [track.id, track]));
+  for (const authored of timeline.transitions ?? []) {
+    const transition = resolveTransition(authored, clips, frameRate);
+    trackById.get(transition.trackId)!.items.push({
+      id: 'transition:' + transition.id,
+      stable: true,
+      kind: 'transition',
+      label: authored.kind,
+      start: transition.startFrame,
+      end: transition.endFrame,
+      signature: hashJson(authored),
+    });
+  }
+  return {
+    name: project.metadata.name,
+    frameRate,
+    frameCount: frame(timeline.duration),
+    width,
+    height,
+    tracks,
+    markers: (timeline.markers ?? []).map(({ id, name, frame }) => ({
+      id,
+      label: name,
+      frame,
+    })),
+  };
+}

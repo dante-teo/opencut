@@ -11,9 +11,11 @@ export default defineVideo({
   },
   tracks: [
     {
+      id: 'titles',
       type: 'text',
       clips: [
         {
+          id: 'opening-title',
           at: 0,
           duration: 48,
           text: { content: 'Opening card', fontSize: 54 },

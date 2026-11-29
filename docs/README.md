@@ -32,9 +32,9 @@ node apps/cli/dist/index.js batch examples/video/short-batch.video.ts \
   --variants examples/video/short-batch.variants.json --output-dir ./outputs --json
 ```
 
-Run `node apps/cli/dist/index.js preview examples/video/showcase.video.ts --watch`
-to rebuild a playable MP4 as you edit. Open the printed path in your video
-player. Use [frame, clip and contact-sheet previews](VIDEO_DEFINITIONS.md#inspect-preview-and-render)
+Run `node apps/cli/dist/index.js preview examples/video/showcase.video.ts --watch --ui`
+to open the [browser player and timeline](CLI.md#live-preview) as you edit.
+Use [frame, clip and contact-sheet previews](VIDEO_DEFINITIONS.md#inspect-preview-and-render)
 to review specific points in the edit.
 
 - [Definition format and examples](VIDEO_DEFINITIONS.md)

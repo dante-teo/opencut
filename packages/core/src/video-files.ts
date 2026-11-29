@@ -122,6 +122,13 @@ export async function compileVideoInput(
 }
 
 async function readBuildInput(file: string, options: InputOptions) {
+  return prepareEvaluatedVideo(
+    await evaluateVideoInput(file, options),
+    options,
+  );
+}
+
+export async function evaluateVideoInput(file: string, options: InputOptions) {
   const sources = new Map<string, VideoInput>();
   const record = (source: VideoInput) => {
     const previous = sources.get(source.path);
@@ -136,6 +143,30 @@ async function readBuildInput(file: string, options: InputOptions) {
     await readVideoInput(file, options, record);
   const definition = parseVideoDefinition(value);
   checkGraphicAudio(definition);
+  return {
+    path,
+    definition,
+    params,
+    verified,
+    sources,
+    record,
+    packagedGraphics,
+  };
+}
+
+export async function prepareEvaluatedVideo(
+  input: Awaited<ReturnType<typeof evaluateVideoInput>>,
+  options: InputOptions,
+) {
+  const {
+    path,
+    definition,
+    params,
+    verified,
+    sources,
+    record,
+    packagedGraphics,
+  } = input;
   const graphics = await compileVideoGraphics(
     path,
     definition,
@@ -153,7 +184,7 @@ async function readBuildInput(file: string, options: InputOptions) {
   };
 }
 
-async function compileResolvedVideo(
+export async function compileResolvedVideo(
   input: Awaited<ReturnType<typeof readBuildInput>>,
   options: InputOptions,
 ) {

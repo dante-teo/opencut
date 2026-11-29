@@ -44,7 +44,7 @@ interface RenderSourceOptions extends GraphicAudioControls {
   graphicSampling?: GraphicSamplingStats;
   scratch?: string | undefined;
   pictureCacheDirectory?: string | undefined;
-  /** A watcher owns these private media copies for the full playback render. */
+  /** The caller owns private snapshots for every source in this plan. */
   pinnedPlan?: BoundPlan;
 }
 
@@ -102,7 +102,10 @@ export async function withRenderSources<T>(
       return pending;
     }
 
-    const sourceSnapshot = pinnedPlan ? undefined : snapshotSource;
+    // Keep the renderer's range pruning enabled when a source is already pinned.
+    const sourceSnapshot = pinnedPlan
+      ? async (path: string) => path
+      : snapshotSource;
     const decodeMedia = async (
       graphic: GraphicLayer,
       sample: number | import('./time.js').RationalTime,
@@ -127,7 +130,7 @@ export async function withRenderSources<T>(
             BigInt(offset?.numerator ?? 0) * denominator,
           denominator: denominator * offsetDenominator,
         };
-        const snapshot = sourceSnapshot ? await sourceSnapshot(path) : path;
+        const snapshot = await sourceSnapshot(path);
         const png = await decodeStillFrame(
           { ...info, path: snapshot },
           timestamp,
@@ -158,7 +161,7 @@ export async function withRenderSources<T>(
     try {
       return await render({
         ...plan,
-        ...(!pinnedPlan && { snapshotSource }),
+        snapshotSource: sourceSnapshot,
         ...(graphics && { renderGraphic: graphics.frame }),
       });
     } catch (error) {

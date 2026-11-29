@@ -97,6 +97,32 @@ Cargo and lock dependency versions in `Cargo.lock`. Changing FFT implementations
 the audio analysis key, so graphics rebuild with the matching features.
 See [performance benchmarks](CLI.md#performance-benchmarks).
 
+## Live Preview
+
+The CLI owns a loopback Rust service, which starts a separate Node rendering
+adapter. The app ships with the release and runs without a development server.
+Rust owns file events and fallback polling, generation checks, timeline diffs,
+render priority, resource leases, HTTP byte ranges, and the SSE snapshot stream.
+Each session uses an unguessable URL and checks the request host and origin.
+
+The isolated authoring worker evaluates the definition once per generation.
+The adapter sends a declared timeline before resolving graphics or media, then
+compiles the same definition into a renderable snapshot. Native source stamps
+are checked before publication. Still frames, short windows, and full playback
+reuse the same pinned source files for each revision. The browser can keep a
+previous generation in view while a candidate resolves. Each tab switches its
+media, timeline, and playback position together once the matching still or
+audio/video window is ready.
+
+Interactive frames and nearby playback windows can cancel background full
+playback rendering. Media outputs are immutable and identified by the resolved
+render plan, source snapshots, profile, and frame range. A tab's lease or an
+active byte-range transfer protects a file from eviction. When protected files
+temporarily block a full playback result, the service discards that result and
+uses its size to decide when to retry. Stills and short windows keep priority.
+The Rust owner closes the adapter pipe on exit so the render cancellation chain
+can stop the authoring worker and codecs.
+
 ## Snapshots, caching and publication
 
 A watch scopes its temporary media copies and rendered preview to a single

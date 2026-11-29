@@ -34,6 +34,16 @@ function copyBuild(from, to) {
     recursive: true,
     filter(path) {
       if (path.endsWith('.map')) return false;
+      if (path.startsWith(join(from, 'dist/live-web') + '/')) {
+        const name = path.slice(join(from, 'dist/live-web').length + 1);
+        return [
+          'index.html',
+          'style.css',
+          'app.js',
+          'protocol.js',
+          'timeline.js',
+        ].includes(name);
+      }
       // Match emitted modules to current sources so stale output cannot ship.
       const match = /\/dist\/(.+?)(?:\.d\.ts|\.js)$/.exec(path);
       return (

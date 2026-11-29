@@ -81,7 +81,9 @@ For an ordinary footage edit, follow the media workflow below.
    lighter model to satisfy an unsupported processor.
    Check [AI recipe support and scene boundaries](references/video-definitions.md#media-recipes).
 2. Set canvas size, frame rate, ordered tracks, and clip ranges. Use integer
-   frame positions or exact rationals as documented. Add subtitles, effects,
+   frame positions or exact rationals as documented. Give new tracks, clips
+   and subtitle cues stable explicit IDs, and retain existing IDs when moving,
+   trimming or editing those items. Add subtitles, effects,
    fades, and transitions to the definition itself. Use `buildNarration`
    to create dialogue clips and caption cues together from recordings and
    transcripts with [stable segment IDs](references/sdk.md#narration-and-captions).
@@ -92,10 +94,10 @@ For an ordinary footage edit, follow the media workflow below.
    inspection to get processed-media evidence. Declare
    [layout assertions](references/video-definitions.md#layout-assertions) for
    essential caption, panel, watermark and coverage geometry.
-4. Review the composition with `opencut preview DEFINITION --watch` or a
-   deterministic frame, clip, or contact sheet from `opencut preview --help`.
-   Use exact samples on the
-   definition or exported MP4 to check clip cuts and caption boundaries.
+4. Open `opencut preview DEFINITION --watch --ui` for interactive browser
+   review. Use `opencut preview DEFINITION --watch` to get playable MP4 paths
+   in the terminal. Use a deterministic frame, clip, or contact sheet from
+   `opencut preview --help` to check clip cuts and caption boundaries.
    Definition previews default to `fast`.
    Use `--quality quality` to review offline AI processing, such as 4×
    super-resolution. A failed watch rebuild leaves the last valid preview

@@ -73,6 +73,9 @@ jobs:
       - name: Build and test the release artifacts
         run: |
           pnpm release:pack
+          package_dir=$(mktemp -d "$RUNNER_TEMP/opencut-preview.XXXXXX")
+          tar -xf dist/release/opencut-cli-*.tgz -C "$package_dir"
+          OPENCUT_LIVE_CLI="$package_dir/package/dist/index.js" pnpm test:live-preview
           bash scripts/release/test-brew.sh dist/release/opencut-cli-*.tgz dist/release/opencut.rb
           cd dist/release
           shasum -a 256 -c SHA256SUMS

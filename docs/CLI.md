@@ -9,7 +9,7 @@ rendering media. See [Install OpenCut](INSTALL.md).
 opencut validate edit.video.ts
 opencut inspect edit.video.ts --json
 opencut timeline inspect edit.video.ts --frame 60 --json
-opencut preview edit.video.ts --watch
+opencut preview edit.video.ts --watch --ui
 opencut preview frame edit.video.ts --frame 60 --output review.png
 opencut render edit.video.ts --output final.mp4
 opencut subtitles export edit.video.ts --output captions.srt
@@ -934,6 +934,45 @@ On macOS virtual machines it also checks whether native workers can process
 sample frames through the guest driver. Run a short preview of the actual input
 with the intended profile in the
 same environment to confirm the processor can initialize.
+
+## Live Preview
+
+Run `opencut preview edit.video.ts --watch --ui` to open the local browser
+player and timeline. Use `--no-open` to print the session URL without opening a
+browser. Keep that URL private. Closing a tab leaves the session running.
+Press Ctrl+C in the terminal to stop it.
+
+Click the timeline to seek, press Space to play or pause, and use the arrow
+keys to step one project frame. The timeline follows the authored track order
+and includes subtitles, transitions, and markers. Saves keep the current
+project time, playback intent, volume, zoom, and scroll position. Outlines show
+an update while the current video and timeline remain usable. Preview errors
+expand at the player and a subsequent valid save retries automatically.
+
+The service watches the definition, local imports, declared media and fonts,
+graphics dependencies, and the files passed to `--params` and `--mix-settings`.
+Repeat `--watch-file <path>` for files read directly by authoring code, such as
+JSON, subtitle fixtures, or text. These paths are relative to the definition
+directory. The existing JSON argument paths remain relative to the terminal's
+working directory.
+
+`--size` sets the preview's longest side (64–1920, default 640).
+`--quality`, recipe processing options, and audio mix options apply to the
+browser preview. The player uses an exact project frame while paused, a short
+audio/video window for early playback, and progressively switches to the
+complete preview as it becomes available. Window boundaries can briefly buffer
+while the next file loads.
+
+Each session caps the space used by source snapshots and playback files.
+If files in use temporarily leave too little room for the complete preview,
+the service retries when enough space becomes available. Still frames and
+short windows keep priority. If the complete file itself exceeds the cache
+limit, the player uses short windows for that revision. Try a smaller `--size` if
+you need the complete preview.
+
+`--ui` requires `--watch` and is mutually exclusive with `--json`.
+`--no-open` and `--watch-file` require `--ui`. Use `preview --watch --json`
+for the original stream of machine-readable watch events.
 
 ## Render quality profiles
 

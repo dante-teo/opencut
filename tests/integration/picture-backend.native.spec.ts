@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { compileVideo, previewVideo } from '@opencut/sdk';
 import type { VideoDefinition } from '@opencut/sdk';
 import { fixtureDirectory } from '../fixture-paths.js';
 import { ffmpeg, verifyVideoTimestamps } from './media-comparison.js';
@@ -120,7 +121,7 @@ test('cold picture workers can render adjacent ranges of the same React graphic'
   assert.equal(hash('parallel.mp4'), hash('serial.mp4'));
 });
 
-test('quick clip preview scales group crops and offsets into preview pixels', async (t) => {
+test('quick clip and frame previews scale group crops and offsets into preview pixels', async (t) => {
   await mkdir(fixtureDirectory, { recursive: true });
   const directory = await mkdtemp(join(fixtureDirectory, 'preview-group-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -180,27 +181,37 @@ test('quick clip preview scales group crops and offsets into preview pixels', as
   );
   const preview = JSON.parse(stdout);
   assert.deepEqual([preview.width, preview.height], [72, 128]);
-  const rgb = ffmpeg([
-    '-i',
-    output,
-    '-frames:v',
-    '1',
-    '-pix_fmt',
-    'rgb24',
-    '-f',
-    'rawvideo',
-    'pipe:1',
-  ]);
-  const red = (x: number, y: number) => rgb[(y * 72 + x) * 3]!;
-  assert.ok(red(14, 14) > 180, 'scaled group covers the expected position');
-  assert.ok(
-    red(7, 14) < 40 && red(14, 5) < 40,
-    'pixels before the crop stay black',
-  );
-  assert.ok(
-    red(64, 30) < 40 && red(30, 64) < 40,
-    'pixels after the crop stay black',
-  );
+  const decode = (file: string) =>
+    ffmpeg([
+      '-i',
+      file,
+      '-frames:v',
+      '1',
+      '-pix_fmt',
+      'rgb24',
+      '-f',
+      'rawvideo',
+      'pipe:1',
+    ]);
+  const png = path('frame.png');
+  const video = await compileVideo(project, { preview: true, quality: 'fast' });
+  const frame = await previewVideo(video).frame(0, png, {
+    maxDimension: 128,
+    previewAtSize: true,
+  });
+  assert.deepEqual([frame.width, frame.height], [72, 128]);
+  for (const rgb of [decode(output), decode(png)]) {
+    const red = (x: number, y: number) => rgb[(y * 72 + x) * 3]!;
+    assert.ok(red(14, 14) > 180, 'scaled group covers the expected position');
+    assert.ok(
+      red(7, 14) < 40 && red(14, 5) < 40,
+      'pixels before the crop stay black',
+    );
+    assert.ok(
+      red(64, 30) < 40 && red(30, 64) < 40,
+      'pixels after the crop stay black',
+    );
+  }
 });
 
 test(
