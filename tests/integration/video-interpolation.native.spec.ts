@@ -31,6 +31,8 @@ import type {
   VideoRecipe,
 } from '@opencut/sdk';
 import { fixtureDirectory } from '../fixture-paths.js';
+import { verifyGuestFrameProcessors } from '../../apps/cli/src/frame-processor-probe.js';
+import type { FrameProcessorProbe } from '../../apps/cli/src/system.js';
 
 const exec = promisify(execFile);
 const cli = fileURLToPath(
@@ -72,6 +74,27 @@ async function fixture(t: TestContext) {
   }
   return scratch(t);
 }
+
+test('the VideoToolbox guest probe interpolates a sample without a report path', async (t) => {
+  const reason = await support;
+  if (reason) {
+    t.skip(reason);
+    return;
+  }
+  const processor: FrameProcessorProbe = {
+    minimumMacOS: '26.0',
+    status: 'reported-supported',
+    testedSizes: [
+      {
+        width: 640,
+        height: 360,
+        configurations: [{ scale: 1, status: 'configuration-accepted' }],
+      },
+    ],
+  };
+  await verifyGuestFrameProcessors({ 'low-latency-interpolation': processor });
+  assert.equal(processor.status, 'reported-supported');
+});
 
 async function scratch(t: TestContext) {
   await mkdir(fixtureDirectory, { recursive: true });

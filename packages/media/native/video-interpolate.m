@@ -11,6 +11,13 @@ static void fail(NSString *message) {
     exit(EXIT_FAILURE);
 }
 
+static void recordSample(FILE *samples, int64_t kind, int64_t left, int64_t right) {
+    if (!samples) return;
+    int64_t record[] = {kind, left, right};
+    if (fwrite(record, sizeof(record), 1, samples) != 1)
+        fail(@"Cannot write interpolation sample report.");
+}
+
 static int64_t integer(const char *text, int64_t minimum, int64_t maximum) {
     char *end;
     errno = 0;
@@ -114,8 +121,8 @@ static void interpolate(int width, int height, BOOL offline, int32_t timescale, 
 
     FILE *metadata = fdopen(3, "r");
     if (!metadata) fail(@"Cannot open decoded frame timing pipe.");
-    FILE *samples = fopen(samplePath, "wbx");
-    if (!samples) fail(@"Cannot open interpolation sample report.");
+    FILE *samples = samplePath ? fopen(samplePath, "wbx") : NULL;
+    if (samplePath && !samples) fail(@"Cannot open interpolation sample report.");
     CVPixelBufferRef previous = makeBuffer(config.sourcePixelBufferAttributes, width, height, format);
     CVPixelBufferRef next = makeBuffer(config.sourcePixelBufferAttributes, width, height, format);
     CVPixelBufferRef result = makeBuffer(config.destinationPixelBufferAttributes, width, height, format);
@@ -177,9 +184,7 @@ static void interpolate(int width, int height, BOOL offline, int32_t timescale, 
                 output = result;
                 kind = 1;
             }
-            int64_t sample[] = {kind, left, kind == 1 ? right : left};
-            if (fwrite(sample, sizeof(sample), 1, samples) != 1)
-                fail(@"Cannot write interpolation sample report.");
+            recordSample(samples, kind, left, kind == 1 ? right : left);
             transferPixels(stdout, output, WritePixels, scratch);
             tick += step;
         }
@@ -196,13 +201,11 @@ static void interpolate(int width, int height, BOOL offline, int32_t timescale, 
     // No future reference is available for the final source frame.
     for (; tick < duration; tick += step) {
         double time = (double)tick * speed * 1000000 / timescale;
-        int64_t sample[] = {time <= left + 0.5 ? 0 : 2, left, left};
-        if (fwrite(sample, sizeof(sample), 1, samples) != 1)
-            fail(@"Cannot write interpolation sample report.");
+        recordSample(samples, time <= left + 0.5 ? 0 : 2, left, left);
         transferPixels(stdout, previous, WritePixels, scratch);
     }
     if (fflush(stdout)) fail(@"Could not flush interpolated video.");
-    if (fclose(samples)) fail(@"Could not flush interpolation sample report.");
+    if (samples && fclose(samples)) fail(@"Could not flush interpolation sample report.");
     fclose(metadata);
     free(scratch);
     [processor endSession];
@@ -218,14 +221,15 @@ int main(int argc, const char **argv) {
     }
     @autoreleasepool {
         if (@available(macOS 15.4, *)) {
-            if (argc != 11) fail(@"Invalid interpolation worker arguments.");
+            if (argc != 10 && argc != 11) fail(@"Invalid interpolation worker arguments.");
             NSArray *cuts = [NSJSONSerialization JSONObjectWithData:
                 [NSData dataWithBytes:argv[9] length:strlen(argv[9])] options:0 error:NULL];
             if (![cuts isKindOfClass:NSArray.class]) fail(@"Invalid interpolation scene boundaries.");
             interpolate((int)integer(argv[1], 2, 16384), (int)integer(argv[2], 2, 16384),
                 (BOOL)integer(argv[3], 0, 1), (int32_t)integer(argv[4], 1, 1000000),
                 integer(argv[5], 1, 1000000), integer(argv[6], 1, INT64_MAX / 2),
-                parseDecimal(argv[7], 0.125, 1), parseDecimal(argv[8], 0, 100), cuts, argv[10]);
+                parseDecimal(argv[7], 0.125, 1), parseDecimal(argv[8], 0, 100), cuts,
+                argc == 11 ? argv[10] : NULL);
         } else {
             fail(@"VideoToolbox offline interpolation requires macOS 15.4 or later. Fast requires macOS 26 or later.");
         }

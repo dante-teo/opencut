@@ -96,6 +96,7 @@ export async function fingerprintSourceFile(
   );
   try {
     const info = await file.stat({ bigint: true });
+    signal?.throwIfAborted();
     const identity = fileIdentity(info);
     if (!identity) throw new MediaError(`Expected a regular file: '${path}'.`);
     if (sourceIdentity(path) !== identity)
