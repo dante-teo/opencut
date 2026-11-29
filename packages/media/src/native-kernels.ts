@@ -39,6 +39,13 @@ type PictureClock = Time & { start: number; end: number };
 type PicturePlacement = { x: number; y: number; hold: boolean };
 
 interface Kernels {
+  scalePreviewGroup(
+    style: VisualGroup,
+    projectWidth: number,
+    projectHeight: number,
+    width: number,
+    height: number,
+  ): Omit<VisualGroup, 'id' | 'tracks'>;
   paintPictureLayer(
     context: object,
     image: object | undefined,
@@ -85,6 +92,12 @@ interface Kernels {
     seekSeconds: number;
     sourceFirst: number;
   };
+  pictureSampleFrames(
+    ticks: number[],
+    timeBase: Time,
+    window: Parameters<Kernels['pictureDecodeSchedule']>[0],
+    frames: { frame: number; previousFrame?: number }[],
+  ): { frame: number; index: number; tick: number; held: boolean }[];
   rawPictureDecoder(input: {
     path: string;
     stream: number;
@@ -180,7 +193,15 @@ interface Kernels {
     layers: FrameRange[],
     start: number,
     end: number,
+    maxFrames?: number,
   ): (FrameRange & { active: number[] })[];
+  pictureRangeBudget(
+    width: number,
+    height: number,
+    numerator: number,
+    denominator: number,
+    memoryBytes: number,
+  ): { maxFrames: number; workers: number };
   compareRevisionRanges(
     before: RevisionRanges,
     after: RevisionRanges,
@@ -196,6 +217,15 @@ interface Kernels {
     changed: FrameRange[],
     end: number,
   ): (FrameRange & { action: 'copy' | 'encode' })[];
+  planShiftedPictureSplice(
+    access: number[],
+    baselineEnd: number,
+    revisedEnd: number,
+    before: (FrameRange & { key: string })[],
+    after: (FrameRange & { key: string })[],
+    changed: FrameRange[],
+    excluded: FrameRange[],
+  ): (FrameRange & { action: 'copy' | 'encode'; sourceStartFrame?: number })[];
   gradeRgba(pixels: Buffer, grade: ColorGrade): void;
   compareTimelineTimes(left: Time, right: Time): -1 | 0 | 1;
   framePosition(

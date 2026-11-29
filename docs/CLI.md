@@ -62,6 +62,10 @@ An `indeterminate: true` stage has no reliable progress percentage.
 `remainingSeconds` is null when unavailable and has `estimateScope: "stage"`
 when present. Graphics events include a `clipId` and can report
 `browser-capture`, `graphic-rasterization`, `intermediate-writing`, and cache hits.
+Composition events can include a `range` on the project frame grid. Its
+`startFrame` and exclusive `endFrame` identify the cache range, and its
+`processedFrames` counts work within that range. The event's top-level
+`processedFrames` counts only frames in the selected clip during preview.
 Automation can follow the `stage` field in JSON progress lines on stderr.
 Stderr can also contain diagnostics. Cancellation emits
 `{"event":"render-status","status":"cancelled"}` and exits with status 130 for
@@ -167,6 +171,26 @@ frame rates can vary within a shot. For a fresh 4K60 composition with selected
 shot interpolation, use [`create4K60Delivery`](SDK.md#4k60-delivery-variants).
 Output overrides sample and scale the completed composition.
 
+Each shot includes source in and out points and available handles in seconds.
+For 4K60 shots with a known camera-time mapping, `originalSource` accounts
+for picture-clock trims before and after interpolation.
+
+Add `--source-samples` to inspect up to two delivery frames at each end of a
+shot or transition layer. Each sample identifies its `outputFrame`,
+`compositionFrame`, and `sourceFrame`. `sourcePts` is an integer timestamp
+on the resolved media clock. Multiply it by `sourceTimeBase.numerator /
+sourceTimeBase.denominator` to get seconds. Subtract `firstSourcePts` before
+converting to measure time from the first decoded frame. The report compares
+samples on the delivery frame grid to identify holds. Interpolation records
+include `interpolationInputMicroseconds` for the contributing source times,
+relative to the interpolation input.
+
+`pending-recipe` means the cut samples need recipe output. An older
+interpolation artifact or a recipe that changes sample mapping later can
+report `interpolation-provenance-unavailable`, with `kind: "unknown"` where
+the sample origin is unavailable. Reading decoded timestamps can take time
+on long sources.
+
 `recipes` lists referenced asset steps by zero-based step index.
 `pictureRanges` uses half-open intervals on the project frame grid.
 Both report `status: 'reuse' | 'rebuild'` and a `reason`. A
@@ -177,6 +201,13 @@ upstream recipe artifact whose output is needed to know the exact key.
 The planner estimates affected range boundaries using declared recipe output
 metadata until the output exists. Unaffected ranges use the renderer's exact
 keys.
+
+`pictureScheduling` reports the 600-second process limit, a recommended
+maximum range size, and the planned worker count. Large ranges that still
+need composition carry `timeoutRisk: "large-picture-range"` based on canvas
+size and frame count. Pass `--picture-cache` to break up long ranges and
+retain verified work across retries. Repeat the same command after an
+interruption to resume from those ranges.
 
 With `--picture-version`, inspect `savedPicture` for the decision on the
 encoded picture. A blocked version produces a plan with `ok: false` and
@@ -378,6 +409,13 @@ current timeline and encodes an MP4 at the requested output frame rate.
 The [recipe cache](#media-recipes) stores upstream processing such as frame
 interpolation.
 
+Add `--picture-workers 2` to build independent cached ranges in parallel.
+OpenCut accepts one to four workers and limits the active count using the
+native memory budget and available CPU cores. The default is one worker.
+Ranges can composite in parallel while requests to the shared browser
+renderer run one at a time. See [render progress](#encoder-selection-and-render-progress)
+for the per-range counters.
+
 Render prints `Picture [start, end): reused` or `rendered` for each range.
 With `--json`, `pictureRanges` contains `startFrame`, `endFrame` and `status`.
 Reports include `pictureFrameRate` and `pictureStartFrame` whenever ranges
@@ -459,6 +497,13 @@ bytes reused, and the audio decision. `checks` lists the checks that
 passed, failed, or were skipped. `pendingChecks` lists what still needs
 the actual encoded or copied segments, joined picture, and final delivery.
 `eligible` means OpenCut can attempt the revision. Ranges are half-open.
+An insertion or deletion can reuse closed groups of encoded frames whose
+composited inputs match at the new position. A moved `copyRanges` entry
+reports its baseline `sourceStartFrame` and the revised `startFrame` and
+`endFrame`. When the timeline duration changes, `shiftedReuseEvidence`
+indicates whether the baseline report contains picture partitions. If it is
+`false`, OpenCut can still verify groups at their original positions. A
+new baseline render report enables shifted reuse on subsequent revisions.
 The preflight uses existing recipe cache entries. Run without `--preflight`
 to process missing recipes. An equivalent mix keeps the approved AAC packets.
 A changed mix runs through the normal audio renderer and alignment check.
@@ -793,6 +838,59 @@ material, transition windows and resulting duration. A valid apply writes a
 new resolved TypeScript definition beside the original, so component and
 asset paths stay editable. Parameterized input is saved at the resolved
 parameter values used for the patch.
+
+`insert-dialogue` adds timed video, separately recorded or cleaned audio,
+and a caption in one ripple edit. It uses declared assets and track IDs,
+mutes the picture's embedded audio, and moves clips and captions starting
+at or after the insert. Place the insert at a cut or in a gap on both
+destination tracks. A clip already playing through the insertion point
+keeps its timing, and an overlap on the same track fails validation.
+`sourceIn` defaults to zero and accepts a project frame number or rational
+time. The caption defaults to the whole insert.
+Optional caption `start` and `end` are relative frame offsets within it.
+The dry run lists moved placements and reports nearby gaps and overlaps
+in `insertChecks`.
+
+```json
+{
+  "operations": [
+    {
+      "operation": "insert-dialogue",
+      "id": "reaction-shot",
+      "at": 600,
+      "duration": 108,
+      "picture": { "track": "picture", "asset": "camera", "sourceIn": 840 },
+      "audio": {
+        "id": "reaction-voice",
+        "track": "dialogue",
+        "asset": "cleaned-voice",
+        "sourceIn": 72
+      },
+      "caption": {
+        "id": "reaction-caption",
+        "text": "Just a little",
+        "end": 82
+      }
+    }
+  ]
+}
+```
+
+## Review a short timeline clip
+
+```sh
+opencut preview clip revised.video.ts --from 560 --to 760 --size 960 --quick -o dialogue-preview.mp4
+opencut preview clip revised.video.ts --from 560 --to 760 --size 960 --quality quality --picture-cache ./render-cache -o delivery-preview.mp4
+```
+
+Choose either `--quick` or `--picture-cache`. `--quick` composites at the
+preview size and keeps the selected timeline, audio and captions. Fine
+visual details can differ from delivery. `--picture-cache` composites at
+the authored canvas size and scales after fetching or building the lossless
+ranges that overlap the clip. To reuse an export's ranges, use its picture
+cache and quality profile. The cached ranges must be at the authored canvas
+size. `--from` and `--to` are project frames, with an exclusive end and a
+30-second limit.
 
 ## Inspect one timeline frame
 

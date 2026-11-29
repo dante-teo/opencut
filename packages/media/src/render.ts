@@ -19,6 +19,7 @@ import {
   sourceColorMatrix,
   usesLayerTransform,
   maximumVisualScale,
+  DEFAULT_TEXT_SIZE,
 } from '@opencut/shared';
 import type {
   RenderTimeMapping,
@@ -68,7 +69,11 @@ import type {
   RenderQuality,
   RenderResolution,
 } from './render-options.js';
-import { renderProgress, withExportProgress } from './render-progress.js';
+import {
+  renderCompositionProgress,
+  renderProgress,
+  withExportProgress,
+} from './render-progress.js';
 import type { RenderProgress } from './render-progress.js';
 import { encoderArguments, selectRenderEncoder } from './render-encoder.js';
 import type { RenderEncoderReport } from './render-encoder.js';
@@ -95,9 +100,11 @@ import {
   cachePicture,
   encodedPictureKey,
   planPictureRanges,
+  pictureRangeBudget,
   saveEncodedPicture,
 } from './picture-cache.js';
 import type { PictureCache, PictureRange } from './picture-cache.js';
+import { nativeKernels } from './native-kernels.js';
 import { prepareMusicComparison } from './music-comparison.js';
 import type { MusicLoudnessReport } from './music-comparison.js';
 
@@ -194,6 +201,7 @@ export interface RenderControls {
   outputSize?: { width: number; height: number } | undefined;
   videoBitrateKbps?: number | undefined;
   keyframeInterval?: number | undefined;
+  pictureWorkers?: number | undefined;
   audioBitrateKbps?: number | undefined;
   audioSampleRate?: 44100 | 48000 | undefined;
   audioChannels?: 1 | 2 | undefined;
@@ -225,6 +233,8 @@ export interface VideoTimelineOptions extends RenderControls {
   /** Serialize build provenance in a custom MP4 format tag. */
   buildMetadata?: string;
   pictureCache?: PictureCache | undefined;
+  previewAtSize?: boolean | undefined;
+  reusePreviewPicture?: boolean | undefined;
   pictureVersion?: string | undefined;
   /** Parent for private scratch on the destination filesystem. */
   scratchDirectory?: string;
@@ -599,22 +609,57 @@ export interface TimelinePlan {
   outputFrameRate: VideoTimelineOptions['frameRate'];
   durationSeconds: number;
   warnings: string[];
+  pictureRangeLimit: number;
+  pictureWorkers: number;
 }
 
 interface TimelineInspection {
   cache?: Pick<PictureCache, 'backend' | 'sourceIdentity'> | undefined;
   pendingSources: ReadonlyMap<string, string>;
+  unboundedIdentity?: boolean;
 }
 
 interface TimelinePreparation {
   checkPictureSeek?: ReturnType<typeof pictureSeekCheck>;
   inspect?: TimelineInspection;
-  composition?:
-    | {
-        start(): void;
-        onRangeComplete(endFrame: number): void;
-      }
-    | undefined;
+  onCompositionRange?:
+    ((range: NonNullable<RenderProgress['range']>) => void) | undefined;
+}
+
+function scalePreviewLayer<T extends VisualTimelineClip>(
+  clip: T,
+  scale: number,
+): T {
+  const scaled = { ...clip };
+  const pixels = (value: number | undefined) =>
+    value === undefined ? undefined : value * scale;
+  if (scaled.x !== undefined) scaled.x *= scale;
+  if (scaled.y !== undefined) scaled.y *= scale;
+  if (clip.text) {
+    const text = structuredClone(clip.text);
+    text.fontSize = Math.max(1, (text.fontSize ?? DEFAULT_TEXT_SIZE) * scale);
+    if (text.wrapWidth != null) text.wrapWidth *= scale;
+    if (text.stroke) text.stroke.width *= scale;
+    if (text.background) text.background.padding *= scale;
+    if (text.shadow) {
+      text.shadow.x *= scale;
+      text.shadow.y *= scale;
+      text.shadow.blur *= scale;
+    }
+    scaled.text = text;
+  }
+  if (clip.animation) {
+    const keyframes = { ...clip.animation.keyframes };
+    for (const axis of ['x', 'y'] as const)
+      keyframes[axis] = keyframes[axis]?.map((key) => ({
+        ...key,
+        value: key.value * scale,
+        curveValue: pixels(key.curveValue),
+        curveAmplitude: pixels(key.curveAmplitude),
+      }));
+    scaled.animation = { ...clip.animation, keyframes };
+  }
+  return scaled;
 }
 
 /** Prepare filters and stage unique held frames when executing a render. */
@@ -622,7 +667,7 @@ async function prepareTimeline(
   options: VideoTimelineOptions,
   mode: 'mp4' | 'png' | 'picture' = 'mp4',
   scratch?: ReturnType<typeof renderScratch>,
-  { checkPictureSeek, inspect, composition }: TimelinePreparation = {},
+  { checkPictureSeek, inspect, onCompositionRange }: TimelinePreparation = {},
 ) {
   const png = mode === 'png';
   checkRenderSignal(options.signal);
@@ -636,8 +681,18 @@ async function prepareTimeline(
     !renderResolutions.includes(resolution)
   )
     throw new MediaError('Unknown render codec, quality or resolution preset.');
-  const { width, height, frameRate, frameCount } = options;
-  const { outputSize, videoBitrateKbps, keyframeInterval } = options;
+  const {
+    width: projectWidth,
+    height: projectHeight,
+    frameRate,
+    frameCount,
+  } = options;
+  const {
+    outputSize,
+    videoBitrateKbps,
+    keyframeInterval,
+    reusePreviewPicture,
+  } = options;
   const audioBitrateKbps = options.audioBitrateKbps ?? 192;
   const audioSampleRate = options.audioSampleRate ?? 48000;
   const audioChannels = options.audioChannels ?? 2;
@@ -681,23 +736,23 @@ async function prepareTimeline(
   // Scale the finished canvas, preserving project-space transforms and layout.
   const longSide = resolution === '720p' ? 1280 : 1920;
   const shortSide = resolution === '720p' ? 720 : 1080;
-  const maxWidth = width < height ? shortSide : longSide;
-  const maxHeight = width < height ? longSide : shortSide;
+  const maxWidth = projectWidth < projectHeight ? shortSide : longSide;
+  const maxHeight = projectWidth < projectHeight ? longSide : shortSide;
   // Keep the scale as an integer ratio until the final division, so exact even
   // dimensions cannot lose two pixels through floating-point multiplication.
   let [scaleNumerator, scaleDenominator]: [number, number] =
     resolution === 'project'
       ? [1, 1]
-      : maxWidth * height <= maxHeight * width
-        ? [maxWidth, width]
-        : [maxHeight, height];
+      : maxWidth * projectHeight <= maxHeight * projectWidth
+        ? [maxWidth, projectWidth]
+        : [maxHeight, projectHeight];
   if (options.maxDimension !== undefined) {
     const size = options.maxDimension;
     if (!Number.isSafeInteger(size) || size < 64 || size > 1920)
       throw new MediaError(
         'Preview size must be an integer between 64 and 1920.',
       );
-    const longest = Math.max(width, height);
+    const longest = Math.max(projectWidth, projectHeight);
     scaleNumerator = Math.min(size, longest);
     scaleDenominator = longest;
   }
@@ -705,14 +760,19 @@ async function prepareTimeline(
     outputSize?.width ??
     Math.max(
       2,
-      Math.floor((width * scaleNumerator) / (2 * scaleDenominator)) * 2,
+      Math.floor((projectWidth * scaleNumerator) / (2 * scaleDenominator)) * 2,
     );
   const outputHeight =
     outputSize?.height ??
     Math.max(
       2,
-      Math.floor((height * scaleNumerator) / (2 * scaleDenominator)) * 2,
+      Math.floor((projectHeight * scaleNumerator) / (2 * scaleDenominator)) * 2,
     );
+  const width = options.previewAtSize ? outputWidth : projectWidth;
+  const height = options.previewAtSize ? outputHeight : projectHeight;
+  const previewScale = options.previewAtSize
+    ? Math.min(width / projectWidth, height / projectHeight)
+    : 1;
   const startFrame = options.range?.startFrame ?? 0;
   const endFrame = options.range?.endFrame ?? frameCount;
   if (
@@ -733,13 +793,17 @@ async function prepareTimeline(
       'HEVC requires output dimensions of at least 16 × 16 pixels.',
     );
   let cursor = 0;
-  const visualClips: VisualTimelineClip[] =
+  const authoredVisuals: VisualTimelineClip[] =
     options.visualClips ??
     (options.segments ?? []).flatMap((segment) => {
       const timelineStartFrame = cursor;
       cursor += segment.frameCount;
       return segment.kind === 'gap' ? [] : [{ ...segment, timelineStartFrame }];
     });
+  const visualClips =
+    previewScale === 1
+      ? authoredVisuals
+      : authoredVisuals.map((clip) => scalePreviewLayer(clip, previewScale));
   const { numerator, denominator } = frameRate;
   const rate = `${numerator}/${denominator}`;
   const outputRate = options.outputFrameRate ?? frameRate;
@@ -879,7 +943,26 @@ async function prepareTimeline(
     }
     return source;
   };
-  const transitions = options.visualTransitions ?? [];
+  const authoredTransitions = options.visualTransitions ?? [];
+  const transitions =
+    previewScale === 1
+      ? authoredTransitions
+      : authoredTransitions.map((transition) => ({
+          ...transition,
+          layers: transition.layers.map((layer) => ({
+            ...scalePreviewLayer(layer, previewScale),
+            ramp:
+              layer.ramp.style?.kind === 'blur'
+                ? {
+                    ...layer.ramp,
+                    style: {
+                      ...layer.ramp.style,
+                      radius: layer.ramp.style.radius * previewScale,
+                    },
+                  }
+                : layer.ramp,
+          })),
+        }));
   const byOwner = new Map<string, VisualTransition[]>();
   const windows = new Map<string, TransitionRamp[]>();
   for (const transition of transitions) {
@@ -968,6 +1051,22 @@ async function prepareTimeline(
   const pictureCache = pictureScratch
     ? (options.pictureCache ?? temporaryPictureCache)
     : undefined;
+  const rangeBudget = mode === 'mp4' ? pictureRangeBudget(options) : undefined;
+  if (
+    mode === 'mp4' &&
+    options.pictureWorkers !== undefined &&
+    ((!options.pictureCache && !inspect?.cache) ||
+      !Number.isSafeInteger(options.pictureWorkers) ||
+      options.pictureWorkers < 1 ||
+      options.pictureWorkers > 4)
+  )
+    throw new MediaError(
+      'Use a picture cache and request 1–4 picture workers.',
+    );
+  const pictureWorkers = Math.min(
+    options.pictureWorkers ?? 1,
+    rangeBudget?.workers ?? 1,
+  );
   const pictureVersion = mode === 'mp4' ? options.pictureVersion : undefined;
   const encodedCache = options.pictureCache?.encoded;
   if (external && pictureVersion)
@@ -1007,16 +1106,18 @@ async function prepareTimeline(
   const planCachedPicture = (
     cache: Pick<PictureCache, 'backend' | 'sourceIdentity'>,
     textRasterKeys?: Map<string, string>,
+    bounded = true,
   ) =>
     planPictureRanges({
       options,
       cache,
-      visualClips: visibleClips,
+      visualClips: reusePreviewPicture ? visualClips : visibleClips,
       byOwner,
-      startFrame,
-      endFrame,
-      outputWidth,
-      outputHeight,
+      startFrame: reusePreviewPicture ? 0 : startFrame,
+      endFrame: reusePreviewPicture ? frameCount : endFrame,
+      outputWidth: reusePreviewPicture ? projectWidth : outputWidth,
+      outputHeight: reusePreviewPicture ? projectHeight : outputHeight,
+      maxFrames: bounded ? rangeBudget?.maxFrames : undefined,
       warnings,
       ...(textRasterKeys && { textRasterKeys }),
       rasterize,
@@ -1034,16 +1135,21 @@ async function prepareTimeline(
       outputFrameCount,
     ]);
   if (inspect) {
+    const { cache, unboundedIdentity } = inspect;
     const textRasterKeys = new Map<string, string>();
-    const cached = inspect.cache
-      ? await planCachedPicture(inspect.cache, textRasterKeys)
+    const cached = cache
+      ? await planCachedPicture(cache, textRasterKeys, !unboundedIdentity)
       : undefined;
     const ranges =
       cached ?? (bounded.length > 1 ? bounded : [{ startFrame, endFrame }]);
-    const savedKey =
-      cached && !cached.some((range) => range.pending)
-        ? pictureVersionKey(cached)
-        : undefined;
+    let savedKey: string | undefined;
+    if (cache && cached && !cached.some((range) => range.pending)) {
+      const identityRanges =
+        pictureVersion && !unboundedIdentity
+          ? await planCachedPicture(cache, undefined, false)
+          : cached;
+      savedKey = pictureVersionKey(identityRanges);
+    }
     // A configured cache needs FFV1 only for misses, which core resolves.
     // Uncached renders use it for staging layer transforms and bounded stacks.
     let requiresFfv1 = false;
@@ -1072,6 +1178,8 @@ async function prepareTimeline(
       outputFrameRate: outputRate,
       durationSeconds,
       warnings,
+      pictureRangeLimit: rangeBudget!.maxFrames,
+      pictureWorkers,
     };
     return prepared;
   }
@@ -1411,9 +1519,22 @@ async function prepareTimeline(
   };
 
   const groups = new Map(
-    options.visualGroups?.flatMap((style, id) =>
-      style.tracks.map((track) => [track, { style, id }] as const),
-    ),
+    options.visualGroups?.flatMap((group, id) => {
+      const style =
+        previewScale === 1
+          ? group
+          : {
+              ...group,
+              ...nativeKernels().scalePreviewGroup(
+                group,
+                projectWidth,
+                projectHeight,
+                width,
+                height,
+              ),
+            };
+      return group.tracks.map((track) => [track, { style, id }] as const);
+    }),
   );
   let groupId: number | undefined;
   // Save the fully composited backdrop before bringing in another batch of
@@ -1565,9 +1686,14 @@ async function prepareTimeline(
   if (pictureCache) {
     const planned = temporaryPictureCache
       ? bounded.map((range, index) => ({ ...range, key: String(index) }))
-      : await planCachedPicture(pictureCache);
+      : (await planCachedPicture(pictureCache)).filter(
+          (range) => range.startFrame < endFrame && startFrame < range.endFrame,
+        );
     if (pictureVersion && encodedCache) {
-      const key = pictureVersionKey(planned);
+      // Scheduling changes must not invalidate an existing encoded picture ID.
+      const key = pictureVersionKey(
+        await planCachedPicture(pictureCache, undefined, false),
+      );
       if (pictureVersion === 'save')
         prepared.savePicture = { key, cache: encodedCache };
       else {
@@ -1591,7 +1717,11 @@ async function prepareTimeline(
           endFrame,
           status: 'reused',
         }));
-        composition?.onRangeComplete(endFrame);
+        onCompositionRange?.({
+          startFrame,
+          endFrame,
+          processedFrames: endFrame - startFrame,
+        });
         args.push('-i', cached);
         videoMap = `${input++}:v:0`;
       }
@@ -1599,6 +1729,10 @@ async function prepareTimeline(
     if (!prepared.sourcePicture) {
       const segmentOptions = { ...options };
       delete segmentOptions.segments;
+      if (reusePreviewPicture) {
+        delete segmentOptions.maxDimension;
+        delete segmentOptions.reusePreviewPicture;
+      }
       const checkSeek = pictureSeekCheck(options.signal);
       const persisted: PictureRange[] = [];
       const { concat, ranges } = await cachePicture(
@@ -1628,10 +1762,18 @@ async function prepareTimeline(
               { checkPictureSeek: checkSeek },
             );
             await staging.stage(segment, options.signal);
-            composition?.start();
+            const count = endFrame - startFrame;
+            const rangeProgress =
+              onCompositionRange &&
+              renderProgress(count, ({ processedFrames }) =>
+                onCompositionRange({ startFrame, endFrame, processedFrames }),
+              );
+            rangeProgress?.start();
             await runPictureCommand([...segment.args, destination], {
               signal: options.signal,
+              ...(rangeProgress && { onStdout: rangeProgress.chunk }),
               writesFile: true,
+              stage: `compositing picture range [${startFrame}, ${endFrame})`,
             });
           } finally {
             await staging.close();
@@ -1639,8 +1781,14 @@ async function prepareTimeline(
         },
         (range) => {
           if (options.pictureCache) persisted.push(range);
-          composition?.onRangeComplete(range.endFrame);
+          const { startFrame, endFrame } = range;
+          onCompositionRange?.({
+            startFrame,
+            endFrame,
+            processedFrames: endFrame - startFrame,
+          });
         },
+        pictureWorkers,
       ).catch((error: unknown) => {
         const change = findSourceChange(error);
         if (change && persisted.length)
@@ -1657,9 +1805,14 @@ async function prepareTimeline(
       );
       // Regenerate timestamps and duration on the exact project grid. Matroska
       // rounds each packet duration to milliseconds, including the last frame.
+      const offset = startFrame - planned[0]!.startFrame;
+      const trim = reusePreviewPicture
+        ? `trim=start_frame=${offset}:end_frame=${offset + rangeFrameCount},`
+        : '';
       picture =
-        `[${pictureInput}:v]settb=1/${numerator},setpts=N*${denominator},` +
+        `[${pictureInput}:v]${trim}settb=1/${numerator},setpts=N*${denominator},` +
         `fps=${rate}:round=near:eof_action=pass,setsar=1,` +
+        (reusePreviewPicture ? `${scale},` : '') +
         deliveryColorFilter;
     }
   }
@@ -1990,21 +2143,14 @@ async function executeVideoTimeline(
   try {
     checkRenderSignal(options.signal);
     const startFrame = options.range?.startFrame ?? 0;
-    const pictureFrames =
-      (options.range?.endFrame ?? options.frameCount) - startFrame;
-    const composition = options.pictureFrom
-      ? undefined
-      : renderProgress(Math.max(1, pictureFrames), options.onProgress, {
-          stage: 'composition',
-          indeterminate: true,
-        });
-    composition?.start();
     const prepared = await prepareTimeline(options, 'mp4', scratch, {
-      composition: composition && {
-        start: composition.start,
-        onRangeComplete: (endFrame) =>
-          composition.update(endFrame - startFrame),
-      },
+      onCompositionRange: options.pictureFrom
+        ? undefined
+        : renderCompositionProgress(
+            startFrame,
+            options.range?.endFrame ?? options.frameCount,
+            options.onProgress,
+          ),
     });
     await scratch.stage(prepared, options.signal);
     const {

@@ -123,6 +123,13 @@ export function renderAllocationLimit() {
   return budget && Math.min(budget.maxNativeBytes, 2_147_483_647);
 }
 
+export function nativeRenderBudgetBytes() {
+  return (
+    storage.getStore()?.maxNativeBytes ??
+    hostRenderResources().nativeBudgetBytes
+  );
+}
+
 export function renderFileLimit() {
   const limit = storage.getStore()?.remainingBytes;
   if (limit !== undefined && limit < 1024)

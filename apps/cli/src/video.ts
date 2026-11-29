@@ -72,6 +72,14 @@ export function runVideoCommand(
     throw new UsageError('--picture-cache requires a directory.');
   if (pictureVersion !== undefined && !pictureCacheDirectory)
     throw new UsageError('--picture-version requires --picture-cache.');
+  const workers = values['picture-workers'];
+  if (
+    workers !== undefined &&
+    (!pictureCacheDirectory || !/^[1-4]$/.test(workers))
+  )
+    throw new UsageError(
+      '--picture-workers requires --picture-cache and an integer from 1 to 4.',
+    );
   const controls =
     command === 'render' ||
     command === 'render plan' ||
@@ -88,7 +96,13 @@ export function runVideoCommand(
         }
       : undefined;
   return withExportProgress(progress, (onProgress) =>
-    executeVideoCommand(command, file, values, controls, onProgress),
+    executeVideoCommand(
+      command,
+      file,
+      values,
+      { ...controls, ...(workers && { pictureWorkers: Number(workers) }) },
+      onProgress,
+    ),
   );
 }
 
@@ -158,6 +172,7 @@ async function executeVideoCommand(
           signal,
           pictureCacheDirectory,
           pictureVersion,
+          sourceSamples: values['source-samples'],
         }),
       );
       console.log(JSON.stringify(plan, null, 2));

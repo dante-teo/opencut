@@ -12,6 +12,8 @@ import {
   enhancementBackendVersion,
   hostRenderResources,
   interpolationBackendVersion,
+  interpolationSampleBytes,
+  interpolationSamplePath,
   probeRecipeMedia,
   recipeBackendVersion,
   runEnhancement,
@@ -297,6 +299,12 @@ async function processRecipe(
           inspection.beauty = entry.beauty;
           inspection.beautyArtifact = entry.metadata.path;
         }
+        if (entry.interpolationSamples)
+          inspection.interpolationSamples = {
+            ...entry.interpolationSamples,
+            path: interpolationSamplePath(entry.metadata.path),
+            step: index,
+          };
         if (
           step.interpolation ||
           declaredCadence !== null ||
@@ -423,8 +431,29 @@ async function processRecipe(
             );
           const metadata = await probeRecipeMedia(output, signal);
           validateRecipeOutput(source, metadata, step);
+          let interpolationSamples: MediaEntry['interpolationSamples'];
+          if (step.interpolation) {
+            const { bytes, sha256 } = await fingerprintFile(
+              interpolationSamplePath(output),
+              signal,
+            );
+            if (
+              bytes !==
+                step.interpolation.timing.frameCount *
+                  interpolationSampleBytes ||
+              bytes > limits.maxTemporaryBytes - info.size
+            )
+              throw new MediaError(
+                'Interpolation sample report has an invalid length or exceeds the temporary file limit.',
+              );
+            interpolationSamples = { bytes, sha256 };
+          }
           assertCurrent(current);
-          return { metadata, ...(beauty && { beauty }) };
+          return {
+            metadata,
+            ...(beauty && { beauty }),
+            ...(interpolationSamples && { interpolationSamples }),
+          };
         },
         !!analysis,
       );

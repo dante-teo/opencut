@@ -219,6 +219,8 @@ export async function runInspectionCommand(
         : await tools.clip(range!, values.output!, {
             ...options,
             ...mixControls,
+            quick: values.quick,
+            pictureCacheDirectory: values['picture-cache'],
             onProgress: (progress) =>
               writeRenderProgress(progress, values.json),
           });

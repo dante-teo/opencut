@@ -14,6 +14,8 @@ const optionTypes = {
   ...processingOptionTypes,
   ...renderOptionTypes,
   'picture-cache': { type: 'string' },
+  'picture-workers': { type: 'string' },
+  'source-samples': { type: 'boolean' },
   'picture-version': { type: 'string' },
   'revision-evidence': { type: 'boolean' },
   'picture-from': { type: 'string' },
@@ -77,6 +79,7 @@ const optionTypes = {
   from: { type: 'string' },
   to: { type: 'string' },
   size: { type: 'string' },
+  quick: { type: 'boolean' },
   count: { type: 'string' },
   columns: { type: 'string' },
   watch: { type: 'boolean' },
@@ -106,6 +109,7 @@ const renderOptions = [
   'output',
   'params',
   'picture-cache',
+  'picture-workers',
   'picture-version',
   ...mixOptions,
   ...Object.keys(renderOptionTypes),
@@ -234,7 +238,7 @@ const commands = {
     ],
   },
   render: {
-    args: `${definition} --output <new.mp4> [--picture-cache <directory> [--picture-version <save|id>]] [--retry-source-change] [--revision-evidence] [--picture-from <baseline.mp4> [--render-report <report.json>] [--preflight | --fallback]] ${qualityOption} ${mixUsage} ${params}`,
+    args: `${definition} --output <new.mp4> [--picture-cache <directory> [--picture-version <save|id>] [--picture-workers <1..4>]] [--retry-source-change] [--revision-evidence] [--picture-from <baseline.mp4> [--render-report <report.json>] [--preflight | --fallback]] ${qualityOption} ${mixUsage} ${params}`,
     options: [
       ...renderOptions,
       'retry-source-change',
@@ -246,8 +250,8 @@ const commands = {
     ],
   },
   'render plan': {
-    args: `${definition} --output <delivery.mp4> [--picture-cache <directory> [--picture-version <save|id>]] ${qualityOption} ${mixUsage} ${params}`,
-    options: renderOptions,
+    args: `${definition} --output <delivery.mp4> [--picture-cache <directory> [--picture-version <save|id>] [--picture-workers <1..4>]] [--source-samples] ${qualityOption} ${mixUsage} ${params}`,
+    options: [...renderOptions, 'source-samples'],
   },
   batch: {
     args: `${definition} --variants <variants.json> --output-dir <directory> [--only <id,id>] [--concurrency <1..8>] [--fail-fast] [--temp-bytes <bytes>] [--memory-bytes <bytes>]`,
@@ -281,12 +285,14 @@ const commands = {
     ],
   },
   'preview clip': {
-    args: `${definition} --from <n> --to <n> --output <new.mp4> [--size <64..1920>] ${qualityOption} ${mixUsage} ${params}`,
+    args: `${definition} --from <n> --to <n> --output <new.mp4> [--size <64..1920>] [--quick | --picture-cache <directory>] ${qualityOption} ${mixUsage} ${params}`,
     options: [
       'from',
       'to',
       'output',
       'size',
+      'quick',
+      'picture-cache',
       'params',
       ...previewOptions,
       ...mixOptions,

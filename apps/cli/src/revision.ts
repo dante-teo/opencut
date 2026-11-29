@@ -636,6 +636,7 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
   const incompatibleOptions = [
     ...(Object.keys(renderOptionTypes) as (keyof typeof renderOptionTypes)[]),
     'picture-cache',
+    'picture-workers',
     'picture-version',
   ] as const;
   if (incompatibleOptions.some((key) => values[key] !== undefined))

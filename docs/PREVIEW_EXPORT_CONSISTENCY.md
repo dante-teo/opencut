@@ -15,7 +15,16 @@ can produce different pictures on the same frame grid. See the
 
 ## Rendering work
 
-For a range preview, OpenCut starts the canvas at the requested frame.
+`preview clip --quick` composites directly at the requested preview size.
+Group offsets and crop edges scale with the canvas, so their positions stay
+proportional to the composition. Keep authored-size composition for fine
+visual checks. Pass `--picture-cache` with the delivery quality profile to
+reuse matching lossless picture ranges. Both options preserve project timing
+and audio.
+
+An uncached range preview starts composition at the requested frame. A cached
+preview may build a complete backing range that starts earlier. The MP4 and
+aggregate composition progress still cover the selected clip.
 Static image layers reuse their fitted pixels throughout the visible
 interval. These optimizations apply automatically at every quality profile.
 Animated media layers use fractional positions and sizes on the project

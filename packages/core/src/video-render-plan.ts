@@ -4,6 +4,7 @@ import {
   inspectTimelineRender,
   checkRenderEncoders,
   recipeBackendVersion,
+  probeMedia,
   MediaError,
   SourceChangedError,
 } from '@opencut/media';
@@ -19,6 +20,11 @@ import { isInterpolationStep } from './video-recipe-schema.js';
 import type { VideoRenderOptions } from './video-render.js';
 import { bindGraphicAudio } from './graphic-audio.js';
 import { protectRenderInputs } from './video-render.js';
+import {
+  planCutSamples,
+  sourceWindowReport,
+} from './render-source-sampling.js';
+import { originalRecipeTime } from './video-recipe.js';
 
 async function freeSpace(directory: string) {
   let path = resolve(directory);
@@ -54,9 +60,10 @@ export async function planVideoRender(
     audioMixCacheDirectory,
     burnSubtitles = true,
     pictureCacheDirectory,
+    sourceSamples,
     quality = 'quality',
     ...controls
-  }: VideoRenderOptions = {},
+  }: VideoRenderOptions & { sourceSamples?: boolean | undefined } = {},
 ) {
   const signal = controls.signal ?? new AbortController().signal;
   const recipeSteps: RecipePlanStep[] = [];
@@ -208,6 +215,10 @@ export async function planVideoRender(
       ...decision,
       ...(key && !pending && { key }),
       ...(pending && { recipeAssets: pending }),
+      ...(decision.status === 'rebuild' &&
+        endFrame - startFrame > timeline.pictureRangeLimit && {
+          timeoutRisk: 'large-picture-range',
+        }),
     });
   }
   const pictureFramesToBuild = pictureRanges.reduce(
@@ -339,14 +350,22 @@ export async function planVideoRender(
   const deliveryFps = outputFrameRate.numerator / outputFrameRate.denominator;
   const deliveryMethod =
     cadenceConversion(compositionFps, deliveryFps) ?? 'same-grid';
-  const shots = plan.visualClips.flatMap((layer) => {
-    if (!layer.path || layer.graphic || layer.freezeFrame) return [];
+  const cutSamples =
+    sourceSamples &&
+    planCutSamples(video, composition.frameRate, outputFrameRate, signal);
+  const originalMetadata = new Map<
+    string,
+    Awaited<ReturnType<typeof probeMedia>>
+  >();
+  const shots = [];
+  for (const layer of plan.visualClips) {
+    if (!layer.path || layer.graphic || layer.freezeFrame) continue;
     const clip = clips.get(layer.clipId);
     if (
       !clip?.assetId ||
       video.definition.assets?.[clip.assetId]?.kind !== 'video'
     )
-      return [];
+      continue;
     const recipe = recipes.get(clip.assetId);
     const steps = recipe?.steps;
     const cadenceIndex =
@@ -382,23 +401,84 @@ export async function planVideoRender(
       playbackFps === null
         ? 'unknown'
         : (cadenceConversion(playbackFps, compositionFps) ?? recipeMethod);
-    return [
-      {
-        clipId: layer.clipId,
-        assetId: clip.assetId,
-        startFrame: layer.timelineStartFrame,
-        frameCount: layer.frameCount,
-        startSeconds: layer.timelineStartFrame / compositionFps,
-        sourceFps: recipe ? recipe.sourceFrameRate : mediaFps,
-        mediaFps,
-        method:
-          deliveryMethod === 'same-grid' ? compositionMethod : deliveryMethod,
-        compositionMethod,
-        deliveryMethod,
-        ...(interpolation && { interpolation }),
-      },
-    ];
-  });
+    const media = plan.sourceMetadata.get(layer.path);
+    const source = sourceWindowReport(clip.sourceIn, clip.sourceOut, media);
+    const firstStep = steps?.[0]?.parameters;
+    let originalSource;
+    if (
+      recipe &&
+      ((cadenceIndex === 1 && interpolation === 'interpolateFrames') ||
+        steps?.length === 1) &&
+      firstStep?.type === 'trim' &&
+      firstStep.clock === 'picture' &&
+      recipe.steps
+        .slice(2)
+        .every(({ parameters }) =>
+          parameters.type === 'trim'
+            ? parameters.clock === 'picture'
+            : [
+                'crop',
+                'resize',
+                'denoise',
+                'superResolution',
+                'normalizeAudio',
+              ].includes(parameters.type),
+        )
+    ) {
+      let original = originalMetadata.get(recipe.source);
+      if (!original) {
+        original = await probeMedia(recipe.source, signal);
+        originalMetadata.set(recipe.source, original);
+      }
+      originalSource = sourceWindowReport(
+        originalRecipeTime(clip.sourceIn, recipe),
+        originalRecipeTime(clip.sourceOut, recipe),
+        original,
+      );
+    }
+    const sampling = {
+      pending: pendingSources.has(layer.path),
+      recipe,
+      interpolationStep: interpolation ? cadenceIndex : undefined,
+    };
+    const sample = cutSamples && (await cutSamples(layer, sampling));
+    const transitions = [];
+    if (cutSamples)
+      for (const transition of plan.visualTransitions ?? []) {
+        for (const transitionLayer of transition.layers) {
+          if (transitionLayer.clipId !== layer.clipId) continue;
+          transitions.push({
+            direction: transitionLayer.ramp.direction,
+            ...(transitionLayer.retiming && {
+              source: sourceWindowReport(
+                transitionLayer.retiming.sourceIn,
+                transitionLayer.retiming.sourceOut,
+                media,
+              ),
+            }),
+            ...(await cutSamples(transitionLayer, sampling)),
+          });
+        }
+      }
+    shots.push({
+      clipId: layer.clipId,
+      assetId: clip.assetId,
+      startFrame: layer.timelineStartFrame,
+      frameCount: layer.frameCount,
+      startSeconds: layer.timelineStartFrame / compositionFps,
+      sourceFps: recipe ? recipe.sourceFrameRate : mediaFps,
+      mediaFps,
+      method:
+        deliveryMethod === 'same-grid' ? compositionMethod : deliveryMethod,
+      compositionMethod,
+      deliveryMethod,
+      source,
+      ...(originalSource && { originalSource }),
+      ...(sample && { cutSamples: sample }),
+      ...(transitions.length > 0 && { transitionSamples: transitions }),
+      ...(interpolation && { interpolation }),
+    });
+  }
   return {
     planVersion: 1,
     ok: savedPicture?.status !== 'blocked',
@@ -415,6 +495,16 @@ export async function planVideoRender(
       (a, b) => a.assetId.localeCompare(b.assetId) || a.step - b.step,
     ),
     pictureRanges,
+    pictureScheduling: {
+      processTimeoutSeconds: 600,
+      recommendedMaxRangeFrames: timeline.pictureRangeLimit,
+      workers: timeline.pictureWorkers,
+      ...(!cache &&
+        pictureRanges.some(({ timeoutRisk }) => timeoutRisk) && {
+          suggestion:
+            'Use --picture-cache to split large picture ranges and keep completed work.',
+        }),
+    },
     ...(savedPicture && { savedPicture }),
     storage: {
       estimated: true,

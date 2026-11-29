@@ -19,6 +19,7 @@ import { openAudioMixCache } from './video-audio-mix.js';
 import { describeMusicComparison } from './music-comparison.js';
 import { inspectTimelineFraming } from './timeline-framing.js';
 import { withRenderSources } from './render-sources.js';
+import { openPictureCache } from './video-picture-cache.js';
 
 export type PreviewPosition = number | RationalTime;
 export type VideoPreviewOptions = Pick<
@@ -171,6 +172,8 @@ export function previewVideo(video: CompiledVideo) {
           | 'audioSampleRate'
         > & {
           audioMixCacheDirectory?: string | undefined;
+          pictureCacheDirectory?: string | undefined;
+          quick?: boolean | undefined;
           burnSubtitles?: boolean | undefined;
         } = {},
     ) {
@@ -194,6 +197,11 @@ export function previewVideo(video: CompiledVideo) {
         audioSampleRate: options.audioSampleRate,
       };
       const revision = await video.forQuality(quality, true, signal);
+      const { pictureCacheDirectory, quick } = options;
+      if (quick && pictureCacheDirectory !== undefined)
+        throw new VideoPreviewRangeError(
+          'Choose a quick preview or a delivery picture cache.',
+        );
       const audioMixCache = await openAudioMixCache(
         options.audioMixCacheDirectory,
         signal,
@@ -208,10 +216,11 @@ export function previewVideo(video: CompiledVideo) {
         audioChannelRouting,
         warnings,
         musicLoudness,
+        pictureRanges,
       } = await withRenderSources(
         revision,
         signal,
-        (plan) =>
+        async (plan) =>
           renderVideoTimeline({
             ...plan,
             ...(options.burnSubtitles === false && {
@@ -220,13 +229,22 @@ export function previewVideo(video: CompiledVideo) {
             signal,
             ...(onProgress && { onProgress }),
             maxDimension: options.maxDimension ?? 640,
+            ...(quick && { previewAtSize: true }),
+            ...(pictureCacheDirectory !== undefined && {
+              pictureCache: await openPictureCache(
+                pictureCacheDirectory,
+                revision,
+                signal,
+              ),
+              reusePreviewPicture: true,
+            }),
             ...audioControls,
             ...(audioMixCache && { audioMixCache }),
             quality,
             output,
             range: { startFrame, endFrame },
           }),
-        audioControls,
+        { ...audioControls, pictureCacheDirectory },
       );
       const result = previewClipSchema.parse({
         ...base,
@@ -245,6 +263,8 @@ export function previewVideo(video: CompiledVideo) {
       const musicComparison = describeMusicComparison(revision.project);
       return {
         ...result,
+        ...(quick && { composition: 'preview-size' as const }),
+        ...(pictureRanges && { pictureRanges }),
         ...(audioMix && { audioMix }),
         ...(audioChannelRouting && { audioChannelRouting }),
         ...(warnings && { warnings }),

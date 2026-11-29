@@ -98,6 +98,8 @@ export type { RecipeProcessLimits } from './recipe-process.js';
 export {
   interpolationBackendVersion,
   interpolationTiming,
+  interpolationSampleBytes,
+  interpolationSamplePath,
   runInterpolation,
 } from './interpolate.js';
 export {

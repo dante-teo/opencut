@@ -18,6 +18,191 @@ const width = 160;
 const height = 96;
 const duration = 24;
 
+test('cold picture workers can render adjacent ranges of the same React graphic', async (t) => {
+  await mkdir(fixtureDirectory, { recursive: true });
+  const directory = await mkdtemp(join(fixtureDirectory, 'picture-workers-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = (name: string) => join(directory, name);
+  const project = path('edit.video.ts');
+  await writeFile(
+    path('Widget.tsx'),
+    `
+    import { useGraphicFrame } from '@opencut/graphics/react';
+    export default function Widget() {
+      const frame = useGraphicFrame();
+      return <svg width="96" height="64"><rect x={frame * 8} width="40" height="64" fill="blue"/></svg>;
+    }
+  `,
+  );
+  const definition: VideoDefinition = {
+    canvas: { width: 96, height: 64, frameRate: 24, durationFrames: 4 },
+    assets: {
+      widget: {
+        kind: 'graphic',
+        renderer: 'react',
+        path: 'Widget.tsx',
+        width: 96,
+        height: 64,
+        durationFrames: 4,
+      },
+    },
+    tracks: [
+      { type: 'video', clips: [{ asset: 'widget', at: 0, sourceOut: 4 }] },
+      {
+        type: 'text',
+        clips: [
+          { at: 0, duration: 2, text: { content: 'First' } },
+          { at: 2, duration: 2, text: { content: 'Second' } },
+        ],
+      },
+    ],
+  };
+  await writeFile(project, 'export default ' + JSON.stringify(definition));
+  const args = [
+    project,
+    '--picture-cache',
+    path('parallel-cache'),
+    '--picture-workers',
+    '2',
+    '--quality',
+    'fast',
+    '--encoder',
+    'software',
+    '-o',
+    path('parallel.mp4'),
+    '--json',
+  ];
+  const { stdout: plan } = await run(process.execPath, [
+    cli,
+    'render',
+    'plan',
+    ...args,
+  ]);
+  if (JSON.parse(plan).pictureScheduling.workers < 2) {
+    t.skip('The host render budget allows only one picture worker.');
+    return;
+  }
+  const { stdout } = await run(process.execPath, [cli, 'render', ...args], {
+    timeout: 30_000,
+  });
+  const { pictureRanges } = JSON.parse(stdout);
+  assert.deepEqual(pictureRanges, [
+    { startFrame: 0, endFrame: 2, status: 'rendered' },
+    { startFrame: 2, endFrame: 4, status: 'rendered' },
+  ]);
+  await run(
+    process.execPath,
+    [
+      cli,
+      'render',
+      project,
+      '--picture-cache',
+      path('serial-cache'),
+      '--quality',
+      'fast',
+      '--encoder',
+      'software',
+      '-o',
+      path('serial.mp4'),
+    ],
+    { timeout: 30_000 },
+  );
+  const hash = (name: string) =>
+    ffmpeg([
+      '-i',
+      path(name),
+      '-map',
+      '0:v:0',
+      '-f',
+      'hash',
+      'pipe:1',
+    ]).toString();
+  assert.equal(hash('parallel.mp4'), hash('serial.mp4'));
+});
+
+test('quick clip preview scales group crops and offsets into preview pixels', async (t) => {
+  await mkdir(fixtureDirectory, { recursive: true });
+  const directory = await mkdtemp(join(fixtureDirectory, 'preview-group-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = (name: string) => join(directory, name);
+  const project = path('edit.video.ts');
+  const output = path('preview.mp4');
+  await writeFile(
+    path('Red.svg'),
+    '<svg xmlns="http://www.w3.org/2000/svg" width="144" height="256"><rect width="144" height="256" fill="red"/></svg>',
+  );
+  const definition: VideoDefinition = {
+    canvas: {
+      width: 144,
+      height: 256,
+      frameRate: 24,
+      durationFrames: 2,
+      backgroundColor: '#000000',
+    },
+    assets: { red: { kind: 'graphic', renderer: 'svg', path: 'Red.svg' } },
+    tracks: [
+      {
+        type: 'video',
+        id: 'plate',
+        clips: [{ asset: 'red', at: 0, duration: 2 }],
+      },
+    ],
+    visualGroups: [
+      {
+        id: 'red-group',
+        tracks: ['plate'],
+        x: 12,
+        y: 8,
+        clip: { x: 10, y: 12, width: 100, height: 100 },
+      },
+    ],
+  };
+  await writeFile(project, 'export default ' + JSON.stringify(definition));
+  const { stdout } = await run(
+    process.execPath,
+    [
+      cli,
+      'preview',
+      'clip',
+      project,
+      '--quick',
+      '--size',
+      '128',
+      '--from',
+      '0',
+      '--to',
+      '2',
+      '-o',
+      output,
+      '--json',
+    ],
+    { timeout: 30_000 },
+  );
+  const preview = JSON.parse(stdout);
+  assert.deepEqual([preview.width, preview.height], [72, 128]);
+  const rgb = ffmpeg([
+    '-i',
+    output,
+    '-frames:v',
+    '1',
+    '-pix_fmt',
+    'rgb24',
+    '-f',
+    'rawvideo',
+    'pipe:1',
+  ]);
+  const red = (x: number, y: number) => rgb[(y * 72 + x) * 3]!;
+  assert.ok(red(14, 14) > 180, 'scaled group covers the expected position');
+  assert.ok(
+    red(7, 14) < 40 && red(14, 5) < 40,
+    'pixels before the crop stay black',
+  );
+  assert.ok(
+    red(64, 30) < 40 && red(30, 64) < 40,
+    'pixels after the crop stay black',
+  );
+});
+
 test(
   'Rust and legacy picture backends match previews, exports and reused cache ranges',
   { timeout: 120_000 },

@@ -185,16 +185,25 @@ file path relative to the authored definition. See the
   and matching report. Use a `replace-source` patch to keep the shot's timing
   while changing the take, and choose embedded audio explicitly if needed.
   Put `replace-source` before any `trim` of that clip in the same patch.
+  Use `insert-dialogue` to restore a picture, cleaned audio and caption together.
+  Check `insertChecks` for gaps and overlaps and `affected` for narration shifts.
 - For a local picture change, use `render --picture-from BASELINE.mp4 --preflight`.
   OpenCut finds the adjacent report. Use `--render-report` to select a report
   stored elsewhere. Check `checks`, `pendingChecks`, the changed and encoded
   frame ranges, packet reuse and soundtrack decision before rendering to a
-  new output. An eligible revision still verifies timestamps on the actual
+  new output. After a ripple, `sourceStartFrame` in a copy range identifies
+  its baseline position. An eligible revision still verifies timestamps on the actual
   segments and delivery. Use `--fallback` when a full picture render is
   acceptable. Keep the new MP4 and its adjacent report for the next baseline.
   Use a successful revision report to sample splice joins with
   `preview contact-sheet --around picture`.
   [Local picture revisions](../../docs/CLI.md#local-picture-revisions)
+- Use `preview clip --quick --size 960` to review short sections of a 4K edit.
+  For an authored-size check, choose `preview clip --picture-cache` with the
+  delivery quality. For long renders, check `pictureScheduling`
+  in `render plan`. Use `--picture-cache` to resume finished ranges and
+  `--picture-workers` to request bounded parallel composition. Add
+  `render plan --source-samples` to inspect the source frames around cuts.
 - For an audio-only change, run `opencut remix --preflight` with the existing
   MP4 and its render report, then run `remix` if the decision is `reuse`.
   See the [scripted audio workflow](references/cli.md#scripted-audio-revisions).

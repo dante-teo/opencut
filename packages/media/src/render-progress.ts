@@ -18,6 +18,7 @@ export interface RenderProgress {
   clipId?: string;
   detail?: 'browser-capture' | 'intermediate-writing' | 'graphic-rasterization';
   cacheHits?: number;
+  range?: { startFrame: number; endFrame: number; processedFrames: number };
   percent: number;
   processedFrames: number;
   totalFrames: number;
@@ -34,6 +35,30 @@ export interface RenderProgress {
 
 type ProgressReporter = (event: RenderProgress) => void;
 const trackedCallbacks = new WeakSet<ProgressReporter>();
+
+/** Cache ranges can span more frames than the selected preview. */
+export function renderCompositionProgress(
+  start: number,
+  end: number,
+  report?: ProgressReporter,
+) {
+  if (!report) return;
+  const progress = renderProgress(Math.max(1, end - start), report, {
+    stage: 'composition',
+  });
+  const completed = new Map<number, number>();
+  let total = 0;
+  progress.start();
+  return (range: NonNullable<RenderProgress['range']>) => {
+    const from = Math.max(start, range.startFrame);
+    const to = Math.min(end, range.startFrame + range.processedFrames);
+    const previous = completed.get(range.startFrame) ?? 0;
+    const overlap = Math.max(previous, to - from);
+    completed.set(range.startFrame, overlap);
+    total += overlap - previous;
+    progress.update(total, range);
+  };
+}
 
 /** Use the outermost render entry point's clock through every nested stage. */
 export async function withExportProgress<T>(
@@ -68,6 +93,8 @@ export async function withExportProgress<T>(
       current.phase !== event.phase ||
       current.clipId !== event.clipId ||
       current.detail !== event.detail ||
+      current.range?.startFrame !== event.range?.startFrame ||
+      current.range?.processedFrames !== event.range?.processedFrames ||
       current.processedFrames !== event.processedFrames
     )
       lastVisible = now;
@@ -101,7 +128,10 @@ export function renderProgress(
   let pending = '';
   let frames = 0;
   let processedFrames = 0;
-  const emit = (phase: RenderProgress['phase']) => {
+  const emit = (
+    phase: RenderProgress['phase'],
+    range?: RenderProgress['range'],
+  ) => {
     const now = performance.now();
     const elapsedSeconds = (now - (started ??= now)) / 1000;
     const remainingSeconds =
@@ -115,6 +145,7 @@ export function renderProgress(
       event: 'progress',
       phase,
       ...details,
+      ...(range && { range }),
       ...(cacheHits && { cacheHits: cacheHits() }),
       percent: (processedFrames / totalFrames) * 100,
       processedFrames,
@@ -124,9 +155,9 @@ export function renderProgress(
       ...(remainingSeconds !== null && { estimateScope: 'stage' }),
     });
   };
-  function update(frames: number) {
+  function update(frames: number, range?: RenderProgress['range']) {
     processedFrames = Math.max(processedFrames, Math.min(totalFrames, frames));
-    emit('rendering');
+    emit('rendering', range);
   }
   return {
     start: () => emit('rendering'),

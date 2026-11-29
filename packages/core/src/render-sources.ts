@@ -191,12 +191,14 @@ function bindGraphicFrames(
     ? graphicsFrameCache(pictureCacheDirectory)
     : undefined;
   let held: { key: string; png: Buffer } | undefined;
-  const frame: RenderGraphic = async (
+  let pending = Promise.resolve();
+  const capture: RenderGraphic = async (
     clip,
     timelineFrame,
     signal,
     onCacheHit,
   ) => {
+    signal?.throwIfAborted();
     const { graphic, path, clipId } = clip;
     const bundle = video.graphicSource(graphic.bundleKey);
     if (!bundle)
@@ -287,6 +289,15 @@ function bindGraphicFrames(
         { cause },
       );
     }
+  };
+  const frame: RenderGraphic = (...args) => {
+    // Picture ranges share one browser surface, which accepts one frame at a time.
+    const next = pending.then(() => capture(...args));
+    pending = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
   };
   return { frame, close: graphics.close };
 }

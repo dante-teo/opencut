@@ -116,6 +116,60 @@ function definition(
   };
 }
 
+test('render plan maps original picture time through trims on both sides of interpolation', async (t) => {
+  const dir = await fixture(t);
+  if (!dir) return;
+  await ffmpeg(
+    '-f',
+    'lavfi',
+    '-i',
+    'testsrc2=s=360x640:r=24:d=2',
+    ...lossless,
+    join(dir, 'input.mov'),
+  );
+  const plan = async (pictureClock: boolean) => {
+    const file = await writeDefinition(
+      dir,
+      definition(
+        'input.mov',
+        [
+          { type: 'trim', clock: 'picture', start: 0.25, end: 1.75 },
+          { type: 'interpolateFrames', numerator: 48 },
+          {
+            type: 'trim',
+            ...(pictureClock && { clock: 'picture' as const }),
+            start: 0.5,
+            end: 1.25,
+          },
+        ],
+        48,
+        360,
+        640,
+      ),
+    );
+    const { stdout } = await exec(process.execPath, [
+      cli,
+      'render',
+      'plan',
+      file,
+      '--recipe-cache',
+      join(dir, 'cache'),
+      '-o',
+      join(dir, 'out.mp4'),
+      '--json',
+    ]);
+    return JSON.parse(stdout).shots[0];
+  };
+  const shot = await plan(true);
+  assert.deepEqual(shot.originalSource.start, { numerator: 3, denominator: 4 });
+  assert.deepEqual(shot.originalSource.end, {
+    numerator: 916667,
+    denominator: 1000000,
+  });
+  assert.equal(shot.originalSource.handles.beforeSeconds, 0.75);
+  assert.equal((await plan(false)).originalSource, undefined);
+});
+
 async function writeDefinition(dir: string, value: VideoDefinition) {
   const path = join(dir, 'edit.video.ts');
   await writeFile(path, `export default ${JSON.stringify(value)};\n`);
@@ -478,6 +532,50 @@ test('T49 24→48 synthesizes frames, protects cuts and preserves pixels, tags a
     [0.125, 0.75],
   );
   assert.equal(await audioHash(derived), await audioHash(source));
+
+  await writeDefinition(dir, {
+    ...value,
+    canvas: { ...value.canvas, durationFrames: 48 },
+    tracks: [
+      { type: 'video', clips: [{ asset: 'picture', at: 0, sourceOut: 48 }] },
+    ],
+  });
+  const plan = async (cacheDirectory: string) => {
+    const { stdout } = await exec(process.execPath, [
+      cli,
+      'render',
+      'plan',
+      file,
+      '--output',
+      join(dir, 'planned.mp4'),
+      '--recipe-cache',
+      cacheDirectory,
+      '--source-samples',
+      '--json',
+    ]);
+    return JSON.parse(stdout).shots[0].cutSamples;
+  };
+  assert.equal((await plan(join(dir, 'empty-cache'))).status, 'pending-recipe');
+  const samples = await plan(cache);
+  assert.equal(samples.status, 'resolved');
+  assert.deepEqual(
+    samples.frames.map(
+      ({ outputFrame, kind }: { outputFrame: number; kind: string }) => [
+        outputFrame,
+        kind,
+      ],
+    ),
+    [
+      [0, 'original'],
+      [1, 'interpolated'],
+      [46, 'original'],
+      [47, 'hold'],
+    ],
+  );
+  assert.deepEqual(
+    samples.frames[1].interpolationInputMicroseconds,
+    [0, 41667],
+  );
 
   value.assets!.picture!.recipe = [
     { type: 'trim', start: 0.125, end: 0.625 },

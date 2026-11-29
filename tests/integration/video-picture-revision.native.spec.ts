@@ -27,6 +27,134 @@ const span = (startFrame: number, endFrame: number) => ({
   endFrame,
 });
 
+test('HEVC revision moves a closed packet range past a 1.8 second insert', async (t) => {
+  await mkdir(fixtureDirectory, { recursive: true });
+  const directory = await mkdtemp(join(fixtureDirectory, 'ripple-revision-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = (file: string) => join(directory, file);
+  runTool('ffmpeg', [
+    '-v',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    'testsrc2=s=108x192:r=60:d=6',
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=frequency=440:duration=6',
+    '-c:v',
+    'libx264',
+    '-c:a',
+    'aac',
+    path('source.mp4'),
+  ]);
+  const run = (...args: string[]) => {
+    const result = spawnSync(
+      process.execPath,
+      [entry, 'render', ...args, '--json'],
+      {
+        encoding: 'utf8',
+        timeout: 60_000,
+      },
+    );
+    assert.equal(
+      result.status,
+      0,
+      result.error?.message || result.stderr || result.stdout,
+    );
+    return JSON.parse(result.stdout);
+  };
+  const edit = path('edit.video.ts');
+  const baseline = path('baseline.mp4');
+  const output = path('revision.mp4');
+  const write = (inserted: number) =>
+    writeFile(
+      edit,
+      'export default ' +
+        JSON.stringify({
+          canvas: {
+            width: 108,
+            height: 192,
+            frameRate: 60,
+            durationFrames: 240 + inserted,
+          },
+          assets: { camera: { kind: 'video', path: 'source.mp4' } },
+          tracks: [
+            {
+              type: 'video',
+              clips: [
+                { id: 'opening', asset: 'camera', at: 0, sourceOut: 120 },
+                ...(inserted
+                  ? [
+                      {
+                        id: 'reaction',
+                        asset: 'camera',
+                        at: 120,
+                        sourceIn: 240,
+                        sourceOut: 240 + inserted,
+                      },
+                    ]
+                  : []),
+                {
+                  id: 'closing',
+                  asset: 'camera',
+                  at: 120 + inserted,
+                  sourceIn: 120,
+                  sourceOut: 240,
+                },
+              ],
+            },
+          ],
+        }),
+    );
+  await write(0);
+  run(
+    edit,
+    '-o',
+    baseline,
+    '--revision-evidence',
+    '--codec',
+    'hevc',
+    '--encoder',
+    'software',
+    '--quality',
+    'fast',
+    '--keyframe-interval',
+    '15',
+  );
+  await write(108);
+  const args = [edit, '-o', output, '--picture-from', baseline];
+  const plan = run(...args, '--preflight');
+  assert.deepEqual(plan.copyRanges, [
+    { ...span(0, 120), action: 'copy' },
+    { ...span(228, 348), sourceStartFrame: 120, action: 'copy' },
+  ]);
+  assert.deepEqual(plan.encodeRanges, [
+    { ...span(120, 228), action: 'encode' },
+  ]);
+  assert.equal(plan.audio, 'render');
+  const result = run(...args);
+  assert.equal(result.verification.packetIdentity, true);
+  assert.equal(result.frameCount, 348);
+  assert.equal(result.revisionEvidence.frameCount, 348);
+
+  await write(0);
+  const shortened = run(
+    edit,
+    '-o',
+    path('shortened.mp4'),
+    '--picture-from',
+    output,
+  );
+  assert.equal(shortened.frameCount, 240);
+  assert.equal(shortened.preflight.framesToEncode, 0);
+  assert.deepEqual(shortened.preflight.copyRanges, [
+    { ...span(0, 120), action: 'copy' },
+    { ...span(120, 240), sourceStartFrame: 228, action: 'copy' },
+  ]);
+});
+
 test('local revision reports timestamp failures and produces a reusable fallback', async (t) => {
   await mkdir(fixtureDirectory, { recursive: true });
   const directory = await mkdtemp(

@@ -9,7 +9,11 @@ import {
 } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { fileIdentity, MediaError } from '@opencut/media';
+import {
+  fileIdentity,
+  interpolationSamplePath,
+  MediaError,
+} from '@opencut/media';
 import { beautyReportSchema } from './beauty-report.js';
 import type { BeautyRenderReport } from './beauty-report.js';
 import type { MediaMetadata } from '@opencut/media';
@@ -27,6 +31,7 @@ import type { IdentifiedMedia } from './video-input.js';
 export type MediaEntry = IdentifiedMedia & {
   sha256: string;
   beauty?: BeautyRenderReport;
+  interpolationSamples?: { bytes: number; sha256: string };
 };
 export type MediaFingerprint = Pick<MediaEntry, 'identity' | 'sha256'>;
 export const mediaStageDirectory = (directory: string, key: string) =>
@@ -40,6 +45,12 @@ const mediaCacheReceipt = z.strictObject({
   metadataSha256: z.string(),
   beauty: beautyReportSchema.optional(),
   beautySha256: z.string().optional(),
+  interpolationSamples: z
+    .strictObject({
+      bytes: z.int().positive(),
+      sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    })
+    .optional(),
   metadata: z.custom<Omit<MediaMetadata, 'path'>>(
     (value) =>
       value !== null &&
@@ -57,7 +68,10 @@ export async function materializeMediaEntry(
   signal: AbortSignal,
   encode: (
     output: string,
-  ) => Promise<MediaMetadata | Pick<MediaEntry, 'metadata' | 'beauty'>>,
+  ) => Promise<
+    | MediaMetadata
+    | Pick<MediaEntry, 'metadata' | 'beauty' | 'interpolationSamples'>
+  >,
   requiresBeauty = false,
 ) {
   const release = await fileLease(
@@ -107,12 +121,14 @@ export async function materializeMediaEntry(
     };
     delete metadata.path;
     const beauty = result.beauty;
+    const interpolationSamples = result.interpolationSamples;
     if (requiresBeauty && !beauty)
       throw new MediaError(
         'Beauty cache entry is missing its processing report.',
       );
     const { bytes, sha256, identity } = await fingerprintFile(output, signal);
     await syncPath(output);
+    if (interpolationSamples) await syncPath(interpolationSamplePath(output));
     await writeCheckpoint(join(attempt, 'result.json'), {
       version: 1,
       key,
@@ -121,6 +137,7 @@ export async function materializeMediaEntry(
       metadataSha256: hashJson(metadata),
       metadata,
       ...(beauty && { beauty, beautySha256: hashJson(beauty) }),
+      ...(interpolationSamples && { interpolationSamples }),
     });
     return await publish(
       attempt,
@@ -129,6 +146,7 @@ export async function materializeMediaEntry(
         identity,
         sha256,
         ...(beauty && { beauty }),
+        ...(interpolationSamples && { interpolationSamples }),
       },
       false,
     );
@@ -214,7 +232,7 @@ export async function readMediaEntry(
     );
     if (!parsed.success) return;
     const receipt = parsed.data;
-    const { metadata, beauty } = receipt;
+    const { metadata, beauty, interpolationSamples } = receipt;
     if (
       receipt.key !== key ||
       (requiresBeauty && !beauty) ||
@@ -236,6 +254,7 @@ export async function readMediaEntry(
         identity,
         sha256,
         ...(beauty && { beauty }),
+        ...(interpolationSamples && { interpolationSamples }),
       };
   } catch (error) {
     if (

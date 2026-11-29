@@ -68,6 +68,7 @@ const timeline = z.object({
   height: z.int().positive(),
   pictureKey: sha,
   pictureSettingsKey: sha,
+  picturePartitions: z.array(span.extend({ key: sha })).optional(),
   audioSettingsKey: sha,
   voiceSettingsKey: sha,
   musicCandidatesKey: sha.optional(),
@@ -156,6 +157,7 @@ export async function describeRevisionPlan(
   const inspected = await inspectTimelineRender(plan, {
     cache: { backend, sourceIdentity: identity },
     pendingSources: new Map(),
+    unboundedIdentity: true,
   });
   const {
     visualClips = [],
@@ -275,6 +277,10 @@ export async function describeRevisionPlan(
     width: plan.width,
     height: plan.height,
     pictureKey: inspected.savedKey!,
+    picturePartitions: inspected.ranges.flatMap(
+      ({ startFrame, endFrame, key }) =>
+        key === undefined ? [] : [{ startFrame, endFrame, key }],
+    ),
     pictureSettingsKey: hashJson([
       backend,
       plan.width,

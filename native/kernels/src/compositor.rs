@@ -69,6 +69,34 @@ fn round(value: f64) -> f64 {
     }
 }
 
+#[napi]
+pub fn scale_preview_group(
+    mut style: GroupStyle,
+    project_width: u32,
+    project_height: u32,
+    width: u32,
+    height: u32,
+) -> GroupStyle {
+    let scale_x = f64::from(width) / f64::from(project_width);
+    let scale_y = f64::from(height) / f64::from(project_height);
+    let sigma = scale_x.min(scale_y);
+    style.x = style.x.map(|x| round(x * scale_x));
+    style.y = style.y.map(|y| round(y * scale_y));
+    style.blur = style.blur.map(|blur| blur * sigma);
+    style.backdrop_blur = style.backdrop_blur.map(|blur| blur * sigma);
+    if let Some(clip) = &mut style.clip {
+        let edge = |value, scale| round(value as f64 * scale) as i64;
+        let right = edge(clip.x + clip.width, scale_x);
+        let bottom = edge(clip.y + clip.height, scale_y);
+        // A nonempty project rectangle can round to zero preview pixels.
+        clip.x = edge(clip.x, scale_x).min(i64::from(width) - 1);
+        clip.y = edge(clip.y, scale_y).min(i64::from(height) - 1);
+        clip.width = (right - clip.x).max(1);
+        clip.height = (bottom - clip.y).max(1);
+    }
+    style
+}
+
 impl PictureCompositor {
     fn color_surface(&self, label: &str, color: &str) -> String {
         let (width, height) = (self.width, self.height);

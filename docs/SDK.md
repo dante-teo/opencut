@@ -158,10 +158,27 @@ console.log(sheet.samples);
 Use the [CLI contact-sheet command](CLI.md#frame-targeted-contact-sheets) to
 sample a finished MP4 and write a JSON sidecar.
 
+For a quick motion and dialogue check, render a short clip at preview size.
+
+```ts
+await preview.clip({ startFrame: 560, endFrame: 760 }, 'dialogue.mp4', {
+  maxDimension: 960,
+  quick: true,
+});
+```
+
+For an authored-size picture check, pass `pictureCacheDirectory` and the
+export's `quality` to `preview.clip()` in place of `quick`. The MP4 uses
+the requested preview dimensions. Its `pictureRanges` can include backing
+cache ranges that extend beyond the selected frames.
+
 Pass the same `pictureCacheDirectory` to `renderVideo` or
 `renderCompiledVideo` on the initial export and revisions. The result
 includes `pictureRanges` with zero-based project frames in `startFrame`
 and `endFrame` (exclusive) and a `status` of `reused` or `rendered`.
+With a picture cache, request one to four `pictureWorkers` to composite
+independent ranges in parallel. OpenCut caps the active count to fit the
+host's native memory and CPU resources.
 See [picture cache behavior and storage](CLI.md#reuse-picture-between-exports).
 
 For an audio-only revision, set `pictureVersion: 'save'` on the initial
@@ -294,10 +311,10 @@ needed. Use the [interpolation prerequisites](VIDEO_DEFINITIONS.md#ai-interpolat
 for freshly selected shots.
 
 With the variant saved as `delivery.video.ts`, inspect its composition,
-delivery specs, and per-shot cadence before rendering it.
+delivery specs, per-shot cadence and source handles before rendering it.
 
 ```sh
-opencut render plan delivery.video.ts --output master.mp4 --json
+opencut render plan delivery.video.ts --output master.mp4 --source-samples --json
 opencut render delivery.video.ts --output master.mp4
 ```
 
@@ -332,8 +349,10 @@ before encoding.
 `planVideoRender(definition, output, options)` accepts the intended
 render settings and returns the recipe and picture cache decisions,
 scratch-space estimates and available bytes without writing the render
-or cache. A blocked saved picture version returns `ok: false`. See the
-[CLI render plan](CLI.md#read-only-render-plan) for the report fields.
+or cache. Pass `sourceSamples: true` to include decoded source samples at
+the ends of shots and transition layers. A blocked saved picture version
+returns `ok: false`. See the [CLI render plan](CLI.md#read-only-render-plan)
+for the report fields.
 
 ## Recovery and portable projects
 

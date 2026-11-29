@@ -1,8 +1,25 @@
 import { describe, expect, it, vi } from 'vitest';
 import { performance } from 'node:perf_hooks';
-import { renderProgress, withExportProgress } from './render-progress.js';
+import {
+  renderCompositionProgress,
+  renderProgress,
+  withExportProgress,
+} from './render-progress.js';
 
 describe('structured FFmpeg progress', () => {
+  it('counts only rendered preview frames when the cache range starts earlier', () => {
+    const report = vi.fn();
+    const update = renderCompositionProgress(100, 120, report)!;
+    for (const processedFrames of [20, 100, 109, 120, 600])
+      update({ startFrame: 0, endFrame: 600, processedFrames });
+    const events = report.mock.calls.map(([event]) => event);
+    expect(events.map(({ processedFrames }) => processedFrames)).toEqual([
+      0, 0, 0, 9, 20, 20,
+    ]);
+    expect(events.every(({ totalFrames }) => totalFrames === 20)).toBe(true);
+    expect(events[1]?.range.processedFrames).toBe(20);
+  });
+
   it('keeps reporting the active stage through quiet work and stops after failure', async () => {
     const report = vi.fn();
     vi.useFakeTimers();

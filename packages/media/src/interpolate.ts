@@ -8,6 +8,9 @@ import { nativeRecipeFingerprint, runRecipeProcess } from './recipe-process.js';
 import type { RecipeProcessLimits } from './recipe-process.js';
 
 export const interpolationBackendId = 'videotoolbox-interpolation-v3';
+/** The worker writes the kind and two input timestamps as signed 64-bit words. */
+export const interpolationSampleBytes = 24;
+export const interpolationSamplePath = (output: string) => `${output}.samples`;
 const interpolationAlgorithms = {
   'low-latency': 'videotoolbox-low-latency-nv12-midpoint',
   offline: 'videotoolbox-frame-rate-conversion-revision-1-quality-rgba-half',
@@ -249,6 +252,7 @@ export async function runInterpolation(
     String(plan.speed),
     String(plan.sceneThreshold),
     JSON.stringify(plan.sceneCuts),
+    interpolationSamplePath(output),
   ];
   await runRecipeProcess(
     {

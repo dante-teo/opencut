@@ -39,7 +39,7 @@ interface Range {
   startFrame: number;
   endFrame: number;
 }
-type Segment = Range & { action: 'encode' | 'copy' };
+type Segment = Range & { action: 'encode' | 'copy'; sourceStartFrame?: number };
 type TimingLocation =
   { stage: 'segment'; index: number } | { stage: 'join' | 'delivery' };
 
@@ -152,21 +152,19 @@ export async function planPictureRevision(
   const affectedRanges = differences.filter(
     ({ affects }) => affects !== 'audio',
   );
-  const changed = merge([
-    ...affectedRanges,
-    ...(!audioReuse
-      ? [...before.picture, ...timeline.picture].filter(
-          ({ kind, audioDriven }) =>
-            kind === 'audio-driven graphic' || audioDriven,
-        )
-      : []),
-  ]);
+  const reactive = !audioReuse
+    ? [...before.picture, ...timeline.picture].filter(
+        ({ kind, audioDriven }) =>
+          kind === 'audio-driven graphic' || audioDriven,
+      )
+    : [];
+  const changed = merge([...affectedRanges, ...reactive]);
+  const durationChanged = before.frameCount !== timeline.frameCount;
   const compatible = !(
     before.pictureSettingsKey !== timeline.pictureSettingsKey ||
     evidence.width !== inspected.outputWidth ||
     evidence.height !== inspected.outputHeight ||
-    before.frameCount !== timeline.frameCount ||
-    evidence.frameCount !== timeline.frameCount ||
+    evidence.frameCount !== before.frameCount ||
     !sameFrameRate(
       evidence.frameRate.numerator + '/' + evidence.frameRate.denominator,
       timeline.frameRate.numerator,
@@ -181,7 +179,7 @@ export async function planPictureRevision(
       (evidence.backend.ffmpeg !== candidate.backend.ffmpeg ||
         evidence.backend.ffprobe !== candidate.backend.ffprobe)
       ? 'The FFmpeg or FFprobe version differs from the baseline. Full picture settings and coded boundaries need fresh verification.'
-      : 'The encoder, picture settings, duration or project-to-delivery frame grid differ.',
+      : 'The encoder, picture settings or project-to-delivery frame grid differ.',
   );
   check(
     'picture-change-coverage',
@@ -236,9 +234,19 @@ export async function planPictureRevision(
     baselineUnchanged,
     'The baseline changed during preflight.',
   );
-  const segments = reasons.length
+  const segments: Segment[] = reasons.length
     ? []
-    : nativeKernels().planPictureSplice(access, changed, evidence.frameCount);
+    : durationChanged
+      ? nativeKernels().planShiftedPictureSplice(
+          access,
+          evidence.frameCount,
+          timeline.frameCount,
+          before.picturePartitions ?? [],
+          timeline.picturePartitions ?? [],
+          changed,
+          reactive,
+        )
+      : nativeKernels().planPictureSplice(access, changed, evidence.frameCount);
   const copyRanges = segments.filter(({ action }) => action === 'copy');
   const encodeRanges = segments.filter(({ action }) => action === 'encode');
   check(
@@ -266,15 +274,13 @@ export async function planPictureRevision(
   }
   let reusedBytes = 0;
   if (picture) {
-    const { packets, step } = picture;
-    for (const { pts, size } of packets) {
-      const frame = pts / step;
-      if (
-        copyRanges.some(
-          ({ startFrame, endFrame }) => frame >= startFrame && frame < endFrame,
-        )
-      )
-        reusedBytes += Number(size);
+    const packetSizes = Array<number>(picture.frameCount);
+    for (const { pts, size } of picture.packets)
+      packetSizes[pts / picture.step] = Number(size);
+    for (const segment of copyRanges) {
+      const start = segment.sourceStartFrame ?? segment.startFrame;
+      for (let frame = start; frame < start + length(segment); frame++)
+        reusedBytes += packetSizes[frame]!;
     }
   }
   const copyAudio = audioReuse && baselineUnchanged && baselineMatches;
@@ -290,6 +296,9 @@ export async function planPictureRevision(
       affectedRanges,
       encodeRanges,
       copyRanges,
+      ...(durationChanged && {
+        shiftedReuseEvidence: !!before.picturePartitions?.length,
+      }),
       audio: copyAudio ? ('reuse' as const) : ('render' as const),
       framesToEncode: encodeRanges.reduce(
         (frames, range) => frames + length(range),
@@ -349,7 +358,7 @@ export async function renderPictureRevision(
   const { numerator, denominator } = evidence.frameRate;
   const seconds = (frames: number) =>
     ((frames * denominator) / numerator).toFixed(9);
-  const count = evidence.frameCount;
+  const count = preflight.timeline.frameCount;
   const videoArgs = [
     '-map',
     '0:v:0',
@@ -393,13 +402,14 @@ export async function renderPictureRevision(
     for (const [i, segment] of segments.entries()) {
       timingLocation = { stage: 'segment', index: i };
       const { startFrame, endFrame, action } = segment;
+      const sourceStart = segment.sourceStartFrame ?? startFrame;
       const name = `part-${i}.mp4`;
       const part = join(scratch, name);
       if (action === 'copy')
         await run(
           [
             '-ss',
-            seconds(startFrame),
+            seconds(sourceStart),
             '-i',
             baseline,
             ...videoArgs,
@@ -443,7 +453,9 @@ export async function renderPictureRevision(
       if (
         action === 'copy' &&
         hashJson(hashes) !==
-          hashJson(baselineHashes.slice(startFrame, endFrame))
+          hashJson(
+            baselineHashes.slice(sourceStart, sourceStart + length(segment)),
+          )
       )
         throw new MediaError(
           `Packet copying changed frames [${startFrame}, ${endFrame}). Use a full render.`,
@@ -613,6 +625,7 @@ export async function renderPictureRevision(
       durationSeconds,
       revisionEvidence: {
         ...evidence,
+        frameCount: delivery.frameCount,
         backend: preflight.backend,
         timeline: preflight.timeline,
         packetHash: delivery.packetHash,

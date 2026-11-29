@@ -1,6 +1,7 @@
 use napi_derive::napi;
 
 use crate::compositor::{PictureClock, PixelRect};
+use crate::timeline::Time;
 
 #[napi(object)]
 pub struct Speed {
@@ -96,6 +97,85 @@ pub fn picture_decode_schedule(window: DecodeWindow) -> DecodeSchedule {
         seek_seconds: seek_frame as f64 * denominator as f64 / numerator as f64,
         source_first,
     }
+}
+
+#[napi(object)]
+pub struct PictureSample {
+    pub frame: i64,
+    pub index: u32,
+    pub tick: i64,
+    pub held: bool,
+}
+
+#[napi(object)]
+pub struct PictureSamplePosition {
+    pub frame: i64,
+    pub previous_frame: Option<i64>,
+}
+
+#[napi]
+pub fn picture_sample_frames(
+    ticks: Vec<i64>,
+    time_base: Time,
+    window: DecodeWindow,
+    frames: Vec<PictureSamplePosition>,
+) -> Vec<PictureSample> {
+    if ticks.is_empty() || time_base.denominator <= 0 || window.clock.denominator <= 0 {
+        return vec![];
+    }
+    let frame_step = 1e9 * window.clock.denominator as f64 / window.clock.numerator as f64;
+    let source_frame = |tick: i64| {
+        let time = i128::from(tick) * i128::from(time_base.numerator);
+        if let Some(speed) = &window.retiming {
+            let ns = (time as f64 * 1e9 / time_base.denominator as f64).round();
+            let origin = speed
+                .local_source_origin_ns
+                .unwrap_or(speed.source_origin_ns);
+            let start = if speed.local_source_origin_ns.is_some() {
+                0
+            } else {
+                window.timeline_start
+            };
+            ((ns - origin - 2.) * speed.denominator as f64 / speed.numerator as f64 / frame_step)
+                .ceil() as i128
+                - i128::from(start)
+        } else {
+            let n = time * i128::from(window.clock.numerator);
+            let d = i128::from(time_base.denominator) * i128::from(window.clock.denominator);
+            (n + d - 1) / d
+        }
+    };
+    let sample = |frame: i64| {
+        let offset = frame - window.timeline_start;
+        let sample = offset
+            + if window.retiming.is_none() {
+                window.source_start
+            } else {
+                0
+            };
+        ticks
+            .partition_point(|tick| source_frame(*tick) <= i128::from(sample))
+            .saturating_sub(1)
+    };
+    frames
+        .into_iter()
+        .map(
+            |PictureSamplePosition {
+                 frame,
+                 previous_frame,
+             }| {
+                let index = sample(frame);
+                PictureSample {
+                    frame,
+                    index: index as u32,
+                    tick: ticks[index],
+                    held: previous_frame.is_some_and(|previous| {
+                        previous >= window.timeline_start && sample(previous) == index
+                    }),
+                }
+            },
+        )
+        .collect()
 }
 
 #[napi(object)]

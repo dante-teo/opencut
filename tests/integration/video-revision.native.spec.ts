@@ -43,6 +43,293 @@ const ffmpeg = (...args: string[]) =>
 const draft = (path: string, definition: unknown) =>
   writeFile(path, 'export default ' + JSON.stringify(definition) + ';\n');
 
+test('render plan distinguishes holds from fresh samples on a slower delivery grid', () =>
+  fixture(async (dir) => {
+    const media = join(dir, 'camera.mp4');
+    const definition = join(dir, 'edit.video.ts');
+    ffmpeg(
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc2=size=64x96:rate=24:duration=1',
+      '-c:v',
+      'libx264',
+      media,
+    );
+    await draft(definition, {
+      canvas: { width: 64, height: 96, frameRate: 60, durationFrames: 8 },
+      assets: { camera: { kind: 'video', path: 'camera.mp4' } },
+      tracks: [
+        { type: 'video', clips: [{ asset: 'camera', at: 0, sourceOut: 8 }] },
+      ],
+    });
+    const { shots } = command([
+      'render',
+      'plan',
+      definition,
+      '--fps',
+      '30',
+      '--source-samples',
+      '-o',
+      join(dir, 'out.mp4'),
+    ]);
+    assert.deepEqual(
+      shots[0].cutSamples.frames.map(
+        ({
+          outputFrame,
+          compositionFrame,
+          sourceFrame,
+          kind,
+        }: {
+          outputFrame: number;
+          compositionFrame: number;
+          sourceFrame: number;
+          kind: string;
+        }) => [outputFrame, compositionFrame, sourceFrame, kind],
+      ),
+      [
+        [0, 0, 0, 'original'],
+        [1, 2, 0, 'hold'],
+        [2, 4, 1, 'original'],
+        [3, 6, 2, 'original'],
+      ],
+    );
+  }));
+
+test('linked dialogue can be planned, patched and reviewed with quick or cached picture', () =>
+  fixture(async (dir) => {
+    const path = (file: string) => join(dir, file);
+    ffmpeg(
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc2=size=72x128:rate=30:duration=2',
+      '-vf',
+      'select=not(eq(mod(n\\,3)\\,1))',
+      '-fps_mode',
+      'vfr',
+      '-c:v',
+      'libx264',
+      path('camera.mp4'),
+    );
+    ffmpeg(
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=frequency=440:sample_rate=48000:duration=2',
+      path('voice.wav'),
+    );
+    const definition = {
+      canvas: { width: 144, height: 256, frameRate: 60, durationFrames: 40 },
+      assets: {
+        camera: { kind: 'video', path: 'camera.mp4' },
+        voice: { kind: 'audio', path: 'voice.wav' },
+        cleaned: { kind: 'audio', path: 'voice.wav' },
+      },
+      tracks: [
+        {
+          type: 'video',
+          id: 'picture',
+          clips: [
+            { id: 'opening', asset: 'camera', at: 0, sourceOut: 20 },
+            {
+              id: 'closing',
+              asset: 'camera',
+              at: 20,
+              sourceIn: 22,
+              sourceOut: 42,
+            },
+          ],
+        },
+        {
+          type: 'audio',
+          id: 'dialogue',
+          audioRole: 'dialogue',
+          clips: [{ id: 'narration', asset: 'voice', at: 22, sourceOut: 16 }],
+        },
+        {
+          type: 'audio',
+          id: 'prior-dialogue',
+          audioRole: 'dialogue',
+          clips: [{ id: 'preceding', asset: 'voice', at: 0, sourceOut: 21 }],
+        },
+      ],
+    };
+    await draft(path('before.video.ts'), definition);
+    await draft(path('long.video.ts'), {
+      ...definition,
+      canvas: {
+        width: 2160,
+        height: 3840,
+        frameRate: 60,
+        durationFrames: 1200,
+      },
+    });
+    const planRender = [
+      'render',
+      'plan',
+      path('long.video.ts'),
+      '-o',
+      path('long.mp4'),
+    ];
+    const unbounded = command(planRender);
+    assert.equal(unbounded.pictureRanges[0].timeoutRisk, 'large-picture-range');
+    const bounded = command([
+      ...planRender,
+      '--picture-cache',
+      path('long-cache'),
+    ]);
+    assert.equal(bounded.pictureScheduling.recommendedMaxRangeFrames, 600);
+    assert.ok(
+      bounded.pictureRanges.every(
+        ({ startFrame, endFrame }: { startFrame: number; endFrame: number }) =>
+          endFrame - startFrame <= 600,
+      ),
+    );
+
+    const insert = {
+      operation: 'insert-dialogue',
+      id: 'reaction',
+      at: 20,
+      duration: 12,
+      picture: { track: 'picture', asset: 'camera', sourceIn: 54 },
+      audio: { id: 'reply', track: 'dialogue', asset: 'cleaned', sourceIn: 50 },
+      caption: { id: 'reaction-caption', text: 'Just a little', end: 9 },
+    };
+    await writeFile(
+      path('edit.json'),
+      JSON.stringify({ operations: [insert] }),
+    );
+    const patch = [
+      'timeline',
+      'patch',
+      path('before.video.ts'),
+      '--edit',
+      path('edit.json'),
+    ];
+    const dry = command([...patch, '--dry-run']);
+    assert.deepEqual(dry.duration, { before: 40, after: 52, deltaFrames: 12 });
+    assert.deepEqual(dry.operations[0].moved, ['closing', 'narration']);
+    assert.deepEqual(dry.insertChecks[0].lanes[1].overlaps, [
+      { startFrame: 20, endFrame: 21, ids: ['reply', 'preceding'] },
+    ]);
+    assert.ok(
+      dry.insertChecks[0].lanes[2].gaps.some(
+        ({ startFrame }: { startFrame: number }) => startFrame === 29,
+      ),
+    );
+    command([...patch, '-o', path('after.video.ts')]);
+    await writeFile(
+      path('edit.json'),
+      JSON.stringify({
+        operations: [
+          insert,
+          { operation: 'trim', id: 'reply', sourceOut: 61, placement: 'keep' },
+        ],
+      }),
+    );
+    const chained = command([...patch, '--dry-run']);
+    assert.deepEqual(chained.operations[1].source, {
+      before: { startFrame: 50, endFrame: 62 },
+      after: { startFrame: 50, endFrame: 61 },
+      availableThroughFrame: 120,
+    });
+    const plan = command([
+      'render',
+      'plan',
+      path('after.video.ts'),
+      '-o',
+      path('final.mp4'),
+      '--source-samples',
+    ]);
+    assert.equal(plan.shots[0].cutSamples.status, 'resolved');
+    assert.deepEqual(
+      plan.shots[0].cutSamples.frames
+        .slice(0, 2)
+        .map(({ kind, sourcePts }: { kind: string; sourcePts: number }) => [
+          kind,
+          sourcePts,
+        ]),
+      [
+        ['original', 0],
+        ['hold', 0],
+      ],
+    );
+    assert.deepEqual(
+      plan.shots.find(({ clipId }: { clipId: string }) => clipId === 'reaction')
+        .source.start,
+      { numerator: 9, denominator: 10 },
+    );
+
+    const full = spawnSync(
+      process.execPath,
+      [
+        cli,
+        'render',
+        path('after.video.ts'),
+        '-o',
+        path('final.mp4'),
+        '--picture-cache',
+        path('cache'),
+        '--picture-workers',
+        '2',
+        '--quality',
+        'fast',
+        '--json',
+      ],
+      { encoding: 'utf8', timeout: 120_000 },
+    );
+    assert.equal(full.status, 0, full.stderr || full.stdout);
+    assert.ok(
+      full.stderr
+        .trim()
+        .split('\n')
+        .filter((line) => line.startsWith('{'))
+        .map((line) => JSON.parse(line))
+        .some((event) => event.range?.processedFrames > 0),
+    );
+    const preview = [
+      'preview',
+      'clip',
+      path('after.video.ts'),
+      '--from',
+      '17',
+      '--to',
+      '36',
+      '--size',
+      '128',
+    ];
+    const quick = command([...preview, '--quick', '-o', path('quick.mp4')]);
+    assert.deepEqual(
+      [quick.width, quick.height, quick.frameCount, quick.composition],
+      [72, 128, 19, 'preview-size'],
+    );
+    const cached = command([
+      ...preview,
+      '--picture-cache',
+      path('cache'),
+      '-o',
+      path('cached.mp4'),
+    ]);
+    assert.deepEqual(
+      [cached.width, cached.height, cached.frameCount],
+      [72, 128, 19],
+    );
+    assert.ok(
+      cached.pictureRanges.length > 1 &&
+        cached.pictureRanges.every(
+          ({ status }: { status: string }) => status === 'reused',
+        ),
+    );
+    const audio = await compareAudioPackets(
+      path('quick.mp4'),
+      path('cached.mp4'),
+      undefined,
+      { includeTiming: true },
+    );
+    assert.equal(audio.passed, true);
+  }));
+
 test('review and remix use bounded ranges and verified export picture without a picture cache', () =>
   fixture(async (dir) => {
     const path = (file: string) => join(dir, file);

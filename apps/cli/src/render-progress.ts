@@ -24,6 +24,8 @@ export function writeRenderProgress(event: RenderProgress, json?: boolean) {
     event.clipId && event.detail && `${event.detail} ${event.clipId}`,
     !event.indeterminate &&
       `${event.processedFrames}/${event.totalFrames} frames`,
+    event.range &&
+      `range [${event.range.startFrame}, ${event.range.endFrame}): ${event.range.processedFrames}/${event.range.endFrame - event.range.startFrame} frames`,
     `${(event.exportElapsedSeconds ?? event.elapsedSeconds).toFixed(1)}s elapsed`,
     event.idleSeconds !== undefined &&
       `${event.idleSeconds.toFixed(1)}s since last progress`,

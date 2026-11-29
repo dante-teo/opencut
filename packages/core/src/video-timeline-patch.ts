@@ -2,6 +2,8 @@ import { link, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { audioSourceDuration, videoSourceDuration } from '@opencut/media';
+import type { MediaMetadata } from '@opencut/media';
+import { nativeKernels } from '@opencut/media/native-kernels';
 import { clipTimelineEnd } from './clip-timing.js';
 import { checkGraphicAudio } from './graphic-audio.js';
 import { entityIdSchema } from './project.js';
@@ -28,7 +30,26 @@ import { inspectVideoLayout, VideoLayoutError } from './video-layout.js';
 import { packageEntryName } from './video-package-format.js';
 
 const frame = z.int().nonnegative();
+const dialogueSource = z.strictObject({
+  track: entityIdSchema,
+  asset: entityIdSchema,
+  sourceIn: z.union([frame, timeSchema]).default(0),
+});
 const operation = z.discriminatedUnion('operation', [
+  z.strictObject({
+    operation: z.literal('insert-dialogue'),
+    id: entityIdSchema,
+    at: frame,
+    duration: z.int().positive(),
+    picture: dialogueSource,
+    audio: dialogueSource.extend({ id: entityIdSchema }),
+    caption: z.strictObject({
+      id: entityIdSchema,
+      text: subtitleCueInputSchema.shape.text,
+      start: frame.optional(),
+      end: frame.optional(),
+    }),
+  }),
   z.strictObject({
     operation: z.literal('caption'),
     id: entityIdSchema,
@@ -61,6 +82,7 @@ export const timelinePatchSchema = z.strictObject({
 });
 type Patch = z.infer<typeof timelinePatchSchema>;
 type Definition = ReturnType<typeof parseVideoDefinition>;
+type RenderPlan = Awaited<ReturnType<CompiledVideo['resolveRender']>>;
 type Range = { startFrame: number; endFrame: number };
 type Item = Range & {
   id: string;
@@ -93,10 +115,7 @@ function frameRange(
   };
 }
 
-function describe(
-  project: Project,
-  plan: Awaited<ReturnType<CompiledVideo['resolveRender']>>,
-) {
+function describe(project: Project, plan: RenderPlan) {
   const { frameRate } = project.settings;
   const clips = new Map(project.clips.map((clip) => [clip.id, clip]));
   const items: Item[] = project.clips.map((clip) => ({
@@ -133,6 +152,32 @@ function describe(
         endFrame: timelineStartFrame + frameCount,
       });
   return items;
+}
+
+function inspectInsertLane(items: Item[], insert: Range, duration: number) {
+  const { startFrame, endFrame } = insert;
+  let from = 0;
+  let to = duration;
+  for (const item of items) {
+    if (item.endFrame <= startFrame) from = Math.max(from, item.endFrame);
+    if (item.startFrame >= endFrame) to = Math.min(to, item.startFrame);
+  }
+  const gaps: Range[] = [];
+  const overlaps: (Range & { ids: string[] })[] = [];
+  for (const {
+    startFrame: start,
+    endFrame: end,
+    active,
+  } of nativeKernels().picturePartitions(items, from, to)) {
+    if (active.length === 0) gaps.push({ startFrame: start, endFrame: end });
+    else if (active.length > 1 && start < endFrame && startFrame < end)
+      overlaps.push({
+        startFrame: Math.max(startFrame, start),
+        endFrame: Math.min(endFrame, end),
+        ids: active.map((index) => items[index]!.id),
+      });
+  }
+  return { gaps, overlaps };
 }
 
 function bindIds(definition: Definition, project: Project) {
@@ -177,13 +222,64 @@ export async function patchVideoTimeline(
   const captions = definition.subtitles?.cues ?? [];
   const plan = await video.resolveRender();
   const original = describe(project, plan);
-  const media = new Map(
-    plan.audioClips.map(({ clipId, assetId, path, required }) => [
-      clipId,
-      { assetId, path, audio: required },
-    ]),
-  );
+  const media = new Map<
+    string,
+    {
+      assetId: string | undefined;
+      audio: boolean;
+      metadata: MediaMetadata | undefined;
+    }
+  >();
+  function bindNewMedia(plan: RenderPlan) {
+    // Keep the first binding so later trims can tell whether the clip's source changed.
+    for (const { clipId, assetId, path, required } of plan.audioClips)
+      if (!media.has(clipId))
+        media.set(clipId, {
+          assetId,
+          audio: required,
+          metadata: plan.sourceMetadata.get(path),
+        });
+  }
+  bindNewMedia(plan);
   const touched = new Set<string>();
+  function ripple(at: RationalTime, delta: number, except?: string) {
+    if (definition.canvas.durationFrames !== undefined)
+      definition.canvas.durationFrames += delta;
+    const moved: string[] = [];
+    for (const clip of current.values()) {
+      if (clip.id === except || compareTimes(clip.timelineStart, at) < 0)
+        continue;
+      clip.timelineStart = relocate(clip.timelineStart, delta, rate);
+      authored.get(clip.id)!.at = clip.timelineStart;
+      moved.push(clip.id);
+    }
+    for (const cue of captions) {
+      if (compareTimes(cue.start, at) < 0) continue;
+      cue.start = relocate(cue.start, delta, rate);
+      cue.end = relocate(cue.end, delta, rate);
+      moved.push(cue.id);
+    }
+    return moved;
+  }
+  let assets = new Map(project.assets.map((asset) => [asset.id, asset]));
+  const insertedAssets = new Set<string>();
+  async function compileRevision() {
+    const revision = parseVideoDefinition(definition);
+    checkGraphicAudio(revision);
+    const graphics = await compileVideoGraphics(
+      video.path,
+      revision,
+      undefined,
+      signal,
+    );
+    return {
+      revision,
+      compiled: await compileDefinition(
+        { path: video.path, definition: revision, graphics },
+        { signal },
+      ),
+    };
+  }
   type Step = z.infer<typeof operation> & {
     before: Range;
     after: Range;
@@ -213,6 +309,119 @@ export async function patchVideoTimeline(
     signal?.throwIfAborted();
     const { id } = operation;
     touched.add(id);
+    if (operation.operation === 'insert-dialogue') {
+      const { at, duration, audio, picture, caption } = operation;
+      const currentDuration =
+        definition.canvas.durationFrames ??
+        Math.max(
+          0,
+          ...[...current.values()].map((clip) =>
+            projectFrame(clipTimelineEnd(clip), rate),
+          ),
+          ...captions.map((cue) => projectFrame(cue.end, rate)),
+        );
+      if (at > currentDuration)
+        throw new VideoDefinitionError(
+          'Insert dialogue at a frame within or at the end of the timeline.',
+        );
+      const insertStart = frameTime(at, rate);
+      const insertEnd = frame.parse(at + duration);
+      const captionStart = caption.start ?? 0;
+      const captionEnd = caption.end ?? duration;
+      if (captionStart >= captionEnd || captionEnd > duration)
+        throw new VideoDefinitionError(
+          'The caption must have a nonempty range inside the inserted dialogue.',
+        );
+      const newIds = [id, audio.id, caption.id];
+      if (
+        new Set(newIds).size !== newIds.length ||
+        newIds.some(
+          (id) =>
+            current.has(id) ||
+            captions.some((cue) => cue.id === id) ||
+            (project.transitions ?? []).some(
+              (transition) => transition.id === id,
+            ),
+        )
+      )
+        throw new VideoDefinitionError(
+          'Choose unused IDs for the inserted picture, audio and caption.',
+        );
+      const pictureTrack = definition.tracks.find(
+        (track) => track.id === picture.track && track.type === 'video',
+      );
+      const audioTrack = definition.tracks.find(
+        (track) => track.id === audio.track && track.type === 'audio',
+      );
+      if (
+        !pictureTrack ||
+        pictureTrack.type !== 'video' ||
+        !audioTrack ||
+        audioTrack.type !== 'audio'
+      )
+        throw new VideoDefinitionError(
+          'Choose a video track for the picture and an audio track for the dialogue.',
+        );
+      const videoAsset = definition.assets?.[picture.asset];
+      const audioAsset = definition.assets?.[audio.asset];
+      if (
+        videoAsset?.kind !== 'video' ||
+        videoAsset.freezeFrame ||
+        !audioAsset ||
+        !['audio', 'video'].includes(audioAsset.kind)
+      )
+        throw new VideoDefinitionError(
+          'Choose a declared timed video asset and an asset with the cleaned audio.',
+        );
+      const moved = ripple(insertStart, duration);
+      insertedAssets.add(picture.asset);
+      insertedAssets.add(audio.asset);
+      for (const [track, source, clipId, muted] of [
+        [pictureTrack, picture, id, true],
+        [audioTrack, audio, audio.id, false],
+      ] as const) {
+        const sourceIn =
+          typeof source.sourceIn === 'number'
+            ? frameTime(source.sourceIn, rate)
+            : source.sourceIn;
+        const sourceOut = addTimes(sourceIn, frameTime(duration, rate));
+        const item = {
+          id: clipId,
+          asset: source.asset,
+          at: insertStart,
+          sourceIn,
+          sourceOut,
+          muted,
+        };
+        track.clips.push(item);
+        authored.set(clipId, item);
+        current.set(clipId, {
+          id: clipId,
+          assetId: source.asset,
+          trackId: source.track,
+          timelineStart: insertStart,
+          sourceIn,
+          sourceOut,
+          muted,
+        });
+      }
+      definition.subtitles ??= { style: {}, cues: captions };
+      captions.push({
+        id: caption.id,
+        text: caption.text,
+        start: frameTime(at + captionStart, rate),
+        end: frameTime(at + captionEnd, rate),
+      });
+      for (const id of newIds) touched.add(id);
+      steps.push({
+        ...operation,
+        before: { startFrame: at, endFrame: at },
+        after: { startFrame: at, endFrame: insertEnd },
+        rippleFrames: duration,
+        moved,
+      });
+      continue;
+    }
     if (operation.operation === 'caption') {
       if (
         operation.text === undefined &&
@@ -250,7 +459,22 @@ export async function patchVideoTimeline(
       throw new VideoDefinitionError(`Unknown clip ID '${id}'.`);
     const oldEnd = clipTimelineEnd(clip);
     const before = frameRange(clip.timelineStart, oldEnd, rate);
-    const asset = project.assets.find(({ id }) => id === clip.assetId);
+    const needsNewAsset = [
+      clip.assetId,
+      operation.operation === 'replace-source' ? operation.asset : undefined,
+    ].some((asset) => asset && insertedAssets.has(asset) && !assets.has(asset));
+    if (
+      needsNewAsset ||
+      (clip.assetId && insertedAssets.has(clip.assetId) && !media.has(id))
+    ) {
+      const { compiled } = await compileRevision();
+      assets = new Map(
+        compiled.project.assets.map((asset) => [asset.id, asset]),
+      );
+      bindNewMedia(await compiled.resolveRender());
+    }
+    const asset =
+      clip.assetId === undefined ? undefined : assets.get(clip.assetId);
     if (operation.operation === 'graphic') {
       if (asset?.metadata?.kind !== 'graphic')
         throw new VideoDefinitionError(
@@ -276,7 +500,7 @@ export async function patchVideoTimeline(
         throw new VideoDefinitionError(
           `Clip '${id}' must be a timed picture clip on a video track.`,
         );
-      const next = project.assets.find(({ id }) => id === operation.asset);
+      const next = assets.get(operation.asset);
       if (next?.metadata?.kind !== 'video')
         throw new VideoDefinitionError(
           `Replacement asset '${operation.asset}' must be a declared timed video asset. Check the assets in the definition.`,
@@ -375,17 +599,16 @@ export async function patchVideoTimeline(
         `Trim '${id}' must leave a nonempty source range.`,
       );
     const bound = media.get(id);
-    const metadata = bound && plan.sourceMetadata.get(bound.path);
     const videoDuration = asset.metadata.videoDuration;
     const duration =
       bound && bound.assetId !== clip.assetId
         ? videoDuration
           ? videoDuration.numerator / videoDuration.denominator
           : asset.metadata.durationSeconds
-        : metadata &&
+        : bound?.metadata &&
           (bound.audio
-            ? audioSourceDuration(metadata)
-            : videoSourceDuration(metadata));
+            ? audioSourceDuration(bound.metadata)
+            : videoSourceDuration(bound.metadata));
 
     const sourceLimit =
       duration && duration > 0
@@ -414,7 +637,7 @@ export async function patchVideoTimeline(
     const nextEnd = clipTimelineEnd(clip);
     const after = frameRange(clip.timelineStart, nextEnd, rate);
     let rippleFrames = 0;
-    const moved: string[] = [];
+    let moved: string[] = [];
     if (
       operation.placement === 'ripple' &&
       compareTimes(oldEnd, nextEnd) !== 0
@@ -422,21 +645,7 @@ export async function patchVideoTimeline(
       rippleFrames =
         projectFrame(nextEnd, rate, 'exact') -
         projectFrame(oldEnd, rate, 'exact');
-      if (definition.canvas.durationFrames !== undefined)
-        definition.canvas.durationFrames += rippleFrames;
-      for (const later of current.values()) {
-        if (later.id === id || compareTimes(later.timelineStart, oldEnd) < 0)
-          continue;
-        later.timelineStart = relocate(later.timelineStart, rippleFrames, rate);
-        authored.get(later.id)!.at = later.timelineStart;
-        moved.push(later.id);
-      }
-      for (const cue of captions) {
-        if (compareTimes(cue.start, oldEnd) < 0) continue;
-        cue.start = relocate(cue.start, rippleFrames, rate);
-        cue.end = relocate(cue.end, rippleFrames, rate);
-        moved.push(cue.id);
-      }
+      moved = ripple(oldEnd, rippleFrames, id);
     }
     steps.push({
       ...operation,
@@ -451,24 +660,41 @@ export async function patchVideoTimeline(
       moved,
     });
   }
-  const revision = parseVideoDefinition(definition);
-  checkGraphicAudio(revision);
-  const graphics = await compileVideoGraphics(
-    video.path,
-    revision,
-    undefined,
-    signal,
-  );
-  const compiled = await compileDefinition(
-    { path: video.path, definition: revision, graphics },
-    { signal },
-  );
+  const { revision, compiled } = await compileRevision();
   if (compiled.layoutAssertions?.length) {
     const layout = await inspectVideoLayout(compiled, { signal });
     if (!layout.ok) throw new VideoLayoutError(layout);
   }
   const changed = describe(compiled.project, await compiled.resolveRender());
-  const itemKey = ({ kind, id }: Item) => kind + ':' + id;
+  const itemKey = ({ kind, id }: Pick<Item, 'kind' | 'id'>) => `${kind}:${id}`;
+  const originalByKey = new Map(original.map((item) => [itemKey(item), item]));
+  const changedByKey = new Map(changed.map((item) => [itemKey(item), item]));
+  const insertChecks = steps.flatMap((step) => {
+    if (step.operation !== 'insert-dialogue') return [];
+    const inserted = changedByKey.get(itemKey({ id: step.id, kind: 'clip' }))!;
+    const lanes = [
+      {
+        kind: 'picture',
+        items: changed.filter(
+          (item) => item.kind === 'clip' && item.trackId === step.picture.track,
+        ),
+      },
+      { kind: 'audio', items: changed.filter((item) => item.kind === 'audio') },
+      {
+        kind: 'caption',
+        items: changed.filter((item) => item.kind === 'caption'),
+      },
+    ];
+    return [
+      {
+        id: step.id,
+        lanes: lanes.map(({ kind, items }) => ({
+          kind,
+          ...inspectInsertLane(items, inserted, compiled.frameCount),
+        })),
+      },
+    ];
+  });
   const affected = changed.flatMap<{
     id: string;
     kind: Item['kind'];
@@ -476,7 +702,7 @@ export async function patchVideoTimeline(
     after: Item | null;
     movementFrames: number | null;
   }>((after) => {
-    const before = original.find((item) => itemKey(item) === itemKey(after));
+    const before = originalByKey.get(itemKey(after));
     if (
       before &&
       !touched.has(after.id) &&
@@ -495,10 +721,7 @@ export async function patchVideoTimeline(
     ];
   });
   for (const before of original) {
-    if (
-      touched.has(before.id) &&
-      !changed.some((after) => itemKey(before) === itemKey(after))
-    )
+    if (touched.has(before.id) && !changedByKey.has(itemKey(before)))
       affected.push({
         id: before.id,
         kind: before.kind,
@@ -507,10 +730,11 @@ export async function patchVideoTimeline(
         movementFrames: null,
       });
   }
+  const affectedKeys = new Set(affected.map(itemKey));
   // Show adjacent boundaries and anything playing through either side of an edit.
   const neighbors = original.filter(
     (item) =>
-      !affected.some(({ kind, id }) => kind === item.kind && id === item.id) &&
+      !affectedKeys.has(itemKey(item)) &&
       steps.some(
         ({ before, after }) =>
           item.startFrame <= Math.max(before.endFrame, after.endFrame) &&
@@ -526,6 +750,7 @@ export async function patchVideoTimeline(
     operations: steps,
     affected,
     neighbors,
+    ...(insertChecks.length > 0 && { insertChecks }),
     duration: {
       before: video.frameCount,
       after: compiled.frameCount,

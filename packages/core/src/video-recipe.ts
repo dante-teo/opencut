@@ -82,6 +82,12 @@ export interface VideoRecipeInspection {
   steps: RecipeStep[];
   beauty?: BeautyRenderReport;
   beautyArtifact?: string;
+  interpolationSamples?: {
+    path: string;
+    bytes: number;
+    sha256: string;
+    step: number;
+  };
 }
 
 export function inspectRecipe(

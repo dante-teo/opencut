@@ -60,19 +60,59 @@ fn visit_partitions(
 }
 
 #[napi]
-pub fn picture_partitions(layers: Vec<FrameRange>, start: i64, end: i64) -> Vec<Partition> {
+pub fn picture_partitions(
+    layers: Vec<FrameRange>,
+    start: i64,
+    end: i64,
+    max_frames: Option<i64>,
+) -> Vec<Partition> {
     if start >= end {
         return vec![];
     }
     let mut result = Vec::new();
     visit_partitions(layers, start, end, &[], |start_frame, end_frame, active| {
-        result.push(Partition {
-            start_frame,
-            end_frame,
-            active: active.iter().map(|&index| index as u32).collect(),
-        });
+        let max_frames = max_frames
+            .filter(|&n| n > 0)
+            .unwrap_or(end_frame - start_frame);
+        let mut cursor = start_frame;
+        while cursor < end_frame {
+            let next = (cursor + max_frames).min(end_frame);
+            result.push(Partition {
+                start_frame: cursor,
+                end_frame: next,
+                active: active.iter().map(|&index| index as u32).collect(),
+            });
+            cursor = next;
+        }
     });
     result
+}
+
+#[napi(object)]
+pub struct PictureRangeBudget {
+    pub max_frames: i64,
+    pub workers: u32,
+}
+
+#[napi]
+pub fn picture_range_budget(
+    width: u32,
+    height: u32,
+    numerator: u32,
+    denominator: u32,
+    memory_bytes: i64,
+) -> PictureRangeBudget {
+    let pixels = (i64::from(width) * i64::from(height)).max(1);
+    // Budget in pixels processed, with a two-minute ceiling for small canvases.
+    let max_frames = (3840 * 2160 * 600 / pixels)
+        .min(120 * i64::from(numerator) / i64::from(denominator.max(1)))
+        .max(1);
+    // Reserve room per worker for decoder, layer, compositor and encoder buffers.
+    let per_worker = (pixels * 256).max(512 * 1024 * 1024);
+    PictureRangeBudget {
+        max_frames,
+        workers: (memory_bytes / per_worker).clamp(1, 4) as u32,
+    }
 }
 
 #[napi(object)]
@@ -235,6 +275,7 @@ pub struct SpliceSegment {
     pub start_frame: i64,
     pub end_frame: i64,
     pub action: String,
+    pub source_start_frame: Option<i64>,
 }
 
 #[napi]
@@ -265,8 +306,124 @@ pub fn plan_picture_splice(
                 start_frame,
                 end_frame,
                 action: action.to_owned(),
+                source_start_frame: None,
             });
         }
+    }
+    segments
+}
+
+#[napi(object)]
+pub struct PicturePartitionKey {
+    pub start_frame: i64,
+    pub end_frame: i64,
+    pub key: String,
+}
+
+#[napi]
+pub fn plan_shifted_picture_splice(
+    mut access: Vec<i64>,
+    baseline_end: i64,
+    revised_end: i64,
+    before: Vec<PicturePartitionKey>,
+    after: Vec<PicturePartitionKey>,
+    changed: Vec<FrameRange>,
+    excluded: Vec<FrameRange>,
+) -> Vec<SpliceSegment> {
+    let complete = |ranges: &[PicturePartitionKey], end| {
+        let mut cursor = 0;
+        for range in ranges {
+            if range.start_frame != cursor || range.end_frame <= cursor {
+                return false;
+            }
+            cursor = range.end_frame;
+        }
+        cursor == end
+    };
+    let can_shift = complete(&before, baseline_end) && complete(&after, revised_end);
+    let mut destinations = BTreeMap::<&str, Vec<usize>>::new();
+    for (index, range) in after.iter().enumerate() {
+        destinations.entry(&range.key).or_default().push(index);
+    }
+    let overlaps = |ranges: &[FrameRange], start, end| {
+        ranges
+            .iter()
+            .any(|r| r.start_frame < end && start < r.end_frame)
+    };
+    let mut copies = BTreeMap::<i64, (i64, i64)>::new();
+    access.push(baseline_end);
+    for gop in access.windows(2) {
+        let (start, end) = (gop[0], gop[1]);
+        if end <= revised_end && !overlaps(&changed, start, end) {
+            copies.insert(start, (end, start));
+        }
+        if !can_shift {
+            continue;
+        }
+        let first = before.partition_point(|r| r.end_frame <= start);
+        let last = before.partition_point(|r| r.start_frame < end);
+        if first >= last || before[first].start_frame > start || before[last - 1].end_frame < end {
+            continue;
+        }
+        let covered = &before[first..last];
+        for &index in destinations
+            .get(covered[0].key.as_str())
+            .into_iter()
+            .flatten()
+        {
+            let delta = after[index].start_frame - covered[0].start_frame;
+            let target = start + delta;
+            let target_end = end + delta;
+            if target < 0 || target_end > revised_end || overlaps(&excluded, target, target_end) {
+                continue;
+            }
+            let Some(candidate) = after.get(index..index + covered.len()) else {
+                continue;
+            };
+            if covered.iter().zip(candidate).all(|(old, new)| {
+                old.key == new.key
+                    && old.start_frame + delta == new.start_frame
+                    && old.end_frame + delta == new.end_frame
+            }) {
+                copies.entry(target).or_insert((target_end, start));
+            }
+        }
+    }
+    let mut segments: Vec<SpliceSegment> = Vec::new();
+    let mut cursor = 0;
+    let encode = |start_frame, end_frame| SpliceSegment {
+        start_frame,
+        end_frame,
+        action: "encode".to_owned(),
+        source_start_frame: None,
+    };
+    for (start, (end, source)) in copies {
+        if start < cursor {
+            continue;
+        }
+        if start > cursor {
+            segments.push(encode(cursor, start));
+        }
+        if let Some(previous) = segments.last_mut().filter(|previous| {
+            previous.action == "copy"
+                && previous.end_frame == start
+                && previous.source_start_frame.unwrap_or(previous.start_frame)
+                    + (start - previous.start_frame)
+                    == source
+        }) {
+            previous.end_frame = end;
+        } else {
+            segments.push(SpliceSegment {
+                start_frame: start,
+                end_frame: end,
+                action: "copy".to_owned(),
+                source_start_frame: (source != start).then_some(source),
+            });
+        }
+        cursor = end;
+    }
+    if cursor < revised_end {
+        segments.push(encode(cursor, revised_end));
     }
     segments
 }

@@ -9,7 +9,8 @@ import { isStillImage, probeMedia } from './probe.js';
 import type { MediaMetadata } from './probe.js';
 import type { TextRaster } from './text.js';
 import type { VideoTimelineOptions, VisualTimelineClip } from './render.js';
-import { accountRenderFile } from './render-budget.js';
+import { accountRenderFile, nativeRenderBudgetBytes } from './render-budget.js';
+import { availableParallelism } from 'node:os';
 
 export interface PictureRange {
   startFrame: number;
@@ -48,12 +49,31 @@ interface CachePlan {
   startFrame: number;
   endFrame: number;
   outputWidth: number;
+  maxFrames?: number | undefined;
   outputHeight: number;
   warnings: string[];
   textRasterKeys?: Map<string, string>;
   rasterize(
     clip: VisualTimelineClip & { text: TextLayer },
   ): Promise<TextRaster>;
+}
+
+export function pictureRangeBudget({
+  width,
+  height,
+  frameRate,
+}: Pick<VideoTimelineOptions, 'width' | 'height' | 'frameRate'>) {
+  const limit = nativeKernels().pictureRangeBudget(
+    width,
+    height,
+    frameRate.numerator,
+    frameRate.denominator,
+    nativeRenderBudgetBytes(),
+  );
+  return {
+    maxFrames: limit.maxFrames,
+    workers: Math.min(availableParallelism(), limit.workers),
+  };
 }
 
 function digest(value: string | Buffer) {
@@ -82,6 +102,7 @@ export async function planPictureRanges({
   endFrame,
   outputWidth,
   outputHeight,
+  maxFrames,
   warnings,
   textRasterKeys,
   rasterize,
@@ -195,6 +216,7 @@ export async function planPictureRanges({
     layersInOrder,
     startFrame,
     endFrame,
+    maxFrames,
   );
   const ranges: {
     key: string;
@@ -342,36 +364,56 @@ export async function cachePicture(
     destination: string,
   ) => Promise<void>,
   onRange?: (range: PictureRange) => void,
+  workers = 1,
 ) {
   const cursor = useRustPicture()
     ? new (nativeKernels().PictureCacheExecution)(planned, frameRate)
     : undefined;
+  const verifyRange = cursor ? verifyPictureRange : verifyLegacyRange;
   let concat = '';
   const ranges: PictureRange[] = [];
-  for (const { key, startFrame, endFrame } of planned) {
+  const materialize = async ({
+    key,
+    startFrame,
+    endFrame,
+  }: (typeof planned)[number]) => {
     checkRenderSignal(signal);
     const { path, reused } = await cache.materialize(
       key,
       async (destination) => {
         await encode(startFrame, endFrame, destination);
-        if (cursor)
-          await verifyPictureRange(destination, startFrame, endFrame, signal);
-        else await verifyLegacyRange(destination, startFrame, endFrame, signal);
+        await verifyRange(destination, startFrame, endFrame, signal);
         return probeMedia(destination, signal);
       },
     );
-    let range: PictureRange;
-    if (cursor) range = cursor.commit(path, reused);
-    else {
-      if (/[\r\n]/.test(path))
-        throw new MediaError('Picture cache paths cannot contain line breaks.');
-      const duration =
-        ((endFrame - startFrame) * frameRate.denominator) / frameRate.numerator;
-      concat += `file '${path.replaceAll("'", "'\\''")}'\nduration ${duration.toFixed(6)}\n`;
-      range = { startFrame, endFrame, status: reused ? 'reused' : 'rendered' };
-    }
-    ranges.push(range);
+    const range: PictureRange = {
+      startFrame,
+      endFrame,
+      status: reused ? 'reused' : 'rendered',
+    };
     onRange?.(range);
+    return { path, reused, range };
+  };
+  for (let index = 0; index < planned.length; index += workers) {
+    const outcomes = await Promise.allSettled(
+      planned.slice(index, index + workers).map(materialize),
+    );
+    for (const outcome of outcomes) {
+      if (outcome.status === 'rejected') throw outcome.reason;
+      const { path, reused, range } = outcome.value;
+      if (cursor) cursor.commit(path, reused);
+      else {
+        if (/[\r\n]/.test(path))
+          throw new MediaError(
+            'Picture cache paths cannot contain line breaks.',
+          );
+        const duration =
+          ((range.endFrame - range.startFrame) * frameRate.denominator) /
+          frameRate.numerator;
+        concat += `file '${path.replaceAll("'", "'\\''")}'\nduration ${duration.toFixed(6)}\n`;
+      }
+      ranges.push(range);
+    }
   }
   return { concat: cursor ? cursor.finish() : concat, ranges };
 }
