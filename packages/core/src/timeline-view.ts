@@ -8,7 +8,11 @@ const ZERO = { numerator: 0, denominator: 1 };
 export function listTimeline(project: Project) {
   const result = validateProject(project);
   if (!result.success) throw result.error;
-  const validated = result.project;
+  return listValidatedTimeline(result.project);
+}
+
+/** Listing for projects already validated by the definition compiler. */
+export function listValidatedTimeline(validated: Project) {
   let duration =
     validated.settings.durationFrames === undefined
       ? ZERO

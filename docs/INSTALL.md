@@ -117,7 +117,8 @@ Use a fresh output directory for a local rebuild, for example
 archive, Homebrew formula, and `SHA256SUMS`.
 
 The staging tool bundles the SDK, core, media runtime, native addons, Noto
-fonts, the Rust media engine and Node addon, VideoToolbox workers and the macOS RSS helper.
+fonts, the Rust media engine and Node addon, the Live Preview service and
+browser assets, VideoToolbox workers and the macOS RSS helper.
 It checks the Rust protocol, loads the addon, and checks the Mach-O architecture,
 deployment target, library paths and executable versions. The CLI archive
 uses sorted paths and fixed timestamps and retains its dependencies' license
@@ -129,7 +130,8 @@ for the shared library bundled with sharp.
 Before cutting a release, synchronize the version in the root and workspace
 package manifests. Run the manually dispatched [release workflow](https://github.com/dante-teo/opencut/actions/workflows/release.yml)
 on the matching `vMAJOR.MINOR.PATCH` tag with `publish` off to generate
-test artifacts. The workflow checks installation, upgrade, and uninstall
+test artifacts. The workflow runs the Live Preview browser test against the
+unpacked CLI archive. It also checks installation, upgrade, and uninstall
 in a temporary Homebrew tap, then renders the bundled opening card and runs
 the installed-runtime suite with Python 3.11+, FFmpeg and ffprobe.
 For an isolated local check, put the test Homebrew first on `PATH` and set

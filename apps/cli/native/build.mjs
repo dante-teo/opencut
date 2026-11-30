@@ -7,6 +7,7 @@ import {
   copyFileSync,
   existsSync,
   readFileSync,
+  renameSync,
   rmSync,
 } from 'node:fs';
 
@@ -92,8 +93,13 @@ const live = spawnSync(
 if (live.error) throw live.error;
 if (live.status !== 0)
   throw new Error('Could not build the Live Preview service.');
-copyFileSync(
-  '../../target/release/opencut-live-preview',
-  'dist/opencut-live-preview',
-);
-chmodSync('dist/opencut-live-preview', 0o755);
+const liveBinary = 'dist/opencut-live-preview';
+const stagedLiveBinary = liveBinary + '.' + process.pid + '.tmp';
+try {
+  // Replace the file atomically so a running preview keeps its signed executable.
+  copyFileSync('../../target/release/opencut-live-preview', stagedLiveBinary);
+  chmodSync(stagedLiveBinary, 0o755);
+  renameSync(stagedLiveBinary, liveBinary);
+} finally {
+  rmSync(stagedLiveBinary, { force: true });
+}

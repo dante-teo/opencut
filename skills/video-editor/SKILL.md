@@ -95,7 +95,11 @@ For an ordinary footage edit, follow the media workflow below.
    [layout assertions](references/video-definitions.md#layout-assertions) for
    essential caption, panel, watermark and coverage geometry.
 4. Open `opencut preview DEFINITION --watch --ui` for interactive browser
-   review. Use `opencut preview DEFINITION --watch` to get playable MP4 paths
+   review. On save, the timeline animates confirmed splits, joins, additions,
+   deletions, ripples, moves, replacements, trims, slips and newly added
+   transitions unless reduced motion is enabled. Keep explicit clip and track
+   IDs across saves so the [timeline can follow each edit](../../docs/CLI.md#live-preview).
+   Use `opencut preview DEFINITION --watch` to get playable MP4 paths
    in the terminal. Use a deterministic frame, clip, or contact sheet from
    `opencut preview --help` to check clip cuts and caption boundaries.
    Definition previews default to `fast`.

@@ -2,7 +2,7 @@
 import { resolve, dirname } from 'node:path';
 import { resolveTransition } from './transitions.js';
 import { frameAtOrAfter } from './render-plan.js';
-import { listTimeline } from './timeline-view.js';
+import { listValidatedTimeline } from './timeline-view.js';
 import { subtitleLanes } from './subtitles.js';
 import { compileDeclaredTimeline } from './video-compiler.js';
 import type { Project } from './project.js';
@@ -14,6 +14,39 @@ import {
 } from './video-files.js';
 import { identifyVideoInput } from './video-input.js';
 import { hashJson } from './video-integrity.js';
+import { clipSpeed } from './clip-timing.js';
+import type { RationalTime } from './time.js';
+
+export type ThumbnailSource = {
+  path: string;
+  stream: number;
+  sampling:
+    | { kind: 'still' }
+    | {
+        kind: 'video';
+        containerStart: number;
+        streamStart: number;
+        timeBase: RationalTime;
+      };
+};
+type LiveItem = {
+  id: string;
+  label: string;
+  kind: string;
+  stable: boolean;
+  start: number;
+  end: number;
+  signature: string;
+  anchor?: number;
+  thumbnail?: ThumbnailSource;
+  source?: {
+    asset: string;
+    identity: string | undefined;
+    start: RationalTime;
+    end: RationalTime;
+    speed: RationalTime;
+  };
+};
 
 export {
   copyVideoInput,
@@ -68,9 +101,10 @@ export async function evaluateLiveVideo(
 export function liveTimeline(
   project: Project,
   definition: ParsedVideoDefinition,
+  thumbnails?: ReadonlyMap<string, ThumbnailSource>,
 ) {
   const { frameRate, width, height } = project.settings;
-  const timeline = listTimeline(project);
+  const timeline = listValidatedTimeline(project);
   const frame = (time: Parameters<typeof frameAtOrAfter>[0]) =>
     frameAtOrAfter(time, frameRate);
   // The authored and compiled clip arrays have the same track/clip traversal.
@@ -80,6 +114,17 @@ export function liveTimeline(
     ),
   );
   const assets = new Map(project.assets.map((asset) => [asset.id, asset]));
+  const sourceKeys = new Map(
+    Object.entries(definition.assets ?? {}).map(([id, source]) => [
+      id,
+      hashJson([
+        source.kind,
+        source.path,
+        source.kind === 'graphic' ? source.renderer : source.freezeFrame,
+        source.kind === 'graphic' ? undefined : source.recipe,
+      ]),
+    ]),
+  );
   type TrackKind = ParsedVideoDefinition['tracks'][number]['type'] | 'subtitle';
   const tracks = timeline.tracks.map(({ clips, ...track }, index) => ({
     id: track.id,
@@ -87,9 +132,10 @@ export function liveTimeline(
     kind: definition.tracks[index]!.type as TrackKind,
     stable: definition.tracks[index]!.id !== undefined,
     signature: hashJson(track),
-    items: clips.map(({ timelineStart, timelineEnd, ...clip }) => {
+    items: clips.map<LiveItem>(({ timelineStart, timelineEnd, ...clip }) => {
       const asset =
         clip.assetId === undefined ? undefined : assets.get(clip.assetId);
+      const thumbnail = thumbnails?.get(clip.id);
       return {
         id: 'clip:' + clip.id,
         stable: explicit.has(clip.id),
@@ -101,6 +147,16 @@ export function liveTimeline(
             : 'clip',
         start: frame(timelineStart),
         end: frame(timelineEnd),
+        ...(clip.assetId && {
+          source: {
+            asset: clip.assetId,
+            identity: sourceKeys.get(clip.assetId),
+            start: clip.sourceIn,
+            end: clip.sourceOut,
+            speed: clipSpeed(clip),
+          },
+        }),
+        ...(thumbnail && { thumbnail }),
         signature: hashJson([
           { ...clip, trackId: undefined },
           clip.assetId && definition.assets?.[clip.assetId],
@@ -141,6 +197,7 @@ export function liveTimeline(
       label: authored.kind,
       start: transition.startFrame,
       end: transition.endFrame,
+      anchor: transition.cutFrame,
       signature: hashJson(authored),
     });
   }

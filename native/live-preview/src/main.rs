@@ -1,7 +1,9 @@
 mod adapter;
 mod http;
 mod model;
+mod revision_diff;
 mod session;
+mod thumbnail;
 mod watch;
 
 use adapter::Launch;
@@ -66,6 +68,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         ("app.js", "text/javascript; charset=utf-8"),
         ("protocol.js", "text/javascript; charset=utf-8"),
         ("timeline.js", "text/javascript; charset=utf-8"),
+        ("timeline-motion.js", "text/javascript; charset=utf-8"),
+        ("timeline-effects.js", "text/javascript; charset=utf-8"),
     ]
     .into_iter()
     .map(|(name, mime)| {
@@ -112,6 +116,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         controls,
         resources,
         streams: Arc::new(Semaphore::new(32)),
+        thumbnails: Arc::new(Semaphore::new(6)),
     };
     let service = http::router(web, &token);
     let mut on_term = signal(SignalKind::terminate())?;

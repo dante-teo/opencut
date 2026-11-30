@@ -243,6 +243,13 @@ details button,
   overscroll-behavior: contain;
 }
 .sheet {
+  --edit-add: #a6fff0;
+  --edit-cut: #d6faff;
+  --edit-change: #c9b6ff;
+  --edit-remove: #ffad78;
+  --edit-ripple: #9ee4ff;
+  --edit-join: #b5ffac;
+  --edit-transition: #ffd48f;
   position: relative;
   min-height: 100%;
   min-width: 100%;
@@ -312,6 +319,7 @@ details button,
   border-left: 2px solid #a2cd91;
 }
 .clip {
+  --clip-fill: #274355;
   position: absolute;
   top: 7px;
   height: 28px;
@@ -319,24 +327,24 @@ details button,
   padding: 4px 6px;
   border: 1px solid #466373;
   border-radius: 4px;
-  background: #274355;
+  background: var(--clip-fill);
   color: #ebf7ff;
   white-space: nowrap;
   text-overflow: ellipsis;
   font-size: 11px;
   line-height: 18px;
 }
-.track[data-kind='audio'] .clip {
-  background: #254637;
+.clip.audio-clip {
+  --clip-fill: #254637;
   border-color: #496f59;
 }
 .clip[data-kind='text'],
 .clip[data-kind='subtitle'] {
-  background: #493953;
+  --clip-fill: #493953;
   border-color: #75617f;
 }
 .clip[data-kind='graphic'] {
-  background: #34375f;
+  --clip-fill: #34375f;
   border-color: #5d6090;
 }
 .clip[data-kind='transition'] {
@@ -350,6 +358,13 @@ details button,
 }
 .clip[data-active='true'] {
   border-color: #d4edfd;
+}
+.clip-label {
+  position: relative;
+  z-index: 1;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .track .clip.ghost {
   z-index: 2;
@@ -405,9 +420,158 @@ details button,
 .head.target::before {
   display: none;
 }
-.exit {
+[data-edit-motion] {
+  --edit-accent: var(--edit-change);
+  transform-origin: left center;
+}
+.clip[data-edit-motion] {
+  z-index: 2;
+}
+[data-edit-motion='added'] {
+  --edit-accent: var(--edit-add);
+}
+[data-edit-motion='ripple'],
+[data-edit-motion='trimmed'],
+[data-edit-motion='slipped'] {
+  --edit-accent: var(--edit-ripple);
+}
+[data-edit-motion='joined'] {
+  --edit-accent: var(--edit-join);
+}
+[data-edit-motion='transition-added'] {
+  --edit-accent: var(--edit-transition);
+}
+.clip[data-edit-motion='split'] {
+  --edit-accent: var(--edit-cut);
+  transform-origin: center;
+}
+.motion-cut,
+.motion-spark,
+.motion-seam {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+  opacity: 0;
+}
+.motion-cut {
+  width: 3px;
+  height: 44px;
+  margin-top: -22px;
+  border-radius: 100%;
+  background: #f5ffff;
+  box-shadow:
+    0 0 6px 1px var(--edit-cut),
+    0 0 16px 3px #76eaff;
+}
+.motion-spark {
+  --spark: var(--edit-cut);
+  width: 11px;
+  height: 2px;
+  border-radius: 100%;
+  background: var(--spark);
+  box-shadow: 0 0 6px 1px var(--spark);
+}
+.motion-spark[data-burst='removed'] {
+  --spark: var(--edit-remove);
+}
+.motion-seam {
+  --flare: var(--edit-join);
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+  border-radius: 3px;
+  background: #efffff;
+  box-shadow:
+    0 0 7px 2px var(--flare),
+    0 0 19px 4px var(--flare);
+}
+.motion-seam[data-flash='transition'] {
+  --flare: var(--edit-transition);
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+}
+.motion-join-piece {
   z-index: 2;
   pointer-events: none;
+}
+.motion-trim-edge,
+.motion-filmstrip,
+.motion-outgoing,
+.motion-wipe {
+  position: absolute;
+  pointer-events: none;
+}
+.motion-trim-edge {
+  z-index: 3;
+  width: 2px;
+  height: 100%;
+  border-radius: 2px;
+  background: #f0fcff;
+  box-shadow: 0 0 9px 2px var(--edit-ripple);
+}
+.motion-filmstrip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  width: 100%;
+  height: 100%;
+  padding: 1px 0;
+}
+.motion-filmstrip span {
+  position: relative;
+  overflow: hidden;
+  border-radius: 2px;
+  background: repeating-linear-gradient(
+    120deg,
+    #35475a 0 11px,
+    #294051 11px 24px
+  );
+}
+.motion-filmstrip img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  visibility: hidden;
+}
+.motion-filmstrip img[data-ready] {
+  visibility: visible;
+}
+.clip[data-edit-motion='slipped'] .clip-label,
+.clip[data-edit-motion='replaced'] .clip-label {
+  text-shadow:
+    0 1px 3px #121925,
+    0 0 5px #121925,
+    0 0 8px #121925;
+}
+.motion-outgoing {
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  padding: 4px 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: var(--clip-fill);
+}
+.motion-wipe {
+  z-index: 3;
+  width: 15px;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, #fff 86%, #e0c4ff);
+  filter: drop-shadow(0 0 5px var(--edit-change));
+}
+.exit {
+  --edit-accent: var(--edit-remove);
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+  transform-origin: center;
+}
+.clip.exit {
+  color: #ffece0;
+  border-color: #ffbd97;
+  background: #663321;
 }
 @media (max-width: 560px) {
   :root {

@@ -9,6 +9,7 @@ import {
   readFile,
   readdir,
   stat,
+  symlink,
   rename,
   rm,
   writeFile,
@@ -70,6 +71,45 @@ async function presented(page: Page, generation: number, kind = liveFrame) {
   return item;
 }
 
+type TimelineEffect = {
+  id: string;
+  kind: string;
+  frames: Keyframe[];
+  delay: number;
+  thumbnails: string[];
+};
+
+async function traceTimelineMotion(page: Page) {
+  await page.evaluate(() => {
+    const effects: TimelineEffect[] = [];
+    const animate = HTMLElement.prototype.animate;
+    HTMLElement.prototype.animate = function (frames, options) {
+      if (Array.isArray(frames) && this.closest('#sheet'))
+        effects.push({
+          id: this.dataset.item ?? '',
+          kind: this.dataset.editMotion ?? this.className,
+          frames,
+          delay: typeof options === 'object' ? (options.delay ?? 0) : 0,
+          thumbnails: Array.from(
+            this.querySelectorAll('img'),
+            (image) => image.getAttribute('src') ?? '',
+          ),
+        });
+      return animate.call(this, frames, options);
+    };
+    Object.assign(window, { timelineEffects: effects });
+  });
+  return () =>
+    page.evaluate(
+      () =>
+        (
+          window as Window & {
+            timelineEffects?: TimelineEffect[];
+          }
+        ).timelineEffects ?? [],
+    );
+}
+
 test(
   'packaged Live Preview streams real media, saves and recovers per tab',
   {
@@ -113,6 +153,50 @@ test(
       ],
       { timeout: 40_000 },
     );
+    await Promise.all([
+      run(ffmpeg, [
+        '-v',
+        'error',
+        '-itsoffset',
+        '0.5',
+        '-f',
+        'lavfi',
+        '-i',
+        "color=red:s=64x64:r=2:d=1.5,drawbox=c=blue:t=fill:enable='gte(t,1)'",
+        '-f',
+        'lavfi',
+        '-i',
+        'anullsrc=r=48000:cl=mono:d=2',
+        '-map',
+        '0:v',
+        '-map',
+        '1:a',
+        '-fps_mode',
+        'passthrough',
+        '-c:v',
+        'libx264',
+        '-threads',
+        '1',
+        '-bf',
+        '0',
+        '-c:a',
+        'aac',
+        join(directory, 'offset-video.mp4'),
+      ]),
+      run(ffmpeg, [
+        '-v',
+        'error',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=lime:s=64x64',
+        '-frames:v',
+        '1',
+        '-threads',
+        '1',
+        join(directory, 'still.png'),
+      ]),
+    ]);
     const caption = join(directory, 'caption.txt');
     const helper = join(directory, 'title.ts');
     const evals = join(directory, 'evaluations.txt');
@@ -180,6 +264,8 @@ test(
     await writeFile(file, script);
     const scratch = join(directory, 'temporary');
     await mkdir(scratch);
+    const scratchAlias = join(directory, 'temporary-link');
+    await symlink(scratch, scratchAlias, 'dir');
     const child = spawn(
       process.execPath,
       [
@@ -196,7 +282,11 @@ test(
       ],
       {
         stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env, OPENCUT_LIVE_TIMINGS: '1', TMPDIR: scratch },
+        env: {
+          ...process.env,
+          OPENCUT_LIVE_TIMINGS: '1',
+          TMPDIR: scratchAlias,
+        },
       },
     );
     const exited = once(child, 'exit');
@@ -428,12 +518,335 @@ test(
     assert.equal(full.candidate?.full?.end, 1650);
     assert.equal(full.candidate?.full?.start, 0);
 
+    const reduced = await browser.newPage({ reducedMotion: 'reduce' });
+    await reduced.goto(base);
+    await presented(reduced, noop.generation);
+    const motion = await traceTimelineMotion(one);
+    const reducedMotion = await traceTimelineMotion(reduced);
+    const revision = {
+      ...definition,
+      canvas: { ...definition.canvas, durationFrames: 1650 },
+      assets: {
+        ...definition.assets,
+        alternate: { kind: 'video', path: 'source.mp4' },
+        offset: { kind: 'video', path: 'offset-video.mp4' },
+        still: { kind: 'image', path: 'still.png' },
+      },
+      tracks: [
+        {
+          ...definition.tracks[0],
+          clips: [
+            { id: 'picture', asset: 'movie', at: 0, sourceOut: 123 },
+            {
+              id: 'right',
+              asset: 'movie',
+              at: 123,
+              sourceIn: 123,
+              sourceOut: 1650,
+            },
+          ],
+        },
+        {
+          ...definition.tracks[1],
+          clips: [
+            { id: 'incoming', asset: 'mark', at: 95, duration: 75 },
+            { id: 'ripple-near', asset: 'mark', at: 183, duration: 14 },
+            { id: 'ripple-far', asset: 'mark', at: 227, duration: 18 },
+          ],
+        },
+        {
+          id: 'detail',
+          name: 'Details',
+          type: 'video',
+          clips: [
+            {
+              id: 'swap',
+              asset: 'movie',
+              at: 20,
+              sourceIn: 201,
+              sourceOut: 293,
+            },
+            {
+              id: 'slip',
+              asset: 'movie',
+              at: 112,
+              sourceIn: 300,
+              sourceOut: 370,
+            },
+          ],
+        },
+        definition.tracks[2],
+        {
+          id: 'thumbnail-samples',
+          name: 'Thumbnail samples',
+          type: 'video',
+          clips: [
+            { id: 'tail-thumbnail', asset: 'movie', at: 139, sourceOut: 15 },
+            { id: 'still-thumbnail', asset: 'movie', at: 206, sourceOut: 75 },
+          ],
+        },
+      ],
+    };
+    await writeFile(
+      save,
+      script.replace(JSON.stringify(definition), JSON.stringify(revision)),
+    );
+    await rename(save, file);
+    const motionRevision = (
+      await until(
+        (value) =>
+          value.candidate?.generation !== noop.generation &&
+          Boolean(value.candidate?.revision),
+      )
+    ).candidate!;
+    assert.deepEqual(motionRevision.diff.splits, [
+      { original: 'clip:picture', left: 'clip:picture', right: 'clip:right' },
+    ]);
+    await presented(one, motionRevision.generation);
+    await presented(reduced, motionRevision.generation);
+    const effects = await motion();
+    assert.ok(effects.some(({ kind }) => kind === 'motion-cut'));
+    assert.deepEqual(
+      effects.filter(({ kind }) => kind === 'split').map(({ id }) => id),
+      ['clip:picture', 'clip:right'],
+    );
+    const arrival = effects.find(
+      ({ id, kind }) => id === 'clip:incoming' && kind === 'added',
+    );
+    assert.match(String(arrival?.frames[0]?.transform), /translate.*rotate/);
+    assert.match(String(arrival?.frames[2]?.transform), /scale\(1\.\d+/);
+    assert.ok(
+      effects.some(
+        ({ kind, frames }) =>
+          kind.includes('exit') &&
+          frames.some(({ transform }) => transform === 'scale(.05, .68)'),
+      ),
+    );
+    assert.ok(
+      effects.filter(({ kind }) => kind === 'motion-spark').length >= 10,
+    );
+    assert.deepEqual(await reducedMotion(), []);
+    assert.equal(await one.locator(liveFrame).getAttribute('data-frame'), '1');
+    assert.equal(
+      await reduced.locator('[data-item="clip:incoming"]').count(),
+      1,
+    );
+    await one.waitForFunction(
+      () =>
+        !document.querySelector(
+          '.motion-cut, .motion-spark, .exit, [data-edit-motion]',
+        ),
+    );
+
+    const extra = {
+      ...revision,
+      tracks: [
+        {
+          ...revision.tracks[0],
+          clips: [{ id: 'picture', asset: 'movie', at: 0, sourceOut: 1650 }],
+        },
+        {
+          ...revision.tracks[1],
+          clips: [
+            { id: 'incoming', asset: 'mark', at: 95, duration: 85 },
+            { id: 'ripple-near', asset: 'mark', at: 193, duration: 14 },
+            { id: 'ripple-far', asset: 'mark', at: 237, duration: 18 },
+          ],
+        },
+        {
+          ...revision.tracks[2],
+          clips: [
+            {
+              id: 'swap',
+              asset: 'alternate',
+              at: 20,
+              sourceIn: 201,
+              sourceOut: 293,
+            },
+            {
+              id: 'slip',
+              asset: 'movie',
+              at: 112,
+              sourceIn: 312,
+              sourceOut: 382,
+            },
+          ],
+        },
+        revision.tracks[3],
+        {
+          ...revision.tracks[4],
+          clips: [
+            {
+              id: 'tail-thumbnail',
+              asset: 'offset',
+              at: 139,
+              sourceIn: { numerator: 1, denominator: 1 },
+              sourceOut: { numerator: 3, denominator: 2 },
+            },
+            { id: 'still-thumbnail', asset: 'still', at: 206, duration: 75 },
+          ],
+        },
+      ],
+      transitions: [
+        {
+          kind: 'cross-dissolve',
+          id: 'opening-transition',
+          from: 'swap',
+          to: 'slip',
+          frames: 19,
+        },
+      ],
+    };
+    await writeFile(
+      save,
+      script.replace(JSON.stringify(definition), JSON.stringify(extra)),
+    );
+    await rename(save, file);
+    const secondMotion = (
+      await until(
+        (value) =>
+          Boolean(value.candidate?.revision) &&
+          value.generation > motionRevision.generation,
+      )
+    ).candidate!;
+    assert.deepEqual(secondMotion.diff.joins, [
+      { original: 'clip:picture', left: 'clip:picture', right: 'clip:right' },
+    ]);
+    assert.deepEqual(secondMotion.diff.ripples, [
+      { at: 170, items: ['clip:ripple-near', 'clip:ripple-far'] },
+    ]);
+    assert.equal(
+      secondMotion.diff.items.find(({ id }) => id === 'clip:swap')?.kind,
+      'replaced',
+    );
+    assert.equal(
+      secondMotion.diff.items.find(({ id }) => id === 'clip:slip')?.direction,
+      1,
+    );
+    await presented(one, secondMotion.generation);
+    await presented(reduced, secondMotion.generation);
+    const nextEffects = (await motion()).slice(effects.length);
+    assert.ok(
+      nextEffects.some(
+        ({ id, kind }) => id === 'clip:picture' && kind === 'joined',
+      ),
+    );
+    assert.deepEqual(
+      nextEffects
+        .filter(({ kind }) => kind === 'ripple')
+        .map(({ id, delay }) => ({ id, delay })),
+      [
+        { id: 'clip:ripple-near', delay: 0 },
+        { id: 'clip:ripple-far', delay: 240 },
+      ],
+    );
+    assert.ok(nextEffects.some(({ kind }) => kind === 'motion-wipe'));
+    assert.ok(nextEffects.some(({ kind }) => kind === 'motion-trim-edge'));
+    assert.ok(
+      nextEffects.some(
+        ({ id, kind, frames }) =>
+          id === 'clip:slip' &&
+          kind === 'slipped' &&
+          frames.every(({ transform }) => !transform),
+      ),
+    );
+    assert.ok(
+      nextEffects.some(
+        ({ id, kind }) =>
+          id === 'transition:opening-transition' && kind === 'transition-added',
+      ),
+    );
+    assert.deepEqual(await reducedMotion(), []);
+    const items = secondMotion.timeline.tracks.flatMap((track) => track.items);
+    assert.equal(
+      items.find(({ id }) => id === 'transition:opening-transition')?.anchor,
+      112,
+    );
+    const slip = items.find(({ id }) => id === 'clip:slip');
+    assert.equal(slip?.hasThumbnails, true);
+    assert.ok(!Object.hasOwn(slip!, 'thumbnail'));
+    assert.ok(!Object.hasOwn(slip!, 'source'));
+    const thumbnail = (id: string, slot: number) =>
+      'thumbnail/' +
+      secondMotion.generation +
+      '/' +
+      encodeURIComponent(id) +
+      '/' +
+      slot;
+    assert.deepEqual(
+      nextEffects
+        .filter(({ kind }) => kind === 'motion-filmstrip')
+        .map(({ thumbnails }) => thumbnails),
+      [
+        'clip:swap',
+        'clip:slip',
+        'clip:tail-thumbnail',
+        'clip:still-thumbnail',
+      ].map((id) => [0, 1, 2].map((slot) => thumbnail(id, slot))),
+    );
+    // Let the browser's preloaded requests release their concurrency slots.
+    await one.waitForFunction(
+      () => !document.querySelector('.motion-filmstrip'),
+    );
+    const sample = await fetch(base + thumbnail('clip:slip', 1));
+    assert.equal(sample.headers.get('content-type'), 'image/jpeg');
+    assert.deepEqual(
+      new Uint8Array(await sample.arrayBuffer()).slice(0, 2),
+      new Uint8Array([255, 216]),
+    );
+    assert.equal((await fetch(base + thumbnail('clip:slip', 3))).status, 404);
+    assert.equal(
+      (await fetch(base + thumbnail('clip:picture', 0))).status,
+      404,
+    );
+    for (const [clip, channel] of [
+      ['clip:tail-thumbnail', 2],
+      ['clip:still-thumbnail', 1],
+    ] as const) {
+      for (const slot of [0, 1, 2]) {
+        const image = await fetch(base + thumbnail(clip, slot));
+        const label = clip + ' slot ' + slot;
+        assert.equal(image.headers.get('content-type'), 'image/jpeg', label);
+        const path = join(directory, 'sample.jpg');
+        await writeFile(path, new Uint8Array(await image.arrayBuffer()));
+        const { stdout: rgb } = await run(
+          ffmpeg,
+          [
+            '-v',
+            'error',
+            '-i',
+            path,
+            '-frames:v',
+            '1',
+            '-vf',
+            'scale=1:1',
+            '-pix_fmt',
+            'rgb24',
+            '-f',
+            'rawvideo',
+            'pipe:1',
+          ],
+          { encoding: 'buffer' },
+        );
+        // All slots of the last video frame are blue, and the still is green.
+        assert.equal(rgb.length, 3, label);
+        assert.ok(
+          rgb.every((value, index) =>
+            index === channel ? value > 220 : value < 30,
+          ),
+          label,
+        );
+      }
+    }
+    assert.equal(await one.locator(liveFrame).getAttribute('data-frame'), '1');
+    await reduced.close();
+
     await copyFile(caption, caption + '.new');
     await writeFile(caption + '.new', 'Final line');
     await rename(caption + '.new', caption);
     await until(
       (value) =>
-        value.generation > noop.generation &&
+        value.generation > secondMotion.generation &&
         Boolean(value.candidate?.revision),
     );
     if (process.env.OPENCUT_LIVE_BENCHMARK === '1') {

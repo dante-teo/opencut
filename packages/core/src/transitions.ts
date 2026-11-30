@@ -133,6 +133,7 @@ export function resolveTransition<Clip extends TimelineClip>(
     end,
     startFrame,
     endFrame,
+    cutFrame: cut,
   };
 }
 
@@ -155,6 +156,7 @@ export function validateTransitions(
   project: Project,
   report: (path: string, code: string, message: string) => void,
   ids: Set<string>,
+  deferUnknownDuration = false,
 ) {
   if (!project.transitions?.length) return;
   const clips = new Map(project.clips.map((clip) => [clip.id, clip]));
@@ -211,19 +213,21 @@ export function validateTransitions(
         if (!stillAsset(outgoing)) {
           const videoDuration = outgoing?.metadata?.videoDuration;
           const limit = videoDuration ?? outgoing?.duration;
-          if (!limit)
+          if (!limit && !deferUnknownDuration)
             throw new RangeError(
               `Cross-dissolve requires a known duration for outgoing clip '${from.id}'. Re-import the source to refresh its metadata or use a fade-out.`,
             );
-          const sourceOut = clipSourceTime(from, end);
-          if (
-            videoDuration
-              ? exceedsVideoDuration(sourceOut, videoDuration)
-              : compareTimes(sourceOut, limit) > 0
-          )
-            throw new RangeError(
-              `Outgoing clip '${from.id}' has insufficient source after its out point. Shorten the dissolve if there is spare footage, adjust the trim or use a fade-out.`,
-            );
+          if (limit) {
+            const sourceOut = clipSourceTime(from, end);
+            if (
+              videoDuration
+                ? exceedsVideoDuration(sourceOut, videoDuration)
+                : compareTimes(sourceOut, limit) > 0
+            )
+              throw new RangeError(
+                `Outgoing clip '${from.id}' has insufficient source after its out point. Shorten the dissolve if there is spare footage, adjust the trim or use a fade-out.`,
+              );
+          }
         }
         if (!stillAsset(assets.get(to.assetId!))) {
           try {

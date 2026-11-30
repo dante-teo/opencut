@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, realpath, rm, stat } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, join, relative } from 'node:path';
 import { createInterface } from 'node:readline';
-import { withDefaultRenderBudget } from '@opencut/media';
+import { isStillImage, withDefaultRenderBudget } from '@opencut/media';
 import { videoRecipeCacheDirectory } from '@opencut/core/video';
 import {
   copyVideoInput,
@@ -13,7 +13,7 @@ import {
   previewPinnedVideo,
   videoInputIdentity,
 } from '@opencut/core/video-live';
-import type { VideoInput } from '@opencut/core/video-live';
+import type { ThumbnailSource, VideoInput } from '@opencut/core/video-live';
 import { readParams } from './json-argument.js';
 import { readMixControls } from './mix-options.js';
 import type { LiveOptions } from './live-preview.js';
@@ -23,7 +23,9 @@ const [options, outputDirectory] = process.argv.slice(2);
 if (!options || !outputDirectory)
   throw new Error('Live Preview adapter requires an owner.');
 const config = JSON.parse(options) as LiveOptions;
-const directory = outputDirectory;
+// The compiler also canonicalizes media paths. Use the same root for snapshots
+// and for checking their ownership, including under a symlinked TMPDIR.
+const directory = await realpath(outputDirectory);
 const sources = join(directory, 'adapter', 'sources');
 const derived = videoRecipeCacheDirectory(config.processing.cacheDirectory);
 const sourceLimit = Number(process.env.OPENCUT_LIVE_SOURCE_BYTES);
@@ -197,9 +199,49 @@ async function execute(command: Command, signal: AbortSignal) {
     }
     const video = await handle.evaluated.resolve(signal);
     verifyInputs(handle);
-    const timeline = liveTimeline(video.project, video.definition);
     const pinnedPlan = await video.resolveRender();
     const { sourceMetadata, ...plan } = pinnedPlan;
+    const thumbnails = new Map<string, ThumbnailSource>();
+    for (const clip of plan.visualClips) {
+      const { clipId, path } = clip;
+      if (
+        !path ||
+        !contains(sources, path) ||
+        ('freezeFrame' in clip && clip.freezeFrame)
+      )
+        continue;
+      const metadata = sourceMetadata.get(path);
+      const video = metadata?.video;
+      if (!metadata || !video) continue;
+      const stream = video.index;
+      if (isStillImage(metadata)) {
+        thumbnails.set(clipId, { path, stream, sampling: { kind: 'still' } });
+        continue;
+      }
+      const [numerator, denominator] =
+        video.timeBase?.split('/').map(Number) ?? [];
+      if (
+        !numerator ||
+        !denominator ||
+        !Number.isSafeInteger(numerator) ||
+        !Number.isSafeInteger(denominator) ||
+        numerator < 0 ||
+        denominator < 0
+      )
+        continue;
+      const containerStart = metadata.startTimeSeconds ?? 0;
+      thumbnails.set(clipId, {
+        path,
+        stream,
+        sampling: {
+          kind: 'video',
+          containerStart,
+          streamStart: video.startTimeSeconds ?? containerStart,
+          timeBase: { numerator, denominator },
+        },
+      });
+    }
+    const timeline = liveTimeline(video.project, video.definition, thumbnails);
     const { audioComparison } = handle.mix;
     const revision = hashJson([
       'live-preview-v1',

@@ -261,7 +261,10 @@ function pointer(parts: readonly PropertyKey[]): string {
     : '';
 }
 
-function collectSemanticIssues(project: Project): ProjectIssue[] {
+function collectSemanticIssues(
+  project: Project,
+  deferUnknownTransitionDuration: boolean,
+): ProjectIssue[] {
   const issues: ProjectIssue[] = [];
   const add = (path: string, code: string, message: string) =>
     issues.push({ path, code, message });
@@ -686,12 +689,26 @@ function collectSemanticIssues(project: Project): ProjectIssue[] {
           );
     }
   }
-  validateTransitions(project, add, ids);
+  validateTransitions(project, add, ids, deferUnknownTransitionDuration);
   return issues;
 }
 
 /** Pure data validation. No media, filesystem or tool access occurs here. */
 export function validateProject(value: unknown): ProjectValidationResult {
+  return validateSnapshot(value, false);
+}
+
+/** Validate authored layout before the compiler has probed the source files. */
+export function validateDeclaredProject(
+  value: unknown,
+): ProjectValidationResult {
+  return validateSnapshot(value, true);
+}
+
+function validateSnapshot(
+  value: unknown,
+  deferUnknownTransitionDuration: boolean,
+): ProjectValidationResult {
   const parsed = snapshotSchema.safeParse(value);
   if (!parsed.success) {
     return {
@@ -705,7 +722,10 @@ export function validateProject(value: unknown): ProjectValidationResult {
       ),
     };
   }
-  const issues = collectSemanticIssues(parsed.data);
+  const issues = collectSemanticIssues(
+    parsed.data,
+    deferUnknownTransitionDuration,
+  );
   return issues.length
     ? {
         success: false,

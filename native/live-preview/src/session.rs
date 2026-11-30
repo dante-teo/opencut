@@ -1,6 +1,7 @@
 use crate::{
     adapter::{self, Adapter, Event, Launch, Op, Output, Reply, Request},
     model::{self, Failure, Kind, Media, PROTOCOL, Snapshot, Version},
+    revision_diff,
     watch::{self, FileWatch, Inputs},
 };
 use serde::Deserialize;
@@ -686,7 +687,7 @@ impl Session {
         let old = self.snapshot.last_good.as_ref();
         Version {
             generation,
-            diff: model::diff(old.map(|version| &version.timeline), &timeline),
+            diff: revision_diff::diff(old.map(|version| &version.timeline), &timeline),
             base_generation: old.map(|version| version.generation),
             revision,
             timeline,

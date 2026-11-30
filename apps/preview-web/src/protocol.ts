@@ -8,6 +8,8 @@ export type Item = {
   stable: boolean;
   start: number;
   end: number;
+  anchor?: number;
+  hasThumbnails?: boolean;
 };
 export type Track = {
   id: string;
@@ -28,13 +30,25 @@ export type Timeline = {
 type Bounds = { track: string; start: number; end: number };
 export type Change = {
   id: string;
-  kind: 'added' | 'removed' | 'changed' | 'moved' | 'resized';
+  kind:
+    | 'added'
+    | 'removed'
+    | 'changed'
+    | 'moved'
+    | 'resized'
+    | 'replaced'
+    | 'slipped';
   before: Bounds | null;
   after: Bounds | null;
+  direction?: -1 | 1;
 };
+type CutPair = { original: string; left: string; right: string };
 export type Diff = {
   items: Change[];
   tracks: Change[];
+  splits: CutPair[];
+  joins: CutPair[];
+  ripples: { at: number; items: string[] }[];
   settings: boolean;
   markers: boolean;
 };

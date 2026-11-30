@@ -946,8 +946,26 @@ Click the timeline to seek, press Space to play or pause, and use the arrow
 keys to step one project frame. The timeline follows the authored track order
 and includes subtitles, transitions, and markers. Saves keep the current
 project time, playback intent, volume, zoom, and scroll position. Outlines show
-an update while the current video and timeline remain usable. Preview errors
-expand at the player and a subsequent valid save retries automatically.
+an update while the current video and timeline remain usable. When the new
+picture is ready, a split flashes at the cut and its two pieces recoil.
+New clips fly in and spring to length, deleted clips collapse into sparks,
+and a join pulls the pieces together and flashes at the old seam. Splits and
+joins match adjacent pieces that cover the same timeline and source ranges.
+Ripple edits animate the clips and captions that shift together in a wave.
+Replacing a clip's source wipes across its placement, and trimming moves
+the affected edge. Newly added transitions grow from their cut or fade edge
+to the full transition range. Keep explicit track and clip IDs across saves
+so Live Preview can follow the same placement.
+
+A slip shifts `sourceIn` and `sourceOut` by the same amount within the
+existing clip placement. Replacement and slip effects show source thumbnails
+when available. Video thumbnails show the frame visible at each sample
+time, and still images repeat the same image. Use the player or an exact-frame
+preview to check the rendered picture. The browser's reduced-motion preference
+disables the timeline effects.
+
+Preview errors expand at the player and a subsequent valid save retries
+automatically.
 
 The service watches the definition, local imports, declared media and fonts,
 graphics dependencies, and the files passed to `--params` and `--mix-settings`.

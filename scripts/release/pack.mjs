@@ -18,7 +18,12 @@ import { basename, dirname, join, resolve } from 'node:path';
 import process from 'node:process';
 import { create as createTar } from 'tar';
 import { fileURLToPath, URL } from 'node:url';
-import { readManifest, stageRuntime, writeManifest } from './stage.mjs';
+import {
+  liveWebFiles,
+  readManifest,
+  stageRuntime,
+  writeManifest,
+} from './stage.mjs';
 
 const root = realpathSync(fileURLToPath(new URL('../..', import.meta.url)));
 const [target = 'cli', output = join(root, 'dist/release')] =
@@ -216,11 +221,7 @@ function auditNative(path) {
     throw new Error('Native media engine protocol does not match OpenCut.');
   for (const file of [
     'live-adapter.js',
-    'live-web/index.html',
-    'live-web/style.css',
-    'live-web/app.js',
-    'live-web/protocol.js',
-    'live-web/timeline.js',
+    ...liveWebFiles.map((name) => join('live-web', name)),
   ]) {
     if (!existsSync(join(path, 'dist', file)))
       throw new Error('Missing bundled Live Preview file: ' + file);

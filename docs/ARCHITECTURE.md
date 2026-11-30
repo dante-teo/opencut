@@ -114,6 +114,14 @@ previous generation in view while a candidate resolves. Each tab switches its
 media, timeline, and playback position together once the matching still or
 audio/video window is ready.
 
+Rust compares the old and new timelines using item IDs, placements, and source
+ranges. The browser uses that comparison to animate the timeline when it
+switches revisions. For replacements and slips, it requests thumbnails from
+the revision's pinned media. The service selects the video frame covering each
+sample time on the selected stream's clock, or decodes the still image at its
+start. Thumbnail requests have their own concurrency limit and timeout.
+Preview playback and export use the shared renderer.
+
 Interactive frames and nearby playback windows can cancel background full
 playback rendering. Media outputs are immutable and identified by the resolved
 render plan, source snapshots, profile, and frame range. A tab's lease or an

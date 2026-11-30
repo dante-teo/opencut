@@ -9,6 +9,16 @@ import {
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 
+export const liveWebFiles = [
+  'index.html',
+  'style.css',
+  'app.js',
+  'protocol.js',
+  'timeline.js',
+  'timeline-motion.js',
+  'timeline-effects.js',
+];
+
 export function readManifest(directory) {
   return JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8'));
 }
@@ -36,13 +46,7 @@ function copyBuild(from, to) {
       if (path.endsWith('.map')) return false;
       if (path.startsWith(join(from, 'dist/live-web') + '/')) {
         const name = path.slice(join(from, 'dist/live-web').length + 1);
-        return [
-          'index.html',
-          'style.css',
-          'app.js',
-          'protocol.js',
-          'timeline.js',
-        ].includes(name);
+        return liveWebFiles.includes(name);
       }
       // Match emitted modules to current sources so stale output cannot ship.
       const match = /\/dist\/(.+?)(?:\.d\.ts|\.js)$/.exec(path);

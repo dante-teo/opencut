@@ -1,6 +1,7 @@
 use crate::{
     model::Kind,
     session::{Control, LeaseRequest, PreviewRequest, Rejection, Resources},
+    thumbnail,
 };
 use axum::{
     Json, Router,
@@ -31,6 +32,7 @@ pub struct Web {
     pub controls: mpsc::Sender<Control>,
     pub resources: Resources,
     pub streams: Arc<Semaphore>,
+    pub thumbnails: Arc<Semaphore>,
 }
 
 pub fn router(web: Web, token: &str) -> Router {
@@ -45,6 +47,10 @@ pub fn router(web: Web, token: &str) -> Router {
         .route(&format!("{prefix}/lease"), post(lease))
         .route(&format!("{prefix}/retry"), post(retry))
         .route(&format!("{prefix}/media/{{id}}"), get(read_media))
+        .route(
+            &format!("{prefix}/thumbnail/{{generation}}/{{id}}/{{slot}}"),
+            get(thumbnail),
+        )
         .layer(DefaultBodyLimit::max(8192))
         .layer(middleware::from_fn_with_state(web.clone(), same_origin))
         .with_state(web)
@@ -112,6 +118,35 @@ async fn events(State(web): State<Web>) -> Response {
 async fn snapshot(State(web): State<Web>) -> Response {
     let current = web.updates.borrow().clone();
     ([(header::CACHE_CONTROL, "no-store")], Json(&*current)).into_response()
+}
+
+async fn thumbnail(
+    State(web): State<Web>,
+    Path((generation, id, slot)): Path<(u64, String, u8)>,
+) -> Response {
+    // Own the descriptor before dropping the snapshot borrow and awaiting a decoder.
+    let sample = web
+        .updates
+        .borrow()
+        .thumbnail(generation, &id, slot)
+        .map(|(source, time)| (source.clone(), time));
+    let Some((source, time)) = sample else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(_permit) = web.thumbnails.try_acquire_owned() else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let Some(jpeg) = thumbnail::decode(&source, time).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    (
+        [
+            (header::CONTENT_TYPE, "image/jpeg"),
+            (header::CACHE_CONTROL, "private, max-age=120, immutable"),
+        ],
+        jpeg,
+    )
+        .into_response()
 }
 
 async fn preview(State(web): State<Web>, Json(request): Json<PreviewRequest>) -> Response {

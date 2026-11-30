@@ -19,7 +19,7 @@ import type {
 } from '@opencut/media';
 import { compileVideoAssets, readEmbeddedFont } from './video-assets.js';
 import type { CompiledVideoAsset, VideoAssetOptions } from './video-assets.js';
-import { validateProject } from './project.js';
+import { validateDeclaredProject, validateProject } from './project.js';
 import type { MediaAsset, Project, TimelineClip } from './project.js';
 import { bindRenderSources } from './render-sources.js';
 import { planProjectRender } from './render-plan.js';
@@ -518,8 +518,12 @@ async function buildAuthoredTimeline(
   return { project, clipLocations };
 }
 
-function validateAuthoredTimeline(project: Project, clipLocations: string[]) {
-  const validated = validateProject(project);
+function validateAuthoredTimeline(
+  project: Project,
+  clipLocations: string[],
+  validate = validateProject,
+) {
+  const validated = validate(project);
   if (!validated.success)
     throw new VideoDefinitionError(
       validated.error.issues
@@ -583,7 +587,11 @@ export async function compileDeclaredTimeline(
       };
     },
   );
-  return validateAuthoredTimeline(project, clipLocations);
+  return validateAuthoredTimeline(
+    project,
+    clipLocations,
+    validateDeclaredProject,
+  );
 }
 
 async function buildProject(
