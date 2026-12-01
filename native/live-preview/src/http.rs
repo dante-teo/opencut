@@ -160,7 +160,8 @@ async fn clip_preview(web: Web, generation: u64, id: String, kind: ClipPreviewKi
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
     let (slots, wait) = match kind {
-        ClipPreviewKind::Thumbnail(_) => (&web.thumbnails, Duration::from_secs(4)),
+        // A queued request can outlive the animation that preloaded it.
+        ClipPreviewKind::Thumbnail(_) => (&web.thumbnails, Duration::from_secs(12)),
         ClipPreviewKind::Waveform => (&web.waveforms, Duration::from_secs(5)),
     };
     let Ok(Ok(_permit)) = timeout(wait, slots.acquire()).await else {
@@ -168,7 +169,10 @@ async fn clip_preview(web: Web, generation: u64, id: String, kind: ClipPreviewKi
     };
     let (mime, bytes) = match &lease.source {
         ClipPreviewSource::Thumbnail(source, time) => {
-            ("image/jpeg", thumbnail::decode(source, *time).await)
+            let Ok(image) = thumbnail::decode(source, *time).await else {
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            };
+            ("image/jpeg", image)
         }
         ClipPreviewSource::Waveform(source, seek, duration) => (
             "application/octet-stream",

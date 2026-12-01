@@ -153,6 +153,8 @@ test(
         'libx264',
         '-preset',
         'ultrafast',
+        '-g',
+        '60',
         '-pix_fmt',
         'yuv420p',
         '-c:a',
@@ -938,12 +940,19 @@ test(
         'clip:still-thumbnail',
       ].map((id) => [0, 1, 2].map((slot) => thumbnail(id, slot))),
     );
-    // Let the browser's preloaded requests release their concurrency slots.
-    await one.waitForFunction(
-      () => !document.querySelector('.motion-filmstrip'),
-    );
-    const sample = await fetch(base + thumbnail('clip:slip', 1));
-    assert.equal(sample.headers.get('content-type'), 'image/jpeg');
+    async function fetchThumbnail(id: string, slot: number) {
+      const path = thumbnail(id, slot);
+      let response = await fetch(base + path);
+      for (let retry = 0; response.status === 503 && retry < 2; retry++) {
+        await response.arrayBuffer();
+        await delay(250);
+        response = await fetch(base + path);
+      }
+      assert.equal(response.status, 200, path + '\n' + diagnostics);
+      assert.equal(response.headers.get('content-type'), 'image/jpeg', path);
+      return response;
+    }
+    const sample = await fetchThumbnail('clip:slip', 1);
     assert.deepEqual(
       new Uint8Array(await sample.arrayBuffer()).slice(0, 2),
       new Uint8Array([255, 216]),
@@ -967,9 +976,8 @@ test(
       ['clip:still-thumbnail', 1],
     ] as const) {
       for (const slot of [0, 1, 2]) {
-        const image = await fetch(base + thumbnail(clip, slot));
+        const image = await fetchThumbnail(clip, slot);
         const label = clip + ' slot ' + slot;
-        assert.equal(image.headers.get('content-type'), 'image/jpeg', label);
         const path = join(directory, 'sample.jpg');
         await writeFile(path, new Uint8Array(await image.arrayBuffer()));
         const { stdout: rgb } = await run(

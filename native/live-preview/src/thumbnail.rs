@@ -1,8 +1,11 @@
 use crate::model::{Rate, ThumbnailSampling, ThumbnailSource};
 use std::{process::Stdio, time::Duration};
-use tokio::{process::Command, time::timeout};
+use tokio::{
+    process::Command,
+    time::{error::Elapsed, timeout},
+};
 
-pub async fn decode(source: &ThumbnailSource, time: f64) -> Option<Vec<u8>> {
+pub async fn decode(source: &ThumbnailSource, time: f64) -> Result<Option<Vec<u8>>, Elapsed> {
     // Long GOPs can require decoding several seconds of preroll twice.
     let result = timeout(Duration::from_secs(8), async {
         let seek = match &source.sampling {
@@ -26,7 +29,7 @@ pub async fn decode(source: &ThumbnailSource, time: f64) -> Option<Vec<u8>> {
     if result.is_err() && std::env::var_os("OPENCUT_LIVE_TIMINGS").is_some() {
         eprintln!("Live Preview thumbnail decode timed out");
     }
-    result.ok()?
+    result
 }
 
 async fn covering_frame(
