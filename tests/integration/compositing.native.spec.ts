@@ -15,7 +15,10 @@ import type { TimelineClip, Project } from '@opencut/core';
 import { requireTool, runTool } from '../../scripts/fixture-lib.js';
 import { stageTransformLayer } from '../../packages/media/src/transform-layer.js';
 import { describeMediaAsset } from '../../packages/core/src/video-assets.js';
-import { probeMedia } from '../../packages/media/src/index.js';
+import {
+  decodeStillFrame,
+  probeMedia,
+} from '../../packages/media/src/index.js';
 
 const generated = fileURLToPath(
   new URL('../fixtures/generated/', import.meta.url),
@@ -524,6 +527,18 @@ test('native T12 visual compositing through the media engine', async (t) => {
         pixel(squarePixels.bytes, 100, 100, 1, 50, 30, [255, 0, 0]);
         pixel(anamorphic.bytes, 100, 100, 1, 50, 30, [18, 52, 86]);
         pixel(anamorphic.bytes, 100, 100, 1, 50, 50, [255, 0, 0]);
+
+        const source = await probeMedia(join(directory, 'anamorphic.mp4'));
+        for (const [fullSize, dimensions] of [
+          [true, [320, 90]],
+          [false, [640, 180]],
+        ] as const) {
+          const png = await decodeStillFrame(source, 0, fullSize);
+          assert.deepEqual(
+            [png.readUInt32BE(16), png.readUInt32BE(20)],
+            dimensions,
+          );
+        }
       },
     );
     await t.test(

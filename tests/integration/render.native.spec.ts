@@ -103,7 +103,7 @@ function close(actual: Buffer, expected: Buffer, label: string): void {
     `${label}: mean pixel error ${error / actual.length}`,
   );
 }
-const fit = `scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1`;
+const fit = `scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1`;
 
 test('exports a 3:4 4K60 MP4 with the same audio packets as the project-size preview', async (t) => {
   requireTool('ffmpeg');

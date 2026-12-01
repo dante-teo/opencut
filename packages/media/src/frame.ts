@@ -4,6 +4,7 @@ import { dirname, extname, join, resolve } from 'node:path';
 import { probeMedia } from './probe.js';
 import type { MediaMetadata } from './probe.js';
 import { MediaError, runMediaTool } from './process.js';
+import { fitDisplayScale } from './video-filter.js';
 
 export interface FrameResult {
   path: string;
@@ -225,6 +226,14 @@ export async function decodeStillFrame(
   const presentation = (presentationTicks * numerator) / denominator;
   // Seek just before the chosen PTS so microsecond rounding cannot skip it.
   const seek = Math.max(0, presentation - origin - 0.000001);
+  const matrix = sourceColorMatrix(
+    video.colorSpace,
+    video.width ?? 0,
+    video.height ?? 0,
+    video.codec,
+  );
+  const fullWidth = 'min(3840,iw*sar)';
+  const fullHeight = 'min(3840,ih)';
   const png = await runMediaTool(
     'ffmpeg',
     [
@@ -240,10 +249,13 @@ export async function decodeStillFrame(
       '-map',
       `0:${video.index}`,
       '-vf',
-      (preserveSourcePixels
-        ? 'scale='
-        : `scale=${fullSize ? "w='min(3840,iw*sar)':h='min(3840,ih)'" : '640:360'}:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1:`) +
-        `in_color_matrix=${sourceColorMatrix(video.colorSpace, video.width ?? 0, video.height ?? 0, video.codec)}`,
+      preserveSourcePixels
+        ? `scale=in_color_matrix=${matrix}`
+        : fitDisplayScale(
+            fullSize ? fullWidth : 640,
+            fullSize ? fullHeight : 360,
+            matrix,
+          ),
       '-frames:v',
       '1',
       '-threads',

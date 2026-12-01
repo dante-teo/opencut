@@ -2003,11 +2003,12 @@ async function prepareTimeline(
           '-enc_time_base:v',
           `1/${outputRate.numerator}`,
           ...deliveryColorArgs,
-          // VideoToolbox copies the supplied chroma planes but leaves their
-          // location at the codec default. Signal the centered grid (type 1).
-          ...(encoder!.selected === 'videotoolbox'
-            ? ['-bsf:v', `${codec}_metadata=chroma_sample_loc_type=1`]
-            : []),
+          '-bsf:v',
+          // VideoToolbox copies the chroma planes with the default location.
+          // Software encoders on older FFmpeg can omit the last packet duration.
+          encoder!.selected === 'videotoolbox'
+            ? `${codec}_metadata=chroma_sample_loc_type=1`
+            : `setts=pts=PTS:dts=DTS:duration=${outputRate.denominator}`,
         ]),
     '-video_track_timescale',
     String(outputRate.numerator),

@@ -113,7 +113,7 @@ export async function decodeMp4Tiles(
       '-map',
       `0:${index.stream}`,
       '-vf',
-      `select='${select}',scale=${width}:${height}:reset_sar=1`,
+      `select='${select}',scale=${width}:${height},setsar=1`,
       '-frames:v',
       String(frames.length),
       '-fps_mode',

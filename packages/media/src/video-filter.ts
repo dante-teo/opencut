@@ -1,8 +1,13 @@
-/** Shared T03/T10 letterboxing; preserve display aspect ratio, then square pixels. */
-export function fitVideo(width: number, height: number): string {
+/** Fit the display aspect ratio within the bounds on an even, square-pixel grid. */
+export function fitDisplayScale(
+  width: number | string,
+  height: number | string,
+  colorMatrix: string,
+): string {
   return (
-    `scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,` +
-    `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1`
+    `scale=w='max(2,trunc(min(${width},(${height})*dar)/2)*2)':` +
+    `h='max(2,trunc(min(${height},(${width})/dar)/2)*2)':` +
+    `in_color_matrix=${colorMatrix},setsar=1`
   );
 }
 
@@ -21,7 +26,7 @@ export function fitVisual(
   const { scaledWidth, scaledHeight, layerWidth, layerHeight, cropX, cropY } =
     geometry;
   return (
-    `scale=${scaledWidth}:${scaledHeight}:reset_sar=1:in_color_matrix=${colorMatrix},` +
+    `scale=${scaledWidth}:${scaledHeight}:in_color_matrix=${colorMatrix},` +
     (scaledWidth !== layerWidth || scaledHeight !== layerHeight
       ? `crop=${layerWidth}:${layerHeight}:${cropX}:${cropY},`
       : '') +
