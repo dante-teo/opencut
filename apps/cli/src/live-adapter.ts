@@ -2,8 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, realpath, rm, stat } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, join, relative } from 'node:path';
 import { createInterface } from 'node:readline';
-import { isStillImage, withDefaultRenderBudget } from '@opencut/media';
+import {
+  audioSourceSeek,
+  isStillImage,
+  withDefaultRenderBudget,
+} from '@opencut/media';
 import { videoRecipeCacheDirectory } from '@opencut/core/video';
+import type { CompiledVideo } from '@opencut/core/video';
 import {
   copyVideoInput,
   evaluateLiveVideo,
@@ -13,7 +18,7 @@ import {
   previewPinnedVideo,
   videoInputIdentity,
 } from '@opencut/core/video-live';
-import type { ThumbnailSource, VideoInput } from '@opencut/core/video-live';
+import type { ClipPreviewSource, VideoInput } from '@opencut/core/video-live';
 import { readParams } from './json-argument.js';
 import { readMixControls } from './mix-options.js';
 import type { LiveOptions } from './live-preview.js';
@@ -182,6 +187,65 @@ async function evaluate(command: Command, signal: AbortSignal) {
   return { timeline: evaluated.timeline, empty: evaluated.empty };
 }
 
+function clipPreviewSources({
+  visualClips,
+  audioClips,
+  sourceMetadata,
+}: Awaited<ReturnType<CompiledVideo['resolveRender']>>) {
+  const previews = new Map<string, ClipPreviewSource>();
+  const pinnedMetadata = (path: string | undefined) =>
+    path && contains(sources, path) ? sourceMetadata.get(path) : undefined;
+  for (const clip of visualClips) {
+    const metadata = pinnedMetadata(clip.path);
+    if (!metadata?.video) continue;
+    const { clipId } = clip;
+    const { path, video: stream } = metadata;
+    if (isStillImage(metadata)) {
+      previews.set(clipId, {
+        thumbnail: { path, stream: stream.index, sampling: { kind: 'still' } },
+      });
+      continue;
+    }
+    const [numerator = 0, denominator = 0] =
+      stream.timeBase?.split('/').map(Number) ?? [];
+    if (
+      !Number.isSafeInteger(numerator) ||
+      !Number.isSafeInteger(denominator) ||
+      numerator <= 0 ||
+      denominator <= 0
+    )
+      continue;
+    const containerStart = metadata.startTimeSeconds ?? 0;
+    const freeze = 'freezeFrame' in clip ? clip.freezeFrame : undefined;
+    previews.set(clipId, {
+      thumbnail: {
+        path,
+        stream: stream.index,
+        sampling: {
+          kind: 'video',
+          containerStart,
+          streamStart: stream.startTimeSeconds ?? containerStart,
+          timeBase: { numerator, denominator },
+          ...(freeze && { freeze }),
+        },
+      },
+    });
+  }
+  for (const { required, clipId, path } of audioClips) {
+    if (!required) continue;
+    const metadata = pinnedMetadata(path);
+    if (metadata?.audio)
+      previews.set(clipId, {
+        waveform: {
+          path: metadata.path,
+          stream: metadata.audio.index,
+          seekOffset: audioSourceSeek(metadata, 0),
+        },
+      });
+  }
+  return previews;
+}
+
 async function execute(command: Command, signal: AbortSignal) {
   if (command.op === 'evaluate') return evaluate(command, signal);
   if (command.op === 'release') return release(command.generation);
@@ -201,47 +265,11 @@ async function execute(command: Command, signal: AbortSignal) {
     verifyInputs(handle);
     const pinnedPlan = await video.resolveRender();
     const { sourceMetadata, ...plan } = pinnedPlan;
-    const thumbnails = new Map<string, ThumbnailSource>();
-    for (const clip of plan.visualClips) {
-      const { clipId, path } = clip;
-      if (
-        !path ||
-        !contains(sources, path) ||
-        ('freezeFrame' in clip && clip.freezeFrame)
-      )
-        continue;
-      const metadata = sourceMetadata.get(path);
-      const video = metadata?.video;
-      if (!metadata || !video) continue;
-      const stream = video.index;
-      if (isStillImage(metadata)) {
-        thumbnails.set(clipId, { path, stream, sampling: { kind: 'still' } });
-        continue;
-      }
-      const [numerator, denominator] =
-        video.timeBase?.split('/').map(Number) ?? [];
-      if (
-        !numerator ||
-        !denominator ||
-        !Number.isSafeInteger(numerator) ||
-        !Number.isSafeInteger(denominator) ||
-        numerator < 0 ||
-        denominator < 0
-      )
-        continue;
-      const containerStart = metadata.startTimeSeconds ?? 0;
-      thumbnails.set(clipId, {
-        path,
-        stream,
-        sampling: {
-          kind: 'video',
-          containerStart,
-          streamStart: video.startTimeSeconds ?? containerStart,
-          timeBase: { numerator, denominator },
-        },
-      });
-    }
-    const timeline = liveTimeline(video.project, video.definition, thumbnails);
+    const timeline = liveTimeline(
+      video.project,
+      video.definition,
+      clipPreviewSources(pinnedPlan),
+    );
     const { audioComparison } = handle.mix;
     const revision = hashJson([
       'live-preview-v1',

@@ -366,6 +366,36 @@ details button,
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.clip-filmstrip,
+.clip-waveform {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.clip-filmstrip {
+  display: flex;
+  gap: 1px;
+  overflow: hidden;
+}
+.clip-thumbnail {
+  flex: 1 1 0;
+  background-position: center;
+  background-repeat: repeat-x;
+  background-size: auto 100%;
+}
+.clip-waveform {
+  opacity: 0.8;
+}
+.clip.has-preview .clip-label {
+  display: inline-block;
+  max-width: 100%;
+  padding-right: 5px;
+  border-radius: 2px;
+  background: #101820b8;
+  text-shadow: 0 1px 2px #0a0d12;
+}
 .track .clip.ghost {
   z-index: 2;
   background: #b8ebb426;

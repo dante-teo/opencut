@@ -5,6 +5,7 @@ mod revision_diff;
 mod session;
 mod thumbnail;
 mod watch;
+mod waveform;
 
 use adapter::Launch;
 use serde::Deserialize;
@@ -68,6 +69,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         ("app.js", "text/javascript; charset=utf-8"),
         ("protocol.js", "text/javascript; charset=utf-8"),
         ("timeline.js", "text/javascript; charset=utf-8"),
+        ("timeline-media.js", "text/javascript; charset=utf-8"),
         ("timeline-motion.js", "text/javascript; charset=utf-8"),
         ("timeline-effects.js", "text/javascript; charset=utf-8"),
     ]
@@ -117,6 +119,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         resources,
         streams: Arc::new(Semaphore::new(32)),
         thumbnails: Arc::new(Semaphore::new(6)),
+        waveforms: Arc::new(Semaphore::new(2)),
     };
     let service = http::router(web, &token);
     let mut on_term = signal(SignalKind::terminate())?;

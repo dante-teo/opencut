@@ -1,5 +1,6 @@
 import { clamp, clock, seconds } from './protocol.js';
 import type { Item, Position, Timeline, Version } from './protocol.js';
+import { TimelineMedia } from './timeline-media.js';
 import {
   animateRevision,
   captureTimeline,
@@ -23,10 +24,7 @@ export class TimelineView {
   private readonly items = new Map<string, { node: HTMLElement; item: Item }>();
   private readonly tracks = new Map<string, HTMLElement>();
   private readonly markers = new Map<string, HTMLElement>();
-  private thumbnails?: {
-    generation: number;
-    clips: Map<string, HTMLImageElement[]>;
-  };
+  private readonly media = new TimelineMedia();
   private head = element('head');
   private goal = element('head target');
   private pointer: number | null = null;
@@ -66,31 +64,6 @@ export class TimelineView {
 
   private model() {
     return this.shown?.timeline ?? this.candidate?.timeline;
-  }
-
-  private clipThumbnails(generation: number, id: string) {
-    if (this.thumbnails?.generation !== generation)
-      this.thumbnails = { generation, clips: new Map() };
-    const { clips } = this.thumbnails;
-    const existing = clips.get(id);
-    if (existing) return existing;
-    const images = Array.from({ length: 3 }, (_, slot) => {
-      const image = new Image();
-      image.alt = '';
-      image.decoding = 'async';
-      image.addEventListener(
-        'load',
-        () => {
-          image.dataset.ready = '';
-        },
-        { once: true },
-      );
-      image.src =
-        'thumbnail/' + generation + '/' + encodeURIComponent(id) + '/' + slot;
-      return image;
-    });
-    clips.set(id, images);
-    return images;
   }
 
   private labelWidth() {
@@ -138,6 +111,7 @@ export class TimelineView {
     const previous = this.shown;
     this.shown = shown;
     this.candidate = candidate;
+    this.media.retain(shown?.generation, candidate?.generation);
     this.draw(
       !reducedMotion.matches &&
         previous &&
@@ -266,8 +240,10 @@ export class TimelineView {
           item.hasThumbnails &&
           (change === 'slipped' || change === 'replaced')
         )
-          this.clipThumbnails(thumbnailGeneration, item.id);
+          this.media.motionImages(thumbnailGeneration, item.id);
       } else {
+        if (shown)
+          this.media.decorate(node, item, shown.generation, end - start);
         if (change === 'removed') node.classList.add('removing');
         node.dataset.active = String(frame >= item.start && frame < item.end);
         this.items.set(item.id, { node, item });
@@ -326,7 +302,7 @@ export class TimelineView {
         geometry(),
         (id) =>
           this.items.get(id)?.item.hasThumbnails
-            ? this.clipThumbnails(animation.generation, id)
+            ? this.media.motionImages(animation.generation, id)
             : [],
       );
   }

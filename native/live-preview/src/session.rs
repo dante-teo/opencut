@@ -88,7 +88,30 @@ type Answer<T> = oneshot::Sender<Result<T, Rejection>>;
 pub enum Control {
     Preview(PreviewRequest, Answer<Media>),
     Lease(LeaseRequest, Answer<()>),
+    ClipPreview {
+        generation: u64,
+        id: String,
+        kind: ClipPreviewKind,
+        answer: oneshot::Sender<Option<ClipPreview>>,
+    },
     Retry,
+}
+
+#[derive(Clone, Copy)]
+pub enum ClipPreviewKind {
+    Thumbnail(u8),
+    Waveform,
+}
+
+pub enum ClipPreviewSource {
+    Thumbnail(model::ThumbnailSource, f64),
+    Waveform(model::WaveformSource, f64, f64),
+}
+
+pub struct ClipPreview {
+    pub source: ClipPreviewSource,
+    // The adapter may release the pinned sources only after admitted decodes finish.
+    _lease: Arc<()>,
 }
 
 struct Pending {
@@ -162,6 +185,7 @@ struct Resolved {
     inputs: Inputs,
     handle: bool,
     full: FullPlayback,
+    clip_leases: Arc<()>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -409,6 +433,7 @@ impl Session {
             let keep = Some(*generation) == good
                 || Some(*generation) == candidate
                 || Some(*generation) == active
+                || Arc::strong_count(&revision.clip_leases) > 1
                 || clients
                     .values()
                     .any(|client| client.generation == Some(*generation))
@@ -633,6 +658,7 @@ impl Session {
                         inputs: self.inputs.clone(),
                         handle: true,
                         full: FullPlayback::Pending,
+                        clip_leases: Arc::new(()),
                     },
                 );
                 self.snapshot.candidate = Some(version.clone());
@@ -833,12 +859,47 @@ impl Session {
                 let result = self.lease(request);
                 let _ = answer.send(result);
             }
+            Control::ClipPreview {
+                generation,
+                id,
+                kind,
+                answer,
+            } => {
+                let _ = answer.send(self.clip_preview(generation, &id, kind));
+            }
             Control::Retry => {
                 self.invalidate().await?;
                 self.restart();
             }
         }
         Ok(())
+    }
+
+    fn clip_preview(
+        &self,
+        generation: u64,
+        id: &str,
+        kind: ClipPreviewKind,
+    ) -> Option<ClipPreview> {
+        let revision = self
+            .revisions
+            .get(&generation)
+            .filter(|revision| revision.handle)?;
+        let item = revision.version.timeline.item(id)?;
+        let source = match kind {
+            ClipPreviewKind::Thumbnail(slot) => {
+                let (source, time) = item.thumbnail_at(slot)?;
+                ClipPreviewSource::Thumbnail(source.clone(), time)
+            }
+            ClipPreviewKind::Waveform => {
+                let (source, seek, duration) = item.waveform_range()?;
+                ClipPreviewSource::Waveform(source.clone(), seek, duration)
+            }
+        };
+        Some(ClipPreview {
+            source,
+            _lease: revision.clip_leases.clone(),
+        })
     }
 
     fn client(&mut self, id: &str) -> Result<&mut Client, Rejection> {
@@ -1192,6 +1253,7 @@ mod tests {
                 inputs: Inputs::new(),
                 handle: true,
                 full: FullPlayback::Pending,
+                clip_leases: Arc::new(()),
             },
         );
     }
@@ -1207,6 +1269,66 @@ mod tests {
             adapter::output_path(&session.launch.directory, id, render.key().kind.extension());
         fs::File::create(path).unwrap().set_len(bytes).unwrap();
         session.finish_render(id, generation, render, settings());
+    }
+
+    #[test]
+    fn clip_preview_keeps_an_earlier_revision_pinned_until_decode_finishes() {
+        let temp = tempfile::tempdir().unwrap();
+        let launch = Launch {
+            node: PathBuf::new(),
+            script: PathBuf::new(),
+            settings: String::new(),
+            directory: temp.path().into(),
+        };
+        let (mut session, _) = Session::new(launch, vec![], "test".into());
+        resolve_revision(&mut session, 1);
+        let old = session.revisions.get_mut(&1).unwrap();
+        old.version.timeline.tracks.push(model::Track {
+            id: "picture".into(),
+            name: "Picture".into(),
+            kind: "video".into(),
+            stable: true,
+            signature: "track".into(),
+            items: vec![model::Item {
+                id: "clip:still".into(),
+                label: "Still".into(),
+                kind: "image".into(),
+                stable: true,
+                start: 0,
+                end: 60,
+                anchor: None,
+                signature: "clip".into(),
+                source: None,
+                thumbnail: Some(model::ThumbnailSource {
+                    path: temp.path().join("pinned.png"),
+                    stream: 0,
+                    sampling: model::ThumbnailSampling::Still,
+                }),
+                waveform: None,
+            }],
+        });
+        session.presentable(1);
+        let client = "1111111111111111";
+        session.client(client).unwrap().generation = Some(1);
+        resolve_revision(&mut session, 2);
+        session.presentable(2);
+        session.trim_revisions();
+
+        let kind = ClipPreviewKind::Thumbnail(1);
+        let request = session.clip_preview(1, "clip:still", kind).unwrap();
+        assert_eq!(session.snapshot.last_good.as_ref().unwrap().generation, 2);
+        assert!(session.clip_preview(2, "clip:still", kind).is_none());
+
+        session.clients.remove(client);
+        session.trim_revisions();
+        assert!(session.revisions.contains_key(&1));
+        assert!(!session.release.contains(&1));
+
+        drop(request);
+        session.trim_revisions();
+        assert!(!session.revisions.contains_key(&1));
+        assert!(session.release.contains(&1));
+        assert!(session.clip_preview(1, "clip:still", kind).is_none());
     }
 
     #[tokio::test]

@@ -10,6 +10,7 @@ pub async fn decode(source: &ThumbnailSource, time: f64) -> Option<Vec<u8>> {
                 container_start,
                 stream_start,
                 time_base,
+                ..
             } => {
                 let presentation =
                     covering_frame(source, stream_start + time, *container_start, time_base)

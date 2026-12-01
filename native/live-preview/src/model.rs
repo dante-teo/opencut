@@ -50,6 +50,15 @@ pub struct Timeline {
     pub markers: Vec<Marker>,
 }
 
+impl Timeline {
+    pub fn item(&self, id: &str) -> Option<&Item> {
+        self.tracks
+            .iter()
+            .flat_map(|track| &track.items)
+            .find(|item| item.id == id)
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Track {
     pub id: String,
@@ -78,10 +87,17 @@ pub struct Item {
     #[serde(
         default,
         rename(serialize = "hasThumbnails", deserialize = "thumbnail"),
-        serialize_with = "serialize_thumbnail_availability",
+        serialize_with = "serialize_source_availability",
         skip_serializing_if = "Option::is_none"
     )]
     pub thumbnail: Option<ThumbnailSource>,
+    #[serde(
+        default,
+        rename(serialize = "hasWaveform", deserialize = "waveform"),
+        serialize_with = "serialize_source_availability",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub waveform: Option<WaveformSource>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -97,6 +113,13 @@ pub struct ClipSource {
 impl ClipSource {
     pub(crate) fn same_media(&self, other: &Self) -> bool {
         self.asset == other.asset && self.identity == other.identity
+    }
+
+    fn range_seconds(&self) -> Option<(f64, f64)> {
+        let start = self.start.seconds();
+        let end = self.end.seconds();
+        (start.is_finite() && start >= 0.0 && end.is_finite() && end > start)
+            .then_some((start, end))
     }
 }
 
@@ -119,11 +142,20 @@ pub enum ThumbnailSampling {
         container_start: f64,
         stream_start: f64,
         time_base: Rate,
+        freeze: Option<Rate>,
     },
 }
 
-fn serialize_thumbnail_availability<S: Serializer>(
-    source: &Option<ThumbnailSource>,
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WaveformSource {
+    pub path: PathBuf,
+    pub stream: u32,
+    pub seek_offset: f64,
+}
+
+fn serialize_source_availability<T, S: Serializer>(
+    source: &Option<T>,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     serializer.serialize_bool(source.is_some())
@@ -133,13 +165,24 @@ impl Item {
     pub fn thumbnail_at(&self, slot: u8) -> Option<(&ThumbnailSource, f64)> {
         let fraction = [0.12, 0.5, 0.88].get(usize::from(slot))?;
         let thumbnail = self.thumbnail.as_ref()?;
-        if matches!(thumbnail.sampling, ThumbnailSampling::Still) {
-            return Some((thumbnail, 0.0));
-        }
-        let source = self.source.as_ref()?;
-        let start = source.start.seconds();
-        let timestamp = start + (source.end.seconds() - start) * fraction;
+        let timestamp = match &thumbnail.sampling {
+            ThumbnailSampling::Still => 0.0,
+            ThumbnailSampling::Video {
+                freeze: Some(at), ..
+            } => at.seconds(),
+            ThumbnailSampling::Video { freeze: None, .. } => {
+                let (start, end) = self.source.as_ref()?.range_seconds()?;
+                start + (end - start) * fraction
+            }
+        };
         (timestamp.is_finite() && timestamp >= 0.0).then_some((thumbnail, timestamp))
+    }
+
+    pub fn waveform_range(&self) -> Option<(&WaveformSource, f64, f64)> {
+        let waveform = self.waveform.as_ref()?;
+        let (start, end) = self.source.as_ref()?.range_seconds()?;
+        let seek = start + waveform.seek_offset;
+        (seek.is_finite() && seek >= 0.0).then_some((waveform, seek, end - start))
     }
 }
 
@@ -213,37 +256,6 @@ pub struct Snapshot {
     pub error: Option<Failure>,
 }
 
-impl Snapshot {
-    pub fn thumbnail(
-        &self,
-        generation: u64,
-        id: &str,
-        slot: u8,
-    ) -> Option<(&ThumbnailSource, f64)> {
-        [self.candidate.as_ref(), self.last_good.as_ref()]
-            .into_iter()
-            .flatten()
-            .filter(|version| {
-                version.generation == generation
-                    && version.revision.is_some()
-                    && version
-                        .diff
-                        .items
-                        .iter()
-                        .any(|change| change.id == id && change.kind.uses_thumbnails())
-            })
-            .find_map(|version| {
-                version
-                    .timeline
-                    .tracks
-                    .iter()
-                    .flat_map(|track| &track.items)
-                    .find(|item| item.id == id)
-                    .and_then(|item| item.thumbnail_at(slot))
-            })
-    }
-}
-
 #[derive(Clone, Debug, Serialize)]
 pub struct Failure {
     pub generation: u64,
@@ -267,7 +279,6 @@ pub fn window(frame: u64, timeline: &Timeline) -> (u64, u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::revision_diff::{Change, ChangeKind};
 
     fn timeline() -> Timeline {
         Timeline {
@@ -296,6 +307,7 @@ mod tests {
                     signature: "clip".into(),
                     source: None,
                     thumbnail: None,
+                    waveform: None,
                 }],
             }],
             markers: vec![],
@@ -311,25 +323,15 @@ mod tests {
     }
 
     #[test]
-    fn thumbnail_uses_the_resolved_version_with_a_private_source() {
+    fn clip_preview_ranges_keep_sources_private() {
         let mut last_good = Version {
             generation: 3,
             timeline: timeline(),
             revision: Some("resolved".into()),
             base_generation: Some(2),
-            diff: Diff {
-                items: vec![Change {
-                    id: "clip:a".into(),
-                    kind: ChangeKind::Slipped,
-                    before: None,
-                    after: None,
-                    direction: Some(1),
-                }],
-                ..Diff::default()
-            },
+            diff: Diff::default(),
             full: None,
         };
-        let candidate = last_good.clone();
         let item = &mut last_good.timeline.tracks[0].items[0];
         item.source = Some(ClipSource {
             asset: "media".into(),
@@ -353,29 +355,74 @@ mod tests {
             sampling: ThumbnailSampling::Video {
                 container_start: 0.0,
                 stream_start: 0.0,
+                freeze: None,
                 time_base: Rate {
                     numerator: 1,
                     denominator: 30,
                 },
             },
         });
-        let snapshot = Snapshot {
-            protocol: PROTOCOL,
-            session_id: "session".into(),
-            generation: 3,
-            candidate: Some(candidate),
-            last_good: Some(last_good),
-            error: None,
-        };
-        let (source, time) = snapshot.thumbnail(3, "clip:a", 1).unwrap();
+        let mut sound = item.clone();
+        sound.id = "clip:sound".into();
+        sound.thumbnail = None;
+        sound.waveform = Some(WaveformSource {
+            path: "private-sound".into(),
+            stream: 2,
+            seek_offset: 0.5,
+        });
+        last_good.timeline.tracks.push(Track {
+            id: "audio".into(),
+            name: "Sound".into(),
+            kind: "audio".into(),
+            stable: true,
+            signature: "sound".into(),
+            items: vec![sound],
+        });
+        let picture = last_good.timeline.item("clip:a").unwrap();
+        let sound = last_good.timeline.item("clip:sound").unwrap();
+        let (source, time) = picture.thumbnail_at(1).unwrap();
         assert_eq!((source.stream, time), (1, 2.0));
-        assert!(snapshot.thumbnail(2, "clip:a", 1).is_none());
-        assert!(snapshot.thumbnail(3, "clip:a", 3).is_none());
-        let public = serde_json::to_value(&snapshot).unwrap();
+        assert!(picture.thumbnail_at(3).is_none());
+        assert!(picture.waveform_range().is_none());
+        let (source, seek, duration) = sound.waveform_range().unwrap();
+        assert_eq!((source.stream, seek, duration), (2, 1.5, 2.0));
+        assert!(sound.thumbnail_at(0).is_none());
+        let public = serde_json::to_value(&last_good).unwrap();
         assert!(!public.to_string().contains("private-source"));
+        assert!(!public.to_string().contains("private-sound"));
         assert_eq!(
-            public["lastGood"]["timeline"]["tracks"][0]["items"][0]["hasThumbnails"],
+            public["timeline"]["tracks"][0]["items"][0]["hasThumbnails"],
             true
         );
+        assert_eq!(
+            public["timeline"]["tracks"][1]["items"][0]["hasWaveform"],
+            true
+        );
+    }
+
+    #[test]
+    fn frozen_video_uses_the_authored_time_for_every_thumbnail() {
+        let mut timeline = timeline();
+        let item = &mut timeline.tracks[0].items[0];
+        item.thumbnail = Some(ThumbnailSource {
+            path: "pinned-video".into(),
+            stream: 0,
+            sampling: ThumbnailSampling::Video {
+                container_start: 0.0,
+                stream_start: 0.0,
+                time_base: Rate {
+                    numerator: 1,
+                    denominator: 30,
+                },
+                freeze: Some(Rate {
+                    numerator: 7,
+                    denominator: 4,
+                }),
+            },
+        });
+        for slot in 0..3 {
+            assert_eq!(item.thumbnail_at(slot).unwrap().1, 1.75);
+        }
+        assert!(item.thumbnail_at(3).is_none());
     }
 }

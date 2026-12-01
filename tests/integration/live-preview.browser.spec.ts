@@ -19,7 +19,7 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { chromium, webkit } from 'playwright-core';
-import type { Page } from 'playwright-core';
+import type { Page, Route } from 'playwright-core';
 import type { Snapshot } from '../../apps/preview-web/src/protocol.js';
 import { fixtureDirectory } from '../fixture-paths.js';
 
@@ -27,6 +27,14 @@ const run = promisify(execFile);
 const cli = resolve(process.env.OPENCUT_LIVE_CLI ?? 'apps/cli/dist/index.js');
 const liveFrame = '#picture img[data-generation]';
 const liveVideo = '#picture video[data-generation]';
+
+function gate() {
+  let open!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { promise, open };
+}
 
 async function usage(pid: number, scratch: string) {
   const [processes, entries] = await Promise.all([
@@ -196,6 +204,15 @@ test(
         '1',
         join(directory, 'still.png'),
       ]),
+      run(ffmpeg, [
+        '-v',
+        'error',
+        '-f',
+        'lavfi',
+        '-i',
+        "aevalsrc='if(between(t,1,2),0.7*sin(2*PI*330*t),if(between(t,2,3),0.7*sin(2*PI*6000*t),0))':s=48000:d=5",
+        join(directory, 'tone.wav'),
+      ]),
     ]);
     const caption = join(directory, 'caption.txt');
     const helper = join(directory, 'title.ts');
@@ -215,6 +232,7 @@ test(
       },
       assets: {
         movie: { kind: 'video', path: 'source.mp4' },
+        tone: { kind: 'audio', path: 'tone.wav' },
         mark: { kind: 'graphic', renderer: 'svg', path: 'mark.svg' },
       },
       tracks: [
@@ -238,7 +256,20 @@ test(
             },
           ],
         },
-        { id: 'audio', name: 'Sound', type: 'audio', clips: [] },
+        {
+          id: 'audio',
+          name: 'Sound',
+          type: 'audio',
+          clips: [
+            {
+              id: 'tone-clip',
+              asset: 'tone',
+              at: 0,
+              sourceIn: 30,
+              sourceOut: 120,
+            },
+          ],
+        },
       ],
       subtitles: {
         style: { fontSize: 78 },
@@ -370,6 +401,25 @@ test(
     });
     const faults: string[] = [];
     one.on('pageerror', (error) => faults.push(error.message));
+    const initialLease = one
+      .waitForResponse(
+        (response) =>
+          response.url() === base + 'lease' &&
+          response.status() === 204 &&
+          typeof response.request().postDataJSON()?.generation === 'number',
+      )
+      .catch(() => null);
+    const busyWaveform = gate();
+    t.after(() => busyWaveform.open());
+    let waveformAttempts = 0;
+    await one.route('**/waveform/*/clip%3Atone-clip', async (route) => {
+      if (++waveformAttempts <= 4) {
+        await busyWaveform.promise;
+        await route.fulfill({ status: 503 });
+      } else {
+        await route.continue();
+      }
+    });
     await one.goto(base);
     const initial = (await until((value) => Boolean(value.candidate?.revision)))
       .candidate!;
@@ -390,6 +440,69 @@ test(
       'First caption',
     );
     assert.equal(await one.locator('.marker span').textContent(), 'Review');
+    const tiles = one.locator('[data-item="clip:picture"] .clip-thumbnail');
+    assert.equal(
+      await tiles.count(),
+      3,
+      JSON.stringify(initial.timeline.tracks[0]),
+    );
+    const backgrounds = await tiles.evaluateAll((elements) =>
+      elements.map((element) => getComputedStyle(element).backgroundImage),
+    );
+    for (const background of backgrounds) {
+      const url = /^url\("(.*)"\)$/.exec(background)?.[1];
+      assert.ok(url, background);
+      const image = await fetch(url);
+      assert.equal(image.status, 200, background);
+      assert.equal(image.headers.get('content-type'), 'image/jpeg');
+      assert.ok((await image.arrayBuffer()).byteLength > 100);
+    }
+    const wave = one.locator('[data-item="clip:tone-clip"] .clip-waveform');
+    const firstCanvas = await wave.elementHandle();
+    assert.equal(waveformAttempts, 1);
+    busyWaveform.open();
+    await one
+      .locator('[data-item="clip:tone-clip"] .clip-waveform[data-ready]')
+      .waitFor();
+    // The original canvas must paint without a zoom, scroll, or other redraw.
+    assert.equal(await firstCanvas.getAttribute('data-ready'), '');
+    assert.equal(waveformAttempts, 5);
+    await one.unroute('**/waveform/*/clip%3Atone-clip');
+    const signal = await wave.evaluate((element) => {
+      const canvas = element as HTMLCanvasElement;
+      const context = canvas.getContext('2d')!;
+      return (
+        [
+          [0.15, 7],
+          [0.55, 7],
+          [0.75, 7],
+          [0.75, 12],
+        ] as const
+      ).map(
+        ([fraction, y]) =>
+          context.getImageData(
+            Math.floor((canvas.width * fraction) / 2) * 2,
+            y,
+            1,
+            1,
+          ).data[3],
+      );
+    });
+    // Both the 330 Hz and 6 kHz tones should draw peaks, followed by silence.
+    assert.equal(signal[0], 255);
+    assert.equal(signal[1], 255);
+    assert.equal(signal[2], 0);
+    assert.ok(signal[3]! > 0);
+    const audio = initial.timeline.tracks
+      .flatMap((track) => track.items)
+      .find(({ id }) => id === 'clip:tone-clip');
+    assert.equal(audio?.hasWaveform, true);
+    assert.ok(!Object.hasOwn(audio!, 'waveform'));
+    assert.equal(
+      (await fetch(base + 'waveform/' + initial.generation + '/clip%3Apicture'))
+        .status,
+      404,
+    );
 
     await one.getByRole('button', { name: 'Next frame' }).click();
     await one.waitForSelector(liveFrame + '[data-frame="1"]');
@@ -400,6 +513,22 @@ test(
     assert.equal(png.headers.get('content-type'), 'image/png');
     assert.ok((await png.arrayBuffer()).byteLength > 500);
 
+    assert.ok(
+      await initialLease,
+      'the first tab leased its displayed revision',
+    );
+    const second = await browser.newPage();
+    await second.goto(base);
+    await presented(second, initial.generation);
+
+    const unstall = gate();
+    t.after(() => unstall.open());
+    const holdReplacement = async (route: Route) => {
+      if (route.request().postDataJSON()?.generation !== initial.generation)
+        await unstall.promise;
+      await route.continue();
+    };
+    await one.route('**/preview', holdReplacement);
     const changedAt = performance.now();
     await writeFile(caption, 'Caption updated while paused');
     const candidate = (
@@ -412,8 +541,29 @@ test(
       )
     ).candidate!;
     const declaredMs = performance.now() - changedAt;
-    await presented(one, candidate.generation);
+    await presented(second, candidate.generation);
+    await until((value) => value.lastGood?.generation === candidate.generation);
     const frameMs = performance.now() - changedAt;
+    assert.equal(
+      await one.locator(liveFrame).getAttribute('data-generation'),
+      String(initial.generation),
+    );
+    // These requests bypass the first tab's image and waveform caches.
+    for (const [path, mime] of [
+      ['thumbnail/' + initial.generation + '/clip%3Apicture/1', 'image/jpeg'],
+      [
+        'waveform/' + initial.generation + '/clip%3Atone-clip',
+        'application/octet-stream',
+      ],
+    ]) {
+      const media = await fetch(base + path);
+      assert.equal(media.status, 200, path);
+      assert.equal(media.headers.get('content-type'), mime);
+      assert.ok((await media.arrayBuffer()).byteLength > 0);
+    }
+    unstall.open();
+    await presented(one, candidate.generation);
+    await one.unroute('**/preview', holdReplacement);
     t.diagnostic(
       'Paused save to candidate ' +
         Math.round(declaredMs) +
@@ -428,9 +578,6 @@ test(
     );
     assert.equal((await readFile(evals, 'utf8')).trim().split('\n').length, 2);
 
-    const second = await browser.newPage();
-    await second.goto(base);
-    await presented(second, candidate.generation);
     await second.getByRole('button', { name: 'Play', exact: true }).click();
     const before = await presented(second, candidate.generation, liveVideo);
     await second.waitForFunction(() => {
@@ -796,8 +943,17 @@ test(
     );
     assert.equal((await fetch(base + thumbnail('clip:slip', 3))).status, 404);
     assert.equal(
-      (await fetch(base + thumbnail('clip:picture', 0))).status,
+      (await fetch(base + thumbnail('clip:missing', 0))).status,
       404,
+    );
+    const stillTile = reduced.locator(
+      '[data-item="clip:still-thumbnail"] .clip-thumbnail',
+    );
+    await stillTile.waitFor();
+    assert.equal(await stillTile.count(), 1);
+    assert.match(
+      (await stillTile.getAttribute('style')) ?? '',
+      /clip%3Astill-thumbnail\/1/,
     );
     for (const [clip, channel] of [
       ['clip:tail-thumbnail', 2],

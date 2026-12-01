@@ -15,6 +15,7 @@ export const liveWebFiles = [
   'app.js',
   'protocol.js',
   'timeline.js',
+  'timeline-media.js',
   'timeline-motion.js',
   'timeline-effects.js',
 ];

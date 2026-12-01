@@ -944,12 +944,22 @@ Press Ctrl+C in the terminal to stop it.
 
 Click the timeline to seek, press Space to play or pause, and use the arrow
 keys to step one project frame. The timeline follows the authored track order
-and includes subtitles, transitions, and markers. Saves keep the current
-project time, playback intent, volume, zoom, and scroll position. Outlines show
-an update while the current video and timeline remain usable. When the new
-picture is ready, a split flashes at the cut and its two pieces recoil.
-New clips fly in and spring to length, deleted clips collapse into sparks,
-and a join pulls the pieces together and flashes at the old seam. Splits and
+and includes subtitles, transitions, and markers.
+
+Video clips show frames sampled from their trimmed source range. Stills and
+freeze frames show a single source image. On audio tracks, waveforms show
+peaks from each clip's trimmed source before timeline gain, fades, and mixing.
+Play the edit to check the mix. When the service is busy, the browser retries
+waveform requests while their clips are visible.
+
+Saves preserve the current project time, playback intent, volume, zoom, and
+scroll position. Outlines show pending edits while each tab keeps its current
+picture and timeline usable. You can scroll to reveal thumbnails and
+waveforms from the current revision until the tab is ready to switch.
+
+When the new picture is ready, a split flashes at the cut and its two pieces
+recoil. New clips fly in and spring to length, deleted clips collapse into
+sparks, and a join pulls the pieces together and flashes at the old seam. Splits and
 joins match adjacent pieces that cover the same timeline and source ranges.
 Ripple edits animate the clips and captions that shift together in a wave.
 Replacing a clip's source wipes across its placement, and trimming moves
@@ -959,10 +969,9 @@ so Live Preview can follow the same placement.
 
 A slip shifts `sourceIn` and `sourceOut` by the same amount within the
 existing clip placement. Replacement and slip effects show source thumbnails
-when available. Video thumbnails show the frame visible at each sample
-time, and still images repeat the same image. Use the player or an exact-frame
-preview to check the rendered picture. The browser's reduced-motion preference
-disables the timeline effects.
+when available. Use the player or an exact-frame preview to check the rendered
+picture. With the browser's reduced-motion preference enabled, you can browse
+thumbnails and waveforms with timeline animations disabled.
 
 Preview errors expand at the player and a subsequent valid save retries
 automatically.

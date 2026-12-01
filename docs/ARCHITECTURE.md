@@ -116,11 +116,18 @@ audio/video window is ready.
 
 Rust compares the old and new timelines using item IDs, placements, and source
 ranges. The browser uses that comparison to animate the timeline when it
-switches revisions. For replacements and slips, it requests thumbnails from
-the revision's pinned media. The service selects the video frame covering each
-sample time on the selected stream's clock, or decodes the still image at its
-start. Thumbnail requests have their own concurrency limit and timeout.
-Preview playback and export use the shared renderer.
+switches revisions. Visible timeline clips request thumbnails and waveforms
+from the revision they display. The session resolves those requests against
+retained revisions, so one tab can keep browsing an earlier timeline after
+another tab switches. An admitted decode holds its own lease until it finishes.
+
+The thumbnail decoder selects the video frame covering each sample time on
+the selected stream's clock or decodes a still or frozen frame. The waveform
+decoder reads stereo audio at 48 kHz over the trimmed source range and keeps
+the largest sample magnitude across both channels in each display bin.
+Thumbnail and waveform requests have separate concurrency limits and timeouts.
+When the service is busy, the browser retries visible waveforms with increasing
+delays up to one second. Preview playback and export use the shared renderer.
 
 Interactive frames and nearby playback windows can cancel background full
 playback rendering. Media outputs are immutable and identified by the resolved

@@ -10,6 +10,7 @@ export type Item = {
   end: number;
   anchor?: number;
   hasThumbnails?: boolean;
+  hasWaveform?: boolean;
 };
 export type Track = {
   id: string;

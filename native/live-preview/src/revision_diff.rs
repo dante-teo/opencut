@@ -58,12 +58,6 @@ pub enum ChangeKind {
     Slipped,
 }
 
-impl ChangeKind {
-    pub fn uses_thumbnails(self) -> bool {
-        matches!(self, Self::Replaced | Self::Slipped)
-    }
-}
-
 impl Change {
     fn track(id: &str, kind: ChangeKind) -> Self {
         Self {
@@ -429,6 +423,7 @@ mod tests {
                     signature: "clip".into(),
                     source: None,
                     thumbnail: None,
+                    waveform: None,
                 }],
             }],
             markers: vec![],

@@ -1,7 +1,10 @@
 use crate::{
     model::Kind,
-    session::{Control, LeaseRequest, PreviewRequest, Rejection, Resources},
-    thumbnail,
+    session::{
+        ClipPreviewKind, ClipPreviewSource, Control, LeaseRequest, PreviewRequest, Rejection,
+        Resources,
+    },
+    thumbnail, waveform,
 };
 use axum::{
     Json, Router,
@@ -20,6 +23,7 @@ use std::{collections::HashMap, convert::Infallible, io::SeekFrom, sync::Arc, ti
 use tokio::{
     io::{AsyncReadExt, AsyncSeekExt},
     sync::{Semaphore, mpsc, oneshot, watch},
+    time::timeout,
 };
 use tokio_util::io::ReaderStream;
 
@@ -33,6 +37,7 @@ pub struct Web {
     pub resources: Resources,
     pub streams: Arc<Semaphore>,
     pub thumbnails: Arc<Semaphore>,
+    pub waveforms: Arc<Semaphore>,
 }
 
 pub fn router(web: Web, token: &str) -> Router {
@@ -50,6 +55,10 @@ pub fn router(web: Web, token: &str) -> Router {
         .route(
             &format!("{prefix}/thumbnail/{{generation}}/{{id}}/{{slot}}"),
             get(thumbnail),
+        )
+        .route(
+            &format!("{prefix}/waveform/{{generation}}/{{id}}"),
+            get(waveform),
         )
         .layer(DefaultBodyLimit::max(8192))
         .layer(middleware::from_fn_with_state(web.clone(), same_origin))
@@ -124,27 +133,57 @@ async fn thumbnail(
     State(web): State<Web>,
     Path((generation, id, slot)): Path<(u64, String, u8)>,
 ) -> Response {
-    // Own the descriptor before dropping the snapshot borrow and awaiting a decoder.
-    let sample = web
-        .updates
-        .borrow()
-        .thumbnail(generation, &id, slot)
-        .map(|(source, time)| (source.clone(), time));
-    let Some((source, time)) = sample else {
-        return StatusCode::NOT_FOUND.into_response();
+    clip_preview(web, generation, id, ClipPreviewKind::Thumbnail(slot)).await
+}
+
+async fn waveform(State(web): State<Web>, Path((generation, id)): Path<(u64, String)>) -> Response {
+    clip_preview(web, generation, id, ClipPreviewKind::Waveform).await
+}
+
+async fn clip_preview(web: Web, generation: u64, id: String, kind: ClipPreviewKind) -> Response {
+    let (answer, received) = oneshot::channel();
+    if web
+        .controls
+        .try_send(Control::ClipPreview {
+            generation,
+            id,
+            kind,
+            answer,
+        })
+        .is_err()
+    {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    let lease = match received.await {
+        Ok(Some(lease)) => lease,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
-    let Ok(_permit) = web.thumbnails.try_acquire_owned() else {
+    let (slots, wait) = match kind {
+        ClipPreviewKind::Thumbnail(_) => (&web.thumbnails, Duration::from_secs(4)),
+        ClipPreviewKind::Waveform => (&web.waveforms, Duration::from_secs(5)),
+    };
+    let Ok(Ok(_permit)) = timeout(wait, slots.acquire()).await else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
-    let Some(jpeg) = thumbnail::decode(&source, time).await else {
+    let (mime, bytes) = match &lease.source {
+        ClipPreviewSource::Thumbnail(source, time) => {
+            ("image/jpeg", thumbnail::decode(source, *time).await)
+        }
+        ClipPreviewSource::Waveform(source, seek, duration) => (
+            "application/octet-stream",
+            waveform::decode(source, *seek, *duration).await,
+        ),
+    };
+    let Some(bytes) = bytes else {
         return StatusCode::NOT_FOUND.into_response();
     };
     (
         [
-            (header::CONTENT_TYPE, "image/jpeg"),
+            (header::CONTENT_TYPE, mime),
             (header::CACHE_CONTROL, "private, max-age=120, immutable"),
         ],
-        jpeg,
+        bytes,
     )
         .into_response()
 }

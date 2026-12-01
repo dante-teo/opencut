@@ -17,7 +17,7 @@ import { hashJson } from './video-integrity.js';
 import { clipSpeed } from './clip-timing.js';
 import type { RationalTime } from './time.js';
 
-export type ThumbnailSource = {
+type ThumbnailSource = {
   path: string;
   stream: number;
   sampling:
@@ -27,8 +27,20 @@ export type ThumbnailSource = {
         containerStart: number;
         streamStart: number;
         timeBase: RationalTime;
+        freeze?: RationalTime;
       };
 };
+
+type WaveformSource = {
+  path: string;
+  stream: number;
+  seekOffset: number;
+};
+
+export type ClipPreviewSource =
+  | { thumbnail: ThumbnailSource; waveform?: never }
+  | { waveform: WaveformSource; thumbnail?: never };
+
 type LiveItem = {
   id: string;
   label: string;
@@ -39,6 +51,7 @@ type LiveItem = {
   signature: string;
   anchor?: number;
   thumbnail?: ThumbnailSource;
+  waveform?: WaveformSource;
   source?: {
     asset: string;
     identity: string | undefined;
@@ -101,7 +114,7 @@ export async function evaluateLiveVideo(
 export function liveTimeline(
   project: Project,
   definition: ParsedVideoDefinition,
-  thumbnails?: ReadonlyMap<string, ThumbnailSource>,
+  previews?: ReadonlyMap<string, ClipPreviewSource>,
 ) {
   const { frameRate, width, height } = project.settings;
   const timeline = listValidatedTimeline(project);
@@ -135,7 +148,10 @@ export function liveTimeline(
     items: clips.map<LiveItem>(({ timelineStart, timelineEnd, ...clip }) => {
       const asset =
         clip.assetId === undefined ? undefined : assets.get(clip.assetId);
-      const thumbnail = thumbnails?.get(clip.id);
+      const preview = previews?.get(clip.id);
+      const sampling = preview?.thumbnail?.sampling;
+      const still =
+        sampling?.kind === 'still' || sampling?.freeze !== undefined;
       return {
         id: 'clip:' + clip.id,
         stable: explicit.has(clip.id),
@@ -144,7 +160,9 @@ export function liveTimeline(
           ? 'text'
           : asset?.metadata?.kind === 'graphic'
             ? 'graphic'
-            : 'clip',
+            : still
+              ? 'image'
+              : 'clip',
         start: frame(timelineStart),
         end: frame(timelineEnd),
         ...(clip.assetId && {
@@ -156,7 +174,7 @@ export function liveTimeline(
             speed: clipSpeed(clip),
           },
         }),
-        ...(thumbnail && { thumbnail }),
+        ...preview,
         signature: hashJson([
           { ...clip, trackId: undefined },
           clip.assetId && definition.assets?.[clip.assetId],
