@@ -3,7 +3,8 @@ use std::{process::Stdio, time::Duration};
 use tokio::{process::Command, time::timeout};
 
 pub async fn decode(source: &ThumbnailSource, time: f64) -> Option<Vec<u8>> {
-    timeout(Duration::from_secs(2), async {
+    // Long GOPs can require decoding several seconds of preroll twice.
+    let result = timeout(Duration::from_secs(8), async {
         let seek = match &source.sampling {
             ThumbnailSampling::Still => 0.0,
             ThumbnailSampling::Video {
@@ -21,8 +22,11 @@ pub async fn decode(source: &ThumbnailSource, time: f64) -> Option<Vec<u8>> {
         };
         decode_jpeg(source, seek).await
     })
-    .await
-    .ok()?
+    .await;
+    if result.is_err() && std::env::var_os("OPENCUT_LIVE_TIMINGS").is_some() {
+        eprintln!("Live Preview thumbnail decode timed out");
+    }
+    result.ok()?
 }
 
 async fn covering_frame(

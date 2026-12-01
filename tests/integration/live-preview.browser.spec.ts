@@ -19,7 +19,7 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { chromium, webkit } from 'playwright-core';
-import type { Page, Route } from 'playwright-core';
+import type { Page, Response as BrowserResponse, Route } from 'playwright-core';
 import type { Snapshot } from '../../apps/preview-web/src/protocol.js';
 import { fixtureDirectory } from '../fixture-paths.js';
 
@@ -401,6 +401,11 @@ test(
     });
     const faults: string[] = [];
     one.on('pageerror', (error) => faults.push(error.message));
+    const thumbnailResponses = new Map<string, BrowserResponse>();
+    one.on('response', (response) => {
+      if (response.url().startsWith(base + 'thumbnail/'))
+        thumbnailResponses.set(response.url(), response);
+    });
     const initialLease = one
       .waitForResponse(
         (response) =>
@@ -452,10 +457,12 @@ test(
     for (const background of backgrounds) {
       const url = /^url\("(.*)"\)$/.exec(background)?.[1];
       assert.ok(url, background);
-      const image = await fetch(url);
-      assert.equal(image.status, 200, background);
-      assert.equal(image.headers.get('content-type'), 'image/jpeg');
-      assert.ok((await image.arrayBuffer()).byteLength > 100);
+      const image =
+        thumbnailResponses.get(url) ??
+        (await one.waitForResponse((response) => response.url() === url));
+      assert.equal(image.status(), 200, background + '\n' + diagnostics);
+      assert.equal(image.headers()['content-type'], 'image/jpeg');
+      assert.ok((await image.body()).byteLength > 100);
     }
     const wave = one.locator('[data-item="clip:tone-clip"] .clip-waveform');
     const firstCanvas = await wave.elementHandle();
