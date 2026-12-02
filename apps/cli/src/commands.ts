@@ -419,6 +419,7 @@ const commands = {
     args: '<transcript.json> --output <new.srt|new.vtt>',
     options: ['output'],
   },
+  'skills install': { args: '', options: [] },
   doctor: { args: '', options: ['compact'] },
   'models inspect': { args: '', options: [] },
   'models install': { args: '<bandit-v2>', options: [] },
@@ -526,6 +527,11 @@ export function printHelp(positionals: string[], json: boolean | undefined) {
       ? [
           '  --ui opens a local browser and requires --watch. With --json it prints the preview and status URLs.',
           '  --no-open and repeatable --watch-file require --ui. Watch file paths are relative to the definition.',
+        ]
+      : []),
+    ...(['skills', 'skills install'].includes(scope)
+      ? [
+          '  Install the video-editor skill into .agents/skills/ in the current directory.',
         ]
       : []),
   ].join('\n');

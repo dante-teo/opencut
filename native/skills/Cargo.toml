@@ -1,0 +1,12 @@
+[package]
+name = "opencut-skills"
+version = "0.1.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+rustix = { version = "1", features = ["fs"] }
+serde_json = "1"
+tempfile = "3"

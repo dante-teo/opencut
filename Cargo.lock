@@ -658,6 +658,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "opencut-skills"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "rustix"
 version = "1.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"

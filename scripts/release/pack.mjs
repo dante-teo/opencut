@@ -212,6 +212,7 @@ function auditNative(path) {
     ].map((name) => join(path, 'node_modules/@opencut/media/dist', name)),
     join(path, 'dist/system-probe'),
     join(path, 'dist/opencut-live-preview'),
+    join(path, 'dist/opencut-skills'),
   ];
   for (const file of binaries) {
     if (run(file, ['--version']).trim() !== version)

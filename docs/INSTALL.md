@@ -36,6 +36,25 @@ opencut preview frame opening-card.video.ts --frame 0 -o preview.png
 opencut render opening-card.video.ts -o final.mp4
 ```
 
+## Install the agent skill in a project
+
+Run this from the project directory you want to use with Codex or another
+agent that discovers project skills in `.agents/skills`.
+
+```sh
+opencut skills install
+```
+
+OpenCut copies the bundled `video-editor` skill and its references into
+`.agents/skills/video-editor` in the current directory. The skill is ready
+for the agent to discover when you open that project. Installation works
+offline. Links to extended OpenCut guides and examples open on GitHub.
+
+Running the command again succeeds when the bundled files match. If they
+differ, move the existing skill folder aside and rerun the command to install
+the bundled version. Use `opencut skills install --json` to get the absolute
+`path` and a `status` of `installed` or `already-installed`.
+
 ## Move from OpenCut Review
 
 OpenCut Review, the Electron preview app, has been retired. To open an existing

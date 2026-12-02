@@ -1,5 +1,8 @@
 # OpenCut CLI
 
+Run `opencut skills install` from a project directory to make the bundled
+`video-editor` skill available there under `.agents/skills/video-editor`.
+
 Run `opencut doctor --json --compact` for capability status and next steps
 in the environment that will render. Use `opencut doctor --json` for the
 full report. Read `media.hint` if `media.ready` is false. Dialogue and

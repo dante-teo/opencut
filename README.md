@@ -18,6 +18,12 @@ brew install dante-teo/tap/opencut
 See the [installation guide](docs/INSTALL.md) for system requirements,
 the bundled SDK, and optional AI model setup.
 
+To use OpenCut with a coding agent, run this from your project directory.
+
+```sh
+opencut skills install
+```
+
 ## Preview and render
 
 Open a `.video.ts` project in the browser and keep editing while Live Preview

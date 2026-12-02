@@ -22,6 +22,13 @@ including when picture is cached. Use `--json` for machine output and SIGINT
 or SIGTERM to cancel foreground work. Render runs in the CLI with FFmpeg
 subprocesses.
 
+## Install the project agent skill
+
+Run `opencut skills install` from your project directory to install the
+bundled `video-editor` skill at `.agents/skills/video-editor`. See the
+[installation guide](INSTALL.md#install-the-agent-skill-in-a-project) for
+agent discovery, repeat installs, and JSON output.
+
 ## Encoder selection and render progress
 
 ```sh

@@ -1,17 +1,29 @@
 import { spawnSync } from 'node:child_process';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
-import { describe, expect, it } from 'vitest';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { getApplicationInfo } from '@opencut/core';
 
 const entry = fileURLToPath(
   new URL('../../apps/cli/dist/index.js', import.meta.url),
 );
-const run = (...args: string[]) =>
+const runIn = (cwd: string, ...args: string[]) =>
   spawnSync(process.execPath, [entry, ...args], {
     encoding: 'utf8',
-    cwd: tmpdir(),
+    cwd,
   });
+const run = (...args: string[]) => runIn(tmpdir(), ...args);
 
 describe('standalone built CLI', () => {
   it.each([[], ['--help'], ['-h'], ['--help', '--version']])(
@@ -154,6 +166,7 @@ describe('standalone built CLI', () => {
   );
 
   it.each([
+    ['skills', 'install', 'other'],
     ['probe'],
     ['probe', 'a.mp4', 'extra'],
     ['probe', 'a.mp4', '--output', 'out.png'],
@@ -202,5 +215,77 @@ describe('standalone built CLI', () => {
     expect(result.status).toBe(1);
     expect(result.stdout).toBe('');
     expect(result.stderr).toContain("'ffprobe' was not found on PATH");
+  });
+});
+
+describe('project agent skill installation', () => {
+  let project: string;
+  let destination: string;
+
+  beforeEach(() => {
+    project = realpathSync(mkdtempSync(join(tmpdir(), 'opencut skill ')));
+    destination = join(project, '.agents', 'skills', 'video-editor');
+  });
+
+  afterEach(() => rmSync(project, { recursive: true, force: true }));
+
+  it('installs the bundled skill and recognizes repeat installs', () => {
+    const result = runIn(project, 'skills', 'install', '--json');
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      ok: true,
+      path: destination,
+      status: 'installed',
+    });
+    const bundledReferences = new URL(
+      '../../skills/video-editor/references/',
+      import.meta.url,
+    );
+    expect(readdirSync(join(destination, 'references')).sort()).toEqual(
+      readdirSync(bundledReferences).sort(),
+    );
+    const skill = readFileSync(join(destination, 'SKILL.md'), 'utf8');
+    expect(skill).toContain('name: video-editor');
+    expect(skill).toContain('](references/cli.md)');
+    expect(skill).toContain(
+      '](https://github.com/dante-teo/opencut/blob/main/docs/INSTALL.md)',
+    );
+    expect(
+      readFileSync(join(destination, 'references', 'workflow.md'), 'utf8'),
+    ).toContain(
+      '](https://github.com/dante-teo/opencut/blob/main/examples/video/opening-card.video.ts)',
+    );
+    const repeat = runIn(project, 'skills', 'install', '--json');
+    expect(repeat.status, repeat.stderr).toBe(0);
+    expect(JSON.parse(repeat.stdout).status).toBe('already-installed');
+    expect(readdirSync(join(project, '.agents', 'skills'))).toEqual([
+      'video-editor',
+    ]);
+  });
+
+  it('preserves a project skill with local edits', () => {
+    const result = runIn(project, 'skills', 'install');
+    expect(result.status, result.stderr).toBe(0);
+    const reference = join(destination, 'references', 'cli.md');
+    writeFileSync(reference, '# Project-specific instructions\n');
+    const conflict = runIn(project, 'skills', 'install', '--json');
+    expect(conflict.status).toBe(1);
+    expect(JSON.parse(conflict.stderr).error.message).toContain(
+      'A different skill already exists',
+    );
+    expect(readFileSync(reference, 'utf8')).toBe(
+      '# Project-specific instructions\n',
+    );
+  });
+
+  it('refuses a symlink for the project skills directory', () => {
+    mkdirSync(join(project, '.agents'));
+    const linked = join(project, 'linked');
+    mkdirSync(linked);
+    symlinkSync(linked, join(project, '.agents', 'skills'), 'dir');
+    const result = runIn(project, 'skills', 'install');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('must be a directory inside the project');
+    expect(readdirSync(linked)).toEqual([]);
   });
 });

@@ -75,7 +75,8 @@ if (web.status !== 0)
 for (const file of ['index.html', 'style.css'])
   copyFileSync(new URL(file, previewWeb), 'dist/live-web/' + file);
 
-const live = spawnSync(
+const nativeBinaries = ['opencut-live-preview', 'opencut-skills'];
+const native = spawnSync(
   'cargo',
   [
     'build',
@@ -85,21 +86,22 @@ const live = spawnSync(
     '../../target',
     '--locked',
     '--release',
-    '-p',
-    'opencut-live-preview',
+    ...nativeBinaries.flatMap((name) => ['-p', name]),
   ],
   { stdio: 'inherit' },
 );
-if (live.error) throw live.error;
-if (live.status !== 0)
-  throw new Error('Could not build the Live Preview service.');
-const liveBinary = 'dist/opencut-live-preview';
-const stagedLiveBinary = liveBinary + '.' + process.pid + '.tmp';
-try {
-  // Replace the file atomically so a running preview keeps its signed executable.
-  copyFileSync('../../target/release/opencut-live-preview', stagedLiveBinary);
-  chmodSync(stagedLiveBinary, 0o755);
-  renameSync(stagedLiveBinary, liveBinary);
-} finally {
-  rmSync(stagedLiveBinary, { force: true });
+if (native.error) throw native.error;
+if (native.status !== 0)
+  throw new Error('Could not build the native CLI tools.');
+for (const name of nativeBinaries) {
+  const binary = 'dist/' + name;
+  const stagedBinary = binary + '.' + process.pid + '.tmp';
+  try {
+    // Replace the file atomically so a running tool keeps its signed executable.
+    copyFileSync('../../target/release/' + name, stagedBinary);
+    chmodSync(stagedBinary, 0o755);
+    renameSync(stagedBinary, binary);
+  } finally {
+    rmSync(stagedBinary, { force: true });
+  }
 }
