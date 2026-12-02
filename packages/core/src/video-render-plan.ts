@@ -1,4 +1,5 @@
 import { lstat, realpath, statfs } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import {
   inspectTimelineRender,
@@ -11,7 +12,7 @@ import {
 import { usesLayerTransform } from '@opencut/shared';
 import { compileVideoInput } from './video-files.js';
 import { findMediaEntry, mediaCacheMissReason } from './video-media-cache.js';
-import { missing } from './video-integrity.js';
+import { ifPresent, missing } from './video-integrity.js';
 import { videoInputIdentity } from './video-input.js';
 import { processingSettings } from './video-processing.js';
 import type { RecipePlanStep } from './video-processing.js';
@@ -25,6 +26,8 @@ import {
   sourceWindowReport,
 } from './render-source-sampling.js';
 import { originalRecipeTime } from './video-recipe.js';
+import { buildReceiptsDirectory } from './video-build.js';
+import { deliveryReportPath } from './video-render-report.js';
 
 async function freeSpace(directory: string) {
   let path = resolve(directory);
@@ -61,9 +64,13 @@ export async function planVideoRender(
     burnSubtitles = true,
     pictureCacheDirectory,
     sourceSamples,
+    scratchBudgetBytes,
     quality = 'quality',
     ...controls
-  }: VideoRenderOptions & { sourceSamples?: boolean | undefined } = {},
+  }: VideoRenderOptions & {
+    sourceSamples?: boolean | undefined;
+    scratchBudgetBytes?: number | undefined;
+  } = {},
 ) {
   const signal = controls.signal ?? new AbortController().signal;
   const recipeSteps: RecipePlanStep[] = [];
@@ -134,6 +141,7 @@ export async function planVideoRender(
       }),
     },
   );
+  let observedPictureBytes = 0;
   let savedPicture:
     | {
         id?: string;
@@ -157,6 +165,8 @@ export async function planVideoRender(
       };
     else {
       const found = await findMediaEntry(cache, version, 'mp4', signal);
+      if (found)
+        observedPictureBytes += (await lstat(found.entry.metadata.path)).size;
       if (found?.directory === join(cache, version) && controls.overwrite)
         await protectRenderInputs(
           video,
@@ -200,7 +210,10 @@ export async function planVideoRender(
             ? { status: 'reuse', reason: 'scheduled-earlier-range' }
             : earlier;
       else {
-        decision = (await findMediaEntry(cache, key, 'mkv', signal))
+        const found = await findMediaEntry(cache, key, 'mkv', signal);
+        if (found)
+          observedPictureBytes += (await lstat(found.entry.metadata.path)).size;
+        decision = found
           ? { status: 'reuse', reason: 'verified-cache-entry' }
           : {
               status: 'rebuild',
@@ -246,6 +259,7 @@ export async function planVideoRender(
       recipeRoot,
       ...(pictureCacheDirectory ? [resolve(pictureCacheDirectory)] : []),
       ...(audioMixCacheDirectory ? [resolve(audioMixCacheDirectory)] : []),
+      ...(video.layoutAssertions?.length ? [tmpdir()] : []),
     ]),
   ];
   const sourcePaths = new Set([
@@ -320,11 +334,137 @@ export async function planVideoRender(
     pictureIntermediates,
     transformIntermediates,
     audioIntermediates,
+    graphicsCache:
+      cache &&
+      pictureFramesToBuild &&
+      [
+        ...plan.visualClips,
+        ...(plan.visualTransitions?.flatMap(({ layers }) => layers) ?? []),
+      ].some(({ graphic }) => graphic)
+        ? Math.min(256 * 1024 ** 2, transformIntermediates)
+        : 0,
     stagedDelivery: delivery * (savedPicture?.status === 'save' ? 2 : 1),
   };
   const peakScratchBytes = Object.values(components).reduce(
     (sum, bytes) => sum + bytes,
     0,
+  );
+  const temporary = {
+    success: 'removed',
+    failure: 'removed',
+    cancellation: 'removed',
+  };
+  const persistent = {
+    success: 'retained',
+    failure: 'completed-entries-retained',
+    cancellation: 'completed-entries-retained',
+  };
+  const stages = [
+    {
+      stage: 'source-snapshots',
+      directory: outputDirectory,
+      estimatedBytes: sourceCopies,
+      lifecycle: temporary,
+      reclaim: 'automatic',
+    },
+    {
+      stage: 'recipe-outputs',
+      directory: recipeRoot,
+      estimatedBytes: recipeOutputs,
+      lifecycle: persistent,
+      reclaim: 'reviewed-recipe-cleanup',
+    },
+    {
+      stage: 'build-receipts',
+      directory: buildReceiptsDirectory(recipeRoot),
+      estimatedBytes: null,
+      lifecycle: persistent,
+      reclaim: 'protected',
+    },
+    {
+      stage: 'layer-and-audio-intermediates',
+      directory: outputDirectory,
+      estimatedBytes: transformIntermediates + audioIntermediates,
+      lifecycle: temporary,
+      reclaim: 'automatic',
+    },
+    {
+      stage: 'picture-ranges',
+      directory: cache || outputDirectory,
+      estimatedBytes: pictureIntermediates,
+      lifecycle: cache ? persistent : temporary,
+      reclaim: cache ? 'manual-review' : 'automatic',
+    },
+    ...(cache
+      ? [
+          {
+            stage: 'graphic-frame-cache',
+            directory: resolve(pictureCacheDirectory!, 'graphics-v1'),
+            estimatedBytes: components.graphicsCache,
+            lifecycle: persistent,
+            reclaim: 'manual-review',
+          },
+        ]
+      : []),
+    ...(savedPicture?.status === 'save'
+      ? [
+          {
+            stage: 'saved-picture',
+            directory: cache,
+            estimatedBytes: delivery,
+            lifecycle: persistent,
+            reclaim: 'manual-review',
+          },
+        ]
+      : []),
+    ...(audioMixCacheDirectory && audioIntermediates
+      ? [
+          {
+            stage: 'audio-mix-cache',
+            directory: resolve(audioMixCacheDirectory, 'audio-mix-v1'),
+            estimatedBytes: null,
+            lifecycle: persistent,
+            reclaim: 'manual-review',
+          },
+        ]
+      : []),
+    ...(video.layoutAssertions?.length
+      ? [
+          {
+            stage: 'layout-checks',
+            directory: tmpdir(),
+            estimatedBytes: null,
+            lifecycle: temporary,
+            reclaim: 'automatic',
+          },
+        ]
+      : []),
+    {
+      stage: 'delivery-staging',
+      directory: outputDirectory,
+      estimatedBytes: delivery,
+      lifecycle: temporary,
+      reclaim: 'automatic',
+    },
+    {
+      stage: 'delivery',
+      paths: [resolve(output), deliveryReportPath(output)],
+      estimatedBytes: delivery,
+      lifecycle: {
+        success: 'published',
+        failure: 'previous-delivery-preserved',
+        cancellation: 'previous-delivery-preserved',
+      },
+      reclaim: 'protected',
+    },
+  ].map((stage) => ({
+    ...stage,
+    writes: savedPicture?.status !== 'blocked' && stage.estimatedBytes !== 0,
+  }));
+  const [existingDelivery, existingReport] = await Promise.all(
+    [resolve(output), deliveryReportPath(output)].map((path) =>
+      ifPresent(lstat(path)),
+    ),
   );
   const composition = {
     width: plan.width,
@@ -508,8 +648,30 @@ export async function planVideoRender(
     ...(savedPicture && { savedPicture }),
     storage: {
       estimated: true,
+      estimateKind: 'conservative-allocation-model',
       peakScratchBytes,
+      estimatedDeliveryBytes: delivery,
       components,
+      stages,
+      observed: {
+        verifiedRecipeMediaBytes: recipeSteps.reduce(
+          (sum, step) => sum + (step.observedBytes ?? 0),
+          0,
+        ),
+        verifiedPictureMediaBytes: observedPictureBytes,
+        ...(existingDelivery?.isFile() && {
+          existingDeliveryBytes: existingDelivery.size,
+        }),
+        ...(existingReport?.isFile() && {
+          existingReportBytes: existingReport.size,
+        }),
+      },
+      ...(scratchBudgetBytes !== undefined && {
+        budget: {
+          limitBytes: scratchBudgetBytes,
+          accounting: 'cumulative-metered-writes',
+        },
+      }),
       method:
         'Sum of estimated overlapping allocations using raw lossless frame equivalents, source file sizes and bitrate or 0.1 bits per pixel per delivery frame. Compression, filesystem cloning and staging can change actual use.',
       filesystems: await Promise.all(requestedDirectories.map(freeSpace)),

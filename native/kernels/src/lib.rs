@@ -1,3 +1,4 @@
+pub mod cleanup;
 pub mod compositor;
 pub mod dialogue;
 pub mod grade;

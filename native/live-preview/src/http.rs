@@ -48,6 +48,7 @@ pub fn router(web: Web, token: &str) -> Router {
         .route(&format!("{prefix}/static/{{name}}"), get(asset))
         .route(&format!("{prefix}/events"), get(events))
         .route(&format!("{prefix}/snapshot"), get(snapshot))
+        .route(&format!("{prefix}/status"), get(status))
         .route(&format!("{prefix}/preview"), post(preview))
         .route(&format!("{prefix}/lease"), post(lease))
         .route(&format!("{prefix}/retry"), post(retry))
@@ -127,6 +128,17 @@ async fn events(State(web): State<Web>) -> Response {
 async fn snapshot(State(web): State<Web>) -> Response {
     let current = web.updates.borrow().clone();
     ([(header::CACHE_CONTROL, "no-store")], Json(&*current)).into_response()
+}
+
+async fn status(State(web): State<Web>) -> Response {
+    let (sender, receiver) = oneshot::channel();
+    if web.controls.try_send(Control::Status(sender)).is_err() {
+        return busy();
+    }
+    match receiver.await {
+        Ok(result) => ([(header::CACHE_CONTROL, "no-store")], Json(result)).into_response(),
+        Err(_) => busy(),
+    }
 }
 
 async fn thumbnail(

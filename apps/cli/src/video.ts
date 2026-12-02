@@ -19,7 +19,7 @@ import { writeRenderProgress } from './render-progress.js';
 import { withCommandCancellation } from './cancellation.js';
 import { commandUsage, type CommandOptions } from './commands.js';
 import { parseProcessingControls } from './recipe-options.js';
-import { UsageError } from './usage.js';
+import { positiveIntegerOption, UsageError } from './usage.js';
 import { readParams } from './json-argument.js';
 import { parseRenderControls, parseRenderQuality } from './render-options.js';
 
@@ -100,7 +100,12 @@ export function runVideoCommand(
       command,
       file,
       values,
-      { ...controls, ...(workers && { pictureWorkers: Number(workers) }) },
+      {
+        ...controls,
+        ...(workers && {
+          pictureWorkers: values['scratch-budget-bytes'] ? 1 : Number(workers),
+        }),
+      },
       onProgress,
     ),
   );
@@ -139,6 +144,11 @@ async function executeVideoCommand(
       return;
     }
     const processing = parseProcessingControls(values);
+    const scratchBudgetBytes = positiveIntegerOption(
+      'scratch-budget-bytes',
+      values['scratch-budget-bytes'],
+    );
+    if (scratchBudgetBytes !== undefined) processing.concurrency = 1;
     const recipeProcessing: VideoProcessingProgress[] = [];
     processing.onProgress = (event) => {
       if (values.json) {
@@ -172,6 +182,7 @@ async function executeVideoCommand(
           signal,
           pictureCacheDirectory,
           pictureVersion,
+          scratchBudgetBytes,
           sourceSamples: values['source-samples'],
         }),
       );

@@ -3,7 +3,11 @@ import { access, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import type { BigIntStats } from 'node:fs';
 import { resolve } from 'node:path';
-import { renderToolCommand, trackRenderProcess } from './render-budget.js';
+import {
+  renderDiskBudgetError,
+  renderToolCommand,
+  trackRenderProcess,
+} from './render-budget.js';
 
 export class MediaError extends Error {
   override name = 'MediaError';
@@ -142,11 +146,7 @@ export async function runMediaTool(
           error &&
           (error.signal === 'SIGXFSZ' || /File too large/i.test(diagnostics))
         ) {
-          reject(
-            new MediaError('Render exceeded its temporary disk budget.', {
-              cause: error,
-            }),
-          );
+          reject(renderDiskBudgetError(control?.stage));
           return;
         }
         // The guest scaler can log a failed lookup even when its hardware

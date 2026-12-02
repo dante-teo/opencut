@@ -80,6 +80,7 @@ export async function fileLease(
   path: string,
   signal?: AbortSignal,
   wait = true,
+  mode: 'write' | 'read' | 'exclusive' = 'write',
 ) {
   const { DatabaseSync } = await import('node:sqlite');
   const database = new DatabaseSync(path);
@@ -87,7 +88,18 @@ export async function fileLease(
     for (;;) {
       signal?.throwIfAborted();
       try {
-        database.exec('BEGIN IMMEDIATE');
+        if (mode === 'read') {
+          database.exec('BEGIN');
+          try {
+            database.prepare('SELECT count(*) FROM sqlite_master').get();
+          } catch (error) {
+            database.exec('ROLLBACK');
+            throw error;
+          }
+        } else
+          database.exec(
+            mode === 'exclusive' ? 'BEGIN EXCLUSIVE' : 'BEGIN IMMEDIATE',
+          );
         return () => database.close();
       } catch (error) {
         if (!(

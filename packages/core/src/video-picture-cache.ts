@@ -1,6 +1,7 @@
 import { mkdir, realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import {
+  accountRenderFile,
   MediaError,
   recipeBackendVersion,
   SourceChangedError,
@@ -60,7 +61,11 @@ export async function openPictureCache(
         key,
         'mkv',
         signal,
-        encode,
+        async (path) => {
+          const metadata = await encode(path);
+          await accountRenderFile(path);
+          return metadata;
+        },
       );
       return { path: entry.metadata.path, reused };
     },

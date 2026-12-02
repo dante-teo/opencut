@@ -101,6 +101,28 @@ export function buildReceiptsDirectory(cache: string) {
   return join(cache, '.builds-v1');
 }
 
+export const recipeCleanupLeasePath = (cache: string) =>
+  join(cache, '.cleanup-v1.sqlite');
+
+export async function withRecipeCacheUse<T>(
+  cache: string,
+  signal: AbortSignal | undefined,
+  use: () => Promise<T>,
+) {
+  await mkdir(cache, { recursive: true, mode: 0o700 });
+  const release = await fileLease(
+    recipeCleanupLeasePath(cache),
+    signal,
+    true,
+    'read',
+  );
+  try {
+    return await use();
+  } finally {
+    release?.();
+  }
+}
+
 export async function prepareVideoBuild(
   {
     path,
@@ -280,6 +302,16 @@ export async function checkpointCompilation(
   signal: AbortSignal | undefined,
   compile: (record: (stage: Stage) => Promise<void>) => Promise<CompiledVideo>,
 ) {
+  return withRecipeCacheUse(build.cache, signal, () =>
+    compileCheckpoint(build, signal, compile),
+  );
+}
+
+async function compileCheckpoint(
+  build: BuildIdentity,
+  signal: AbortSignal | undefined,
+  compile: (record: (stage: Stage) => Promise<void>) => Promise<CompiledVideo>,
+) {
   const {
     directory,
     inputs,
@@ -363,6 +395,21 @@ export async function checkpointRender<T extends object>(
 ): Promise<T & { outputFingerprint?: FileFingerprint }> {
   const build = checkpoints.get(video);
   if (!build) return render();
+  return withRecipeCacheUse(build.cache, signal, () =>
+    renderCheckpoint(build, output, settings, signal, render),
+  );
+}
+
+async function renderCheckpoint<T extends object>(
+  build: BuildIdentity,
+  output: string,
+  settings: unknown,
+  signal: AbortSignal | undefined,
+  render: (
+    scratch?: string,
+    onVerified?: (path: string) => Promise<FileFingerprint>,
+  ) => Promise<T>,
+) {
   const parent = await realpath(dirname(resolve(output)));
   const destination = join(parent, basename(output));
   const base = join(build.directory, `render-${hashJson(destination)}`);
@@ -623,6 +670,30 @@ export async function* readCompileReceipts(
           : undefined,
     };
   }
+}
+
+/** Keep inputs to deliveries and to render attempts whose ownership is unresolved. */
+export async function buildRetainsRecipeMedia(
+  directory: string,
+  signal?: AbortSignal,
+) {
+  for (const name of (await ifPresent(readdir(directory))) ?? []) {
+    signal?.throwIfAborted();
+    if (!/^render-[a-f0-9]{64}\.json$/.test(name)) continue;
+    const parsed = renderSchema.safeParse(
+      await readCheckpoint(join(directory, name)),
+    );
+    if (!parsed.success) return true;
+    const { output, state, verified, published } = parsed.data;
+    if (state === 'rendering') return true;
+    if (
+      (state === 'rendered' || verified || published) &&
+      ((await ifPresent(lstat(output))) ||
+        (await ifPresent(lstat(output + '.render.json'))))
+    )
+      return true;
+  }
+  return false;
 }
 
 /** Read historical build and publish receipts for one definition. */

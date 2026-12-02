@@ -71,8 +71,6 @@ export async function runInspectionCommand(
   );
   const processing = parseProcessingControls(values);
   if (command === 'preview') {
-    if (values.ui && values.json)
-      throw new UsageError('--ui and --json are mutually exclusive.');
     if (!values.ui && (values['no-open'] || values['watch-file']))
       throw new UsageError('--no-open and --watch-file require --ui.');
     if (!values.watch) throw new UsageError(`Usage: ${commandUsage(command)}`);

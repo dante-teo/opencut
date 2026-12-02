@@ -39,6 +39,11 @@ type PictureClock = Time & { start: number; end: number };
 type PicturePlacement = { x: number; y: number; hold: boolean };
 
 interface Kernels {
+  removeReviewedCacheEntry(
+    path: string,
+    stage: string,
+    files: { name: string; identity: string; bytes: number }[],
+  ): { removedBytes: number; error?: string; retainedPath?: string };
   scalePreviewGroup(
     style: VisualGroup,
     projectWidth: number,

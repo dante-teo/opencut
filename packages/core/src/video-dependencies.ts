@@ -1,17 +1,28 @@
-import { lstat, readdir, realpath, stat } from 'node:fs/promises';
+import {
+  lstat,
+  mkdtemp,
+  readdir,
+  realpath,
+  rmdir,
+  stat,
+} from 'node:fs/promises';
+import { nativeKernels } from '@opencut/media/native-kernels';
 import { basename, dirname, relative, resolve, join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { compileGraphic } from './video-graphics.js';
-import { readVideoInput } from './video-files.js';
+import { compileVideoInput, readVideoInput } from './video-files.js';
 import { parseVideoDefinition } from './video-definition.js';
 import type { ScriptImport } from './video-script.js';
 import { scanPackageImports } from './video-package-imports.js';
-import { ifPresent } from './video-integrity.js';
+import { fileLease, hashJson, ifPresent } from './video-integrity.js';
 import { videoRecipeCacheDirectory } from './video-processing.js';
+import type { RecipePlanStep } from './video-processing.js';
 import {
   buildReceiptsDirectory,
+  buildRetainsRecipeMedia,
   listDefinitionBuildArtifacts,
   readCompileReceipts,
+  recipeCleanupLeasePath,
 } from './video-build.js';
 import { mediaStageDirectory, readMediaEntry } from './video-media-cache.js';
 import type { MediaFingerprint } from './video-media-cache.js';
@@ -386,6 +397,17 @@ export async function inspectVideoDependencies(
       byteTotals.unclassified += bytes;
     else byteTotals.dependencies += bytes;
   }
+  const cleanupPlan =
+    options.cleanupPlan &&
+    (await planRecipeCleanup(
+      cache,
+      path,
+      inventory,
+      dependenciesComplete && diagnostics.length === 0,
+      cacheFingerprints,
+      options.params,
+      signal,
+    ));
   return {
     inspectionVersion: 1,
     definitionPath: path,
@@ -395,20 +417,12 @@ export async function inspectVideoDependencies(
     files: inventory,
     byteTotals,
     diagnostics,
-    ...(options.cleanupPlan && {
-      cleanupPlan: await planRecipeCleanup(
-        cache,
-        path,
-        inventory,
-        dependenciesComplete,
-        cacheFingerprints,
-        signal,
-      ),
-    }),
+    ...(cleanupPlan && { cleanupPlan }),
   };
 }
 
 const recipeKey = /^[a-f0-9]{64}$/;
+type CacheFile = { name: string; identity: string; bytes: number };
 
 async function planRecipeCleanup(
   cache: string,
@@ -420,6 +434,7 @@ async function planRecipeCleanup(
   }[],
   dependenciesComplete: boolean,
   cacheFingerprints: ReadonlyMap<string, MediaFingerprint>,
+  params?: unknown,
   signal?: AbortSignal,
 ) {
   const root = (await ifPresent(realpath(cache))) ?? cache;
@@ -433,12 +448,40 @@ async function planRecipeCleanup(
   >();
   const incompleteReceipts: string[] = [];
   const protectedKeys = new Set<string>();
+  const deliveryKeys = new Set<string>();
+  const currentKeys = new Set<string>();
+  const currentSteps: RecipePlanStep[] = [];
+  let currentBuildError: string | undefined;
+  if (dependenciesComplete) {
+    try {
+      await compileVideoInput(definition, {
+        params,
+        signal,
+        processing: { cacheDirectory: root },
+        recipePlan: { steps: currentSteps, pendingSources: new Map() },
+      });
+    } catch (error) {
+      signal?.throwIfAborted();
+      currentBuildError =
+        error instanceof Error ? error.message : String(error);
+    }
+  }
+  const unknownSteps = new Set<string>();
+  for (const { key, assetId, step } of currentSteps)
+    if (key) currentKeys.add(key);
+    else unknownSteps.add(JSON.stringify([assetId, step]));
   const recordedInputs = new Set<string>();
   for await (const { path, receipt } of readCompileReceipts(root, signal)) {
     if (!receipt || receipt.state === 'compiling')
       incompleteReceipts.push(path);
     if (!receipt) continue;
-    for (const { key, format } of receipt.steps) {
+    const ours = receipt.definition === definition;
+    const retainsMedia =
+      ours && (await buildRetainsRecipeMedia(dirname(path), signal));
+    for (const { key, format, assetId, step } of receipt.steps) {
+      if (retainsMedia) deliveryKeys.add(key);
+      if (ours && unknownSteps.has(JSON.stringify([assetId, step])))
+        currentKeys.add(key);
       const recipe = recorded.get(key) ?? {
         owners: new Set<string>(),
         formats: new Set<string>(),
@@ -482,11 +525,12 @@ async function planRecipeCleanup(
     referencedBy?: string[];
   };
   const keep: Item[] = [];
-  const eligible: Item[] = [];
+  const eligible: (Item & { bytes: number; files: CacheFile[] })[] = [];
   const uncertain: Item[] = [];
   const names = (await ifPresent(readdir(root)))?.sort() ?? [];
   const ownershipComplete =
     dependenciesComplete &&
+    currentBuildError === undefined &&
     !incompleteReceipts.length &&
     !unreadableBuildInputs.length;
   const scanned = new Set<string>();
@@ -508,13 +552,18 @@ async function planRecipeCleanup(
       ? 'contains-project-input-or-delivery'
       : referencedBy.some((owner) => owner !== definition)
         ? 'referenced-by-another-timeline'
-        : undefined;
+        : deliveryKeys.has(key)
+          ? 'referenced-by-delivery-or-render-attempt'
+          : currentKeys.has(key)
+            ? 'referenced-by-current-timeline'
+            : undefined;
     if (keepReason) {
       keep.push({ ...item, reason: keepReason });
       continue;
     }
 
     const [format, extra] = recipe?.formats ?? [];
+    let files: CacheFile[] | undefined;
     let uncertainReason: string | undefined;
     if (!referencedBy.length) uncertainReason = 'no-build-ownership-record';
     else if (!ownershipComplete)
@@ -529,15 +578,23 @@ async function planRecipeCleanup(
       !contents.includes(join(path, 'result.json')) ||
       !contents.includes(join(path, `media.${format}`)) ||
       (await readdir(path)).length !== 2 ||
-      !(await readMediaEntry(path, key, format, signal, {
-        fingerprint: cacheFingerprints.get(join(cache, key, `media.${format}`)),
-      }))
+      !(files = await verifiedCleanupFiles(
+        path,
+        key,
+        format,
+        cacheFingerprints.get(join(cache, key, `media.${format}`)),
+        signal,
+      ))
     )
       uncertainReason = 'unverified-cache-directory';
-    (uncertainReason ? uncertain : eligible).push({
-      ...item,
-      reason: uncertainReason ?? 'verified-cache-owned-by-this-timeline',
-    });
+    if (uncertainReason) uncertain.push({ ...item, reason: uncertainReason });
+    else if (files)
+      eligible.push({
+        ...item,
+        files,
+        bytes: files.reduce((sum, file) => sum + file.bytes, 0),
+        reason: 'verified-unused-cache-owned-by-this-timeline',
+      });
   }
   const buildReceipts = buildReceiptsDirectory(root) + sep;
   for (const file of inventory) {
@@ -548,11 +605,141 @@ async function planRecipeCleanup(
     else uncertain.push({ ...item, reason: 'outside-recipe-ownership-scope' });
   }
   return {
+    planVersion: 1,
+    planId: hashJson([definition, root, eligible]),
     recipeCache: root,
     incompleteReceipts,
     unreadableBuildInputs,
+    ...(currentBuildError && { currentBuildError }),
     keep,
     eligible,
+    eligibleBytes: eligible.reduce((total, item) => total + item.bytes, 0),
     uncertain,
   };
+}
+
+async function cleanupFile(
+  path: string,
+  name: string,
+): Promise<CacheFile | undefined> {
+  const file = join(path, name);
+  const stats = await ifPresent(lstat(file));
+  if (!stats?.isFile() || stats.nlink !== 1) return;
+  const identity = videoInputIdentity(file);
+  if (identity) return { name, identity, bytes: stats.size };
+}
+
+async function verifiedCleanupFiles(
+  path: string,
+  key: string,
+  format: string,
+  fingerprint: MediaFingerprint | undefined,
+  signal?: AbortSignal,
+) {
+  const media = `media.${format}`;
+  const files = await Promise.all(
+    [media, 'result.json'].map((name) => cleanupFile(path, name)),
+  );
+  if (!files.every((file) => file !== undefined)) return;
+  const entry = await readMediaEntry(path, key, format, signal, {
+    fingerprint,
+  });
+  if (entry?.identity !== files[0]?.identity) return;
+  if ((await cleanupFile(path, 'result.json'))?.identity === files[1]?.identity)
+    return files;
+}
+
+export async function applyVideoCleanup(
+  file: string,
+  options: Options & { planId: string; dryRun?: boolean | undefined },
+) {
+  const { signal, planId, dryRun = false } = options;
+  const inspect = () =>
+    inspectVideoDependencies(file, { ...options, cleanupPlan: true });
+  const initial = await inspect();
+  const result = async (inspection: Awaited<ReturnType<typeof inspect>>) => {
+    const plan = inspection.cleanupPlan!;
+    const base = {
+      event: 'dependency-cleanup',
+      definitionPath: inspection.definitionPath,
+      planId,
+      currentPlanId: plan.planId,
+      eligibleBytes: plan.eligibleBytes,
+    };
+    if (plan.planId !== planId)
+      return {
+        ...base,
+        status: 'plan-changed',
+        removedBytes: 0,
+        removed: [],
+        skipped: [],
+      };
+    if (dryRun)
+      return {
+        ...base,
+        status: 'dry-run',
+        removedBytes: 0,
+        wouldRemove: plan.eligible,
+        removed: [],
+        skipped: [],
+      };
+    const removed: { path: string; bytes: number }[] = [];
+    const skipped: { path: string; reason: string; retainedPath?: string }[] =
+      [];
+    let removedBytes = 0;
+    for (const item of plan.eligible) {
+      signal?.throwIfAborted();
+      const stage = await mkdtemp(join(plan.recipeCache, '.cleanup-'));
+      try {
+        const {
+          removedBytes: bytes,
+          error,
+          retainedPath,
+        } = nativeKernels().removeReviewedCacheEntry(
+          item.path,
+          stage,
+          item.files,
+        );
+        if (error)
+          skipped.push({
+            path: item.path,
+            reason: error,
+            ...(retainedPath && { retainedPath }),
+          });
+        if (bytes) removed.push({ path: item.path, bytes });
+        removedBytes += bytes;
+      } finally {
+        await rmdir(stage).catch(() => {});
+      }
+    }
+    return {
+      ...base,
+      status: skipped.length ? 'partial' : 'applied',
+      removed,
+      removedBytes,
+      skipped,
+    };
+  };
+  const plan = initial.cleanupPlan!;
+  if (dryRun || planId !== plan.planId || !plan.eligible.length)
+    return result(initial);
+  const release = await fileLease(
+    recipeCleanupLeasePath(plan.recipeCache),
+    signal,
+    false,
+    'exclusive',
+  );
+  if (!release)
+    return {
+      event: 'dependency-cleanup',
+      status: 'cache-in-use',
+      definitionPath: initial.definitionPath,
+      planId,
+      removedBytes: 0,
+    };
+  try {
+    return await result(await inspect());
+  } finally {
+    release();
+  }
 }

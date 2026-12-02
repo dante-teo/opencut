@@ -28,6 +28,152 @@ const cli = resolve(process.env.OPENCUT_LIVE_CLI ?? 'apps/cli/dist/index.js');
 const liveFrame = '#picture img[data-generation]';
 const liveVideo = '#picture video[data-generation]';
 
+test(
+  'status reports the built and browser-displayed generations independently',
+  { timeout: 45_000 },
+  async (t) => {
+    await mkdir(fixtureDirectory, { recursive: true });
+    const directory = await mkdtemp(join(fixtureDirectory, 'live-status-'));
+    const edit = join(directory, 'edit.video.ts');
+    const write = (content: string) =>
+      writeFile(
+        edit,
+        'export default ' +
+          JSON.stringify({
+            canvas: {
+              width: 128,
+              height: 72,
+              frameRate: 30,
+              durationFrames: 15,
+            },
+            tracks: [
+              {
+                type: 'text',
+                clips: [{ at: 0, duration: 15, text: { content } }],
+              },
+            ],
+          }),
+      );
+    await write('Original opening');
+    const child = spawn(process.execPath, [
+      cli,
+      'preview',
+      edit,
+      '--watch',
+      '--ui',
+      '--no-open',
+      '--json',
+    ]);
+    const exited = once(child, 'exit');
+    let diagnostics = '';
+    child.stderr.on('data', (chunk: Buffer) => {
+      diagnostics += chunk.toString();
+    });
+    t.after(async () => {
+      child.kill('SIGTERM');
+      await exited;
+      await rm(directory, { recursive: true, force: true });
+    });
+    const { url, statusUrl } = await Promise.race([
+      new Promise<{ url: string; statusUrl: string }>((resolve) => {
+        let stdout = '';
+        child.stdout.on('data', (chunk: Buffer) => {
+          stdout += chunk.toString();
+          if (stdout.includes('\n'))
+            resolve(JSON.parse(stdout.split('\n')[0]!));
+        });
+      }),
+      exited.then(() => {
+        throw new Error(diagnostics);
+      }),
+    ]);
+    const status = async () => {
+      const response = await fetch(statusUrl);
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    async function waitForStatus(
+      predicate: (state: Awaited<ReturnType<typeof status>>) => boolean,
+    ) {
+      const expires = Date.now() + 15_000;
+      for (;;) {
+        const state = await status();
+        if (predicate(state)) return state;
+        assert.ok(
+          Date.now() < expires,
+          JSON.stringify(state) + '\n' + diagnostics,
+        );
+        await delay(50);
+      }
+    }
+    const disconnected = await waitForStatus(
+      (state) => state.buildStatus === 'succeeded',
+    );
+    assert.equal(disconnected.viewerConnected, false);
+    assert.deepEqual(disconnected.viewers, []);
+    const { OPENCUT_LIVE_BROWSER_PATH: executablePath } = process.env;
+    const browser = await chromium.launch(
+      executablePath ? { executablePath } : {},
+    );
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    await page.goto(url);
+    const displayed = (state: Awaited<ReturnType<typeof status>>) =>
+      state.viewers[0]?.displayedFrame;
+    const initial = await waitForStatus(
+      (state) => displayed(state)?.frame === 0,
+    );
+    const generation = displayed(initial).generation;
+    const firstFrame = await fetch(
+      new URL(displayed(initial).evidence.mediaUrl, url),
+    );
+    const originalPng = Buffer.from(await firstFrame.arrayBuffer());
+    const gateEdit = gate();
+    await page.route('**/preview', async (route) => {
+      if (route.request().postDataJSON().generation > generation)
+        await gateEdit.promise;
+      await route.continue();
+    });
+    await write('The new opening');
+    const built = await waitForStatus(
+      (state) => state.latestSuccessfulBuildGeneration > generation,
+    );
+    assert.ok(built.sourceRevision > initial.sourceRevision);
+    assert.equal(displayed(built).generation, generation);
+    gateEdit.open();
+    const edited = await waitForStatus(
+      (state) =>
+        displayed(state)?.generation === built.latestSuccessfulBuildGeneration,
+    );
+    assert.equal(displayed(edited).frame, 0);
+    assert.equal(displayed(edited).evidence.kind, 'frame');
+    const evidence = await fetch(
+      new URL(displayed(edited).evidence.mediaUrl, url),
+    );
+    assert.equal(evidence.headers.get('content-type'), 'image/png');
+    const editedPng = Buffer.from(await evidence.arrayBuffer());
+    assert.notDeepEqual(editedPng, originalPng);
+    assert.deepEqual(
+      editedPng.subarray(0, 8),
+      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    );
+
+    await writeFile(edit, 'export default {');
+    const failed = await waitForStatus(
+      (state) => state.buildStatus === 'failed',
+    );
+    assert.ok(failed.latestBuildGeneration > edited.latestBuildGeneration);
+    assert.equal(failed.buildError.generation, failed.latestBuildGeneration);
+    assert.equal(
+      failed.latestSuccessfulBuildGeneration,
+      edited.latestBuildGeneration,
+    );
+    assert.equal(displayed(failed).generation, edited.latestBuildGeneration);
+    await page.close();
+    await waitForStatus((state) => !state.viewerConnected);
+  },
+);
+
 function gate() {
   let open!: () => void;
   const promise = new Promise<void>((resolve) => {

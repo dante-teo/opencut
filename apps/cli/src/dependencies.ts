@@ -1,21 +1,51 @@
-import { inspectVideoDependencies } from '@opencut/core/video';
+import {
+  applyVideoCleanup,
+  inspectVideoDependencies,
+} from '@opencut/core/video';
 import { withCommandCancellation } from './cancellation.js';
 import { parseProcessingControls } from './recipe-options.js';
 import { readParams } from './json-argument.js';
 import type { CommandOptions } from './commands.js';
 import { withDefinitionConsole } from './video.js';
+import { UsageError } from './usage.js';
 
 export function runDependencies(file: string, values: CommandOptions) {
   return withCommandCancellation(async (signal) => {
     const params = await readParams(values.params, signal);
     const { cacheDirectory: recipeCache } = parseProcessingControls(values);
+    const planId = values['apply-cleanup'];
+    if (values['dry-run'] && planId === undefined)
+      throw new UsageError('--dry-run requires --apply-cleanup.');
+    if (
+      planId !== undefined &&
+      (values['cleanup-plan'] || !/^[a-f0-9]{64}$/.test(planId))
+    )
+      throw new UsageError(
+        '--apply-cleanup requires a reviewed cleanup plan ID from --cleanup-plan.',
+      );
+    const options = {
+      signal,
+      params,
+      recipeCache,
+      artifactRoots: values['artifact-root'],
+      renderReport: values['render-report'],
+    };
+    if (planId !== undefined) {
+      const result = await withDefinitionConsole(() =>
+        applyVideoCleanup(file, {
+          ...options,
+          planId,
+          dryRun: values['dry-run'],
+        }),
+      );
+      console.log(JSON.stringify(result, null, 2));
+      if (result.status !== 'applied' && result.status !== 'dry-run')
+        process.exitCode = 1;
+      return;
+    }
     const result = await withDefinitionConsole(() =>
       inspectVideoDependencies(file, {
-        signal,
-        params,
-        recipeCache,
-        artifactRoots: values['artifact-root'],
-        renderReport: values['render-report'],
+        ...options,
         cleanupPlan: values['cleanup-plan'],
       }),
     );

@@ -54,6 +54,7 @@ const optionTypes = {
   concurrency: { type: 'string' },
   'fail-fast': { type: 'boolean' },
   'temp-bytes': { type: 'string' },
+  'scratch-budget-bytes': { type: 'string' },
   'memory-bytes': { type: 'string' },
   timestamp: { type: 'string' },
   frames: { type: 'string' },
@@ -74,6 +75,7 @@ const optionTypes = {
   'audio-master': { type: 'string' },
   'artifact-root': { type: 'string', multiple: true },
   'cleanup-plan': { type: 'boolean' },
+  'apply-cleanup': { type: 'string' },
   compact: { type: 'boolean' },
   frame: { type: 'string' },
   from: { type: 'string' },
@@ -208,12 +210,14 @@ const commands = {
     options: ['params', ...Object.keys(processingOptionTypes)],
   },
   'inspect dependencies': {
-    args: `${definition} [--artifact-root <directory> ...] [--render-report <report.json>] [--recipe-cache <directory>] [--cleanup-plan] ${params}`,
+    args: `${definition} [--artifact-root <directory> ...] [--render-report <report.json>] [--recipe-cache <directory>] [--cleanup-plan | --apply-cleanup <plan-id> [--dry-run]] ${params}`,
     options: [
       'artifact-root',
       'render-report',
       'recipe-cache',
       'cleanup-plan',
+      'apply-cleanup',
+      'dry-run',
       'params',
     ],
   },
@@ -241,7 +245,7 @@ const commands = {
     ],
   },
   render: {
-    args: `${definition} --output <new.mp4> [--picture-cache <directory> [--picture-version <save|id>] [--picture-workers <1..4>]] [--retry-source-change] [--revision-evidence] [--picture-from <baseline.mp4> [--render-report <report.json>] [--preflight | --fallback]] ${qualityOption} ${mixUsage} ${params}`,
+    args: `${definition} --output <new.mp4> [--scratch-budget-bytes <bytes>] [--picture-cache <directory> [--picture-version <save|id>] [--picture-workers <1..4>]] [--retry-source-change] [--revision-evidence] [--picture-from <baseline.mp4> [--render-report <report.json>] [--preflight | --fallback]] ${qualityOption} ${mixUsage} ${params}`,
     options: [
       ...renderOptions,
       'retry-source-change',
@@ -250,11 +254,12 @@ const commands = {
       'picture-from',
       'render-report',
       'preflight',
+      'scratch-budget-bytes',
     ],
   },
   'render plan': {
-    args: `${definition} --output <delivery.mp4> [--picture-cache <directory> [--picture-version <save|id>] [--picture-workers <1..4>]] [--source-samples] ${qualityOption} ${mixUsage} ${params}`,
-    options: [...renderOptions, 'source-samples'],
+    args: `${definition} --output <delivery.mp4> [--scratch-budget-bytes <bytes>] [--picture-cache <directory> [--picture-version <save|id>] [--picture-workers <1..4>]] [--source-samples] ${qualityOption} ${mixUsage} ${params}`,
+    options: [...renderOptions, 'source-samples', 'scratch-budget-bytes'],
   },
   batch: {
     args: `${definition} --variants <variants.json> --output-dir <directory> [--only <id,id>] [--concurrency <1..8>] [--fail-fast] [--temp-bytes <bytes>] [--memory-bytes <bytes>]`,
@@ -273,7 +278,7 @@ const commands = {
     ],
   },
   preview: {
-    args: `${definition} --watch [--json | --ui [--no-open] [--watch-file <path>]…] [--size <64..1920>] ${qualityOption} ${mixUsage} ${params}`,
+    args: `${definition} --watch [--json] [--ui [--no-open] [--watch-file <path>]…] [--size <64..1920>] ${qualityOption} ${mixUsage} ${params}`,
     options: [
       'watch',
       'ui',
@@ -519,7 +524,7 @@ export function printHelp(positionals: string[], json: boolean | undefined) {
       : []),
     ...(!scope || scope === 'preview'
       ? [
-          '  --ui opens a local browser and requires --watch. --ui and --json are mutually exclusive.',
+          '  --ui opens a local browser and requires --watch. With --json it prints the preview and status URLs.',
           '  --no-open and repeatable --watch-file require --ui. Watch file paths are relative to the definition.',
         ]
       : []),

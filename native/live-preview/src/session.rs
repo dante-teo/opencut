@@ -5,6 +5,7 @@ use crate::{
     watch::{self, FileWatch, Inputs},
 };
 use serde::Deserialize;
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs, io,
@@ -19,6 +20,7 @@ use tokio::{
 
 const DEBOUNCE: Duration = Duration::from_millis(180);
 const LEASE: Duration = Duration::from_secs(120);
+const VIEWER_TIMEOUT: Duration = Duration::from_secs(15);
 const DELIVERY_LEASE: Duration = Duration::from_secs(30);
 const MAX_CLIENTS: usize = 16;
 const MAX_REVISIONS: usize = 6;
@@ -80,6 +82,21 @@ pub struct LeaseRequest {
     pub release: Vec<String>,
     #[serde(default)]
     pub close: bool,
+    #[serde(default)]
+    pub presence: Option<ViewerPresence>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ViewerPresence {
+    displayed: Option<DisplayedFrame>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DisplayedFrame {
+    frame: u64,
+    resource: String,
 }
 
 pub type Rejection = (u16, String);
@@ -88,6 +105,7 @@ type Answer<T> = oneshot::Sender<Result<T, Rejection>>;
 pub enum Control {
     Preview(PreviewRequest, Answer<Media>),
     Lease(LeaseRequest, Answer<()>),
+    Status(oneshot::Sender<Value>),
     ClipPreview {
         generation: u64,
         id: String,
@@ -127,6 +145,7 @@ struct Client {
     latest: u64,
     generation: Option<u64>,
     resources: HashMap<String, Instant>,
+    presence: Option<(Instant, Option<Value>)>,
 }
 
 struct Active {
@@ -221,6 +240,9 @@ pub struct Session {
     next_id: u64,
     restarted: bool,
     timings: bool,
+    source_revision: u64,
+    build_source_revision: u64,
+    successful_build: Option<u64>,
 }
 
 pub struct Service {
@@ -274,6 +296,9 @@ impl Session {
             revisions: BTreeMap::new(),
             release: Vec::new(),
             active: None,
+            source_revision: 1,
+            build_source_revision: 0,
+            successful_build: None,
             watcher: FileWatch::new(paths, notify),
             inputs: Inputs::new(),
             last_inputs: Inputs::new(),
@@ -340,6 +365,7 @@ impl Session {
 
     async fn scan(&mut self) -> io::Result<()> {
         if self.watcher.scan() {
+            self.source_revision += 1;
             self.invalidate().await?;
         }
         Ok(())
@@ -481,6 +507,7 @@ impl Session {
             self.dirty = None;
             self.trim_revisions();
             self.snapshot.generation += 1;
+            self.build_source_revision = self.source_revision;
             self.snapshot.error = None;
             self.inputs.clear();
             self.publish();
@@ -662,6 +689,7 @@ impl Session {
                     },
                 );
                 self.snapshot.candidate = Some(version.clone());
+                self.successful_build = Some(generation);
                 self.watcher.retain(&self.inputs, &self.last_inputs);
                 if version.timeline.frame_count == 0 {
                     self.presentable(generation);
@@ -859,6 +887,9 @@ impl Session {
                 let result = self.lease(request);
                 let _ = answer.send(result);
             }
+            Control::Status(answer) => {
+                let _ = answer.send(self.status());
+            }
             Control::ClipPreview {
                 generation,
                 id,
@@ -919,6 +950,7 @@ impl Session {
             latest: 0,
             generation: None,
             resources: HashMap::new(),
+            presence: None,
         });
         client.seen = Instant::now();
         Ok(client)
@@ -932,6 +964,34 @@ impl Session {
             self.clients.remove(&request.client_id);
             return Ok(());
         }
+        let presence = request.presence.map(|presence| {
+            let displayed = presence.displayed.and_then(|frame| {
+                let generation = request.generation?;
+                let version = &self.revisions.get(&generation)?.version;
+                let key = self.cache.iter().find_map(|(key, id)| {
+                    (id == &frame.resource && Some(&key.revision) == version.revision.as_ref()
+                        && key.start <= frame.frame && frame.frame < key.end).then_some(key)
+                })?;
+                if !request.hold.contains(&frame.resource) {
+                    return None;
+                }
+                let rate = &version.timeline.frame_rate;
+                Some(json!({
+                    "generation": generation,
+                    "frame": frame.frame,
+                    "timeSeconds": frame.frame as f64 * rate.denominator as f64 / rate.numerator as f64,
+                    "frameRate": rate,
+                    "evidence": {
+                        "mediaUrl": format!("media/{}", frame.resource),
+                        "kind": key.kind,
+                        "mediaStartFrame": key.start,
+                        "mediaEndFrame": key.end,
+                        "frameOffset": frame.frame - key.start,
+                    },
+                }))
+            });
+            (Instant::now(), displayed)
+        });
         let resources = self.resources.clone();
         let client = self.client(&request.client_id)?;
         let registry = resources.lock().unwrap();
@@ -939,6 +999,9 @@ impl Session {
             return Err((410, "Preview file expired.".into()));
         }
         client.generation = request.generation;
+        if let Some(presence) = presence {
+            client.presence = Some(presence);
+        }
         client
             .resources
             .retain(|id, _| !request.release.contains(id));
@@ -947,6 +1010,45 @@ impl Session {
             .resources
             .extend(request.hold.into_iter().map(|id| (id, expires)));
         Ok(())
+    }
+
+    fn status(&self) -> Value {
+        let latest = self.snapshot.generation;
+        let build_error = self
+            .snapshot
+            .error
+            .as_ref()
+            .filter(|failure| Some(failure.generation) != self.successful_build);
+        let viewers =
+            self.clients
+                .iter()
+                .filter_map(|(id, client)| {
+                    let (seen, displayed) = client.presence.as_ref()?;
+                    let age = seen.elapsed();
+                    (age < VIEWER_TIMEOUT).then(|| json!({
+                "id": id,
+                "lastAcknowledgmentAgeMs": age.as_millis() as u64,
+                "displayedGeneration": displayed.as_ref().map(|frame| &frame["generation"]),
+                "displayedFrame": displayed,
+            }))
+                })
+                .collect::<Vec<_>>();
+        json!({
+            "statusVersion": 1,
+            "sessionId": self.snapshot.session_id,
+            "sourceRevision": self.source_revision,
+            "latestBuildSourceRevision": (latest != 0).then_some(self.build_source_revision),
+            "latestBuildGeneration": (latest != 0).then_some(latest),
+            "latestSuccessfulBuildGeneration": self.successful_build,
+            "buildStatus": if self.dirty.is_some() { "queued" }
+                else if build_error.is_some() { "failed" }
+                else if self.successful_build == Some(latest) { "succeeded" }
+                else { "building" },
+            "buildError": build_error,
+            "previewError": self.snapshot.error,
+            "viewerConnected": !viewers.is_empty(),
+            "viewers": viewers,
+        })
     }
 
     async fn enqueue(&mut self, request: PreviewRequest, answer: Answer<Media>) -> io::Result<()> {
@@ -1368,6 +1470,7 @@ mod tests {
                 hold: vec![old],
                 release: vec![],
                 close: false,
+                presence: None,
             })
             .unwrap();
 
@@ -1419,6 +1522,7 @@ mod tests {
                 hold: vec![],
                 release: vec![],
                 close: true,
+                presence: None,
             })
             .unwrap();
         assert!(session.next_full_render().is_none());

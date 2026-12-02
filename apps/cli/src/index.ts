@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { parseCommandLine, printHelp, resolveCommand } from './commands.js';
 import type { CommandOptions } from './commands.js';
-import { UsageError } from './usage.js';
+import { positiveIntegerOption, UsageError } from './usage.js';
 
 async function run(args: string[]) {
   const { values, positionals } = parseCommandLine(args);
@@ -20,28 +20,42 @@ async function run(args: string[]) {
   }
 
   const { command, file } = resolveCommand(positionals, values);
-  try {
-    return await executeCommand(command, file, values);
-  } catch (error) {
-    if (!values['retry-source-change']) throw error;
-    const { findSourceChange, sourceIdentity } = await import('@opencut/media');
-    const source = findSourceChange(error);
-    if (
-      source?.change.content !== 'unchanged' ||
-      sourceIdentity(source.change.path) !== source.change.after
-    )
-      throw error;
-    process.stderr.write(
-      json
-        ? JSON.stringify({
-            event: 'source-change-retry',
-            attempt: 2,
-            sourceChange: source.change,
-          }) + '\n'
-        : `Retrying after verifying unchanged bytes in '${source.change.path}'.\n`,
-    );
-    return executeCommand(command, file, values);
-  }
+  const execute = async () => {
+    try {
+      return await executeCommand(command, file, values);
+    } catch (error) {
+      if (!values['retry-source-change']) throw error;
+      const { findSourceChange, sourceIdentity } =
+        await import('@opencut/media');
+      const source = findSourceChange(error);
+      if (
+        source?.change.content !== 'unchanged' ||
+        sourceIdentity(source.change.path) !== source.change.after
+      )
+        throw error;
+      process.stderr.write(
+        json
+          ? JSON.stringify({
+              event: 'source-change-retry',
+              attempt: 2,
+              sourceChange: source.change,
+            }) + '\n'
+          : `Retrying after verifying unchanged bytes in '${source.change.path}'.\n`,
+      );
+      return executeCommand(command, file, values);
+    }
+  };
+  if (command !== 'render') return execute();
+  const maxTemporaryBytes = positiveIntegerOption(
+    'scratch-budget-bytes',
+    values['scratch-budget-bytes'],
+  );
+  if (values.preflight) return execute();
+  const { withDefaultRenderBudget } = await import('@opencut/media');
+  return withDefaultRenderBudget(undefined, execute, {
+    ...(maxTemporaryBytes !== undefined && { maxTemporaryBytes }),
+    measureTemporaryBytes: true,
+  });
 }
 
 async function executeCommand(
@@ -190,7 +204,9 @@ const args = process.argv.slice(2);
 try {
   await run(args);
 } catch (error) {
-  const { findSourceChange } = await import('@opencut/media');
+  const { findRenderDiskBudgetError, findSourceChange } =
+    await import('@opencut/media');
+  const budget = findRenderDiskBudgetError(error);
   const source = findSourceChange(error);
   const { findBeautyCoverageError } = await import('@opencut/core/video');
   const beauty = findBeautyCoverageError(error);
@@ -201,7 +217,8 @@ try {
     error instanceof UsageError || code.startsWith('ERR_PARSE_ARGS_');
   const errorCode = usage
     ? 'INVALID_ARGUMENTS'
-    : beauty?.code ||
+    : budget?.code ||
+      beauty?.code ||
       source?.code ||
       code ||
       (/Required executable|Install ELUATE/.test(message)
@@ -224,6 +241,7 @@ try {
           error: {
             code: errorCode,
             message,
+            ...(budget && { storage: budget.storage }),
             ...(source && {
               sourceChange: source.change,
               recovery: {

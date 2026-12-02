@@ -245,6 +245,36 @@ opencut package examples/motion/tideline/tideline.video.ts --resource ASSETS.md 
 opencut package verify tideline-bundle
 ```
 
+## Frame-scoped React props
+
+Use `propSpans` on a long React placement when a value only applies to a
+known part of the clip. Each span overrides the placement's base props
+within a half-open interval of frames relative to its timeline start.
+
+```ts
+{
+  id: 'opening-graphic',
+  asset: 'title',
+  at: 0,
+  sourceOut: 1950,
+  props: { title: '' },
+  propSpans: [
+    { startFrame: 0, endFrame: 304, props: { title: 'The new opening' } },
+  ],
+}
+```
+
+OpenCut renders these as independent layers on the same graphic source
+clock. The component receives only the effective props for its current
+span. After exporting a baseline with these spans, a title value edit
+invalidates only the affected layer. Component code, imported styles,
+and shared resource changes still invalidate each layer that uses them.
+Keep components deterministic and independent of previous frame requests.
+
+Use a stable clip ID, whole-frame boundaries, and normal playback speed.
+Spans must be nonoverlapping and within the placement. Fades, placement
+keyframes, transitions, and motion blur require separate placements.
+
 ## Static SVG
 
 Use `{ kind: 'graphic', renderer: 'svg', path: './graphics/Mark.svg' }`
