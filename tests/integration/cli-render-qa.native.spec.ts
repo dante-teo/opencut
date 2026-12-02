@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import {
   access,
   copyFile,
@@ -14,7 +15,9 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { delimiter, dirname, join, relative, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { probeMedia } from '@opencut/sdk';
 import { fixtureDirectory } from '../fixture-paths.js';
@@ -414,6 +417,13 @@ test('render plan leaves cold caches untouched and predicts exact warm recipe an
     ),
   );
   assert.ok(cold.storage.peakScratchBytes > 0);
+  assert.equal(cold.storage.estimateKind, 'conservative-allocation-model');
+  assert.equal(
+    cold.storage.stages.find(
+      ({ stage }: { stage: string }) => stage === 'recipe-outputs',
+    ).lifecycle.cancellation,
+    'completed-entries-retained',
+  );
   assert.ok(cold.storage.filesystems[0].freeBytes > 0);
   const rendered = json('render', ...args, '--picture-version', 'save').data;
   const warm = json('render', 'plan', ...args, '--overwrite').data;
@@ -427,6 +437,16 @@ test('render plan leaves cold caches untouched and predicts exact warm recipe an
   );
   assert.equal(warm.pictureRanges[0].key, cold.pictureRanges[0].key);
   assert.ok(warm.storage.peakScratchBytes < cold.storage.peakScratchBytes);
+  assert.ok(warm.storage.observed.verifiedPictureMediaBytes > 0);
+  assert.ok(warm.storage.observed.verifiedRecipeMediaBytes > 0);
+  assert.equal(
+    warm.storage.observed.existingDeliveryBytes,
+    rendered.outputFingerprint.bytes,
+  );
+  assert.equal(
+    rendered.storage.observed.deliveryBytes,
+    rendered.outputFingerprint.bytes,
+  );
   const saved = json(
     'render',
     'plan',
@@ -2384,14 +2404,17 @@ test('report fingerprints follow unchanged copies and reject an overwritten expo
   );
 });
 
-test('cleanup plan identifies project-only, shared and unowned recipe directories without writing', async (t) => {
+test('cleanup applies a reviewed plan and preserves shared cache, active delivery and inputs', async (t) => {
   const directory = await mkdtemp(join(fixtureDirectory, 'cleanup-plan-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const cache = join(directory, 'recipes');
   patches(directory, 60, 4);
+  const take = join(directory, 'selected-take.wav');
+  ffmpeg(['-f', 'lavfi', '-i', 'sine=frequency=440:duration=0.1', take]);
   const first = join(directory, 'first.video.ts');
   const second = join(directory, 'second.video.ts');
   const output = join(directory, 'delivery.mp4');
+  const obsoleteOutput = join(directory, 'obsolete.mp4');
   const resize = (width: number) => ({
     kind: 'video',
     path: 'patches.mov',
@@ -2406,16 +2429,33 @@ test('cleanup plan identifies project-only, shared and unowned recipe directorie
       'export default ' +
         JSON.stringify({
           canvas: { width: 64, height: 64, frameRate: 60, durationFrames: 4 },
-          assets,
-          tracks: Object.keys(assets).map((asset) => ({
-            type: 'video',
-            clips: [{ asset, at: 0, sourceOut: 4 }],
-          })),
+          assets: {
+            ...assets,
+            take: { kind: 'audio', path: 'selected-take.wav' },
+          },
+          tracks: [
+            ...Object.keys(assets).map((asset) => ({
+              type: 'video',
+              clips: [{ asset, at: 0, sourceOut: 4 }],
+            })),
+            { type: 'audio', clips: [{ asset: 'take', at: 0, sourceOut: 4 }] },
+          ],
         }),
     );
   await write(first, { exclusive: resize(48), shared: resize(64) });
   await write(second, { shared: resize(64) });
   const built = json(
+    'render',
+    first,
+    '--recipe-cache',
+    cache,
+    '--output',
+    obsoleteOutput,
+  ).data;
+  await rm(obsoleteOutput);
+  await rm(built.renderReport);
+  await write(first, { active: resize(56), shared: resize(64) });
+  const active = json(
     'render',
     first,
     '--recipe-cache',
@@ -2528,7 +2568,208 @@ if (isMainThread) {
   corrupt[0] = corrupt[0]! ^ 1;
   await writeFile(payload, corrupt);
   assert.equal(inspect().eligible.length, 0);
+  const stale = run(
+    ...inspectArgs.slice(0, -1),
+    '--apply-cleanup',
+    plan.planId,
+  );
+  assert.equal(stale.status, 1);
+  assert.equal(JSON.parse(stale.stdout).status, 'plan-changed');
+  corrupt[0] = corrupt[0]! ^ 1;
+  await writeFile(payload, corrupt);
+  const reviewed = inspect();
+  assert.equal(reviewed.eligible.length, 1);
+  const applyArgs = [
+    ...inspectArgs.slice(0, -1),
+    '--apply-cleanup',
+    reviewed.planId,
+  ];
+  const dry = json(...applyArgs, '--dry-run').data;
+  assert.equal(dry.status, 'dry-run');
+  assert.equal(dry.eligibleBytes, reviewed.eligibleBytes);
+  assert.equal(dry.removedBytes, 0);
+  await access(payload);
+  const lease = new DatabaseSync(join(cache, '.cleanup-v1.sqlite'));
+  try {
+    lease.exec('BEGIN');
+    lease.prepare('SELECT count(*) FROM sqlite_master').get();
+    const inUse = run(...applyArgs);
+    assert.equal(inUse.status, 1);
+    assert.equal(JSON.parse(inUse.stdout).status, 'cache-in-use');
+    await access(payload);
+  } finally {
+    lease.close();
+  }
+  const applied = json(...applyArgs).data;
+  assert.equal(applied.status, 'applied', JSON.stringify(applied));
+  assert.equal(applied.removedBytes, reviewed.eligibleBytes);
+  await assert.rejects(access(recipeDir), { code: 'ENOENT' });
+  for (const recipe of active.recipeProcessing)
+    await access(join(cache, recipe.key, `media.${recipe.format}`));
+  for (const kept of [
+    first,
+    second,
+    join(directory, 'patches.mov'),
+    take,
+    output,
+    active.renderReport,
+    unknown,
+  ])
+    await access(kept);
+  const rerendered = json(
+    'render',
+    first,
+    '--recipe-cache',
+    cache,
+    '--output',
+    join(directory, 'rerendered.mp4'),
+  ).data;
+  assert.ok(
+    rerendered.recipeProcessing.every(
+      ({ status }: { status: string }) => status === 'cache-hit',
+    ),
+  );
+  assert.deepEqual(rerendered.outputFingerprint, active.outputFingerprint);
 });
+
+test('scratch budget stops an export and preserves a previous delivery', async (t) => {
+  const directory = await mkdtemp(join(fixtureDirectory, 'scratch-limit-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const definition = join(directory, 'edit.video.ts');
+  const output = join(directory, 'delivery.mp4');
+  await writeFile(
+    definition,
+    `export default {
+    canvas: { width: 128, height: 72, frameRate: 30, durationFrames: 15 },
+    tracks: [{ type: 'text', clips: [{ at: 0, duration: 15, text: { content: 'Opening' } }] }],
+  };`,
+  );
+  const args = [definition, '-o', output, '--encoder', 'software'];
+  const saved = json('render', ...args).data;
+  const [picture, report] = await Promise.all([
+    readFile(output),
+    readFile(saved.renderReport),
+  ]);
+  const plan = json(
+    'render',
+    'plan',
+    ...args,
+    '--overwrite',
+    '--scratch-budget-bytes',
+    '1024',
+  ).data;
+  assert.equal(plan.storage.budget.limitBytes, 1024);
+  const stopped = run(
+    'render',
+    ...args,
+    '--overwrite',
+    '--scratch-budget-bytes',
+    '1024',
+  );
+  assert.equal(stopped.status, 1, stopped.stderr);
+  const result = JSON.parse(stopped.stderr.trim().split('\n').at(-1)!);
+  assert.equal(result.error.code, 'SCRATCH_BUDGET_EXCEEDED');
+  assert.equal(result.error.storage.limitBytes, 1024);
+  assert.deepEqual(await readFile(output), picture);
+  assert.deepEqual(await readFile(saved.renderReport), report);
+  assert.ok(
+    (await readdir(directory)).every((name) => !name.startsWith('.opencut-')),
+  );
+});
+
+test(
+  'cancelling during encode removes private scratch and leaves the approved delivery intact',
+  { timeout: 30_000 },
+  async (t) => {
+    const directory = await mkdtemp(join(fixtureDirectory, 'scratch-cancel-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const definition = join(directory, 'edit.video.ts');
+    const output = join(directory, 'delivery.mp4');
+    const cache = join(directory, 'recipes');
+    await writeFile(
+      definition,
+      `export default {
+    canvas: { width: 128, height: 72, frameRate: 30, durationFrames: 15 },
+    tracks: [{ type: 'text', clips: [{ at: 0, duration: 15, text: { content: 'Opening' } }] }],
+  };`,
+    );
+    const args = [
+      'render',
+      definition,
+      '-o',
+      output,
+      '--encoder',
+      'software',
+      '--recipe-cache',
+      cache,
+    ];
+    const saved = json(...args).data;
+    const [picture, report] = await Promise.all([
+      readFile(output),
+      readFile(saved.renderReport),
+    ]);
+    const executable = command('/bin/sh', ['-c', 'command -v ffmpeg'])
+      .toString()
+      .trim();
+    const fake = join(directory, 'ffmpeg');
+    const marker = join(directory, 'encoding');
+    await writeFile(
+      fake,
+      `#!/bin/sh
+for arg do last=$arg; done
+case "$last" in
+  */render.mp4) : > "$OPENCUT_TEST_ENCODING"; exec sleep 60 ;;
+esac
+exec "$OPENCUT_TEST_FFMPEG" "$@"
+`,
+      { mode: 0o755 },
+    );
+    const child = spawn(
+      process.execPath,
+      [cli, ...args, '--overwrite', '--json'],
+      {
+        env: {
+          ...process.env,
+          PATH: directory + delimiter + process.env.PATH,
+          OPENCUT_TEST_ENCODING: marker,
+          OPENCUT_TEST_FFMPEG: executable,
+        },
+        stdio: ['ignore', 'ignore', 'pipe'],
+      },
+    );
+    t.after(() => {
+      if (child.exitCode === null) child.kill('SIGKILL');
+    });
+    const closed = once(child, 'close');
+    let stderr = '';
+    child.stderr.on('data', (bytes: Buffer) => {
+      stderr += bytes.toString();
+    });
+    const deadline = Date.now() + 15_000;
+    while (
+      !(await access(marker).then(
+        () => true,
+        () => false,
+      ))
+    ) {
+      assert.ok(Date.now() < deadline && child.exitCode === null, stderr);
+      await delay(40);
+    }
+    assert.ok(
+      (await readdir(directory)).some((name) =>
+        name.startsWith('.opencut-build-render-'),
+      ),
+    );
+    child.kill('SIGINT');
+    assert.deepEqual(await closed, [130, null], stderr);
+    assert.match(stderr, /"status":"cancelled"/);
+    assert.deepEqual(await readFile(output), picture);
+    assert.deepEqual(await readFile(saved.renderReport), report);
+    assert.ok(
+      (await readdir(directory)).every((name) => !name.startsWith('.opencut-')),
+    );
+  },
+);
 
 test('dependency inspection traces nested project modules resolved through package imports', async (t) => {
   const directory = await mkdtemp(

@@ -29,7 +29,7 @@ import type {
   ReviewVersion,
   RevisionRenderSettings,
 } from '@opencut/core/video';
-import { findSourceChange } from '@opencut/media';
+import { findRenderDiskBudgetError, findSourceChange } from '@opencut/media';
 import type { RenderProgress } from '@opencut/media';
 import { writeRenderProgress } from './render-progress.js';
 import { parseFrameIndex } from './contact-sheet.js';
@@ -605,6 +605,7 @@ function fullRenderFallback(
   };
   const inputOptions = [
     'params',
+    'scratch-budget-bytes',
     ...mixOptions.filter((key) => key !== 'mix-comparison'),
     ...(Object.keys(
       processingOptionTypes,
@@ -694,7 +695,10 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
 
       const options = {
         params: await readParams(values.params, signal),
-        processing: parseProcessingControls(values),
+        processing: {
+          ...parseProcessingControls(values),
+          ...(values['scratch-budget-bytes'] && { concurrency: 1 }),
+        },
         signal,
         audioMixEdit,
         musicSelection,
@@ -760,6 +764,7 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
               if (
                 !values.fallback ||
                 error instanceof DeliveryPublicationError ||
+                findRenderDiskBudgetError(error) ||
                 findSourceChange(error)
               )
                 throw error;
@@ -818,7 +823,8 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
       }
     } catch (error) {
       signal.throwIfAborted();
-      if (findSourceChange(error)) throw error;
+      if (findSourceChange(error) || findRenderDiskBudgetError(error))
+        throw error;
       const failedDuringRender = plan?.status === 'eligible';
       const reason = error instanceof Error ? error.message : String(error);
       const command = fallback();
@@ -839,6 +845,7 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
               ? {
                   event: 'picture-revision-failed',
                   status: 'failed',
+                  fullRenderRequired: true,
                   preflight: plan,
                   ...(error instanceof PictureRevisionTimingError && {
                     timing: error.details,
@@ -850,8 +857,11 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
                   checks: [],
                   pendingChecks: [],
                   changedRanges: [],
+                  affectedRanges: [],
                   encodeRanges: [],
                   copyRanges: [],
+                  rangeEvidence: [],
+                  fullRenderRequired: true,
                   audio: 'unavailable',
                 }),
           },

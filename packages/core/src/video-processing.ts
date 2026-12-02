@@ -7,6 +7,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
+  accountRenderBytes,
   MediaError,
   SourceChangedError,
   enhancementBackendVersion,
@@ -19,6 +20,7 @@ import {
   runEnhancement,
   runInterpolation,
   runRecipeProcess,
+  renderFileLimit,
   sampleMemoryPressure,
 } from '@opencut/media';
 import type { InterpolationPlan, RecipeProcessLimits } from '@opencut/media';
@@ -89,6 +91,7 @@ export interface RecipePlanStep {
     | 'entry-invalid'
     | 'upstream-step-needs-build';
   estimatedBytes?: number;
+  observedBytes?: number;
 }
 
 const MiB = 1024 * 1024;
@@ -342,6 +345,7 @@ async function processRecipe(
           ...fields,
           status: 'reuse',
           reason: 'verified-cache-entry',
+          observedBytes: (await lstat(cached.entry.metadata.path)).size,
         });
         const published = join(directory, key, `media.${step.format}`);
         if (cached.entry.metadata.path !== published)
@@ -381,7 +385,14 @@ async function processRecipe(
           try {
             report('started');
             const progress = (seconds: number) => report('processing', seconds);
-            const stageLimits = { ...limits, maxNativeBytes };
+            const stageLimits = {
+              ...limits,
+              maxNativeBytes,
+              maxTemporaryBytes: Math.min(
+                limits.maxTemporaryBytes,
+                renderFileLimit() ?? Infinity,
+              ),
+            };
             if (step.interpolation)
               await runInterpolation(
                 source,
@@ -448,6 +459,7 @@ async function processRecipe(
               );
             interpolationSamples = { bytes, sha256 };
           }
+          accountRenderBytes(info.size + (interpolationSamples?.bytes ?? 0));
           assertCurrent(current);
           return {
             metadata,

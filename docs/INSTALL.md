@@ -129,8 +129,8 @@ for the shared library bundled with sharp.
 
 Before cutting a release, synchronize the version in the root and workspace
 package manifests. Run the manually dispatched [release workflow](https://github.com/dante-teo/opencut/actions/workflows/release.yml)
-on the matching `vMAJOR.MINOR.PATCH` tag with `publish` off to generate
-test artifacts. The workflow runs the Live Preview browser test against the
+on the release branch with `publish` off to generate test artifacts. The
+workflow runs the Live Preview browser test against the
 unpacked CLI archive. It also checks installation, upgrade, and uninstall
 in a temporary Homebrew tap, then renders the bundled opening card and runs
 the installed-runtime suite with Python 3.11+, FFmpeg and ffprobe.
@@ -164,12 +164,11 @@ the CLI and observed descendants. Check system memory pressure separately
 for allocations outside those processes. When both UHD outputs are present,
 compare the decoded AI and Lanczos results.
 
-For authorized publication, configure the protected `release-publish`
-environment with required reviewers and tag restrictions. Enable immutable
-GitHub Releases. The publish option uploads the verified CLI archive,
-formula, and checksums to a new release. Homebrew downloads the archive
-from that release. The workflow fails when a release for the tag already
-exists.
+After validation passes, tag the release commit with the matching
+`vMAJOR.MINOR.PATCH` tag and dispatch the workflow on that tag with
+`publish` on. The workflow reruns validation and uploads the verified CLI
+archive, formula, and checksums to a new release. Homebrew downloads the
+archive from that release. Publication fails if the tag already has a release.
 
 ## Update the Homebrew tap
 

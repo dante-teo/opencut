@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { cpus, release, version } from 'node:os';
 import { MediaError, checkRenderSignal, runMediaTool } from './process.js';
 import { sampleProcessMemory } from './process-memory.js';
+import { renderDiskBudgetError, renderFileLimit } from './render-budget.js';
 
 export interface RecipeProcessLimits {
   maxTemporaryBytes: number;
@@ -57,6 +58,7 @@ export async function runRecipeProcess(
 ) {
   checkRenderSignal(signal);
   const pipeline = !Array.isArray(invocation);
+  const exportFileLimit = renderFileLimit();
   if (
     !pipeline &&
     process.platform !== 'darwin' &&
@@ -203,7 +205,10 @@ export async function runRecipeProcess(
         /File too large|File ?size limit exceeded/i.test(diagnostic)
       )
         reject(
-          new MediaError('Recipe step exceeded its temporary file limit.'),
+          exportFileLimit !== undefined &&
+            exportFileLimit <= limits.maxTemporaryBytes
+            ? renderDiskBudgetError('processing a media recipe')
+            : new MediaError('Recipe step exceeded its temporary file limit.'),
         );
       else if (code !== 0 || (!pipeline && diagnostic)) {
         const error = new MediaError(

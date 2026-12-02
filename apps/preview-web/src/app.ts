@@ -85,13 +85,25 @@ const players = Array.from({ length: 2 }, () => {
 });
 const playbackListeners = new WeakMap<HTMLVideoElement, AbortController>();
 let leaseRequests = Promise.resolve();
-function lease(hold: string[] = [], release: string[] = []) {
+function lease(
+  hold: string[] = [],
+  release: string[] = [],
+  reportDisplay = false,
+) {
   const request = {
     protocol,
     clientId,
     generation: shown?.generation,
     hold,
     release,
+    ...(reportDisplay && {
+      presence: {
+        displayed:
+          display && actual
+            ? { resource: display.media.resource, frame: actual.frame }
+            : null,
+      },
+    }),
   };
   const pending = leaseRequests.then(() =>
     post('lease', request, AbortSignal.timeout(5000)),
@@ -114,9 +126,9 @@ function release(media: Media) {
   }
 }
 function sendPresence() {
-  void lease([...own.keys()]).catch(() => {});
+  void lease([...own.keys()], [], true).catch(() => {});
 }
-setInterval(sendPresence, 15_000);
+setInterval(sendPresence, 5_000);
 addEventListener('pagehide', (event) => {
   if (!event.persisted)
     navigator.sendBeacon(
@@ -513,6 +525,7 @@ function watchPlayback(video: HTMLVideoElement) {
   const lifetime = new AbortController();
   playbackListeners.set(video, lifetime);
   const options = { signal: lifetime.signal };
+  let lastReport = 0;
   const position = (mediaTime: number) => {
     if (!shown || display?.node !== video || video.paused) return;
     const { media } = display;
@@ -527,6 +540,10 @@ function watchPlayback(video: HTMLVideoElement) {
       actual = { frame, rate };
       video.dataset.frame = String(frame);
       renderPosition(model);
+      if (performance.now() - lastReport >= 250) {
+        lastReport = performance.now();
+        sendPresence();
+      }
     }
   };
   if (typeof video.requestVideoFrameCallback === 'function') {

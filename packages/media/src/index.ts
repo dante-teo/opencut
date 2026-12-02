@@ -111,6 +111,10 @@ export type { InterpolationPlan } from './interpolate.js';
 export {
   accountRenderFile,
   accountRenderBytes,
+  findRenderDiskBudgetError,
+  renderDiskUsage,
+  renderDiskBudgetError,
+  renderFileLimit,
   withRenderBudget,
   withDefaultRenderBudget,
 } from './render-budget.js';

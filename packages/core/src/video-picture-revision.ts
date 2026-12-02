@@ -2,6 +2,8 @@ import { nativeKernels } from '@opencut/media/native-kernels';
 import { link, lstat, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import {
+  accountRenderBytes,
+  accountRenderFile,
   compareAudioPackets,
   inspectPicturePackets,
   MediaError,
@@ -284,6 +286,31 @@ export async function planPictureRevision(
     }
   }
   const copyAudio = audioReuse && baselineUnchanged && baselineMatches;
+  const rangeEvidence = reasons.length
+    ? [
+        {
+          startFrame: 0,
+          endFrame: timeline.frameCount,
+          action: 'encode',
+          evidence: ['full-render-required'],
+        },
+      ]
+    : segments.map((segment) => ({
+        ...segment,
+        evidence:
+          segment.action === 'copy'
+            ? [
+                segment.sourceStartFrame !== undefined
+                  ? 'matching-picture-partitions'
+                  : 'matching-picture-dependencies',
+                'baseline-packet-grid-and-identity',
+                'closed-random-access-boundaries',
+              ]
+            : [
+                'changed-picture-dependencies-or-timeline',
+                'expanded-to-closed-random-access-boundaries',
+              ],
+      }));
   return {
     report: {
       event: 'picture-revision-preflight',
@@ -296,6 +323,8 @@ export async function planPictureRevision(
       affectedRanges,
       encodeRanges,
       copyRanges,
+      rangeEvidence,
+      fullRenderRequired: reasons.length > 0,
       ...(durationChanged && {
         shiftedReuseEvidence: !!before.picturePartitions?.length,
       }),
@@ -372,14 +401,17 @@ export async function renderPictureRevision(
   const scratch = await mkdtemp(
     join(dirname(path), '.opencut-picture-revision-'),
   );
-  const run = (args: string[], stage: string, writesFile = true) =>
-    runMediaTool(
+  const run = async (args: string[], stage: string, writesFile = true) => {
+    const result = await runMediaTool(
       'ffmpeg',
       ['-v', 'error', '-nostdin', '-xerror', ...args],
       8 * 1024 * 1024,
       600_000,
       { signal, stage, writesFile },
     );
+    if (writesFile) await accountRenderFile(args.at(-1)!);
+    return result;
+  };
   const checkBaseline = () => {
     signal?.throwIfAborted();
     if (videoInputIdentity(baseline) !== identity)
@@ -436,7 +468,7 @@ export async function renderPictureRevision(
               signal,
               ...(onProgress && { onProgress }),
             }),
-          settings,
+          { ...settings, scratch },
         );
       const encoded = await inspectPicturePackets(part, signal, true);
       if (
@@ -465,10 +497,15 @@ export async function renderPictureRevision(
     }
     timingLocation = { stage: 'join' };
     const list = join(scratch, 'parts.ffconcat');
-    await writeFile(list, lists.join('\n') + '\n', { signal });
+    const concat = lists.join('\n') + '\n';
+    accountRenderBytes(Buffer.byteLength(concat));
+    await writeFile(list, concat, { signal });
     const joined = join(scratch, 'joined.mp4');
     await run(
       [
+        // Keep the demuxer's verified video clock, including negative DTS.
+        // AAC priming in an encoded part can otherwise shift the concat output.
+        '-copyts',
         '-f',
         'concat',
         '-safe',

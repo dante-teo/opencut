@@ -214,11 +214,24 @@ encoded picture. A blocked version produces a plan with `ok: false` and
 exits with status 1. Reusing all picture ranges or a saved encoded picture
 requires no FFV1 encoding.
 
-`storage` reports estimated peak scratch bytes, its component estimates,
-and current available bytes on the filesystems for the requested output
-and caches. If a cache directory does not yet exist, free space comes from
-the nearest existing ancestor. Compression, cloning, and overlap between
-render stages affect actual usage.
+`storage.peakScratchBytes` is a conservative allocation estimate. Read
+`estimatedDeliveryBytes` separately for the expected MP4 size. The
+`stages` array identifies expected writes, destinations, what OpenCut
+automatically reclaims, and what persists on success, failure, or
+cancellation. `observed` reports sizes of verified cache media referenced
+by this plan and any existing delivery. Free space comes from the nearest
+existing ancestor when a destination directory has yet to be created.
+Compression, cloning, and overlap between render stages affect actual usage.
+
+Pass `--scratch-budget-bytes <bytes>` to plan or enforce a per-export
+budget. The budget counts cumulative metered writes, including source
+snapshots, render intermediates, new media cache payloads, and the staged
+MP4. It includes completed writes even after their temporary files are
+removed. Filesystem metadata, browser profiles, and build receipts are
+outside the meter. An export that reaches the limit stops with
+`SCRATCH_BUDGET_EXCEEDED` and leaves a previous delivery in place.
+Successful render reports include `storage.observed.accountedWriteBytes`
+and `deliveryBytes` as separate measurements.
 
 ## Read-only dependency inventory
 
@@ -288,6 +301,8 @@ artifacts and other dependencies.
 
 ```sh
 opencut inspect dependencies edit.video.ts --recipe-cache ./recipes --artifact-root ./exports --render-report final.mp4.render.json --cleanup-plan --json
+opencut inspect dependencies edit.video.ts --recipe-cache ./recipes --artifact-root ./exports --render-report final.mp4.render.json --apply-cleanup "$plan_id" --dry-run --json
+opencut inspect dependencies edit.video.ts --recipe-cache ./recipes --artifact-root ./exports --render-report final.mp4.render.json --apply-cleanup "$plan_id" --json
 ```
 
 `cleanupPlan` lists absolute paths under `keep`, `eligible`, and `uncertain`,
@@ -296,20 +311,29 @@ non-file inventory entry can have `bytes: null`. Paths to recipe entries
 refer to whole directories. The plan performs no moves or deletions.
 
 - `keep` includes known project inputs, deliveries, build receipts, and
-  recipe entries referenced by another timeline in the same cache.
-- `eligible` includes verified recipe directories attributed only to the
-  selected timeline. Future builds of that timeline can regenerate them.
+  recipe entries used by the current timeline, an existing delivery, or
+  another timeline in the same cache.
+- `eligible` includes unused verified recipe directories attributed only to
+  the selected timeline.
 - `uncertain` includes entries without ownership evidence, directories
   with unexpected contents, and unclassified artifacts. Incomplete build
   receipts or dependency discovery prevent eligibility.
 
-Ownership comes from the selected recipe cache's recorded builds. Run
-the plan with renders and previews stopped, and account for projects that
-have no build receipts in that cache before moving any directories.
+Set `plan_id` to the reviewed `cleanupPlan.planId` and reuse the inspection
+options when applying it. Dry run reports `eligibleBytes` and the proposed
+removals. Apply rechecks the reviewed files and ownership, reports
+`removedBytes` for files actually unlinked, and returns `plan-changed`
+or `cache-in-use` when a new review or retry is needed.
+
+Ownership comes from recorded builds in the selected recipe cache.
+Account for projects that use this cache without build receipts before
+applying a plan.
 For recipe directories, `referencedBy` lists definition paths from build
 receipts. Check `incompleteReceipts` and `unreadableBuildInputs` when the
 plan reports incomplete records. `--artifact-root` broadens the inventory.
 Only verified entries in the selected recipe cache can appear in `eligible`.
+Picture caches, audio mix caches, untracked previews, and unrecognized
+temporary files require manual review.
 
 ## Delivery reports
 
@@ -496,7 +520,12 @@ to encode, the baseline ranges eligible for packet copy, the estimated
 bytes reused, and the audio decision. `checks` lists the checks that
 passed, failed, or were skipped. `pendingChecks` lists what still needs
 the actual encoded or copied segments, joined picture, and final delivery.
+`rangeEvidence` explains each encode or copy decision.
 `eligible` means OpenCut can attempt the revision. Ranges are half-open.
+To change only an opening title in a long React graphic, pass the title as
+a [scoped placement prop](GRAPHICS.md#frame-scoped-react-props). The
+baseline and candidate reports track those spans separately. An edit to
+component code or a shared resource invalidates each span that uses it.
 An insertion or deletion can reuse closed groups of encoded frames whose
 composited inputs match at the new position. A moved `copyRanges` entry
 reports its baseline `sourceStartFrame` and the revised `startFrame` and
@@ -997,9 +1026,34 @@ short windows keep priority. If the complete file itself exceeds the cache
 limit, the player uses short windows for that revision. Try a smaller `--size` if
 you need the complete preview.
 
-`--ui` requires `--watch` and is mutually exclusive with `--json`.
-`--no-open` and `--watch-file` require `--ui`. Use `preview --watch --json`
-for the original stream of machine-readable watch events.
+`--ui` requires `--watch`. `--no-open` and `--watch-file` require `--ui`.
+Use `preview --watch --ui --json` to print a startup record with `url`
+and `statusUrl`. The status URL is also available by appending `status`
+to the printed preview URL.
+
+```sh
+opencut preview edit.video.ts --watch --ui --json
+curl --fail --silent "$status_url"
+```
+
+The status endpoint uses `statusVersion: 1`. It reports the latest seen
+`sourceRevision`, the most recent build attempt with its source revision,
+the latest successful build generation, and any build error. A successful
+build can be ready while a tab is still displaying an earlier generation.
+`viewerConnected` and `viewers` report browser acknowledgments. Each tab
+reports its displayed generation and frame, or null while awaiting its
+first picture. A closed tab reports its departure. Missing heartbeats
+expire after 15 seconds.
+
+After a tab commits a picture, its `displayedFrame.evidence.mediaUrl` points
+to the exact PNG or playback MP4 served to that tab. Resolve it relative
+to `url`. For a playback MP4, `frameOffset` is the zero-based frame in that
+file. Playback frame reports are sampled, so use a paused frame when
+checking a specific change. Keep the session URL private and retrieve the
+evidence while the tab is displaying it.
+
+Use `preview --watch --json` for machine-readable watch events without the
+browser UI.
 
 ## Render quality profiles
 

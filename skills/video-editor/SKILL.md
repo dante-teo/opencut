@@ -101,6 +101,9 @@ For an ordinary footage edit, follow the media workflow below.
    deletions, ripples, moves, replacements, trims, slips and newly added
    transitions unless reduced motion is enabled. Keep explicit clip and track
    IDs across saves so the [timeline can follow each edit](../../docs/CLI.md#live-preview).
+   Add `--json` to discover `statusUrl`. Poll it for the latest build and
+   each tab's acknowledged `displayedFrame`, then use that frame's evidence
+   URL to verify what the reviewer sees.
    Use `opencut preview DEFINITION --watch` to get playable MP4 paths
    in the terminal. Use a deterministic frame, clip, or contact sheet from
    `opencut preview --help` to check clip cuts and caption boundaries.
@@ -111,7 +114,8 @@ For an ordinary footage edit, follow the media workflow below.
 5. Deliver a new MP4 with `opencut render DEFINITION --output final.mp4`.
    Run `opencut render plan DEFINITION --output final.mp4 --json` with the
    same options to check composition and delivery specs, each shot's cadence,
-   cache reuse, and estimated scratch space first. Use the SDK's
+   cache reuse, and storage stages first. Use `--scratch-budget-bytes`
+   to limit cumulative metered writes on an export. Use the SDK's
    [`create4K60Delivery`](../../docs/SDK.md#4k60-delivery-variants) for a native
    4K60 composition with interpolation on selected shots.
    Keep the MP4 and its adjacent `final.mp4.render.json`. If the report has
@@ -206,6 +210,12 @@ file path relative to the authored definition. See the
   Use a successful revision report to sample splice joins with
   `preview contact-sheet --around picture`.
   [Local picture revisions](../../docs/CLI.md#local-picture-revisions)
+- Use [frame-scoped React props](../../docs/GRAPHICS.md#frame-scoped-react-props)
+  before rendering the baseline when a reusable long graphic contains
+  opening-only text.
+- Review `inspect dependencies --cleanup-plan --json` before deleting cache
+  entries. Use `--apply-cleanup PLAN_ID --dry-run` to recheck the byte total
+  and remove `--dry-run` to apply the reviewed plan.
 - Use `preview clip --quick --size 960` to review short sections of a 4K edit.
   For an authored-size check, choose `preview clip --picture-cache` with the
   delivery quality. For long renders, check `pictureScheduling`

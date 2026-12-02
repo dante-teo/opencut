@@ -38,6 +38,8 @@ struct Config {
 struct Flags {
     #[serde(rename = "no-open", default)]
     no_open: bool,
+    #[serde(default)]
+    json: bool,
 }
 
 #[tokio::main]
@@ -134,7 +136,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
             let _ = owner_closed.send(());
         })?;
 
-    println!("OpenCut Live Preview: {url}");
+    if config.values.json {
+        println!(
+            "{}",
+            serde_json::json!({
+                "event": "live-preview-started",
+                "url": url,
+                "statusUrl": format!("{url}status"),
+            })
+        );
+    } else {
+        println!("OpenCut Live Preview: {url}");
+    }
     if !config.values.no_open {
         #[cfg(target_os = "macos")]
         let opener = "/usr/bin/open";

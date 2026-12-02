@@ -246,7 +246,8 @@ export function openReactGraphics(
       if (active)
         throw new Error('The graphics renderer already has a pending frame.');
       const { width, height } = request.timing;
-      const key = JSON.stringify([bundle.key, width, height]);
+      // Distinct prop values must not share a page's module state.
+      const key = JSON.stringify([bundle.key, width, height, request.props]);
       const limit = AbortSignal.timeout(
         view?.key === key ? frameTimeout : 2 * startTimeout + frameTimeout,
       );

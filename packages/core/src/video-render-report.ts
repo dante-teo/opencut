@@ -12,7 +12,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { MediaError } from '@opencut/media';
+import { MediaError, renderDiskUsage } from '@opencut/media';
 import { getApplicationInfo } from './index.js';
 import { describeProjectContactTimeline } from './contact-timeline.js';
 import type { CompiledVideo } from './video-compiler.js';
@@ -173,11 +173,22 @@ export async function withVideoDeliveryReport<T extends DeliveryResult>(
     contactTimeline: describeProjectContactTimeline(video.project),
   };
   const existing = await checkDeliveryReportDestination(output, overwrite);
-  const decorate = <Result extends DeliveryResult>(result: Result) => ({
-    ...metadata,
-    ...result,
-    renderReport: report,
-  });
+  const decorate = <Result extends DeliveryResult>(result: Result) => {
+    const observed = renderDiskUsage();
+    return {
+      ...metadata,
+      ...result,
+      ...(observed && {
+        storage: {
+          observed: {
+            ...observed,
+            deliveryBytes: result.outputFingerprint?.bytes,
+          },
+        },
+      }),
+      renderReport: report,
+    };
+  };
   const publish: PublishVideoDelivery = async (result, publishVideo) => {
     signal?.throwIfAborted();
     if (!result.outputFingerprint)

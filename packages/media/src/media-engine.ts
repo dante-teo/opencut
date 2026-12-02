@@ -16,6 +16,7 @@ import {
 import {
   renderAllocationLimit,
   renderFileLimit,
+  renderDiskBudgetError,
   trackRenderProcess,
 } from './render-budget.js';
 
@@ -199,7 +200,7 @@ export function startPictureCodec(
   const closed = worker.done.then(
     ({ code, killedBy, diagnostics, failure, spawnError }) => {
       if (exceededFileLimit(killedBy, diagnostics))
-        throw new MediaError('Render exceeded its temporary disk budget.');
+        throw renderDiskBudgetError('encoding a picture layer');
       const error = failure ?? spawnError;
       if (code !== 0 || error)
         throw new MediaError(
@@ -280,7 +281,7 @@ async function runMediaJob(
         .trim()
     : diagnostics;
   if (code !== 0 && exceededFileLimit(killedBy, details))
-    throw new MediaError('Render exceeded its temporary disk budget.');
+    throw renderDiskBudgetError(stage);
   if (code !== 0 || (details && !onlyMissingChapterDiagnostic(details)))
     throw new MediaError(
       `OpenCut media engine failed while ${stage}: ${details || killedBy || `exit status ${code}`}`,

@@ -27,6 +27,155 @@ const span = (startFrame: number, endFrame: number) => ({
   endFrame,
 });
 
+test('React prop spans reuse later coded picture and keep audio in sync', async (t) => {
+  await mkdir(fixtureDirectory, { recursive: true });
+  const directory = await mkdtemp(
+    join(fixtureDirectory, 'react-title-splice-'),
+  );
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = (file: string) => join(directory, file);
+  const edit = path('edit.video.ts');
+  const baseline = path('baseline.mp4');
+  const output = path('revision.mp4');
+  const component = (color: string) =>
+    writeFile(
+      path('title.tsx'),
+      `export default function Title({ title }) {
+      return <div style={{ background: '${color}', color: 'white', width: '100%', height: '100%' }}>{title}</div>;
+    }`,
+    );
+  const write = (title: string) =>
+    writeFile(
+      edit,
+      'export default ' +
+        JSON.stringify({
+          canvas: {
+            width: 108,
+            height: 64,
+            frameRate: 30,
+            durationFrames: 360,
+          },
+          assets: {
+            title: {
+              kind: 'graphic',
+              renderer: 'react',
+              path: 'title.tsx',
+              durationFrames: 360,
+              staticRanges: [span(0, 304), span(304, 360)],
+              props: { title: 'After the opening' },
+            },
+            tone: { kind: 'audio', path: 'tone.wav' },
+          },
+          tracks: [
+            {
+              type: 'video',
+              clips: [
+                {
+                  id: 'title-placement',
+                  asset: 'title',
+                  at: 0,
+                  sourceOut: 360,
+                  propSpans: [{ ...span(0, 304), props: { title } }],
+                },
+              ],
+            },
+            {
+              type: 'audio',
+              clips: [{ asset: 'tone', at: 0, sourceOut: 360 }],
+            },
+          ],
+        }),
+    );
+  const render = (args: string[], expected = 0) => {
+    const result = spawnSync(
+      process.execPath,
+      [entry, 'render', edit, ...args, '--json'],
+      {
+        encoding: 'utf8',
+        timeout: 90_000,
+      },
+    );
+    assert.equal(
+      result.status,
+      expected,
+      result.error?.message || result.stdout || result.stderr.slice(-4000),
+    );
+    return JSON.parse(result.stdout);
+  };
+  runTool('ffmpeg', [
+    '-v',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=frequency=440:duration=12',
+    path('tone.wav'),
+  ]);
+  await component('#222');
+  await write('Old opening');
+  render([
+    '-o',
+    baseline,
+    '--encoder',
+    'software',
+    '--keyframe-interval',
+    '30',
+    '--revision-evidence',
+  ]);
+  await write('A new opening');
+  const args = ['-o', output, '--picture-from', baseline];
+  const plan = render([...args, '--preflight']);
+  assert.deepEqual(plan.changedRanges, [span(0, 304)]);
+  assert.deepEqual(plan.encodeRanges, [{ ...span(0, 330), action: 'encode' }]);
+  assert.deepEqual(plan.copyRanges, [{ ...span(330, 360), action: 'copy' }]);
+  assert.ok(
+    plan.rangeEvidence[1].evidence.includes('matching-picture-dependencies'),
+  );
+  const result = render(args);
+  assert.equal(result.frameCount, 360);
+  assert.equal(result.durationSeconds, 12);
+  assert.equal(result.verification.packetIdentity, true);
+  assert.equal(result.verification.completeDecode, true);
+  assert.equal(result.verification.audioIdentity.passed, true);
+  assert.deepEqual(result.verification.joins, [330]);
+  const hashes = (file: string) =>
+    runTool('ffmpeg', [
+      '-v',
+      'error',
+      '-i',
+      file,
+      '-an',
+      '-vf',
+      'select=eq(n\\,0)+eq(n\\,340)',
+      '-fps_mode',
+      'passthrough',
+      '-f',
+      'framemd5',
+      'pipe:1',
+    ])
+      .split('\n')
+      .filter((line) => line && !line.startsWith('#'))
+      .map((line) => line.split(',').at(-1));
+  const reference = hashes(baseline);
+  const revision = hashes(output);
+  assert.notEqual(reference[0], revision[0]);
+  assert.equal(reference[1], revision[1]);
+
+  await component('#a22');
+  const opaqueArgs = ['-o', path('opaque.mp4'), '--picture-from', baseline];
+  const opaque = render([...opaqueArgs, '--preflight'], 1);
+  assert.deepEqual(
+    opaque.changedRanges,
+    [span(0, 360)],
+    JSON.stringify(opaque),
+  );
+  assert.deepEqual(opaque.copyRanges, []);
+  assert.equal(opaque.fullRenderRequired, true);
+  const fallback = render([...opaqueArgs, '--fallback']);
+  assert.equal(fallback.revisionFallback.preflight.fullRenderRequired, true);
+  assert.equal(fallback.frameCount, 360);
+});
+
 test('HEVC revision moves a closed packet range past a 1.8 second insert', async (t) => {
   await mkdir(fixtureDirectory, { recursive: true });
   const directory = await mkdtemp(join(fixtureDirectory, 'ripple-revision-'));

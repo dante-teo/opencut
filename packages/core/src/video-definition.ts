@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { nativeKernels } from '@opencut/media/native-kernels';
 import {
   assetSchema,
   clipSchema,
@@ -20,7 +21,11 @@ import {
 import { videoRecipeSchema } from './video-recipe-schema.js';
 import { transitionSchema } from './transitions.js';
 import { checkGraphicScene } from './graphic-scene-schema.js';
-import { graphicAssetSchema } from './video-graphics-contract.js';
+import {
+  graphicAssetSchema,
+  graphicFrameIndex,
+} from './video-graphics-contract.js';
+import { hashJson } from './video-integrity.js';
 import { layoutAssertionsSchema } from './layout-assertion-schema.js';
 
 const frame = z.int().nonnegative();
@@ -82,6 +87,17 @@ const clip = clipSchema
 const mediaClip = clip.extend({ asset: entityIdSchema });
 const visualMediaClip = mediaClip.extend({
   props: graphicPropsSchema.optional(),
+  propSpans: z
+    .array(
+      z.strictObject({
+        startFrame: frame,
+        endFrame: frameCount,
+        props: graphicPropsSchema,
+      }),
+    )
+    .min(1)
+    .max(256)
+    .optional(),
 });
 const textClip = clip.extend({ text });
 const track = trackSchema.omit({ id: true, name: true, type: true }).extend({
@@ -298,7 +314,7 @@ export function parseVideoDefinition(value: unknown) {
         .join('\n'),
     );
 
-  const definition = parsed.data;
+  const definition = expandGraphicPropSpans(parsed.data);
   const graphics = Object.values(definition.assets ?? {}).flatMap((asset) =>
     asset.kind === 'graphic' ? [asset.renderer] : [],
   );
@@ -314,6 +330,101 @@ export function parseVideoDefinition(value: unknown) {
   if (graphics.length && definition.version === undefined)
     return { ...definition, version: 2 as const };
   return definition;
+}
+
+/** Each span becomes an independently keyed layer with the original source clock. */
+function expandGraphicPropSpans(
+  definition: z.output<typeof videoDefinitionSchema>,
+) {
+  const rate =
+    typeof definition.canvas.frameRate === 'number'
+      ? { numerator: definition.canvas.frameRate, denominator: 1 }
+      : definition.canvas.frameRate;
+  const transitionClips = new Set(
+    definition.transitions?.flatMap((transition) =>
+      transition.kind === 'cross-dissolve'
+        ? [transition.from, transition.to]
+        : [transition.clipId],
+    ),
+  );
+  return {
+    ...definition,
+    tracks: definition.tracks.map((track, trackIndex) => {
+      if (track.type !== 'video') return track;
+      return {
+        ...track,
+        clips: track.clips.flatMap((clip, clipIndex) => {
+          if (!('propSpans' in clip) || !clip.propSpans) return [clip];
+          const { propSpans, ...placement } = clip;
+          const { asset, id, at, sourceIn = 0, sourceOut } = placement;
+          const graphic = definition.assets?.[asset];
+          const location = `tracks.${trackIndex}.clips.${clipIndex}.propSpans`;
+          if (
+            graphic?.kind !== 'graphic' ||
+            graphic.renderer !== 'react' ||
+            !id ||
+            sourceOut === undefined ||
+            clip.duration !== undefined ||
+            clip.speed ||
+            clip.fadeIn ||
+            clip.fadeOut ||
+            clip.keyframes ||
+            graphic.motionBlur ||
+            transitionClips.has(id)
+          )
+            throw new VideoDefinitionError(
+              `${location}: Use a React placement with a stable id, sourceOut, normal speed and no fades, keyframes, transitions or motion blur.`,
+            );
+          let start: number;
+          let first: number;
+          let end: number;
+          try {
+            start = graphicFrameIndex(at, rate);
+            first = graphicFrameIndex(sourceIn, rate);
+            end = graphicFrameIndex(sourceOut, rate);
+          } catch (cause) {
+            throw new VideoDefinitionError(
+              `${location}: Placement boundaries must be on whole project frames.`,
+              { cause },
+            );
+          }
+          const frames = end - first;
+          if (
+            !Number.isSafeInteger(start + frames) ||
+            frames <= 0 ||
+            propSpans.some(
+              ({ startFrame, endFrame }) =>
+                startFrame >= endFrame || endFrame > frames,
+            )
+          )
+            throw new VideoDefinitionError(
+              `${location}: Each span must be nonempty and within the placement.`,
+            );
+          return nativeKernels()
+            .picturePartitions(propSpans, 0, frames)
+            .map(({ startFrame, endFrame, active }) => {
+              if (active.length > 1)
+                throw new VideoDefinitionError(
+                  `${location}: Spans must not overlap.`,
+                );
+              const scoped = propSpans[active[0]!];
+              return {
+                ...placement,
+                ...(startFrame > 0 && {
+                  id: `graphic-span-${hashJson([id, startFrame])}`,
+                }),
+                at: start + startFrame,
+                sourceIn: first + startFrame,
+                sourceOut: first + endFrame,
+                props: scoped
+                  ? { ...placement.props, ...scoped.props }
+                  : placement.props,
+              };
+            });
+        }),
+      };
+    }),
+  };
 }
 
 export type ParsedVideoDefinition = ReturnType<typeof parseVideoDefinition>;
