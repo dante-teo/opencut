@@ -365,10 +365,14 @@ impl Session {
 
     async fn scan(&mut self) -> io::Result<()> {
         if self.watcher.scan() {
-            self.source_revision += 1;
-            self.invalidate().await?;
+            self.source_changed().await?;
         }
         Ok(())
+    }
+
+    async fn source_changed(&mut self) -> io::Result<()> {
+        self.source_revision += 1;
+        self.invalidate().await
     }
 
     async fn invalidate(&mut self) -> io::Result<()> {
@@ -644,7 +648,7 @@ impl Session {
         {
             self.discard(&active);
             self.watcher.scan();
-            self.invalidate().await?;
+            self.source_changed().await?;
             return Ok(());
         }
         match (active.job, reply.event) {
@@ -1371,6 +1375,47 @@ mod tests {
             adapter::output_path(&session.launch.directory, id, render.key().kind.extension());
         fs::File::create(path).unwrap().set_len(bytes).unwrap();
         session.finish_render(id, generation, render, settings());
+    }
+
+    #[tokio::test]
+    async fn detecting_a_source_edit_on_adapter_reply_advances_the_source_revision() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("edit.video.ts");
+        fs::write(&source, "before").unwrap();
+        let launch = Launch {
+            node: PathBuf::new(),
+            script: PathBuf::new(),
+            settings: String::new(),
+            directory: temp.path().into(),
+        };
+        let (mut session, _) = Session::new(launch, vec![source.clone()], "test".into());
+        session.snapshot.generation = 1;
+        session.dirty = None;
+        session
+            .inputs
+            .insert(source.clone(), watch::identity(&source));
+        session.active = Some(Active {
+            id: 1,
+            generation: 1,
+            started: Instant::now(),
+            cancelled: None,
+            job: Job::Evaluate,
+        });
+        fs::write(source, "after the edit").unwrap();
+
+        session
+            .reply(Reply {
+                protocol: PROTOCOL,
+                request_id: 1,
+                generation: 1,
+                event: Event::Done { result: None },
+            })
+            .await
+            .unwrap();
+        assert_eq!(session.status()["sourceRevision"], 2);
+        assert_eq!(session.status()["buildStatus"], "queued");
+        session.scan().await.unwrap();
+        assert_eq!(session.status()["sourceRevision"], 2);
     }
 
     #[test]
