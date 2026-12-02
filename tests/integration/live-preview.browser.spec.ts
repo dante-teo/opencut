@@ -121,7 +121,12 @@ test(
     const displayed = (state: Awaited<ReturnType<typeof status>>) =>
       state.viewers[0]?.displayedFrame;
     const initial = await waitForStatus(
-      (state) => displayed(state)?.frame === 0,
+      (state) =>
+        state.buildStatus === 'succeeded' &&
+        state.latestBuildSourceRevision === state.sourceRevision &&
+        displayed(state)?.generation ===
+          state.latestSuccessfulBuildGeneration &&
+        displayed(state)?.frame === 0,
     );
     const generation = displayed(initial).generation;
     const firstFrame = await fetch(
@@ -129,6 +134,7 @@ test(
     );
     const originalPng = Buffer.from(await firstFrame.arrayBuffer());
     const gateEdit = gate();
+    t.after(gateEdit.open);
     await page.route('**/preview', async (route) => {
       if (route.request().postDataJSON().generation > generation)
         await gateEdit.promise;
@@ -136,7 +142,10 @@ test(
     });
     await write('The new opening');
     const built = await waitForStatus(
-      (state) => state.latestSuccessfulBuildGeneration > generation,
+      (state) =>
+        state.buildStatus === 'succeeded' &&
+        state.latestBuildSourceRevision > initial.sourceRevision &&
+        state.latestSuccessfulBuildGeneration > generation,
     );
     assert.ok(built.sourceRevision > initial.sourceRevision);
     assert.equal(displayed(built).generation, generation);
