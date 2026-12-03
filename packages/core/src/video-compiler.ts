@@ -102,6 +102,10 @@ export interface CompiledVideo {
   ): Promise<CompiledVideo>;
   /** Media identity recorded before probing, keyed by the bound source path. */
   sourceIdentity(path: string): string | undefined;
+  /** Original media binding before recipe processing. */
+  originalSource(
+    assetId: string,
+  ): { path: string; identity: string } | undefined;
   readonly graphicInputs: readonly VideoInput[];
   graphicSource(key: string): GraphicBundle | undefined;
   graphicScene(key: string): import('@opencut/shared').GraphicScene | undefined;
@@ -320,6 +324,12 @@ export async function compileDefinition(
     },
     sourceIdentity: (path: string) =>
       sourceIdentities.get(path) ?? profileIdentities.get(path) ?? undefined,
+    originalSource(assetId: string) {
+      const asset = assets.get(assetId);
+      const source = asset?.original ?? asset?.media;
+      if (source)
+        return { path: source.metadata.path, identity: source.identity };
+    },
     async resolveRender() {
       return {
         ...structuredClone(renderPlan),

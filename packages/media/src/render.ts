@@ -75,7 +75,11 @@ import {
   withExportProgress,
 } from './render-progress.js';
 import type { RenderProgress } from './render-progress.js';
-import { encoderArguments, selectRenderEncoder } from './render-encoder.js';
+import {
+  EncoderProbeError,
+  encoderArguments,
+  selectRenderEncoder,
+} from './render-encoder.js';
 import type { RenderEncoderReport } from './render-encoder.js';
 import {
   orientedSource,
@@ -617,6 +621,7 @@ interface TimelineInspection {
   cache?: Pick<PictureCache, 'backend' | 'sourceIdentity'> | undefined;
   pendingSources: ReadonlyMap<string, string>;
   unboundedIdentity?: boolean;
+  skipEncoderProbe?: boolean | undefined;
 }
 
 interface TimelinePreparation {
@@ -885,6 +890,7 @@ async function prepareTimeline(
             keyframeInterval,
           },
           options.signal,
+          inspect?.skipEncoderProbe,
         )
       : undefined;
   const external = mode === 'mp4' && options.pictureFrom;
@@ -2047,25 +2053,40 @@ export async function checkRenderEncoders(
   required: Iterable<string>,
   signal?: AbortSignal,
 ) {
-  const listing = (
-    await runMediaTool(
-      'ffmpeg',
-      ['-hide_banner', '-v', 'error', '-encoders'],
-      4 * 1024 * 1024,
-      60_000,
-      { signal },
-    )
-  ).toString('utf8');
+  const listing = await runMediaTool(
+    'ffmpeg',
+    ['-hide_banner', '-v', 'error', '-encoders'],
+    4 * 1024 * 1024,
+    60_000,
+    { signal },
+  ).catch((cause: unknown) => {
+    checkRenderSignal(signal);
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    throw new EncoderProbeError(
+      `Could not query FFmpeg encoders. ${detail}`,
+      {
+        status: 'failed',
+        stage: 'encoder-list',
+        detail,
+      },
+      cause,
+    );
+  });
   const encoders = new Set(
-    [...listing.matchAll(/^\s*[VAS][A-Z.]{5}\s+(\S+)/gm)].map(
+    [...listing.toString('utf8').matchAll(/^\s*[VAS][A-Z.]{5}\s+(\S+)/gm)].map(
       (match) => match[1],
     ),
   );
   for (const encoder of required) {
-    if (!encoders.has(encoder))
-      throw new MediaError(
-        `Required encoder '${encoder}' is unavailable in this FFmpeg installation.`,
-      );
+    if (!encoders.has(encoder)) {
+      const detail = `Required encoder '${encoder}' is unavailable in this FFmpeg installation.`;
+      throw new EncoderProbeError(detail, {
+        status: 'unsupported',
+        stage: 'encoder-list',
+        encoder,
+        detail,
+      });
+    }
   }
 }
 

@@ -9,6 +9,11 @@ export {
 export { convertJsonVideoDefinition } from './convert-json-video.js';
 export type { VideoDefinition, VideoParameters } from './video-definition.js';
 export { inspectVideoLayout, VideoLayoutError } from './video-layout.js';
+export {
+  inspectVideoSourceCoverage,
+  SourceCoverageError,
+} from './video-source-coverage.js';
+export type { SourceCoverageReport } from './video-source-coverage.js';
 export type { LayoutAssertion } from './layout-assertion-schema.js';
 export type {
   GraphicAssetDefinition,

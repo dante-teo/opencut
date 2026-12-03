@@ -114,6 +114,9 @@ Run `opencut render plan DEFINITION --output final.mp4 --json` with the
 intended cache and render options to check recipe and picture range reuse
 and current free space before rendering. The plan checks collisions with the
 MP4 and its report, plus required encoders. Scratch usage is estimated.
+Use `--skip-encoder-probe` when the host cannot test the requested encoder
+and you need the structural plan and source samples. The plan reports
+`encoderReadiness: "not-checked"`.
 After export, use `opencut verify export final.mp4 --against approved.mp4
 --render-report final.mp4.render.json --output verification` to save paired
 samples, full frame-clock results and luma checks. Use `--timestamps` to

@@ -9,6 +9,7 @@ import {
   inspectProject,
   inspectVideoRecipes,
   inspectVideoLayout,
+  inspectVideoSourceCoverage,
   isVideoDefinitionPath,
   planVideoRender,
   renderCompiledVideo,
@@ -184,6 +185,7 @@ async function executeVideoCommand(
           pictureVersion,
           scratchBudgetBytes,
           sourceSamples: values['source-samples'],
+          skipEncoderProbe: values['skip-encoder-probe'],
         }),
       );
       console.log(JSON.stringify(plan, null, 2));
@@ -208,6 +210,9 @@ async function executeVideoCommand(
       });
       console.log(JSON.stringify(report, null, 2));
     } else if (command === 'validate') {
+      const sourceCoverage = await inspectVideoSourceCoverage(video, {
+        signal,
+      });
       const layout = video.layoutAssertions?.length
         ? await inspectVideoLayout(video, { signal })
         : undefined;
@@ -224,18 +229,33 @@ async function executeVideoCommand(
         ? await (await import('./doctor.js')).inspectReactGraphics()
         : undefined;
       const result = {
-        ok: layout?.ok ?? true,
+        ok: (layout?.ok ?? true) && (sourceCoverage?.ok ?? true),
         path: video.path,
         frameCount: video.frameCount,
         ...(beauty.length && { beauty }),
         ...(graphics && { graphics }),
         ...(executableGraphics.length && { executableGraphics }),
         ...(layout && { layout }),
+        ...(sourceCoverage && { sourceCoverage }),
       };
       console.log(
         values.json
           ? JSON.stringify(result, null, 2)
-          : `${result.ok ? 'Valid' : 'Layout assertions failed for'} video definition (${result.frameCount} frames): ${result.path}` +
+          : `${result.ok ? 'Valid' : sourceCoverage?.ok === false ? 'Full source picture coverage failed for' : 'Layout assertions failed for'} video definition (${result.frameCount} frames): ${result.path}` +
+              (sourceCoverage?.checks
+                .flatMap((check) =>
+                  check.status === 'incomplete'
+                    ? check.missingRanges.map(
+                        ({ startSeconds, endSeconds }) =>
+                          `\n  ${check.assetId}: missing ${startSeconds.toFixed(3)}–${endSeconds.toFixed(3)} s`,
+                      )
+                    : check.status === 'unverified'
+                      ? [
+                          `\n  ${check.assetId}: coverage unverified (${check.reason})`,
+                        ]
+                      : [],
+                )
+                .join('') ?? '') +
               (layout?.checks
                 .filter(({ passed }) => !passed)
                 .map(

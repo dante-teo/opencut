@@ -232,7 +232,9 @@ export function create4K60Delivery(
         sceneThreshold: 8,
       },
     ];
-    assets[assetId] = { ...asset, recipe };
+    const derived = { ...asset, recipe };
+    delete derived.requireFullPicture;
+    assets[assetId] = derived;
   }
   for (const asset of Object.values(assets)) {
     if (asset.kind !== 'graphic') continue;

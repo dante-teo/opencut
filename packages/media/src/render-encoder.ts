@@ -35,6 +35,25 @@ export interface RenderEncoderReport {
   name: string;
   settings: Settings;
   fallbackReason?: string;
+  fallbackProbe?: EncoderProbeFailure;
+}
+
+interface EncoderProbeFailure {
+  status: 'failed' | 'unsupported';
+  stage: 'test-encode' | 'encoder-list';
+  encoder?: string;
+  detail: string;
+}
+
+export class EncoderProbeError extends MediaError {
+  readonly code = 'ENCODER_PROBE_FAILED';
+  constructor(
+    message: string,
+    readonly encoderProbe: EncoderProbeFailure,
+    cause?: unknown,
+  ) {
+    super(message, { cause });
+  }
 }
 
 export function encoderArguments(report: RenderEncoderReport): string[] {
@@ -68,6 +87,7 @@ export async function selectRenderEncoder(
   requested: RenderEncoder | undefined,
   target: EncoderTarget,
   signal?: AbortSignal,
+  skipProbe = false,
 ): Promise<RenderEncoderReport> {
   const { codec, quality, width, height, rate, bitrate, keyframeInterval } =
     target;
@@ -152,16 +172,25 @@ export async function selectRenderEncoder(
     } catch (cause) {
       checkRenderSignal(signal);
       const reason = cause instanceof Error ? cause.message : String(cause);
-      throw new MediaError(
-        `${report.name} cannot encode ${codec} at ${width}×${height}, ${rate.numerator}/${rate.denominator} fps. ` +
+      throw new EncoderProbeError(
+        `Encoder probe for ${report.name} failed for ${codec} at ${width}×${height}, ${rate.numerator}/${rate.denominator} fps. ` +
           (report.selected === 'videotoolbox'
             ? 'Use --encoder software or choose other delivery settings. '
             : 'Check FFmpeg encoder support or choose other delivery settings. ') +
           reason,
-        { cause },
+        {
+          status: /\bUnknown encoder\b/i.test(reason)
+            ? 'unsupported'
+            : 'failed',
+          stage: 'test-encode',
+          encoder: report.name,
+          detail: reason,
+        },
+        cause,
       );
     }
   };
+  if (skipProbe) return requested === 'software' ? software : hardware;
   if (requested === 'software') {
     await check(software);
     return software;
@@ -170,9 +199,14 @@ export async function selectRenderEncoder(
     await check(hardware);
     return hardware;
   } catch (error) {
-    if (requested !== 'auto') throw error;
+    if (requested !== 'auto' || !(error instanceof EncoderProbeError))
+      throw error;
     checkRenderSignal(signal);
     await check(software);
-    return { ...software, fallbackReason: (error as Error).message };
+    return {
+      ...software,
+      fallbackReason: error.message,
+      fallbackProbe: error.encoderProbe,
+    };
   }
 }

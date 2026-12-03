@@ -155,6 +155,20 @@ result to stdout with `ok: false`. `render --json` writes
 failures appear in the JSON report and allow rendering to continue.
 See [assertion kinds and examples](VIDEO_DEFINITIONS.md#layout-assertions).
 
+### Full source picture coverage
+
+Set `requireFullPicture: true` on a video asset. `validate --json` checks
+the composition frame rate. `render plan --json` and `render --json` use
+the requested delivery frame rate as well. The `sourceCoverage.checks`
+array identifies each asserted asset by ID and reports `complete`,
+`incomplete`, or `unverified`. Missing ranges use half-open source frame
+indices and source-clock times from the first decoded picture frame.
+
+An incomplete result exits with status 1. Validation and planning print a
+report with `ok: false` on stdout. Rendering writes
+`SOURCE_PICTURE_COVERAGE_FAILED` and `sourceCoverage` to stderr before
+encoding. Unverified checks include a reason and allow delivery to proceed.
+
 ## Read-only render plan
 
 ```sh
@@ -168,6 +182,15 @@ MP4 still occupies its path. The plan reads current recipes and cache receipts,
 checks required FFmpeg encoders and prints JSON. It does not create
 build receipts, cache files or an export. As with other definition commands,
 the TypeScript definition and its imports are trusted executable code.
+
+Pass `--skip-encoder-probe` to plan with the requested encoder settings on a
+machine where the encoder cannot be tested. The plan still includes delivery
+settings, picture ranges, shots, and any requested source samples, with
+`encoderReadiness: "not-checked"`. With `--encoder auto`, this mode uses
+the preferred VideoToolbox settings provisionally. Normal probes report
+`ENCODER_PROBE_FAILED` in JSON errors and preserve the FFmpeg diagnostic in
+`error.encoderProbe.detail`. Its `status` distinguishes a failed probe from
+an encoder confirmed unavailable in that FFmpeg installation.
 
 `composition` and `delivery` each report width, height, frame rate, duration
 in seconds, and frame count. `shots` lists timed video placements and their
@@ -349,6 +372,11 @@ For `final.mp4`, keep `final.mp4.render.json` with the video. The report
 records the export fingerprint, editable definition, encoding settings, and
 OpenCut, FFmpeg, and FFprobe versions. Revision evidence records the timeline
 dependencies and encoded picture hashes for later reuse.
+
+When the definition requests full source picture coverage, the delivery
+report includes `sourceCoverage` with `basis: "timeline-sampling-plan"`
+and `encodedMp4: "not-checked"`. Encoded output checks have their own
+verification results.
 
 With `--json`, a single render or remix also prints the report and gives its
 path in `renderReport`. Batch JSON lists each completed variant's report path

@@ -219,11 +219,12 @@ const args = process.argv.slice(2);
 try {
   await run(args);
 } catch (error) {
-  const { findRenderDiskBudgetError, findSourceChange } =
+  const { EncoderProbeError, findRenderDiskBudgetError, findSourceChange } =
     await import('@opencut/media');
   const budget = findRenderDiskBudgetError(error);
   const source = findSourceChange(error);
-  const { findBeautyCoverageError } = await import('@opencut/core/video');
+  const { findBeautyCoverageError, SourceCoverageError } =
+    await import('@opencut/core/video');
   const beauty = findBeautyCoverageError(error);
   const code =
     error instanceof Error && 'code' in error ? String(error.code) : '';
@@ -250,12 +251,18 @@ try {
       ? JSON.stringify({
           ok: false,
           ...(beauty && { beauty: beauty.beauty }),
+          ...(error instanceof SourceCoverageError && {
+            sourceCoverage: error.sourceCoverage,
+          }),
           ...(code === 'LAYOUT_ASSERTION_FAILED' &&
             error instanceof Error &&
             'layout' in error && { layout: error.layout }),
           error: {
             code: errorCode,
             message,
+            ...(error instanceof EncoderProbeError && {
+              encoderProbe: error.encoderProbe,
+            }),
             ...(budget && { storage: budget.storage }),
             ...(source && {
               sourceChange: source.change,

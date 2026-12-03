@@ -103,6 +103,22 @@ interface Kernels {
     window: Parameters<Kernels['pictureDecodeSchedule']>[0],
     frames: { frame: number; previousFrame?: number }[],
   ): { frame: number; index: number; tick: number; held: boolean }[];
+  missingPictureRanges(
+    ticks: number[],
+    timeBase: Time,
+    sourceEnd: number,
+    composition: PictureClock,
+    deliveryRate: Time,
+    placements: {
+      window: Parameters<Kernels['pictureDecodeSchedule']>[0];
+      excluded: FrameRange[];
+    }[],
+  ): {
+    startFrame: number;
+    endFrame: number;
+    startTick: number;
+    endTick: number;
+  }[];
   rawPictureDecoder(input: {
     path: string;
     stream: number;

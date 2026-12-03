@@ -54,6 +54,7 @@ export interface VideoAssetOptions {
 export interface CompiledVideoAsset {
   asset: MediaAsset;
   media?: IdentifiedMedia;
+  original?: IdentifiedMedia;
 }
 
 type PreparedAsset =
@@ -142,9 +143,13 @@ export async function compileVideoAssets(
       const pinned = inputs
         ? await pinDerivedAsset(id, media, inputs.snapshotMedia)
         : media;
-      assets.set(id, compileProbedAsset(id, definition, pinned));
+      assets.set(id, {
+        ...compileProbedAsset(id, definition, pinned),
+        original: recipe.input,
+      });
     } else {
       assets.set(id, {
+        original: recipe.input,
         asset: describeUnusedRecipe(
           id,
           definition,

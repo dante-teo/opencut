@@ -265,7 +265,7 @@ fn run() -> Result<()> {
                             &stream.to_string(),
                             "-show_frames",
                             "-show_entries",
-                            "frame=pts,best_effort_timestamp,duration",
+                            "frame=pts,best_effort_timestamp,duration,pkt_duration",
                             "-of",
                             "compact=p=1:nk=0",
                         ])

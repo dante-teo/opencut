@@ -19,6 +19,10 @@ import {
 import type { PicturePackets, RenderProgress } from '@opencut/media';
 import { withRenderSources } from './render-sources.js';
 import { inspectVideoLayout, VideoLayoutError } from './video-layout.js';
+import {
+  inspectVideoSourceCoverage,
+  SourceCoverageError,
+} from './video-source-coverage.js';
 import { renderCompiledVideo } from './video-render.js';
 import type { PublishVideoDelivery } from './video-render-report.js';
 import type { CompiledVideo } from './video-compiler.js';
@@ -384,6 +388,12 @@ export async function renderPictureRevision(
     throw new MediaError(`Choose a new output path. '${path}' already exists.`);
   const { baseline } = report;
   const settings = evidence.settings;
+  const sourceCoverage = await inspectVideoSourceCoverage(video, {
+    ...settings,
+    signal,
+  });
+  if (sourceCoverage && !sourceCoverage.ok)
+    throw new SourceCoverageError(sourceCoverage);
   const { numerator, denominator } = evidence.frameRate;
   const seconds = (frames: number) =>
     ((frames * denominator) / numerator).toFixed(9);
@@ -669,6 +679,7 @@ export async function renderPictureRevision(
         timingHash: delivery.timingHash,
       },
       ...(layout && { layout }),
+      ...(sourceCoverage && { sourceCoverage }),
       outputFingerprint: {
         bytes: outputFingerprint.bytes,
         sha256: outputFingerprint.sha256,

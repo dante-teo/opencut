@@ -93,6 +93,10 @@ slashes. Inspect the source with `opencut probe` to choose valid source points.
   asset `kind` to `image`, give it the video path, and set `freezeFrame` to
   the exact source timestamp in rational seconds from the start of the video
   stream.
+- Set `requireFullPicture: true` on an original video asset when the edit
+  must retain all of its picture frames. Check `sourceCoverage` in validation,
+  render plans and delivery reports. The check combines picture placements
+  and reports original-clock ranges that the sampling plan omits.
 
 ```sh
 opencut validate opening.video.ts --json

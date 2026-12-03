@@ -1,6 +1,7 @@
 use napi_derive::napi;
 
 use crate::compositor::{PictureClock, PixelRect};
+use crate::picture::FrameRange;
 use crate::timeline::Time;
 
 #[napi(object)]
@@ -123,8 +124,35 @@ pub fn picture_sample_frames(
     if ticks.is_empty() || time_base.denominator <= 0 || window.clock.denominator <= 0 {
         return vec![];
     }
+    let sample = picture_sampler(&ticks, time_base, &window);
+    frames
+        .into_iter()
+        .map(
+            |PictureSamplePosition {
+                 frame,
+                 previous_frame,
+             }| {
+                let index = sample(frame);
+                PictureSample {
+                    frame,
+                    index: index as u32,
+                    tick: ticks[index],
+                    held: previous_frame.is_some_and(|previous| {
+                        previous >= window.timeline_start && sample(previous) == index
+                    }),
+                }
+            },
+        )
+        .collect()
+}
+
+fn picture_sampler<'a>(
+    ticks: &'a [i64],
+    time_base: Time,
+    window: &'a DecodeWindow,
+) -> impl Fn(i64) -> usize + 'a {
     let frame_step = 1e9 * window.clock.denominator as f64 / window.clock.numerator as f64;
-    let source_frame = |tick: i64| {
+    let source_frame = move |tick: i64| {
         let time = i128::from(tick) * i128::from(time_base.numerator);
         if let Some(speed) = &window.retiming {
             let ns = (time as f64 * 1e9 / time_base.denominator as f64).round();
@@ -145,7 +173,7 @@ pub fn picture_sample_frames(
             (n + d - 1) / d
         }
     };
-    let sample = |frame: i64| {
+    move |frame: i64| {
         let offset = frame - window.timeline_start;
         let sample = offset
             + if window.retiming.is_none() {
@@ -156,26 +184,68 @@ pub fn picture_sample_frames(
         ticks
             .partition_point(|tick| source_frame(*tick) <= i128::from(sample))
             .saturating_sub(1)
-    };
-    frames
-        .into_iter()
-        .map(
-            |PictureSamplePosition {
-                 frame,
-                 previous_frame,
-             }| {
-                let index = sample(frame);
-                PictureSample {
-                    frame,
-                    index: index as u32,
-                    tick: ticks[index],
-                    held: previous_frame.is_some_and(|previous| {
-                        previous >= window.timeline_start && sample(previous) == index
-                    }),
-                }
-            },
-        )
-        .collect()
+    }
+}
+
+#[napi(object)]
+pub struct PictureCoveragePlacement {
+    pub window: DecodeWindow,
+    pub excluded: Vec<FrameRange>,
+}
+
+#[napi(object)]
+pub struct MissingPictureRange {
+    pub start_frame: u32,
+    pub end_frame: u32,
+    pub start_tick: i64,
+    pub end_tick: i64,
+}
+
+#[napi]
+pub fn missing_picture_ranges(
+    ticks: Vec<i64>,
+    time_base: Time,
+    source_end: i64,
+    composition: PictureClock,
+    delivery_rate: Time,
+    placements: Vec<PictureCoveragePlacement>,
+) -> Vec<MissingPictureRange> {
+    let mut covered = vec![false; ticks.len()];
+    if ticks.is_empty() {
+        return vec![];
+    }
+    let n = i128::from(delivery_rate.numerator) * i128::from(composition.denominator);
+    let d = i128::from(delivery_rate.denominator) * i128::from(composition.numerator);
+    let delivery_boundary = |frame: i64| (i128::from(frame - composition.start) * n + d - 1) / d;
+    for PictureCoveragePlacement { window, excluded } in placements {
+        let sample = picture_sampler(&ticks, time_base, &window);
+        let start = window.clock.start.max(composition.start);
+        let end = window.clock.end.min(composition.end);
+        for frame in start..end {
+            if delivery_boundary(frame) < delivery_boundary(frame + 1)
+                && !excluded
+                    .iter()
+                    .any(|range| frame >= range.start_frame && frame < range.end_frame)
+            {
+                covered[sample(frame)] = true;
+            }
+        }
+    }
+    let mut missing = Vec::new();
+    let mut start = 0;
+    for run in covered.chunk_by(|a, b| a == b) {
+        let end = start + run.len();
+        if !run[0] {
+            missing.push(MissingPictureRange {
+                start_frame: start as u32,
+                end_frame: end as u32,
+                start_tick: ticks[start],
+                end_tick: ticks.get(end).copied().unwrap_or(source_end),
+            });
+        }
+        start = end;
+    }
+    missing
 }
 
 #[napi(object)]

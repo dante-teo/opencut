@@ -16,6 +16,7 @@ const optionTypes = {
   'picture-cache': { type: 'string' },
   'picture-workers': { type: 'string' },
   'source-samples': { type: 'boolean' },
+  'skip-encoder-probe': { type: 'boolean' },
   'picture-version': { type: 'string' },
   'revision-evidence': { type: 'boolean' },
   'picture-from': { type: 'string' },
@@ -258,8 +259,13 @@ const commands = {
     ],
   },
   'render plan': {
-    args: `${definition} --output <delivery.mp4> [--scratch-budget-bytes <bytes>] [--picture-cache <directory> [--picture-version <save|id>] [--picture-workers <1..4>]] [--source-samples] ${qualityOption} ${mixUsage} ${params}`,
-    options: [...renderOptions, 'source-samples', 'scratch-budget-bytes'],
+    args: `${definition} --output <delivery.mp4> [--scratch-budget-bytes <bytes>] [--picture-cache <directory> [--picture-version <save|id>] [--picture-workers <1..4>]] [--source-samples] [--skip-encoder-probe] ${qualityOption} ${mixUsage} ${params}`,
+    options: [
+      ...renderOptions,
+      'source-samples',
+      'skip-encoder-probe',
+      'scratch-budget-bytes',
+    ],
   },
   batch: {
     args: `${definition} --variants <variants.json> --output-dir <directory> [--only <id,id>] [--concurrency <1..8>] [--fail-fast] [--temp-bytes <bytes>] [--memory-bytes <bytes>]`,

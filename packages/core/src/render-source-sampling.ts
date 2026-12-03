@@ -18,6 +18,31 @@ import type { FrameRate, RationalTime } from './time.js';
 import { fingerprintFile, missing } from './video-integrity.js';
 import { videoInputIdentity } from './video-input.js';
 
+export function pictureSampleWindow(
+  layer: VisualTimelineClip,
+  rate: FrameRate,
+) {
+  const { timelineStartFrame: start, frameCount, retiming } = layer;
+  return {
+    clock: { ...rate, start, end: start + frameCount },
+    timelineStart: start,
+    layerStart: start,
+    layerFrames: frameCount,
+    sourceStart: layer.sourceStartFrame,
+    still: false,
+    canSeek: false,
+    ...(retiming && {
+      retiming: {
+        ...retiming.speed,
+        sourceOriginNs: retiming.sourceOriginNs,
+        ...(retiming.localSourceOriginNs !== undefined && {
+          localSourceOriginNs: retiming.localSourceOriginNs,
+        }),
+      },
+    }),
+  };
+}
+
 export function sourceWindowReport(
   start: RationalTime,
   end: RationalTime,
@@ -37,13 +62,25 @@ export function sourceWindowReport(
   };
 }
 
+export function cachePictureFrameIndices(signal?: AbortSignal) {
+  const indices = new Map<string, Promise<Mp4FrameIndex>>();
+  return (path: string) => {
+    let index = indices.get(path);
+    if (!index) {
+      index = readMp4FrameIndex(path, signal);
+      indices.set(path, index);
+    }
+    return index;
+  };
+}
+
 export function planCutSamples(
   video: CompiledVideo,
   rate: FrameRate,
   outputRate: FrameRate,
   signal: AbortSignal,
+  frameIndex: ReturnType<typeof cachePictureFrameIndices>,
 ) {
-  const indices = new Map<string, Promise<Mp4FrameIndex>>();
   const provenance = new Map<string, Promise<Buffer | undefined>>();
   async function sampleReport(
     entry: NonNullable<VideoRecipeInspection['interpolationSamples']>,
@@ -74,8 +111,9 @@ export function planCutSamples(
       interpolationStep: number | undefined;
     },
   ) {
-    const { timelineStartFrame: start, frameCount, path, retiming } = layer;
-    const end = start + frameCount;
+    const { path } = layer;
+    const window = pictureSampleWindow(layer, rate);
+    const { start, end } = window.clock;
     const kernels = nativeKernels();
     const first = kernels.framePosition(
       frameTime(start, rate),
@@ -92,12 +130,7 @@ export function planCutSamples(
         compositionFrame: compositionFrame(outputFrame),
       }));
     if (pending) return { status: 'pending-recipe' as const, frames };
-    let index = indices.get(path);
-    if (!index) {
-      index = readMp4FrameIndex(path, signal);
-      indices.set(path, index);
-    }
-    const { ticks, timeBase, firstPts } = await index;
+    const { ticks, timeBase, firstPts } = await frameIndex(path);
     if (video.sourceIdentity(path) !== videoInputIdentity(path))
       throw new MediaError(
         `Picture source changed during cut sampling: '${path}'.`,
@@ -119,24 +152,7 @@ export function planCutSamples(
     const selected = kernels.pictureSampleFrames(
       ticks,
       timeBase,
-      {
-        clock: { ...rate, start, end },
-        timelineStart: start,
-        layerStart: start,
-        layerFrames: frameCount,
-        sourceStart: layer.sourceStartFrame,
-        still: false,
-        canSeek: false,
-        ...(retiming && {
-          retiming: {
-            ...retiming.speed,
-            sourceOriginNs: retiming.sourceOriginNs,
-            ...(retiming.localSourceOriginNs !== undefined && {
-              localSourceOriginNs: retiming.localSourceOriginNs,
-            }),
-          },
-        }),
-      },
+      window,
       frames.map(({ outputFrame, compositionFrame: frame }) => ({
         frame,
         ...(outputFrame > first && {

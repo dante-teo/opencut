@@ -346,11 +346,18 @@ check the layout that would be rendered with subtitles disabled.
 `renderVideo` and `renderCompiledVideo` enforce required assertions
 before encoding.
 
+`inspectVideoSourceCoverage(video, { outputFrameRate, signal })` checks the
+`requireFullPicture` declarations on a compiled video. It returns `undefined`
+when the definition has no assertions. Render results include the check as
+`sourceCoverage`. Incomplete coverage throws `SourceCoverageError` before
+encoding and includes the same report on the error.
+
 `planVideoRender(definition, output, options)` accepts the intended
 render settings and returns the recipe and picture cache decisions,
 scratch-space estimates and available bytes without writing the render
 or cache. Pass `sourceSamples: true` to include decoded source samples at
-the ends of shots and transition layers. A blocked saved picture version
+the ends of shots and transition layers. Pass `skipEncoderProbe: true` to
+compute a structural plan with `encoderReadiness: "not-checked"`. A blocked saved picture version
 returns `ok: false`. See the [CLI render plan](CLI.md#read-only-render-plan)
 for the report fields.
 

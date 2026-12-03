@@ -41,11 +41,13 @@ pub fn index(source: impl Read, mut output: impl Write) -> Result<()> {
         let mut best_effort = None;
         let mut pts = None;
         let mut duration = None;
+        let mut packet_duration = None;
         for field in fields {
             match field.split_once('=') {
                 Some(("best_effort_timestamp", value)) => best_effort = optional_tick(value)?,
                 Some(("pts", value)) => pts = optional_tick(value)?,
                 Some(("duration", value)) => duration = optional_tick(value)?,
+                Some(("pkt_duration", value)) => packet_duration = optional_tick(value)?,
                 _ => {}
             }
         }
@@ -64,7 +66,7 @@ pub fn index(source: impl Read, mut output: impl Write) -> Result<()> {
         }
         for word in [
             pts.unwrap_or(UNAVAILABLE),
-            duration.unwrap_or(UNAVAILABLE),
+            duration.or(packet_duration).unwrap_or(UNAVAILABLE),
             delta,
         ] {
             output.write_all(&word.to_le_bytes())?;
@@ -116,7 +118,7 @@ mod tests {
 
     #[test]
     fn indexes_negative_origin_and_vfr_gap_without_confusing_pts_and_presentation_order() {
-        let text = b"frame|pts=-900|best_effort_timestamp=-900|duration=3|side_datum:ignored=1\nframe|pts=N/A|best_effort_timestamp=-897|duration=3\nframe|pts=-200|best_effort_timestamp=-200\n";
+        let text = b"frame|pts=-900|best_effort_timestamp=-900|duration=3|side_datum:ignored=1\nframe|pts=N/A|best_effort_timestamp=-897|pkt_duration=3\nframe|pts=-200|best_effort_timestamp=-200\n";
         let mut result = Vec::new();
         index(&text[..], &mut result).unwrap();
         let words: Vec<_> = result

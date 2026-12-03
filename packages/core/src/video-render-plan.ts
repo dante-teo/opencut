@@ -22,12 +22,14 @@ import type { VideoRenderOptions } from './video-render.js';
 import { bindGraphicAudio } from './graphic-audio.js';
 import { protectRenderInputs } from './video-render.js';
 import {
+  cachePictureFrameIndices,
   planCutSamples,
   sourceWindowReport,
 } from './render-source-sampling.js';
 import { originalRecipeTime } from './video-recipe.js';
 import { buildReceiptsDirectory } from './video-build.js';
 import { deliveryReportPath } from './video-render-report.js';
+import { checkVideoSourceCoverage } from './video-source-coverage.js';
 
 async function freeSpace(directory: string) {
   let path = resolve(directory);
@@ -64,11 +66,13 @@ export async function planVideoRender(
     burnSubtitles = true,
     pictureCacheDirectory,
     sourceSamples,
+    skipEncoderProbe,
     scratchBudgetBytes,
     quality = 'quality',
     ...controls
   }: VideoRenderOptions & {
     sourceSamples?: boolean | undefined;
+    skipEncoderProbe?: boolean | undefined;
     scratchBudgetBytes?: number | undefined;
   } = {},
 ) {
@@ -121,6 +125,7 @@ export async function planVideoRender(
     { ...plan, ...controls, output, quality, signal },
     {
       pendingSources,
+      skipEncoderProbe,
       ...(cache && {
         cache: {
           backend: await recipeBackendVersion(signal),
@@ -140,6 +145,12 @@ export async function planVideoRender(
         },
       }),
     },
+  );
+  const frameIndex = cachePictureFrameIndices(signal);
+  const sourceCoverage = await checkVideoSourceCoverage(
+    video,
+    { ...controls, signal },
+    { plan, frameIndex },
   );
   let observedPictureBytes = 0;
   let savedPicture:
@@ -240,7 +251,8 @@ export async function planVideoRender(
       (range.status === 'rebuild' ? range.endFrame - range.startFrame : 0),
     0,
   );
-  if (savedPicture?.status !== 'blocked')
+  const checkEncoders = !skipEncoderProbe && savedPicture?.status !== 'blocked';
+  if (checkEncoders)
     await checkRenderEncoders(
       [
         ...(savedPicture?.status === 'reuse' ? [] : [timeline.encoder.name]),
@@ -492,7 +504,13 @@ export async function planVideoRender(
     cadenceConversion(compositionFps, deliveryFps) ?? 'same-grid';
   const cutSamples =
     sourceSamples &&
-    planCutSamples(video, composition.frameRate, outputFrameRate, signal);
+    planCutSamples(
+      video,
+      composition.frameRate,
+      outputFrameRate,
+      signal,
+      frameIndex,
+    );
   const originalMetadata = new Map<
     string,
     Awaited<ReturnType<typeof probeMedia>>
@@ -621,7 +639,7 @@ export async function planVideoRender(
   }
   return {
     planVersion: 1,
-    ok: savedPicture?.status !== 'blocked',
+    ok: savedPicture?.status !== 'blocked' && (sourceCoverage?.ok ?? true),
     definitionPath: video.path,
     output: resolve(output),
     width: outputWidth,
@@ -630,7 +648,11 @@ export async function planVideoRender(
     composition,
     delivery: deliveryFormat,
     shots,
+    ...(sourceCoverage && { sourceCoverage }),
     encoder,
+    encoderReadiness: checkEncoders
+      ? ('checked' as const)
+      : ('not-checked' as const),
     recipes: recipeSteps.sort(
       (a, b) => a.assetId.localeCompare(b.assetId) || a.step - b.step,
     ),

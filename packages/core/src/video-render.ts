@@ -22,6 +22,10 @@ import { openPictureCache } from './video-picture-cache.js';
 import { describeMusicComparison } from './music-comparison.js';
 import { inspectVideoLayout, VideoLayoutError } from './video-layout.js';
 import {
+  inspectVideoSourceCoverage,
+  SourceCoverageError,
+} from './video-source-coverage.js';
+import {
   describeRevisionPlan,
   revisionRenderSettings,
 } from './video-revision.js';
@@ -133,6 +137,12 @@ async function executeCompiledRender(
 ) {
   const { onProgress, signal, overwrite, ...settings } = options;
   video = await video.forQuality(quality, !burnSubtitles, signal);
+  const sourceCoverage = await inspectVideoSourceCoverage(video, {
+    ...settings,
+    signal,
+  });
+  if (sourceCoverage && !sourceCoverage.ok)
+    throw new SourceCoverageError(sourceCoverage);
   const layout =
     !pictureFrom && video.layoutAssertions?.length
       ? await inspectVideoLayout(video, { burnSubtitles, signal })
@@ -267,6 +277,7 @@ async function executeCompiledRender(
               }),
               ...(fingerprint && { outputFingerprint: fingerprint }),
               ...(layout && { layout }),
+              ...(sourceCoverage && { sourceCoverage }),
               ...(build && { build }),
               ...(musicComparison && { musicComparison }),
             };

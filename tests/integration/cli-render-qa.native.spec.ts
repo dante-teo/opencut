@@ -570,10 +570,16 @@ exec "$OPENCUT_TEST_REAL_FFMPEG" "$@"
   const missing = (encoder: string, ...extra: string[]) => {
     const result = plan(encoder, ...extra);
     assert.equal(result.status, 1, result.stderr);
-    assert.equal(
-      JSON.parse(result.stderr).error.message,
-      `Required encoder '${encoder}' is unavailable in this FFmpeg installation.`,
-    );
+    const { error } = JSON.parse(result.stderr);
+    const detail = `Required encoder '${encoder}' is unavailable in this FFmpeg installation.`;
+    assert.equal(error.code, 'ENCODER_PROBE_FAILED');
+    assert.equal(error.message, detail);
+    assert.deepEqual(error.encoderProbe, {
+      status: 'unsupported',
+      stage: 'encoder-list',
+      encoder,
+      detail,
+    });
   };
   await write(0);
   missing('libx264');
@@ -1283,6 +1289,333 @@ export default create4K60Delivery(approved, ${JSON.stringify({
   assert.equal(byId.get('shot-9')?.startSeconds, 39.6);
   assert.equal(byId.get('native-shot')?.method, 'native');
   assert.equal(byId.get('repeated')?.method, 'frame-repetition');
+});
+
+test('full picture coverage reports an omitted source tail before encoding', async (t) => {
+  const directory = await mkdtemp(
+    join(fixtureDirectory, 'source-coverage-tail-'),
+  );
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const source = join(directory, 'behind-the-scenes.mp4');
+  ffmpeg([
+    '-f',
+    'lavfi',
+    '-i',
+    'color=s=48x64:r=30:d=20',
+    '-f',
+    'lavfi',
+    '-i',
+    'anullsrc=r=48000:cl=stereo:d=20',
+    '-vf',
+    'trim=end_frame=586,settb=1/30000,setpts=N*1000-max(N-557\\,0)*820/28',
+    '-enc_time_base',
+    '1/30000',
+    '-fps_mode',
+    'passthrough',
+    '-video_track_timescale',
+    '30000',
+    '-c:v',
+    'libx264',
+    '-bf',
+    '0',
+    '-bsf:v',
+    "setts=duration='if(eq(N,585),1000,DURATION)'",
+    '-c:a',
+    'aac',
+    source,
+  ]);
+  const definition = join(directory, 'edit.video.ts');
+  const output = join(directory, 'delivery.mp4');
+  await writeFile(
+    definition,
+    'export default ' +
+      JSON.stringify({
+        canvas: { width: 48, height: 64, frameRate: 30 },
+        assets: {
+          bts: {
+            path: 'behind-the-scenes.mp4',
+            kind: 'video',
+            requireFullPicture: true,
+          },
+        },
+        tracks: [
+          { type: 'video', clips: [{ asset: 'bts', at: 0, sourceOut: 557 }] },
+          { type: 'audio', clips: [{ asset: 'bts', at: 0, sourceOut: 585 }] },
+        ],
+      }),
+  );
+  const validation = run('validate', definition);
+  assert.equal(validation.status, 1, validation.stderr);
+  assert.ok(validation.stdout, validation.stderr);
+  const { ok, sourceCoverage } = JSON.parse(validation.stdout);
+  assert.equal(ok, false);
+  const [check] = sourceCoverage.checks;
+  assert.equal(check.assetId, 'bts');
+  assert.equal(check.status, 'incomplete');
+  assert.equal(check.missingRanges.length, 1);
+  const [tail] = check.missingRanges;
+  assert.deepEqual([tail.startFrame, tail.endFrame], [557, 586]);
+  assert.equal(tail.startSeconds.toFixed(3), '18.567');
+  assert.equal(tail.endSeconds.toFixed(3), '19.506');
+
+  const render = run('render', definition, '-o', output);
+  assert.equal(render.status, 1, render.stderr);
+  const failure = JSON.parse(render.stderr.trim().split('\n').at(-1)!);
+  assert.equal(failure.error.code, 'SOURCE_PICTURE_COVERAGE_FAILED');
+  assert.deepEqual(failure.sourceCoverage, sourceCoverage);
+  await assert.rejects(access(output), { code: 'ENOENT' });
+});
+
+test('full picture coverage finds gaps between retained endpoints', async (t) => {
+  const directory = await mkdtemp(
+    join(fixtureDirectory, 'source-coverage-gap-'),
+  );
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  patches(directory, 30, 12);
+  const definition = join(directory, 'edit.video.ts');
+  await writeFile(
+    definition,
+    'export default ' +
+      JSON.stringify({
+        canvas: { width: 192, height: 256, frameRate: 30 },
+        assets: {
+          original: {
+            path: 'patches.mov',
+            kind: 'video',
+            requireFullPicture: true,
+          },
+        },
+        tracks: [
+          {
+            type: 'video',
+            clips: [
+              { asset: 'original', at: 0, sourceOut: 4 },
+              { asset: 'original', at: 4, sourceIn: 7, sourceOut: 12 },
+            ],
+          },
+        ],
+      }),
+  );
+  const result = run(
+    'render',
+    'plan',
+    definition,
+    '-o',
+    join(directory, 'delivery.mp4'),
+    '--source-samples',
+  );
+  assert.equal(result.status, 1, result.stderr);
+  const plan = JSON.parse(result.stdout);
+  assert.equal(plan.ok, false);
+  assert.equal(plan.shots[0].cutSamples.frames[0].sourceFrame, 0);
+  assert.equal(plan.shots[1].cutSamples.frames.at(-1).sourceFrame, 11);
+  const [check] = plan.sourceCoverage.checks;
+  assert.equal(check.status, 'incomplete');
+  assert.deepEqual(
+    check.missingRanges.map(
+      ({ startFrame, endFrame }: { startFrame: number; endFrame: number }) => [
+        startFrame,
+        endFrame,
+      ],
+    ),
+    [[4, 7]],
+  );
+});
+
+test('split full source stays complete when delivered with repeated frames', async (t) => {
+  const directory = await mkdtemp(
+    join(fixtureDirectory, 'source-coverage-complete-'),
+  );
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  patches(directory, 30, 12);
+  const definition = join(directory, 'edit.video.ts');
+  const output = join(directory, 'delivery.mp4');
+  await writeFile(
+    definition,
+    'export default ' +
+      JSON.stringify({
+        canvas: { width: 192, height: 256, frameRate: 30 },
+        assets: {
+          original: {
+            path: 'patches.mov',
+            kind: 'video',
+            requireFullPicture: true,
+          },
+          alias: { path: 'patches.mov', kind: 'video' },
+        },
+        tracks: [
+          {
+            type: 'video',
+            clips: [
+              { asset: 'original', at: 0, sourceOut: 6 },
+              { asset: 'alias', at: 8, sourceIn: 6, sourceOut: 12 },
+            ],
+          },
+        ],
+      }),
+  );
+  const plan = json(
+    'render',
+    'plan',
+    definition,
+    '-o',
+    output,
+    '--fps',
+    '60',
+    '--source-samples',
+  ).data;
+  assert.equal(plan.delivery.frameRate.numerator, 60);
+  assert.equal(plan.shots[0].cutSamples.frames[1].kind, 'hold');
+  const result = json('render', definition, '-o', output, '--fps', '60').data;
+  verifyVideoTimestamps(output, { numerator: 60, denominator: 1 }, 28);
+  const report = JSON.parse(await readFile(result.renderReport, 'utf8'));
+  assert.deepEqual(report.sourceCoverage, plan.sourceCoverage);
+  assert.equal(report.sourceCoverage.basis, 'timeline-sampling-plan');
+  assert.equal(report.sourceCoverage.encodedMp4, 'not-checked');
+  const [check] = report.sourceCoverage.checks;
+  assert.equal(check.status, 'complete');
+  assert.equal(check.sourceFrameCount, 12);
+  assert.deepEqual(check.missingRanges, []);
+});
+
+test('full picture coverage reports unverified recipe frame mapping', async (t) => {
+  const directory = await mkdtemp(
+    join(fixtureDirectory, 'source-coverage-recipe-'),
+  );
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  patches(directory, 30, 12);
+  const definition = join(directory, 'edit.video.ts');
+  const output = join(directory, 'delivery.mp4');
+  await writeFile(
+    definition,
+    'export default ' +
+      JSON.stringify({
+        canvas: { width: 192, height: 256, frameRate: 30 },
+        assets: {
+          original: {
+            path: 'patches.mov',
+            kind: 'video',
+            requireFullPicture: true,
+            recipe: [{ type: 'frameRate', numerator: 15 }],
+          },
+        },
+        tracks: [
+          {
+            type: 'video',
+            clips: [{ asset: 'original', at: 0, sourceOut: 12 }],
+          },
+        ],
+      }),
+  );
+  const plan = json('render', 'plan', definition, '-o', output).data;
+  const { data } = json('render', definition, '-o', output);
+  const report = JSON.parse(await readFile(data.renderReport, 'utf8'));
+  assert.deepEqual(report.sourceCoverage, plan.sourceCoverage);
+  assert.equal(plan.sourceCoverage.checks[0].status, 'unverified');
+  assert.equal(
+    plan.sourceCoverage.checks[0].reason,
+    'recipe-source-mapping-unavailable',
+  );
+  assert.equal(plan.sourceCoverage.checks[0].missingRanges, undefined);
+});
+
+test('structural render planning skips an unavailable hardware encoder', async (t) => {
+  const directory = await mkdtemp(join(fixtureDirectory, 'encoder-probe-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  patches(directory, 30, 12);
+  const definition = join(directory, 'edit.video.ts');
+  await writeFile(
+    definition,
+    'export default ' +
+      JSON.stringify({
+        canvas: { width: 192, height: 256, frameRate: 30 },
+        assets: { original: { path: 'patches.mov', kind: 'video' } },
+        tracks: [
+          {
+            type: 'video',
+            clips: [{ asset: 'original', at: 0, sourceOut: 12 }],
+          },
+        ],
+      }),
+  );
+  const realFfmpeg = command('which', ['ffmpeg']).toString().trim();
+  await writeFile(
+    join(directory, 'ffmpeg'),
+    `#!/bin/sh
+for arg in "$@"; do
+  case "$arg" in
+    hevc_videotoolbox)
+      printf '%s\\n' 'Error creating compression session: -12908' >&2
+      exit 1 ;;
+    -encoders)
+      printf '%s\\n' 'Unexpected encoder listing' >&2
+      exit 1 ;;
+  esac
+done
+exec "$OPENCUT_TEST_REAL_FFMPEG" "$@"
+`,
+    { mode: 0o755 },
+  );
+  const plan = (...extra: string[]) =>
+    runCli(
+      [
+        'render',
+        'plan',
+        definition,
+        '-o',
+        join(directory, 'delivery.mp4'),
+        '--codec',
+        'hevc',
+        '--encoder',
+        'videotoolbox',
+        '--width',
+        '2880',
+        '--height',
+        '3840',
+        '--fps',
+        '60',
+        '--source-samples',
+        ...extra,
+      ],
+      {
+        PATH: [directory, process.env.PATH].join(delimiter),
+        OPENCUT_TEST_REAL_FFMPEG: realFfmpeg,
+      },
+    );
+  const skipped = plan('--skip-encoder-probe');
+  assert.equal(skipped.status, 0, skipped.stderr);
+  const data = JSON.parse(skipped.stdout);
+  assert.equal(data.ok, true);
+  assert.equal(data.encoderReadiness, 'not-checked');
+  assert.equal(data.sourceCoverage, undefined);
+  assert.equal(data.encoder.name, 'hevc_videotoolbox');
+  assert.deepEqual(data.delivery, {
+    width: 2880,
+    height: 3840,
+    frameRate: { numerator: 60, denominator: 1 },
+    frameCount: 24,
+    durationSeconds: 0.4,
+  });
+  assert.equal(data.composition.frameCount, 12);
+  assert.deepEqual(
+    data.pictureRanges.map(
+      ({ startFrame, endFrame }: { startFrame: number; endFrame: number }) => [
+        startFrame,
+        endFrame,
+      ],
+    ),
+    [[0, 12]],
+  );
+  assert.equal(data.shots[0].cutSamples.frames.at(-1).sourceFrame, 11);
+
+  const checked = plan();
+  assert.equal(checked.status, 1, checked.stderr);
+  const { error } = JSON.parse(checked.stderr);
+  assert.equal(error.code, 'ENCODER_PROBE_FAILED');
+  assert.equal(error.encoderProbe.status, 'failed');
+  assert.equal(error.encoderProbe.stage, 'test-encode');
+  assert.equal(error.encoderProbe.encoder, 'hevc_videotoolbox');
+  assert.match(error.encoderProbe.detail, /-12908/);
 });
 
 test('limited BT.709 picture stays continuous across cache and bounded picture seams', async (t) => {

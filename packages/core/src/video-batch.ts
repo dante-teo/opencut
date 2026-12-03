@@ -24,6 +24,8 @@ import { withVideoDeliveryReport } from './video-render-report.js';
 import type { PublishVideoDelivery } from './video-render-report.js';
 import { renderCompiledVideo } from './video-render.js';
 import type { CompiledVideoRenderOptions } from './video-render.js';
+import { SourceCoverageError } from './video-source-coverage.js';
+import type { SourceCoverageReport } from './video-source-coverage.js';
 
 const variantId = z
   .string()
@@ -50,7 +52,11 @@ export interface VideoVariant {
 }
 
 type Phase = 'compiling' | 'rendering';
-type BatchError = { code: string; message: string };
+type BatchError = {
+  code: string;
+  message: string;
+  sourceCoverage?: SourceCoverageReport;
+};
 type VariantResultBase = { id: string; output: string; elapsedSeconds: number };
 export type VideoVariantResult = VariantResultBase &
   (
@@ -329,7 +335,18 @@ export async function batchRenderVideo(
             : 'RENDER_FAILED';
       const message = error instanceof Error ? error.message : String(error);
       if (failFast) controller.abort();
-      return { ...timed(), status: 'failed', phase, error: { code, message } };
+      return {
+        ...timed(),
+        status: 'failed',
+        phase,
+        error: {
+          code,
+          message,
+          ...(error instanceof SourceCoverageError && {
+            sourceCoverage: error.sourceCoverage,
+          }),
+        },
+      };
     }
   }
 }

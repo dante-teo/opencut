@@ -148,6 +148,25 @@ for definitions using [React or SVG graphics](GRAPHICS.md). The optional top-lev
   for the clip's full duration. Clips that hold the same source frame share
   one temporary PNG per preview or export and can apply different styling.
 
+### Require the complete source picture
+
+```ts
+assets: {
+  behindTheScenes: {
+    path: 'media/behind-the-scenes.mp4',
+    kind: 'video',
+    requireFullPicture: true,
+  },
+},
+```
+
+OpenCut checks that the planned picture samples include every decoded
+frame of the original. Picture placements of the same original can jointly
+satisfy the assertion. Audio-only placements contribute zero picture frames.
+Repeating frames for a higher delivery rate preserves coverage. A recipe
+placement without verified original-frame correspondence can leave the
+result `unverified`. See [coverage in validation and preflight](CLI.md#full-source-picture-coverage).
+
 ### Frame a source window
 
 Set `visual.sourceWindow` on a video or still-image clip and specify
