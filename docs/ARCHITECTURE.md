@@ -210,6 +210,10 @@ Thumbnail and waveform requests have separate concurrency limits and timeouts.
 Each admitted decode owns its process group. On cancellation or timeout, it
 reaps the child before releasing the source lease and concurrency slot. Session
 shutdown drains these jobs before releasing the private source directory.
+When the render adapter disconnects, Live Preview stops admitting clip decodes
+from that adapter and lets accepted jobs release their leases. It clears the
+workspace before starting the replacement, while continuing to serve retained
+media from the session.
 On Linux, the kernel also stops an active codec if the preview service is
 killed before it can drain its jobs.
 The browser retries visible clip media after a timeout or codec failure, with

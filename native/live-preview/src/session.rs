@@ -228,6 +228,19 @@ enum Registration {
     NoSpace(u64),
 }
 
+enum AdapterState {
+    Running(Adapter),
+    Draining {
+        restart: bool,
+    },
+    Cleaning {
+        restart: bool,
+        task: tokio::task::JoinHandle<io::Result<()>>,
+    },
+    CleanupFailed,
+    Offline,
+}
+
 pub struct Session {
     launch: Launch,
     snapshot: Snapshot,
@@ -240,7 +253,7 @@ pub struct Session {
     revisions: BTreeMap<u64, Resolved>,
     release: Vec<u64>,
     active: Option<Active>,
-    adapter: Option<Adapter>,
+    adapter: AdapterState,
     watcher: FileWatch,
     inputs: Inputs,
     last_inputs: Inputs,
@@ -265,7 +278,7 @@ pub struct Service {
 impl Session {
     pub fn start(launch: Launch, paths: Vec<PathBuf>, session_id: String) -> io::Result<Service> {
         let (mut session, changes) = Self::new(launch, paths, session_id)?;
-        session.adapter = Some(Adapter::start(&session.launch)?);
+        session.adapter = AdapterState::Running(Adapter::start(&session.launch)?);
         let updates = session.updates.subscribe();
         let resources = session.resources.clone();
         let (controls, control_rx) = mpsc::channel(64);
@@ -303,7 +316,7 @@ impl Session {
             })
             .collect();
         let session = Self {
-            adapter: None,
+            adapter: AdapterState::Offline,
             launch,
             snapshot,
             updates,
@@ -365,8 +378,12 @@ impl Session {
                 self.adapter_failed(error).await;
             }
         }
-        if let Some(adapter) = self.adapter.take() {
-            adapter.stop().await;
+        match std::mem::replace(&mut self.adapter, AdapterState::Offline) {
+            AdapterState::Running(adapter) => adapter.stop().await,
+            AdapterState::Cleaning { task, .. } => {
+                let _ = task.await;
+            }
+            _ => {}
         }
         self.resources.lock().unwrap().clear();
         let mut watcher = self.watcher;
@@ -438,9 +455,10 @@ impl Session {
                 if !matches!(active.phase, ActivePhase::Adapter) {
                     return Ok(());
                 }
-                self.adapter
-                    .as_mut()
-                    .expect("active adapter")
+                let AdapterState::Running(adapter) = &mut self.adapter else {
+                    return Err(io::Error::other("Active preview has no adapter."));
+                };
+                adapter
                     .send(&Request {
                         protocol: PROTOCOL,
                         request_id: active.id,
@@ -463,6 +481,7 @@ impl Session {
             client.resources.retain(|_, expires| *expires > now);
         }
         self.trim_revisions();
+        self.finish_adapter_cleanup().await;
         if self
             .active
             .as_ref()
@@ -520,7 +539,7 @@ impl Session {
     }
 
     async fn dispatch(&mut self) -> io::Result<()> {
-        if self.adapter.is_none() {
+        if !matches!(self.adapter, AdapterState::Running(_)) {
             return Ok(());
         }
         if self.active.is_some() {
@@ -608,7 +627,10 @@ impl Session {
             job,
             phase: ActivePhase::Adapter,
         });
-        self.adapter.as_mut().unwrap().send(&request).await
+        let AdapterState::Running(adapter) = &mut self.adapter else {
+            unreachable!("only a running adapter can receive work");
+        };
+        adapter.send(&request).await
     }
 
     fn next_full_render(&mut self) -> Option<(Job, u64)> {
@@ -915,13 +937,18 @@ impl Session {
     }
 
     async fn adapter_failed(&mut self, error: io::Error) {
+        let previous = std::mem::replace(&mut self.adapter, AdapterState::Offline);
+        let AdapterState::Running(adapter) = previous else {
+            self.adapter = previous;
+            return;
+        };
         if let Some(active) = self.active.take() {
             self.discard(&active);
         }
-        if let Some(adapter) = self.adapter.take() {
-            adapter.stop().await;
-        }
-        let _ = fs::remove_dir_all(self.launch.directory.join("adapter"));
+        adapter.stop().await;
+        let restart = !self.restarted;
+        self.restarted = true;
+        self.adapter = AdapterState::Draining { restart };
         for revision in self.revisions.values_mut() {
             revision.handle = false;
         }
@@ -938,21 +965,71 @@ impl Session {
             format!("Preview adapter disconnected: {error}"),
             true,
         );
-        if !self.restarted {
-            self.restarted = true;
+        self.finish_adapter_cleanup().await;
+    }
+
+    async fn finish_adapter_cleanup(&mut self) {
+        if let AdapterState::Draining { restart } = self.adapter {
+            if self
+                .revisions
+                .values()
+                .any(|revision| Arc::strong_count(&revision.clip_leases) > 1)
+            {
+                return;
+            }
+            // Admitted decodes can open their source again after probing it.
+            // Keep those paths intact until their last lease has been released.
+            let directory = self.launch.directory.join("adapter");
+            self.adapter = AdapterState::Cleaning {
+                restart,
+                task: tokio::task::spawn_blocking(move || match fs::remove_dir_all(directory) {
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+                    result => result,
+                }),
+            };
+        }
+        if !matches!(&self.adapter, AdapterState::Cleaning { task, .. } if task.is_finished()) {
+            return;
+        }
+        let AdapterState::Cleaning { restart, task } =
+            std::mem::replace(&mut self.adapter, AdapterState::Offline)
+        else {
+            unreachable!("only a completed cleanup can be collected");
+        };
+        if let Err(error) = task
+            .await
+            .map_err(io::Error::other)
+            .and_then(|result| result)
+        {
+            self.adapter = AdapterState::CleanupFailed;
+            self.report(
+                self.snapshot.generation,
+                format!("Cannot clear the preview adapter workspace: {error}"),
+                true,
+            );
+        } else if restart {
             self.restart();
         }
     }
 
     fn restart(&mut self) {
-        if self.adapter.is_none() {
-            match Adapter::start(&self.launch) {
-                Ok(adapter) => self.adapter = Some(adapter),
+        match &mut self.adapter {
+            AdapterState::Draining { restart } | AdapterState::Cleaning { restart, .. } => {
+                *restart = true;
+                return;
+            }
+            AdapterState::CleanupFailed => {
+                self.adapter = AdapterState::Draining { restart: true };
+                return;
+            }
+            AdapterState::Offline => match Adapter::start(&self.launch) {
+                Ok(adapter) => self.adapter = AdapterState::Running(adapter),
                 Err(error) => {
                     self.report(self.snapshot.generation, error.to_string(), true);
                     return;
                 }
-            }
+            },
+            AdapterState::Running(_) => {}
         }
         self.dirty = Some(Instant::now() + DEBOUNCE);
     }
@@ -1392,10 +1469,10 @@ fn reject<T>(answer: Answer<T>, status: u16, message: &str) {
     let _ = answer.send(Err((status, message.to_string())));
 }
 
-async fn receive(adapter: &mut Option<Adapter>) -> io::Result<Reply> {
+async fn receive(adapter: &mut AdapterState) -> io::Result<Reply> {
     match adapter {
-        Some(adapter) => adapter.receive().await,
-        None => std::future::pending().await,
+        AdapterState::Running(adapter) => adapter.receive().await,
+        _ => std::future::pending().await,
     }
 }
 
@@ -1465,6 +1542,49 @@ mod tests {
             adapter::output_path(&session.launch.directory, id, render.key().kind.extension());
         fs::File::create(path).unwrap().set_len(bytes).unwrap();
         session.finish_render(id, generation, render, settings());
+    }
+
+    #[tokio::test]
+    async fn adapter_recovery_waits_for_admitted_clip_decodes_before_cleanup() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("reader.sh");
+        fs::write(&script, "exec /bin/cat >/dev/null\n").unwrap();
+        let launch = Launch {
+            node: "/bin/sh".into(),
+            script,
+            settings: String::new(),
+            directory: temp.path().into(),
+        };
+        let (mut session, _) = Session::new(launch, vec![], "test".into()).unwrap();
+        session.adapter = AdapterState::Running(Adapter::start(&session.launch).unwrap());
+        resolve_revision(&mut session, 1);
+        let lease = session.revisions[&1].clip_leases.clone();
+        let source = temp.path().join("adapter/source.mp4");
+        fs::write(&source, "leased decode input").unwrap();
+
+        session
+            .adapter_failed(io::Error::other("disconnected"))
+            .await;
+        session.maintain().await.unwrap();
+        assert!(matches!(session.adapter, AdapterState::Draining { .. }));
+        assert!(!session.revisions[&1].handle);
+        assert_eq!(fs::read_to_string(&source).unwrap(), "leased decode input");
+
+        drop(lease);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !matches!(session.adapter, AdapterState::Running(_)) {
+                session.maintain().await.unwrap();
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(!source.exists());
+        assert!(session.dirty.is_some());
+        let AdapterState::Running(adapter) = session.adapter else {
+            unreachable!();
+        };
+        adapter.stop().await;
     }
 
     #[tokio::test]
