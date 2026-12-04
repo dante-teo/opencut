@@ -5,8 +5,8 @@ import {
 } from '@opencut/media';
 import type { RenderControls } from '@opencut/media';
 import {
+  inspectCompiledTimeline,
   inspectProject,
-  inspectTimeline,
   previewFrameIndex,
   previewClipSchema,
   previewFrameSchema,
@@ -91,9 +91,9 @@ function createVideoPreview(
     frameCount,
     inspect: () => inspectProject(project, path),
     inspectFrame: (position: PreviewPosition) =>
-      inspectTimeline(project, path, previewFrameIndex(position, frameRate)),
+      inspectCompiledTimeline(video, previewFrameIndex(position, frameRate)),
     inspectFraming: (
-      report: ReturnType<typeof inspectTimeline>,
+      report: ReturnType<typeof inspectCompiledTimeline>,
       signal?: AbortSignal,
     ) => inspectTimelineFraming(video, report, signal),
     async frame(

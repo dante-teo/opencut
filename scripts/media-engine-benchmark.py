@@ -133,7 +133,7 @@ console.log(JSON.stringify({ retained, compileMs }));
     return rows
 
 
-def planning_benchmark(work, runs):
+def make_maximum_timeline(work):
     def at(frame):
         return {"numerator": frame * 1001, "denominator": 60_000}
 
@@ -151,6 +151,10 @@ def planning_benchmark(work, runs):
                       "start": at(index), "end": at(index + 1)} for index in range(20_000)],
         },
     })
+
+
+def planning_benchmark(work, runs):
+    make_maximum_timeline(work)
     script = work / "planning.mjs"
     script.write_text("""
 import assert from 'node:assert/strict';
@@ -179,6 +183,38 @@ for (let i = 0; i < 6; i++) {
 console.log(JSON.stringify(rows));
 """, encoding="utf-8")
     return [json.loads(subprocess.check_output(["node", str(script)])) for _ in range(runs)]
+
+
+def timeline_sample_benchmark(work, runs):
+    make_maximum_timeline(work)
+    script = work / "timeline-sample.mjs"
+    script.write_text("""
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { compileVideo, previewVideo } from '@opencut/sdk';
+
+const video = await compileVideo('maximum.video.ts', { preview: true });
+const preview = previewVideo(video);
+const hash = createHash('sha256');
+const samplesMs = [];
+for (let i = 0; i < 40; i++) {
+  const frame = (i * 2039) % 20000;
+  const before = performance.now();
+  const sample = preview.inspectFrame(frame);
+  samplesMs.push(performance.now() - before);
+  assert.equal(sample.frame, frame);
+  assert.ok(sample.visualClips.some((clip) => clip.id === `caption-${frame}`));
+  hash.update(JSON.stringify(sample, (key, value) => key === 'path' ? undefined : value));
+}
+console.log(JSON.stringify({ samplesMs, sha256: hash.digest('hex') }));
+""", encoding="utf-8")
+    rows = []
+    for _ in range(runs):
+        row = json.loads(subprocess.check_output(["node", str(script)]))
+        row["warmMedianMs"] = statistics.median(row["samplesMs"][1:])
+        row["warmP95Ms"] = statistics.quantiles(row["samplesMs"][1:], n=100, method="inclusive")[94]
+        rows.append(row)
+    return rows
 
 
 def embedded_benchmark(work, runs):
@@ -423,6 +459,8 @@ def benchmark(entry, repeats, work, cases):
         rows["authoring"] = authoring_benchmark(work, repeats)
     if "planning" in cases:
         rows["planning"] = planning_benchmark(work, repeats)
+    if "timeline-samples" in cases:
+        rows["timeline-samples"] = timeline_sample_benchmark(work, repeats)
     if "embedded" in cases:
         rows["embedded"] = embedded_benchmark(work, repeats)
     if "picture-selection" in cases:
@@ -453,7 +491,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, default=ROOT / "apps/cli/dist/index.js")
     parser.add_argument("--runs", type=int, default=3)
-    parser.add_argument("--case", action="append", choices=(*CASES, "watch-idle", "render-process-starts"),
+    parser.add_argument("--case", action="append", choices=(*CASES, "timeline-samples", "watch-idle", "render-process-starts"),
                         help="Select a workload. Repeat to run several (default: all).")
     args = parser.parse_args()
     if args.runs < 1:

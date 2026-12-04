@@ -21,6 +21,7 @@ import {
   compileVideo,
   defineVideo,
   packageVideo,
+  previewVideo,
   verifyVideoPackage,
   videoDefinitionFormats,
   watchVideo,
@@ -84,6 +85,28 @@ async function writeDefinition(value: unknown, file = 'title.video.ts') {
 }
 
 describe('whole-video definitions', () => {
+  it('reuses a compiled inspection across seeks and keeps public samples detached', async () => {
+    const file = await writeDefinition(definition());
+    const video = await compileVideo(file);
+    const preview = previewVideo(video);
+    for (const frame of [0, 14, 15, 44, 45, 59, 60, 602, 600, 15]) {
+      expect(preview.inspectFrame(frame)).toEqual({
+        inspectionVersion: 1,
+        path: video.path,
+        projectId: video.project.metadata.id,
+        frame,
+        frameRate: video.project.settings.frameRate,
+        ...evaluateTimelineFrame(video.project, frame),
+      });
+    }
+    const first = preview.inspectFrame(15);
+    first.visualClips[0]!.text!.content = 'changed by caller';
+    first.activeClips.splice(0);
+    expect(
+      previewVideo(video).inspectFrame(15).visualClips[0]!.text!.content,
+    ).toBe('Main');
+  });
+
   it.each(['metadata', 'content'] as const)(
     'reports a %s change and only retries a stable metadata-only update',
     async (kind) => {

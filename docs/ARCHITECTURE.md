@@ -38,7 +38,9 @@ and resolves the output frame grid from the exact composition rate and
 half-open project range. Preflight, preview, and export use this calculation
 before preparing media. Compilation
 keeps one immutable, source-bound plan for execution and preflight. Public
-SDK render queries return detached copies. Preparing audio-dependent
+SDK render queries return detached copies. The first inspection of a compiled
+revision builds native timeline indexes that subsequent inspections reuse.
+Preparing audio-dependent
 graphics derives their cache keys for each request and leaves the compiled
 revision intact. Rust groups overlapping subtitle cues and assigns display
 lanes using exact boundaries before TypeScript applies authored typography.

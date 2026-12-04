@@ -23,6 +23,11 @@ import { validateDeclaredProject, validateProject } from './project.js';
 import type { MediaAsset, Project, TimelineClip } from './project.js';
 import { bindRenderSources } from './render-sources.js';
 import { planValidatedProjectRender } from './render-plan.js';
+import {
+  createResolvedTimelineEvaluator,
+  evaluateTimeline,
+  resolveValidatedTimeline,
+} from './evaluation.js';
 import { clipTimelineEnd } from './clip-timing.js';
 import { frameTime, rationalTime } from './time.js';
 import type { FrameRate, RationalTime } from './time.js';
@@ -73,14 +78,34 @@ type BoundRenderPlan = ReturnType<typeof bindRenderSources>;
 type ExecutionPlan = BoundRenderPlan & {
   sourceMetadata: ReadonlyMap<string, MediaMetadata>;
 };
-const executionPlans = new WeakMap<CompiledVideo, ExecutionPlan>();
+const revisions = new WeakMap<
+  CompiledVideo,
+  {
+    plan: ExecutionPlan;
+    evaluate?: ReturnType<typeof createResolvedTimelineEvaluator>;
+  }
+>();
 
 /** Borrow the compiled revision's plan inside OpenCut. Public callers get their own copy. */
 export async function compiledExecutionPlan(
   video: CompiledVideo,
 ): Promise<ExecutionPlan> {
-  return executionPlans.get(video) ?? video.resolveRender();
+  return revisions.get(video)?.plan ?? video.resolveRender();
 }
+
+export function evaluateCompiledTimeline(
+  video: CompiledVideo,
+  time: RationalTime,
+) {
+  const revision = revisions.get(video);
+  if (!revision) return evaluateTimeline(video.project, time);
+  revision.evaluate ??= createResolvedTimelineEvaluator(
+    video.project,
+    resolveValidatedTimeline(video.project),
+  );
+  return revision.evaluate(time);
+}
+
 type AuthoredTrack = VideoDefinition['tracks'][number];
 type AuthoredClip = AuthoredTrack['clips'][number];
 type AuthoredTime = AuthoredClip['at'];
@@ -344,7 +369,7 @@ export async function compileDefinition(
       return structuredClone(executionPlan);
     },
   });
-  executionPlans.set(compiled, executionPlan);
+  revisions.set(compiled, { plan: executionPlan });
   return compiled;
 }
 

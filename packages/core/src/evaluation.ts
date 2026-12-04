@@ -228,7 +228,19 @@ export function createTimelineEvaluator(
   project: Project,
   sampleVisuals = false,
 ) {
-  const timeline = resolveTimeline(project);
+  return createResolvedTimelineEvaluator(
+    project,
+    resolveTimeline(project),
+    sampleVisuals,
+  );
+}
+
+/** Build native indexes for a timeline already resolved from a validated snapshot. */
+export function createResolvedTimelineEvaluator(
+  project: Project,
+  timeline: ReturnType<typeof resolveValidatedTimeline>,
+  sampleVisuals = false,
+) {
   const backgroundColor = project.settings.backgroundColor ?? '#000000';
   const rate = { ...project.settings.frameRate };
   const needsFrameSampling =
