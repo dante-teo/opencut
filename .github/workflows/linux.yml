@@ -54,8 +54,9 @@ jobs:
             tests/integration/picture-backend.native.spec.ts
           node --import tsx --test --test-name-pattern='throwing .*observer|unsupported HDR|BT.470BG and SMPTE|encoders used by the planned' \
             tests/integration/cli-render-qa.native.spec.ts
-          node --import tsx --test --test-name-pattern='share a private copy|watch observes imports' \
-            tests/integration/video-build.native.spec.ts tests/integration/video-watch.native.spec.ts
+          node --import tsx --test --test-name-pattern='share a private copy|watch observes imports|cached revision evidence' \
+            tests/integration/video-build.native.spec.ts tests/integration/video-watch.native.spec.ts \
+            tests/integration/video-revision.native.spec.ts
           OPENCUT_LIVE_BROWSER_PATH=/usr/bin/chromium pnpm test:live-preview
       - name: Render and verify the opening card
         run: |

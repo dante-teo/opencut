@@ -8,7 +8,7 @@ import {
   stat,
   writeFile,
 } from 'node:fs/promises';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Script } from 'node:vm';
@@ -42,6 +42,98 @@ const ffmpeg = (...args: string[]) =>
   runTool('ffmpeg', ['-v', 'error', '-nostdin', '-n', ...args]);
 const draft = (path: string, definition: unknown) =>
   writeFile(path, 'export default ' + JSON.stringify(definition) + ';\n');
+
+test('cached revision evidence reuses tool identity and metadata while verifying every packet', () =>
+  fixture(async (dir) => {
+    const tools = join(dir, 'tools');
+    const journal = join(dir, 'probes.log');
+    await mkdir(tools);
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: [tools, process.env.PATH ?? ''].join(delimiter),
+      OPENCUT_TEST_PROBES: journal,
+    };
+    for (const tool of ['ffmpeg', 'ffprobe']) {
+      const target = spawnSync('which', [tool], { encoding: 'utf8' });
+      assert.equal(target.status, 0, target.stderr);
+      env[`OPENCUT_TEST_REAL_${tool.toUpperCase()}`] = target.stdout.trim();
+      await writeFile(
+        join(tools, tool),
+        `#!/bin/sh
+kind=''
+delivery=''
+for argument do
+  case "$argument" in
+    -version) kind=version ;;
+    -show_format) kind=metadata ;;
+    -show_packets) kind=packets ;;
+    */render.mp4) delivery=yes ;;
+  esac
+done
+if [ "$kind" = version ] || [ "$delivery" = yes ] && [ -n "$kind" ]; then
+  printf '%s %s\\n' '${tool}' "$kind" >> "$OPENCUT_TEST_PROBES"
+fi
+exec "$OPENCUT_TEST_REAL_${tool.toUpperCase()}" "$@"
+`,
+        { mode: 0o755 },
+      );
+    }
+    const definition = join(dir, 'edit.video.ts');
+    await draft(definition, {
+      canvas: { width: 96, height: 64, frameRate: 24, durationFrames: 12 },
+      tracks: [
+        {
+          type: 'text',
+          clips: [
+            { at: 0, duration: 12, text: { content: 'Picture evidence' } },
+          ],
+        },
+      ],
+    });
+    let hashes: string[] | undefined;
+    for (const state of ['rendered', 'reused']) {
+      await writeFile(journal, '');
+      const result = spawnSync(
+        process.execPath,
+        [
+          cli,
+          'render',
+          definition,
+          '--encoder',
+          'software',
+          '--quality',
+          'fast',
+          '--picture-cache',
+          join(dir, 'picture'),
+          '--revision-evidence',
+          '--output',
+          join(dir, state + '.mp4'),
+          '--json',
+        ],
+        { env, encoding: 'utf8', timeout: 30_000 },
+      );
+      assert.equal(result.status, 0, result.stderr);
+      const { revisionEvidence, pictureRanges } = JSON.parse(result.stdout);
+      assert.deepEqual(pictureRanges, [
+        { startFrame: 0, endFrame: 12, status: state },
+      ]);
+      assert.equal(revisionEvidence.frameCount, 12);
+      const received = [
+        revisionEvidence.packetHash,
+        revisionEvidence.timingHash,
+      ];
+      for (const hash of received) assert.match(hash, /^[a-f0-9]{64}$/);
+      if (hashes) assert.deepEqual(received, hashes);
+      else hashes = received;
+      const calls = (await readFile(journal, 'utf8')).trim().split('\n');
+      assert.deepEqual(calls.sort(), [
+        'ffmpeg version',
+        'ffprobe metadata',
+        'ffprobe packets',
+        'ffprobe version',
+      ]);
+    }
+  }));
 
 test('render plan distinguishes holds from fresh samples on a slower delivery grid', () =>
   fixture(async (dir) => {

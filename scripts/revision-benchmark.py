@@ -172,6 +172,8 @@ def benchmark(directory, args, project):
     cases = {}
     for name, source, selection in [("subtitle", caption, []), ("glitterMinusFourFrames", glitter, []),
                                     ("musicOnly", music, selection)]:
+        if args.case and name not in args.case:
+            continue
         rows = {"cold": [], "warm": [], "review": [], "remix": []}
         for i in range(args.runs):
             label = f"{name}-{i + 1}"
@@ -217,7 +219,7 @@ def benchmark(directory, args, project):
                                         for key, samples in rows.items() if samples},
         }
     for name, source in (("unchanged", baseline), ("replacementSource", replacement)):
-        if source is None:
+        if source is None or (args.case and name not in args.case):
             continue
         rows = []
         for i in range(args.runs):
@@ -332,6 +334,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, default=CLI[1])
     parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--case", action="append", choices=(
+        "subtitle", "glitterMinusFourFrames", "musicOnly", "unchanged", "replacementSource",
+    ))
     workload = parser.add_mutually_exclusive_group()
     workload.add_argument("--graphics-only", action="store_true")
     workload.add_argument("--static-svg", action="store_true",
@@ -344,6 +349,10 @@ def main():
     parser.add_argument("--video-bitrate", type=int)
     args = parser.parse_args()
     CLI = ["node", args.cli.resolve(strict=True)]
+    if args.graphics_only and args.case:
+        parser.error("--case applies to the revision workload.")
+    if args.baseline and args.case and "replacementSource" in args.case:
+        parser.error("replacementSource requires the generated fixtures.")
     if args.video_bitrate is not None and not 100 <= args.video_bitrate <= 100000:
         parser.error("--video-bitrate must be 100–100000 kb/s")
     if args.runs < 1:

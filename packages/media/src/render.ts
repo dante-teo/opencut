@@ -103,7 +103,7 @@ import { stageTransformLayer } from './transform-layer.js';
 import type { GraphicLayer } from './graphics.js';
 import {
   describeEncodedPicture,
-  inspectEncodedPicture,
+  inspectProbedEncodedPicture,
   inspectPicturePackets,
   PictureTimestampError,
   verifyDeliveryStreamTiming,
@@ -256,6 +256,7 @@ export interface VideoTimelineOptions extends RenderControls {
   onVerifiedOutput?: (
     staged: string,
     encodedPicture?: ReturnType<typeof describeEncodedPicture>,
+    inspectPicture?: () => Promise<ReturnType<typeof describeEncodedPicture>>,
   ) => Promise<void>;
   /** Metadata already probed for this render invocation, indexed by resolved source path. */
   sourceMetadata?: ReadonlyMap<string, MediaMetadata>;
@@ -2212,9 +2213,32 @@ async function executeVideoTimeline(
       indeterminate: true,
     });
     verification.verifying(false);
+    const stagedIdentity = sourceIdentity(rendered);
     const metadata = await probeMedia(rendered, options.signal, {
       stage: 'verifying encoded MP4',
     });
+    let evidence:
+      Promise<ReturnType<typeof describeEncodedPicture>> | undefined;
+    function checkOutputIdentity() {
+      checkRenderSignal(options.signal);
+      const observed = sourceIdentity(rendered);
+      if (!stagedIdentity || observed !== stagedIdentity)
+        throw new SourceChangedError(
+          rendered,
+          'picture verification',
+          stagedIdentity,
+          observed,
+        );
+    }
+    const inspectOutputPicture = () =>
+      (evidence ??= (async () => {
+        checkOutputIdentity();
+        try {
+          return await inspectProbedEncodedPicture(metadata, options.signal);
+        } finally {
+          checkOutputIdentity();
+        }
+      })());
     const video = metadata.video;
     const frameRateRatio = video?.frameRateRatio ?? null;
     const frameRateMatches = sameFrameRate(
@@ -2280,7 +2304,7 @@ async function executeVideoTimeline(
     checkRenderSignal(options.signal);
     let encodedPicture: ReturnType<typeof describeEncodedPicture> | undefined;
     if (options.pictureFrom) {
-      const actual = await inspectEncodedPicture(rendered, options.signal);
+      const actual = await inspectOutputPicture();
       const timingChanged =
         actual.timingHash !== options.pictureFrom.timingHash;
       if (
@@ -2330,7 +2354,11 @@ async function executeVideoTimeline(
       throw new MediaError(
         'The approved audio packets did not survive the mux.',
       );
-    await options.onVerifiedOutput?.(rendered, encodedPicture);
+    await options.onVerifiedOutput?.(
+      rendered,
+      encodedPicture,
+      inspectOutputPicture,
+    );
     if (options.audioFrom)
       checkExternalSource(options.audioFrom, 'audio reuse');
     checkRenderSignal(options.signal);

@@ -162,8 +162,20 @@ async function inspectPicture(
   includeAccess: boolean,
   signal?: AbortSignal,
 ) {
-  const path = resolve(file);
-  const { video } = await probeMedia(path, signal);
+  return inspectProbedPicture(
+    await probeMedia(resolve(file), signal),
+    details,
+    includeAccess,
+    signal,
+  );
+}
+
+async function inspectProbedPicture(
+  { path, video }: MediaMetadata,
+  details: boolean,
+  includeAccess: boolean,
+  signal?: AbortSignal,
+) {
   if (
     !video?.timeBase ||
     !video.width ||
@@ -241,6 +253,16 @@ export async function inspectEncodedPicture(
 ) {
   return describeEncodedPicture(
     await inspectPicture(file, false, false, signal),
+  );
+}
+
+/** Verify the packet stream of an already probed, pinned delivery. */
+export async function inspectProbedEncodedPicture(
+  media: MediaMetadata,
+  signal?: AbortSignal,
+) {
+  return describeEncodedPicture(
+    await inspectProbedPicture(media, false, false, signal),
   );
 }
 

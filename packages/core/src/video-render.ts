@@ -247,6 +247,7 @@ async function executeCompiledRender(
                 video,
                 { ...plan, ...settings, quality, signal, overwrite, output },
                 evidenceSettings,
+                pictureCache?.backend,
               )
             : undefined;
           let evidence: RevisionEvidence | undefined;
@@ -303,12 +304,13 @@ async function executeCompiledRender(
             ...(onProgress && { onProgress }),
             ...(buildMetadata && { buildMetadata }),
             ...(scratchDirectory && { scratchDirectory }),
-            async onVerifiedOutput(staged, verifiedPicture) {
+            async onVerifiedOutput(staged, verifiedPicture, inspectPicture) {
               if (evidencePlan) {
                 try {
                   const encoded =
                     verifiedPicture ??
-                    (await inspectEncodedPicture(staged, signal));
+                    (await (inspectPicture?.() ??
+                      inspectEncodedPicture(staged, signal)));
                   evidence = {
                     version: 1,
                     backend: evidencePlan.backend,
