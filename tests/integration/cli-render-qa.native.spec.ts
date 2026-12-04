@@ -782,8 +782,18 @@ test('30-to-60 interpolation exposes actual presentation times and cut and capti
   const cut = file('cut.mp4');
   let interpolationQuality: 'fast' | 'quality' | undefined;
   if (process.platform === 'darwin') {
-    const system = json('system', 'inspect').data;
-    const processors = system.videoToolbox?.frameProcessors;
+    const probe = spawnSync(
+      process.execPath,
+      [cli, 'system', 'inspect', '--json'],
+      {
+        encoding: 'utf8',
+        timeout: 90_000,
+        env: { ...process.env, XDG_CACHE_HOME: file('test-cache') },
+      },
+    );
+    assert.equal(probe.status, 0, probe.error?.message ?? probe.stderr);
+    const { videoToolbox } = JSON.parse(probe.stdout);
+    const processors = videoToolbox?.frameProcessors;
     if (
       processors?.['low-latency-interpolation']?.status === 'reported-supported'
     )
