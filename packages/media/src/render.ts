@@ -51,6 +51,10 @@ import {
   videoSourceDuration,
 } from './probe.js';
 import type { MediaMetadata } from './probe.js';
+import {
+  inspectPictureColor,
+  pictureColorDiagnostic,
+} from './picture-color.js';
 import { checkRenderSignal, MediaError, runMediaTool } from './process.js';
 import {
   findSourceChange,
@@ -597,6 +601,11 @@ async function protectSourceFiles(
 }
 
 export interface TimelinePlan {
+  color: {
+    working: 'sdr-rgb';
+    delivery: typeof pictureColor;
+    sources: ReturnType<typeof inspectPictureColor>[];
+  };
   ranges: {
     startFrame: number;
     endFrame: number;
@@ -1024,6 +1033,31 @@ async function prepareTimeline(
     (clip) => !clip.subtitle || overlapsRange(clip),
   );
   validateSubtitleBurnIn(visibleClips);
+  const pictureSources = new Map<string, string>();
+  if (!external) {
+    for (const clip of [
+      ...visibleClips,
+      ...transitions.flatMap(({ layers }) => layers),
+    ]) {
+      if (!overlapsRange(clip)) continue;
+      if (clip.graphic) {
+        for (const { path } of Object.values(clip.graphic.mediaFrames ?? {}))
+          pictureSources.set(path, clip.clipId);
+      } else if (clip.path) pictureSources.set(clip.path, clip.clipId);
+    }
+  }
+  const sourceColors: TimelinePlan['color']['sources'] = [];
+  for (const [path, clipId] of pictureSources) {
+    const { video } = await readSource({ path, clipId });
+    if (!video) continue;
+    const color = inspectPictureColor(path, video);
+    sourceColors.push(color);
+    if (color.issue) {
+      const diagnostic = pictureColorDiagnostic(color);
+      if (!inspect) throw new MediaError(diagnostic);
+      warnings.push(diagnostic);
+    }
+  }
   const bounded = boundPictureInputs(visibleClips, transitions, {
     startFrame,
     endFrame,
@@ -1173,6 +1207,11 @@ async function prepareTimeline(
       }
     }
     prepared.timelinePlan = {
+      color: {
+        working: 'sdr-rgb',
+        delivery: pictureColor,
+        sources: sourceColors,
+      },
       ranges,
       savedKey,
       textRasterKeys,

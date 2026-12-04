@@ -643,7 +643,10 @@ export async function planVideoRender(
   }
   return {
     planVersion: 1,
-    ok: savedPicture?.status !== 'blocked' && (sourceCoverage?.ok ?? true),
+    ok:
+      savedPicture?.status !== 'blocked' &&
+      (sourceCoverage?.ok ?? true) &&
+      timeline.color.sources.every((source) => !source.issue),
     definitionPath: video.path,
     output: resolve(output),
     width: outputWidth,
@@ -651,6 +654,7 @@ export async function planVideoRender(
     frameCount: outputFrameCount,
     composition,
     delivery: deliveryFormat,
+    color: timeline.color,
     shots,
     ...(sourceCoverage && { sourceCoverage }),
     encoder,

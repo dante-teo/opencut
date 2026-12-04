@@ -39,6 +39,12 @@ type PictureClock = Time & { start: number; end: number };
 type PicturePlacement = { x: number; y: number; hold: boolean };
 
 interface Kernels {
+  pictureColorIssue(
+    hasHdrMetadata: boolean,
+    transfer?: string | null,
+    primaries?: string | null,
+    matrix?: string | null,
+  ): 'hdr' | 'wide-gamut' | null;
   removeReviewedCacheEntry(
     path: string,
     stage: string,

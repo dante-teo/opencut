@@ -118,6 +118,8 @@ For an ordinary footage edit, follow the media workflow below.
    to limit cumulative metered writes on an export. Use the SDK's
    [`create4K60Delivery`](../../docs/SDK.md#4k60-delivery-variants) for a native
    4K60 composition with interpolation on selected shots.
+   Check `render plan` for unsupported HDR or wide-gamut picture tags.
+   Convert those inputs to BT.709 SDR before rendering.
    Keep the MP4 and its adjacent `final.mp4.render.json`. If the report has
    `revisionEvidenceUnavailable`, use a full render for later picture changes.
    See [delivery reports](../../docs/CLI.md#delivery-reports).

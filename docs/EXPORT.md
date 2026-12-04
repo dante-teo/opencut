@@ -14,7 +14,12 @@ settings, `--no-subtitles`, and `--overwrite` options. A rate override
 resamples the completed composition. Clip boundaries and source samples are
 first selected on the authored timeline grid. H.264 exports flatten
 transparency over black. The renderer supports SDR and does not promise
-preservation of arbitrary source color spaces or HDR metadata.
+preservation of arbitrary source color spaces or HDR metadata. OpenCut
+rejects composited picture inputs with HDR metadata or PQ, HLG, BT.2020, or
+P3 color tags. Convert
+these sources to BT.709 SDR before rendering. `render plan` reports the
+input tags and matrix, the SDR RGB working space, and the BT.709 delivery
+tags. Unknown tags use the existing SDR matrix heuristic.
 
 For 3:4 delivery at 2880 × 3840, compose on a 3:4 canvas such as
 1080 × 1440. OpenCut scales the finished canvas in the MP4 export and keeps

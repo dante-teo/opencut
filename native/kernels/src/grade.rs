@@ -1,6 +1,29 @@
 use napi::bindgen_prelude::{Buffer, Error, Result, Status};
 use napi_derive::napi;
 
+#[napi]
+pub fn picture_color_issue(
+    has_hdr_metadata: bool,
+    transfer: Option<String>,
+    primaries: Option<String>,
+    matrix: Option<String>,
+) -> Option<String> {
+    if has_hdr_metadata
+        || matches!(transfer.as_deref(), Some("smpte2084" | "arib-std-b67"))
+        || matrix.as_deref() == Some("ictcp")
+    {
+        return Some("hdr".into());
+    }
+    if matches!(
+        primaries.as_deref(),
+        Some("bt2020" | "smpte431" | "smpte432")
+    ) || matches!(matrix.as_deref(), Some("bt2020c" | "bt2020nc"))
+    {
+        return Some("wide-gamut".into());
+    }
+    None
+}
+
 #[napi(object)]
 pub struct CurvePoint {
     pub input: f64,

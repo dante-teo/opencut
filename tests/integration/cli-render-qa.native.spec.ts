@@ -3099,6 +3099,107 @@ test(
   },
 );
 
+test(
+  'preflight and render agree on unsupported HDR and wide-gamut sources',
+  { timeout: 30_000 },
+  async (t) => {
+    const directory = await mkdtemp(join(fixtureDirectory, 'picture-color-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const file = join(directory, 'edit.video.ts');
+    const output = join(directory, 'delivery.mp4');
+    const cache = join(directory, 'cache');
+    const compose = async (source: string) =>
+      writeFile(
+        file,
+        'export default ' +
+          JSON.stringify({
+            canvas: { width: 64, height: 64, frameRate: 24, durationFrames: 6 },
+            assets: { source: { kind: 'video', path: source + '.mkv' } },
+            tracks: [
+              {
+                type: 'video',
+                clips: [{ asset: 'source', at: 0, sourceOut: 6 }],
+              },
+            ],
+          }),
+      );
+    const tags = [
+      ['sdr', 'bt709', 'bt709', 'bt709'],
+      ['pq', 'bt2020', 'smpte2084', 'bt2020nc'],
+      ['hlg', 'bt2020', 'arib-std-b67', 'bt2020nc'],
+      ['p3', 'smpte432', 'iec61966-2-1', 'bt709'],
+    ] as const;
+    for (const [label, primaries, transfer, matrix] of tags) {
+      ffmpeg([
+        '-f',
+        'lavfi',
+        '-i',
+        'testsrc2=size=64x64:rate=24',
+        '-frames:v',
+        '6',
+        '-c:v',
+        'libx264',
+        '-threads',
+        '1',
+        '-vf',
+        `setparams=range=tv:color_primaries=${primaries}:color_trc=${transfer}:colorspace=${matrix}`,
+        join(directory, label + '.mkv'),
+      ]);
+    }
+    const options = [
+      '--output',
+      output,
+      '--recipe-cache',
+      cache,
+      '--encoder',
+      'software',
+    ];
+    const plan = () =>
+      run(
+        'render',
+        'plan',
+        file,
+        ...options,
+        '--skip-encoder-probe',
+        '--overwrite',
+      );
+    await compose('sdr');
+    const sdr = plan();
+    assert.equal(sdr.status, 0, sdr.stderr);
+    const supported = JSON.parse(sdr.stdout).color;
+    assert.equal(supported.working, 'sdr-rgb');
+    assert.equal(supported.delivery.colorPrimaries, 'bt709');
+    assert.equal(supported.sources[0].workingInputMatrix, 'bt709');
+    const previous = json('render', file, ...options).data;
+    const picture = await readFile(output);
+    const report = await readFile(previous.renderReport);
+    for (const [label, issue, kind] of [
+      ['pq', 'hdr', 'HDR'],
+      ['hlg', 'hdr', 'HDR'],
+      ['p3', 'wide-gamut', 'wide-gamut'],
+    ] as const) {
+      await compose(label);
+      const check = plan();
+      assert.equal(check.status, 1, check.stderr);
+      const result = JSON.parse(check.stdout);
+      assert.equal(result.ok, false);
+      assert.equal(
+        result.color.sources[0].issue,
+        issue,
+        JSON.stringify(result.color),
+      );
+      assert.ok(
+        result.warnings.some((warning: string) => warning.includes(kind)),
+      );
+      const rendered = run('render', file, ...options, '--overwrite');
+      assert.equal(rendered.status, 1);
+      assert.match(rendered.stderr, /Convert the source to BT.709 SDR/);
+      assert.deepEqual(await readFile(output), picture);
+      assert.deepEqual(await readFile(previous.renderReport), report);
+    }
+  },
+);
+
 test('scratch budget stops an export and preserves a previous delivery', async (t) => {
   const directory = await mkdtemp(join(fixtureDirectory, 'scratch-limit-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

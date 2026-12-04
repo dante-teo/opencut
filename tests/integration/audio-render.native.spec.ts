@@ -9,16 +9,13 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { createProject, frameTime, planProjectRender } from '@opencut/core';
 import type { FrameRate, Project } from '@opencut/core';
 import { requireTool, runTool } from '../../scripts/fixture-lib.js';
 import { buildAudioGraph } from '../../packages/media/src/audio-graph.js';
 import { probeMedia } from '../../packages/media/src/probe.js';
 
-const generated = fileURLToPath(
-  new URL('../fixtures/generated/', import.meta.url),
-);
+import { fixtureDirectory as generated } from '../fixture-paths.js';
 const rate = { numerator: 30, denominator: 1 };
 const fixtures = [
   'video-medium.mp4',
