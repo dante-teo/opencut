@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
+import { renameSync } from 'node:fs';
 import {
   copyFile,
+  link,
   lstat,
   mkdir,
   mkdtemp,
@@ -22,8 +24,10 @@ import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import {
+  compileVideo,
   inspectVideoBuild,
   packageVideo,
+  renderCompiledVideo,
   renderVideo,
   verifyVideoPackage,
 } from '@opencut/sdk';
@@ -62,6 +66,107 @@ const renderArgs = (file: string, output: string, cache: string) => [
 const absent = async (file: string) => {
   await assert.rejects(lstat(file), { code: 'ENOENT' });
 };
+
+test('exports share a private copy for hard-linked media and recheck each alias before publishing', async (t) => {
+  const root = await scratch(t);
+  const plate = join(root, 'plate.mkv');
+  const alias = join(root, 'alias.mkv');
+  const separate = join(root, 'separate.mkv');
+  await exec('ffmpeg', [
+    '-v',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    'testsrc2=s=512x288:r=24:d=1,noise=alls=32:allf=t+u',
+    '-c:v',
+    'ffv1',
+    '-threads',
+    '1',
+    plate,
+  ]);
+  await link(plate, alias);
+  await copyFile(plate, separate);
+  const size = (await lstat(plate)).size;
+  assert.ok(size > 1_000_000);
+  const cacheDirectory = join(root, 'cache');
+  const prepare = async (name: string, second: string) => {
+    const file = join(root, name + '.video.ts');
+    const definition: VideoDefinition = {
+      canvas: { width: 256, height: 144, frameRate: 24, durationFrames: 12 },
+      assets: {
+        first: { kind: 'video', path: 'plate.mkv' },
+        second: { kind: 'video', path: second },
+      },
+      tracks: [
+        {
+          type: 'video',
+          clips: [
+            { asset: 'first', at: 0, sourceOut: 6, muted: true },
+            { asset: 'second', at: 6, sourceIn: 3, sourceOut: 9, muted: true },
+          ],
+        },
+      ],
+    };
+    await writeFile(file, 'export default ' + JSON.stringify(definition));
+    return file;
+  };
+  const measure = async (file: string, output: string) => {
+    const { stdout } = await cli([
+      ...renderArgs(file, output, cacheDirectory),
+      '--encoder',
+      'software',
+      '--quality',
+      'fast',
+      '--json',
+    ]);
+    const {
+      storage: { observed },
+    } = JSON.parse(stdout);
+    return observed.accountedWriteBytes - observed.deliveryBytes;
+  };
+  const same = await prepare('same', 'plate.mkv');
+  const linked = await prepare('linked', 'alias.mkv');
+  const detached = await prepare('detached', 'separate.mkv');
+  const output = join(root, 'linked.mp4');
+  const one = await measure(same, join(root, 'same.mp4'));
+  assert.equal(await measure(linked, output), one);
+  assert.equal(await measure(detached, join(root, 'detached.mp4')), one + size);
+  const previous = await readFile(output);
+  const previousReport = await readFile(output + '.render.json');
+  const symbolic = join(root, 'symbolic.mkv');
+  const retarget = join(root, 'retarget.mkv');
+  await symlink(plate, symbolic);
+  await symlink(alias, retarget);
+  const symbolicDefinition = await prepare('symbolic', 'symbolic.mkv');
+  for (const [file, replacement, target] of [
+    [linked, separate, alias],
+    [symbolicDefinition, retarget, symbolic],
+  ] as const) {
+    const video = await compileVideo(file, {
+      quality: 'fast',
+      processing: { cacheDirectory },
+    });
+    // Replace the alias after snapshots were taken and before the final commit.
+    let replaced = false;
+    await assert.rejects(
+      renderCompiledVideo(video, output, {
+        quality: 'fast',
+        encoder: 'software',
+        overwrite: true,
+        onProgress(event) {
+          if (replaced || event.stage !== 'encoding') return;
+          renameSync(replacement, target);
+          replaced = true;
+        },
+      }),
+      { code: 'SOURCE_CHANGED', message: /changed during render publication/ },
+    );
+    assert.equal(replaced, true);
+    assert.deepEqual(await readFile(output), previous);
+    assert.deepEqual(await readFile(output + '.render.json'), previousReport);
+  }
+});
 
 async function killWhileWriting(
   args: string[],

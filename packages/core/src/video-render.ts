@@ -212,7 +212,7 @@ async function executeCompiledRender(
       withRenderSources(
         video,
         signal,
-        async (plan) => {
+        async ({ checkSources, ...plan }) => {
           if (overwrite)
             await protectRenderInputs(
               video,
@@ -227,7 +227,12 @@ async function executeCompiledRender(
           const pictureCache =
             pictureCacheDirectory === undefined
               ? undefined
-              : await openPictureCache(pictureCacheDirectory, video, signal);
+              : await openPictureCache(
+                  pictureCacheDirectory,
+                  video,
+                  signal,
+                  plan.boundSourceIdentity,
+                );
           const audioMixCache = await openAudioMixCache(
             audioMixCacheDirectory,
             signal,
@@ -334,10 +339,15 @@ async function executeCompiledRender(
                 fingerprint = { bytes, sha256 };
               }
             },
-            ...(publishOutput && {
-              publishOutput: (result, publish) =>
-                publishOutput(describeDelivery(result), publish),
-            }),
+            publishOutput: (result, publish) => {
+              const publishChecked = () => {
+                checkSources();
+                return publish();
+              };
+              return publishOutput
+                ? publishOutput(describeDelivery(result), publishChecked)
+                : publishChecked();
+            },
             output,
           });
           return describeDelivery(result);

@@ -78,10 +78,12 @@ type BoundRenderPlan = ReturnType<typeof bindRenderSources>;
 type ExecutionPlan = BoundRenderPlan & {
   sourceMetadata: ReadonlyMap<string, MediaMetadata>;
 };
+type SourceAlias = { path: string; boundPath: string; identity: string };
 const revisions = new WeakMap<
   CompiledVideo,
   {
     plan: ExecutionPlan;
+    sourceAliases: readonly SourceAlias[];
     evaluate?: ReturnType<typeof createResolvedTimelineEvaluator>;
   }
 >();
@@ -91,6 +93,10 @@ export async function compiledExecutionPlan(
   video: CompiledVideo,
 ): Promise<ExecutionPlan> {
   return revisions.get(video)?.plan ?? video.resolveRender();
+}
+
+export function compiledSourceAliases(video: CompiledVideo) {
+  return revisions.get(video)?.sourceAliases ?? [];
 }
 
 export function evaluateCompiledTimeline(
@@ -369,7 +375,22 @@ export async function compileDefinition(
       return structuredClone(executionPlan);
     },
   });
-  revisions.set(compiled, { plan: executionPlan });
+  // A watched revision deliberately keeps working with its private bindings
+  // after a save. Foreground revisions also retain the authored aliases.
+  const sourceAliases: SourceAlias[] = [];
+  if (!options.inputs && !options.pinnedSources) {
+    for (const { id, file } of project.assets) {
+      const boundPath = assets.get(id)?.media?.metadata.path;
+      const authored = resolve(dirname(path), file.path);
+      const identity = profileIdentities.get(authored);
+      if (boundPath && authored !== boundPath && identity)
+        sourceAliases.push({ path: authored, boundPath, identity });
+    }
+  }
+  revisions.set(compiled, {
+    plan: executionPlan,
+    sourceAliases: freeze(sourceAliases),
+  });
   return compiled;
 }
 
