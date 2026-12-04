@@ -80,6 +80,9 @@ notes and check them against the next revision.
 
 ## SDR color across picture ranges
 
+BT.470BG-tagged SDR input uses its BT.601 matrix coefficients. Preflight
+reports the source tag and the matrix name passed to FFmpeg separately.
+
 The compositor converts its full-range RGB surface to limited-range
 BT.709 YUV once at the delivery size and uses centered 4:2:0 chroma.
 Explicit placement keeps each color sample in the same position in

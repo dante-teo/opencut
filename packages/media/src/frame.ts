@@ -1,4 +1,3 @@
-import { sourceColorMatrix } from '@opencut/shared';
 import { LRUCache } from 'lru-cache';
 import { link, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
@@ -7,6 +6,7 @@ import type { MediaMetadata } from './probe.js';
 import { readEmbeddedFrameWindow } from './media-engine.js';
 import { MediaError, runMediaTool } from './process.js';
 import { fitDisplayScale } from './video-filter.js';
+import { pictureInputMatrix } from './picture-color.js';
 
 export interface FrameResult {
   path: string;
@@ -229,7 +229,7 @@ export function createEmbeddedMediaSampler() {
     const originMicros = Math.round((source.startTimeSeconds ?? 0) * 1_000_000);
     const matrix =
       video &&
-      sourceColorMatrix(
+      pictureInputMatrix(
         video.colorSpace,
         video.width ?? 0,
         video.height ?? 0,
@@ -398,7 +398,7 @@ export async function decodeStillFrame(
   const presentation = (presentationTicks * numerator) / denominator;
   // Seek just before the chosen PTS so microsecond rounding cannot skip it.
   const seek = Math.max(0, presentation - origin - 0.000001);
-  const matrix = sourceColorMatrix(
+  const matrix = pictureInputMatrix(
     video.colorSpace,
     video.width ?? 0,
     video.height ?? 0,

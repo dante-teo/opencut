@@ -2,6 +2,14 @@ import { sourceColorMatrix } from '@opencut/shared';
 import { nativeKernels } from './native-kernels.js';
 import type { MediaStream } from './probe.js';
 
+/** Use a scale-filter name understood by every supported FFmpeg version. */
+export function pictureInputMatrix(
+  ...source: Parameters<typeof sourceColorMatrix>
+) {
+  const matrix = sourceColorMatrix(...source);
+  return matrix === 'bt470bg' ? 'bt601' : matrix;
+}
+
 export function inspectPictureColor(path: string, video: MediaStream) {
   const issue = nativeKernels().pictureColorIssue(
     video.hasHdrMetadata ?? false,
@@ -19,7 +27,7 @@ export function inspectPictureColor(path: string, video: MediaStream) {
     chromaLocation: video.chromaLocation ?? null,
     workingInputMatrix: issue
       ? null
-      : sourceColorMatrix(
+      : pictureInputMatrix(
           video.colorSpace,
           video.width ?? 0,
           video.height ?? 0,

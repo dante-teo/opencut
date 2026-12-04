@@ -3219,6 +3219,88 @@ test(
   },
 );
 
+test('BT.470BG and SMPTE 170M sources agree across direct and transformed SDR rendering', async (t) => {
+  const directory = await mkdtemp(join(fixtureDirectory, 'sdr-matrix-alias-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = (name: string) => join(directory, name);
+  const decoded = (name: string) =>
+    ffmpeg([
+      '-i',
+      path(name),
+      '-map',
+      '0:v:0',
+      '-pix_fmt',
+      'rgb24',
+      '-f',
+      'hash',
+      'pipe:1',
+    ]).toString();
+  const exports = new Map<number, string>();
+  for (const matrix of ['smpte170m', 'bt470bg']) {
+    ffmpeg([
+      '-f',
+      'lavfi',
+      '-i',
+      'smptebars=size=160x96:rate=24:duration=0.25',
+      '-c:v',
+      'ffv1',
+      '-threads',
+      '1',
+      '-color_range',
+      'tv',
+      '-colorspace',
+      matrix,
+      '-color_primaries',
+      'bt470bg',
+      '-color_trc',
+      'bt709',
+      path(`${matrix}.mkv`),
+    ]);
+    for (const rotation of [0, 9]) {
+      const file = path(`${matrix}-${rotation}.video.ts`);
+      const output = `${matrix}-${rotation}.mp4`;
+      await writeFile(
+        file,
+        'export default ' +
+          JSON.stringify({
+            canvas: {
+              width: 160,
+              height: 96,
+              frameRate: 24,
+              durationFrames: 6,
+            },
+            assets: { source: { kind: 'video', path: `${matrix}.mkv` } },
+            tracks: [
+              {
+                type: 'video',
+                clips: [
+                  {
+                    asset: 'source',
+                    at: 0,
+                    sourceOut: 6,
+                    visual: { rotation },
+                  },
+                ],
+              },
+            ],
+          }),
+      );
+      const args = [file, '-o', path(output), '--encoder', 'software'];
+      const plan = json('render', 'plan', ...args).data;
+      assert.equal(plan.color.sources[0].matrix, matrix);
+      assert.equal(
+        plan.color.sources[0].workingInputMatrix,
+        matrix === 'bt470bg' ? 'bt601' : matrix,
+      );
+      assert.equal(plan.color.delivery.colorSpace, 'bt709');
+      json('render', ...args);
+      const pixels = decoded(output);
+      if (matrix === 'smpte170m') exports.set(rotation, pixels);
+      else assert.equal(pixels, exports.get(rotation));
+    }
+  }
+});
+
 test('scratch budget stops an export and preserves a previous delivery', async (t) => {
   const directory = await mkdtemp(join(fixtureDirectory, 'scratch-limit-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

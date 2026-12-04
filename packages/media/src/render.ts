@@ -23,7 +23,6 @@ import {
   canvasColorPattern,
   opaqueCanvasColor,
   visualGeometry,
-  sourceColorMatrix,
   usesLayerTransform,
   maximumVisualScale,
   DEFAULT_TEXT_SIZE,
@@ -61,6 +60,7 @@ import type { MediaMetadata } from './probe.js';
 import {
   inspectPictureColor,
   pictureColorDiagnostic,
+  pictureInputMatrix,
 } from './picture-color.js';
 import { checkRenderSignal, MediaError, runMediaTool } from './process.js';
 import {
@@ -1371,8 +1371,8 @@ async function prepareTimeline(
     const stream = held ? 0 : video.index;
     // Follow the same RGB conversion as the existing media pipeline.
     const matrix = held
-      ? sourceColorMatrix(null, physical.width, physical.height, 'png')
-      : sourceColorMatrix(
+      ? pictureInputMatrix(null, physical.width, physical.height, 'png')
+      : pictureInputMatrix(
           video.colorSpace,
           video.width ?? 0,
           video.height ?? 0,
