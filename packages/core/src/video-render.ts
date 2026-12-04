@@ -5,6 +5,7 @@ import {
   inspectEncodedPicture,
   PicturePacketBufferLimitError,
   MediaError,
+  RenderEncoderProbe,
   renderVideoTimeline,
   withExportProgress,
 } from '@opencut/media';
@@ -242,10 +243,21 @@ async function executeCompiledRender(
             quality,
             burnSubtitles,
           });
+          const encoderProbe = revisionEvidence
+            ? new RenderEncoderProbe()
+            : undefined;
           const evidencePlan = revisionEvidence
             ? await describeRevisionPlan(
                 video,
-                { ...plan, ...settings, quality, signal, overwrite, output },
+                {
+                  ...plan,
+                  ...settings,
+                  quality,
+                  signal,
+                  overwrite,
+                  output,
+                  encoderProbe,
+                },
                 evidenceSettings,
                 pictureCache?.backend,
               )
@@ -299,6 +311,7 @@ async function executeCompiledRender(
             quality,
             signal,
             overwrite,
+            encoderProbe,
             pictureCache,
             ...(audioMixCache && { audioMixCache }),
             ...(onProgress && { onProgress }),

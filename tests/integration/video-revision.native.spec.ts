@@ -65,12 +65,13 @@ delivery=''
 for argument do
   case "$argument" in
     -version) kind=version ;;
+    color=s=*format=yuv420p) kind=encoder ;;
     -show_format) kind=metadata ;;
     -show_packets) kind=packets ;;
     */render.mp4) delivery=yes ;;
   esac
 done
-if [ "$kind" = version ] || [ "$delivery" = yes ] && [ -n "$kind" ]; then
+if [ "$kind" = version ] || [ "$kind" = encoder ] || { [ "$delivery" = yes ] && [ -n "$kind" ]; }; then
   printf '%s %s\\n' '${tool}' "$kind" >> "$OPENCUT_TEST_PROBES"
 fi
 exec "$OPENCUT_TEST_REAL_${tool.toUpperCase()}" "$@"
@@ -127,6 +128,7 @@ exec "$OPENCUT_TEST_REAL_${tool.toUpperCase()}" "$@"
       else hashes = received;
       const calls = (await readFile(journal, 'utf8')).trim().split('\n');
       assert.deepEqual(calls.sort(), [
+        'ffmpeg encoder',
         'ffmpeg version',
         'ffprobe metadata',
         'ffprobe packets',

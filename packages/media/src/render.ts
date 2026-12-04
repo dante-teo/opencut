@@ -95,7 +95,10 @@ import {
   encoderArguments,
   selectRenderEncoder,
 } from './render-encoder.js';
-import type { RenderEncoderReport } from './render-encoder.js';
+import type {
+  RenderEncoderProbe,
+  RenderEncoderReport,
+} from './render-encoder.js';
 import {
   orientedSource,
   resolveSourceWindow,
@@ -250,6 +253,8 @@ export interface VideoTimelineOptions extends RenderControls {
     | undefined;
   /** Serialize build provenance in a custom MP4 format tag. */
   buildMetadata?: string;
+  /** Share an encoder check between planning and execution of the same render. */
+  encoderProbe?: RenderEncoderProbe | undefined;
   pictureCache?: PictureCache | undefined;
   previewAtSize?: boolean | undefined;
   reusePreviewPicture?: boolean | undefined;
@@ -807,9 +812,12 @@ async function prepareTimeline(
       `Delivery scales the ${width}×${height} composed picture to ${outputWidth}×${outputHeight} with FFmpeg. AI super-resolution only applies to sources with an explicit recipe.`,
     );
   const stagedInputs: StagedInput[] = [];
+  const selectEncoder =
+    options.encoderProbe?.select.bind(options.encoderProbe) ??
+    selectRenderEncoder;
   const encoder =
     mode === 'mp4'
-      ? await selectRenderEncoder(
+      ? await selectEncoder(
           options.encoder,
           {
             codec,

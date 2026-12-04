@@ -78,9 +78,10 @@ Use [`review export`](CLI.md#review-an-exact-export) to share an offline player
 for the exact MP4 with timecoded checkpoints. Reviewers can download their
 notes and check them against the next revision.
 
-Revision evidence uses the stream metadata already read for the verified
-delivery. It checks the staged file identity and scans the encoded packet
-timestamps and payloads before publication.
+Revision planning and execution share the confirmed encoder selection for
+the same delivery settings. Revision evidence uses the stream metadata
+already read for the verified delivery. It checks the staged file identity
+and scans the encoded packet timestamps and payloads before publication.
 
 ## SDR color across picture ranges
 

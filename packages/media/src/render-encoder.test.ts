@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { selectRenderEncoder } from './render-encoder.js';
+import { RenderEncoderProbe, selectRenderEncoder } from './render-encoder.js';
 import { MediaError, runMediaTool } from './process.js';
 
 vi.mock('./process.js', async (original) => ({
@@ -53,5 +53,22 @@ describe('render encoder selection', () => {
       /Use --encoder software/,
     );
     expect(runMediaTool).toHaveBeenCalledTimes(3);
+  });
+
+  it('reuses a verified exact target and keeps structural planning and mutable results detached', async () => {
+    vi.mocked(runMediaTool).mockReset().mockResolvedValue(Buffer.alloc(0));
+    const probe = new RenderEncoderProbe();
+    await probe.select('software', target, undefined, true);
+    expect(runMediaTool).not.toHaveBeenCalled();
+    const inspected = await probe.select('software', target);
+    inspected.settings.threads = 99;
+    expect((await probe.select('software', target)).settings.threads).toBe(2);
+    expect(runMediaTool).toHaveBeenCalledTimes(1);
+
+    await probe.select('software', {
+      ...target,
+      rate: { numerator: 60_000, denominator: 1_001 },
+    });
+    expect(runMediaTool).toHaveBeenCalledTimes(2);
   });
 });
