@@ -121,10 +121,7 @@ beforeEach(async () => {
     path.endsWith('render.mp4') ? { ...verified, path } : { ...source, path },
   );
   vi.mocked(countDecodedVideo).mockImplementation(async () => count);
-  vi.mocked(runPictureRender).mockImplementation(async (plan, control) => {
-    const { args } = JSON.parse(await readFile(plan, 'utf8')) as {
-      args: string[];
-    };
+  vi.mocked(runPictureRender).mockImplementation(async (args, control) => {
     await runMediaTool('ffmpeg', args, 4 * 1024 * 1024, 600_000, control);
   });
   vi.mocked(verifyPictureRange).mockImplementation(
