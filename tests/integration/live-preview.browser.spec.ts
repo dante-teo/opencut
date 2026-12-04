@@ -411,6 +411,9 @@ test(
     );
     t.after(() => browser.close());
     const page = await browser.newPage();
+    page.on('pageerror', (error) => {
+      diagnostics += `\n${error.message}`;
+    });
     await page.addInitScript(() => {
       const subscribe = EventSource.prototype.addEventListener;
       EventSource.prototype.addEventListener = function (
@@ -475,13 +478,36 @@ test(
       const processor = audio.createScriptProcessor(512, 1, 1);
       const plays = {
         windows: [] as { frame: number; start: number; end: number }[],
+        presentation: [] as {
+          start: number;
+          firstAt: number;
+          lastAt: number;
+        }[],
+        requestedAt: 0,
         audible: [] as boolean[],
+        sample(node: HTMLVideoElement) {
+          node.requestVideoFrameCallback((_, frame) => {
+            if (!node.isConnected) return;
+            if (
+              node.dataset.kind === 'window' &&
+              node.dataset.staged === undefined
+            ) {
+              const start = Number(node.dataset.start);
+              const at = frame.expectedDisplayTime;
+              const previous = this.presentation.at(-1);
+              if (previous?.start === start) previous.lastAt = at;
+              else this.presentation.push({ start, firstAt: at, lastAt: at });
+            }
+            this.sample(node);
+          });
+        },
         scan() {
           const picture = document.querySelector('#picture')!;
           for (const node of picture.querySelectorAll('video')) {
             if (!connected.has(node)) {
               connected.add(node);
               audio.createMediaElementSource(node).connect(processor);
+              this.sample(node);
             }
             if (
               node.dataset.staged !== undefined ||
@@ -516,9 +542,14 @@ test(
         attributes: true,
         attributeFilter: ['data-kind', 'data-staged', 'data-start'],
       });
-      document
-        .getElementById('play')!
-        .addEventListener('click', () => void audio.resume(), { once: true });
+      document.getElementById('play')!.addEventListener(
+        'click',
+        () => {
+          plays.requestedAt = performance.now();
+          void audio.resume();
+        },
+        { once: true },
+      );
       Object.assign(window, { windowPlaybackEvidence: plays });
     });
     await page.getByRole('button', { name: 'Play', exact: true }).click();
@@ -538,6 +569,12 @@ test(
           window as Window & {
             windowPlaybackEvidence?: {
               windows: { frame: number; start: number; end: number }[];
+              presentation: {
+                start: number;
+                firstAt: number;
+                lastAt: number;
+              }[];
+              requestedAt: number;
               audible: boolean[];
             };
           }
@@ -550,6 +587,18 @@ test(
     ]);
     assert.deepEqual(requests.slice(0, 3), [0, 209, 418]);
     assert.deepEqual(beforeBoundary, [209, 418]);
+    assert.deepEqual(
+      evidence.presentation.map(({ start }) => start),
+      [0, 180, 389],
+      diagnostics,
+    );
+    const firstFrameMs =
+      evidence.presentation[0]!.firstAt - evidence.requestedAt;
+    const windowExtraMs = evidence.presentation
+      .slice(1)
+      .map(({ firstAt }, index) =>
+        Math.max(0, firstAt - evidence.presentation[index]!.lastAt - 1001 / 30),
+      );
     const audible = evidence.audible.slice(
       evidence.audible.indexOf(true),
       evidence.audible.lastIndexOf(true) + 1,
@@ -563,6 +612,10 @@ test(
     }
     t.diagnostic(
       `Longest audio dropout across two window boundaries: ${((longest * 512) / 48).toFixed(1)} ms`,
+    );
+    t.diagnostic(
+      'Live Preview window presentation ' +
+        JSON.stringify({ firstFrameMs, windowExtraMs }),
     );
     assert.ok(longest <= 9, 'expected no audio stall longer than 96 ms');
 

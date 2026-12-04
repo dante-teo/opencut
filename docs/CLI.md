@@ -1540,6 +1540,9 @@ machine for both runs.
 
 Use the existing browser benchmark mode to measure warm Live Preview edits
 and seeks. Set `OPENCUT_LIVE_CLI` to compare with another built checkout.
+The window playback browser test also reports click-to-first-frame time,
+presentation intervals across window joins and the largest audible dropout
+with full playback deliberately unavailable.
 
 ```sh
 OPENCUT_LIVE_BENCHMARK=1 node --import tsx --test \
