@@ -154,6 +154,15 @@ struct Active {
     started: Instant,
     cancelled: Option<Instant>,
     job: Job,
+    phase: ActivePhase,
+}
+
+enum ActivePhase {
+    Adapter,
+    Verifying {
+        event: Box<Event>,
+        inputs: tokio::task::JoinHandle<bool>,
+    },
 }
 
 enum Job {
@@ -340,7 +349,7 @@ impl Session {
                 biased;
                 _ = &mut shutdown => break,
                 event = receive(&mut self.adapter) => match event {
-                    Ok(event) => self.reply(event).await,
+                    Ok(event) => self.reply(event),
                     Err(error) => { self.adapter_failed(error).await; Ok(()) }
                 },
                 value = controls.recv() => match value {
@@ -348,6 +357,7 @@ impl Session {
                     None => break,
                 },
                 Some(()) = changes.recv() => self.notice_source_changes().await,
+                result = verify_inputs(&mut self.active) => self.complete_verification(result).await,
                 _ = tick.tick() => self.maintain().await,
                 _ = wait_deadline(deadline) => Ok(()),
             };
@@ -425,6 +435,9 @@ impl Session {
         if let Some(active) = &mut self.active {
             if active.cancelled.is_none() {
                 active.cancelled = Some(Instant::now());
+                if !matches!(active.phase, ActivePhase::Adapter) {
+                    return Ok(());
+                }
                 self.adapter
                     .as_mut()
                     .expect("active adapter")
@@ -453,6 +466,7 @@ impl Session {
         if self
             .active
             .as_ref()
+            .filter(|active| matches!(active.phase, ActivePhase::Adapter))
             .and_then(|active| active.cancelled)
             .is_some_and(|since| since.elapsed() > Duration::from_secs(6))
         {
@@ -592,6 +606,7 @@ impl Session {
             started: Instant::now(),
             cancelled: None,
             job,
+            phase: ActivePhase::Adapter,
         });
         self.adapter.as_mut().unwrap().send(&request).await
     }
@@ -625,11 +640,14 @@ impl Session {
         Some((Job::Render(RenderJob::Full(key)), generation))
     }
 
-    async fn reply(&mut self, reply: Reply) -> io::Result<()> {
-        let Some(active) = &self.active else {
+    fn reply(&mut self, reply: Reply) -> io::Result<()> {
+        let Some(active) = &mut self.active else {
             return Ok(());
         };
-        if reply.generation != active.generation || reply.request_id != active.id {
+        if reply.generation != active.generation
+            || reply.request_id != active.id
+            || !matches!(active.phase, ActivePhase::Adapter)
+        {
             return Err(io::Error::other(
                 "Preview adapter answered an unexpected request.",
             ));
@@ -641,7 +659,44 @@ impl Session {
             }
             return Ok(());
         }
+        if active.cancelled.is_none()
+            && active.generation == self.snapshot.generation
+            && !matches!(active.job, Job::Release)
+            && self.dirty.is_none()
+        {
+            let inputs = self.inputs.clone();
+            active.phase = ActivePhase::Verifying {
+                event: Box::new(reply.event),
+                inputs: tokio::task::spawn_blocking(move || watch::unchanged(&inputs)),
+            };
+            return Ok(());
+        }
         let active = self.active.take().unwrap();
+        self.complete_reply(active, reply.event)
+    }
+
+    async fn complete_verification(&mut self, result: io::Result<bool>) -> io::Result<()> {
+        let mut active = self.active.take().expect("a verifying preview job");
+        let ActivePhase::Verifying { event, .. } =
+            std::mem::replace(&mut active.phase, ActivePhase::Adapter)
+        else {
+            unreachable!("verification completion belongs to the verifying phase");
+        };
+        match result {
+            Ok(false) if active.cancelled.is_none() => {
+                self.discard(&active);
+                self.watcher.take_changes();
+                self.source_changed().await
+            }
+            Ok(_) => self.complete_reply(active, *event),
+            Err(error) => {
+                self.discard(&active);
+                Err(error)
+            }
+        }
+    }
+
+    fn complete_reply(&mut self, active: Active, event: Event) -> io::Result<()> {
         if self.timings && !matches!(active.job, Job::Release) {
             eprintln!(
                 "Live Preview {} {:?} {}ms{}",
@@ -669,22 +724,7 @@ impl Session {
             return Ok(());
         }
         let generation = active.generation;
-        if active.generation == self.snapshot.generation
-            && !matches!(active.job, Job::Release)
-            && self.dirty.is_none()
-        {
-            let inputs = self.inputs.clone();
-            let unchanged = tokio::task::spawn_blocking(move || watch::unchanged(&inputs))
-                .await
-                .map_err(io::Error::other)?;
-            if !unchanged {
-                self.discard(&active);
-                self.watcher.take_changes();
-                self.source_changed().await?;
-                return Ok(());
-            }
-        }
-        match (active.job, reply.event) {
+        match (active.job, event) {
             (
                 Job::Evaluate,
                 Event::Done {
@@ -1134,6 +1174,16 @@ impl Session {
             answer,
         };
         self.queue.retain(|queued| queued.client != pending.client);
+        let checking_candidate = self.active.as_ref().is_some_and(|active| {
+            active.generation == pending.generation
+                && matches!(active.phase, ActivePhase::Verifying { .. })
+                && self
+                    .snapshot
+                    .last_good
+                    .as_ref()
+                    .map(|version| version.generation)
+                    != Some(pending.generation)
+        });
         let cached = self.lookup(&pending.key).is_some();
         let preempt = self
             .active
@@ -1147,7 +1197,7 @@ impl Session {
                 }
                 _ => false,
             });
-        if cached {
+        if cached && !checking_candidate {
             self.deliver(pending);
             self.presentable(request.generation);
         } else {
@@ -1349,6 +1399,13 @@ async fn receive(adapter: &mut Option<Adapter>) -> io::Result<Reply> {
     }
 }
 
+async fn verify_inputs(active: &mut Option<Active>) -> io::Result<bool> {
+    match active.as_mut().map(|active| &mut active.phase) {
+        Some(ActivePhase::Verifying { inputs, .. }) => inputs.await.map_err(io::Error::other),
+        _ => std::future::pending().await,
+    }
+}
+
 async fn wait_deadline(deadline: Option<Instant>) {
     match deadline {
         Some(deadline) => tokio::time::sleep_until(deadline).await,
@@ -1433,6 +1490,7 @@ mod tests {
             started: Instant::now(),
             cancelled: None,
             job: Job::Evaluate,
+            phase: ActivePhase::Adapter,
         });
         fs::write(source, "after the edit").unwrap();
 
@@ -1443,12 +1501,55 @@ mod tests {
                 generation: 1,
                 event: Event::Done { result: None },
             })
-            .await
             .unwrap();
+        assert_eq!(session.status()["sourceRevision"], 1);
+        let verification = verify_inputs(&mut session.active).await;
+        session.complete_verification(verification).await.unwrap();
         assert_eq!(session.status()["sourceRevision"], 2);
         assert_eq!(session.status()["buildStatus"], "queued");
         session.notice_source_changes().await.unwrap();
         assert_eq!(session.status()["sourceRevision"], 2);
+    }
+
+    #[tokio::test]
+    async fn status_remains_responsive_during_publication_checks() {
+        let temp = tempfile::tempdir().unwrap();
+        let launch = Launch {
+            node: PathBuf::new(),
+            script: PathBuf::new(),
+            settings: String::new(),
+            directory: temp.path().into(),
+        };
+        let (mut session, changes) = Session::new(launch, vec![], "test".into()).unwrap();
+        session.snapshot.generation = 1;
+        session.dirty = None;
+        let (release, waiting) = oneshot::channel::<()>();
+        session.active = Some(Active {
+            id: 1,
+            generation: 1,
+            started: Instant::now(),
+            cancelled: None,
+            job: Job::Evaluate,
+            phase: ActivePhase::Verifying {
+                event: Box::new(Event::Done { result: None }),
+                inputs: tokio::spawn(async { waiting.await.is_ok() }),
+            },
+        });
+        let (control, controls) = mpsc::channel(1);
+        let (stop, shutdown) = oneshot::channel();
+        let run = tokio::spawn(session.run(controls, changes, shutdown));
+        let (answer, status) = oneshot::channel();
+        control.send(Control::Status(answer)).await.unwrap();
+        let status = tokio::time::timeout(Duration::from_secs(1), status)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(status["sourceRevision"], 1);
+        assert!(status["latestSuccessfulBuildGeneration"].is_null());
+        assert_eq!(status["buildStatus"], "building");
+        stop.send(()).unwrap();
+        run.await.unwrap();
+        drop(release);
     }
 
     #[test]
