@@ -1065,6 +1065,9 @@ browser preview. The player uses an exact project frame while paused, a short
 audio/video window for early playback, and progressively switches to the
 complete preview as it becomes available. Window boundaries can briefly buffer
 while the next file loads.
+Visible thumbnail and waveform decodes take priority over rendering the
+complete preview. Still frames and short playback windows remain available
+during clip decoding.
 
 Each session caps the space used by source snapshots and playback files.
 Each revision resolution also limits new recipe output written to scratch.

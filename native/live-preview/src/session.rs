@@ -1,5 +1,6 @@
 use crate::{
     adapter::{self, Adapter, Event, Launch, Op, Output, Reply, Request},
+    clip_decode::MediaAdmission,
     model::{self, Failure, Kind, Media, PROTOCOL, Snapshot, Version},
     revision_diff,
 };
@@ -14,11 +15,12 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{mpsc, oneshot, watch as channel},
+    sync::{OwnedRwLockWriteGuard, mpsc, oneshot, watch as channel},
     time::{Instant, MissedTickBehavior},
 };
 
 const DEBOUNCE: Duration = Duration::from_millis(180);
+const CLIP_BURST_GRACE: Duration = Duration::from_millis(100);
 const LEASE: Duration = Duration::from_secs(120);
 const VIEWER_TIMEOUT: Duration = Duration::from_secs(15);
 const DELIVERY_LEASE: Duration = Duration::from_secs(30);
@@ -155,6 +157,7 @@ struct Active {
     cancelled: Option<Instant>,
     job: Job,
     phase: ActivePhase,
+    full_slot: Option<OwnedRwLockWriteGuard<()>>,
 }
 
 enum ActivePhase {
@@ -246,6 +249,8 @@ pub struct Session {
     snapshot: Snapshot,
     updates: channel::Sender<Arc<Snapshot>>,
     resources: Resources,
+    admission: Arc<MediaAdmission>,
+    background_after: Instant,
     cache: HashMap<Key, String>,
     clients: HashMap<String, Client>,
     queue: Vec<Pending>,
@@ -270,6 +275,7 @@ pub struct Session {
 pub struct Service {
     pub updates: channel::Receiver<Arc<Snapshot>>,
     pub resources: Resources,
+    pub admission: Arc<MediaAdmission>,
     pub controls: mpsc::Sender<Control>,
     pub shutdown: oneshot::Sender<()>,
     pub task: tokio::task::JoinHandle<()>,
@@ -281,12 +287,14 @@ impl Session {
         session.adapter = AdapterState::Running(Box::new(Adapter::start(&session.launch)?));
         let updates = session.updates.subscribe();
         let resources = session.resources.clone();
+        let admission = session.admission.clone();
         let (controls, control_rx) = mpsc::channel(64);
         let (shutdown, stop) = oneshot::channel();
         let task = tokio::spawn(session.run(control_rx, changes, stop));
         Ok(Service {
             updates,
             resources,
+            admission,
             controls,
             shutdown,
             task,
@@ -321,6 +329,8 @@ impl Session {
             snapshot,
             updates,
             resources: Resources::default(),
+            admission: Arc::default(),
+            background_after: Instant::now(),
             cache: HashMap::new(),
             clients: HashMap::new(),
             queue: Vec::new(),
@@ -353,11 +363,18 @@ impl Session {
     ) {
         let mut tick = tokio::time::interval(Duration::from_millis(400));
         tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        let admission = self.admission.clone();
         loop {
             if let Err(error) = self.dispatch().await {
                 self.adapter_failed(error).await;
             }
-            let deadline = self.dirty.filter(|deadline| *deadline > Instant::now());
+            let now = Instant::now();
+            let deadline = self
+                .dirty
+                .into_iter()
+                .chain([self.background_after])
+                .filter(|deadline| *deadline > now)
+                .min();
             let outcome = tokio::select! {
                 biased;
                 _ = &mut shutdown => break,
@@ -371,6 +388,10 @@ impl Session {
                 },
                 Some(()) = changes.recv() => self.notice_source_changes().await,
                 result = verify_inputs(&mut self.active) => self.complete_verification(result).await,
+                _ = admission.clip_activity() => {
+                    self.background_after = Instant::now() + CLIP_BURST_GRACE;
+                    Ok(())
+                },
                 _ = tick.tick() => self.maintain().await,
                 _ = wait_deadline(deadline) => Ok(()),
             };
@@ -542,7 +563,10 @@ impl Session {
         if !matches!(self.adapter, AdapterState::Running(_)) {
             return Ok(());
         }
-        if self.active.is_some() {
+        if let Some(active) = &self.active {
+            if active.full_slot.is_some() && self.admission.clips_requested() {
+                return self.cancel().await;
+            }
             return Ok(());
         }
         self.queue.retain(|request| !request.answer.is_closed());
@@ -563,8 +587,8 @@ impl Session {
                     version.generation == *generation && version.full.is_none()
                 }) && self.lookup(key).is_none()
             });
-        let (job, generation) = if let Some(generation) = self.release.pop() {
-            (Job::Release, generation)
+        let (job, generation, full_slot) = if let Some(generation) = self.release.pop() {
+            (Job::Release, generation, None)
         } else if let Some(deadline) = self.dirty {
             if deadline > Instant::now() {
                 return Ok(());
@@ -576,10 +600,10 @@ impl Session {
             self.snapshot.error = None;
             self.inputs.clear();
             self.publish();
-            (Job::Evaluate, self.snapshot.generation)
+            (Job::Evaluate, self.snapshot.generation, None)
         } else if self.resolving {
             self.resolving = false;
-            (Job::Resolve, self.snapshot.generation)
+            (Job::Resolve, self.snapshot.generation, None)
         } else if let Some(index) = self
             .queue
             .iter()
@@ -600,11 +624,15 @@ impl Session {
                 );
                 return Ok(());
             }
-            (Job::Render(RenderJob::Interactive(request)), generation)
+            (
+                Job::Render(RenderJob::Interactive(request)),
+                generation,
+                None,
+            )
         } else if let Some((generation, key)) = self.warm.take() {
-            (Job::Render(RenderJob::Warm(key)), generation)
-        } else if let Some(full) = self.next_full_render() {
-            full
+            (Job::Render(RenderJob::Warm(key)), generation, None)
+        } else if let Some((full, generation, permit)) = self.next_full_render() {
+            (full, generation, Some(permit))
         } else {
             return Ok(());
         };
@@ -626,6 +654,7 @@ impl Session {
             cancelled: None,
             job,
             phase: ActivePhase::Adapter,
+            full_slot,
         });
         let AdapterState::Running(adapter) = &mut self.adapter else {
             unreachable!("only a running adapter can receive work");
@@ -633,7 +662,7 @@ impl Session {
         adapter.send(&request).await
     }
 
-    fn next_full_render(&mut self) -> Option<(Job, u64)> {
+    fn next_full_render(&mut self) -> Option<(Job, u64, OwnedRwLockWriteGuard<()>)> {
         let version = self
             .snapshot
             .candidate
@@ -647,6 +676,9 @@ impl Session {
         let key = make_key(version, Kind::Full, 0)?;
         let cached = self.lookup(&key).is_some();
         if !cached {
+            if Instant::now() < self.background_after {
+                return None;
+            }
             if let FullPlayback::WaitingForStorage(bytes) = resolved.full {
                 let resources = self.resources.lock().unwrap();
                 if !can_reserve(&resources, &self.protected_resources(), bytes) {
@@ -654,12 +686,14 @@ impl Session {
                 }
             }
         }
-        self.revisions.get_mut(&generation)?.full = FullPlayback::Attempted;
         if cached {
+            self.revisions.get_mut(&generation)?.full = FullPlayback::Attempted;
             self.finish_full(generation, &key);
             return None;
         }
-        Some((Job::Render(RenderJob::Full(key)), generation))
+        let permit = self.admission.try_full_playback()?;
+        self.revisions.get_mut(&generation)?.full = FullPlayback::Attempted;
+        Some((Job::Render(RenderJob::Full(key)), generation, permit))
     }
 
     fn reply(&mut self, reply: Reply) -> io::Result<()> {
@@ -681,6 +715,9 @@ impl Session {
             }
             return Ok(());
         }
+        // The adapter replies only after its job has stopped. Publication
+        // checks can continue while the slot serves another clip codec.
+        drop(active.full_slot.take());
         if active.cancelled.is_none()
             && active.generation == self.snapshot.generation
             && !matches!(active.job, Job::Release)
@@ -788,6 +825,9 @@ impl Session {
                     },
                 );
                 self.snapshot.candidate = Some(version.clone());
+                // Give the browser a chance to request the new revision's
+                // visible clip media before starting speculative playback.
+                self.background_after = Instant::now() + CLIP_BURST_GRACE;
                 self.successful_build = Some(generation);
                 self.retain_source_watches();
                 if version.timeline.frame_count == 0 {
@@ -942,10 +982,12 @@ impl Session {
             self.adapter = previous;
             return;
         };
-        if let Some(active) = self.active.take() {
-            self.discard(&active);
+        let active = self.active.take();
+        if let Some(active) = &active {
+            self.discard(active);
         }
         adapter.stop().await;
+        drop(active);
         let restart = !self.restarted;
         self.restarted = true;
         self.adapter = AdapterState::Draining { restart };
@@ -1611,6 +1653,7 @@ mod tests {
             cancelled: None,
             job: Job::Evaluate,
             phase: ActivePhase::Adapter,
+            full_slot: None,
         });
         fs::write(source, "after the edit").unwrap();
 
@@ -1654,6 +1697,7 @@ mod tests {
                 event: Box::new(Event::Done { result: None }),
                 inputs: tokio::spawn(async { waiting.await.is_ok() }),
             },
+            full_slot: None,
         });
         let (control, controls) = mpsc::channel(1);
         let (stop, shutdown) = oneshot::channel();
@@ -1744,7 +1788,11 @@ mod tests {
         let (mut session, _) = Session::new(launch, vec![], "test".into()).unwrap();
 
         resolve_revision(&mut session, 1);
-        let (Job::Render(first), 1) = session.next_full_render().unwrap() else {
+        let busy = session.admission.try_full_playback().unwrap();
+        assert!(session.next_full_render().is_none());
+        assert_eq!(session.revisions[&1].full, FullPlayback::Pending);
+        drop(busy);
+        let (Job::Render(first), 1, _) = session.next_full_render().unwrap() else {
             panic!("Expected the first full playback job");
         };
         let full_bytes = MEDIA_BYTES * 2 / 3;
@@ -1774,7 +1822,7 @@ mod tests {
             .unwrap();
 
         resolve_revision(&mut session, 2);
-        let (Job::Render(blocked), 2) = session.next_full_render().unwrap() else {
+        let (Job::Render(blocked), 2, _) = session.next_full_render().unwrap() else {
             panic!("Expected an initial attempt for the new full preview");
         };
         finish_output(&mut session, 2, 2, blocked, full_bytes);
@@ -1827,7 +1875,7 @@ mod tests {
         assert!(session.next_full_render().is_none());
         drop(stream);
 
-        let (Job::Render(retry), 2) = session.next_full_render().unwrap() else {
+        let (Job::Render(retry), 2, _) = session.next_full_render().unwrap() else {
             panic!("Expected the same generation to retry once storage frees up");
         };
         finish_output(&mut session, 5, 2, retry, full_bytes);

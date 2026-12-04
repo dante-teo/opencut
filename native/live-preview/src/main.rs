@@ -106,6 +106,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let Service {
         updates,
         resources,
+        admission,
         controls,
         shutdown,
         mut task,
@@ -114,7 +115,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         [vec![config.file], config.watch_files].concat(),
         opaque_id()?,
     )?;
-    let clip_decodes = clip_decode::ClipDecodes::default();
+    let clip_decodes = clip_decode::ClipDecodes::new(admission);
     let web = http::Web {
         host,
         origin,

@@ -235,6 +235,39 @@ exec "$OPENCUT_TEST_FFPROBE" "$@"
       }),
     );
     assert.equal(await readFile(probes, 'utf8'), 'probe\n');
+
+    const base = url.slice(0, url.indexOf('thumbnail/'));
+    const signal = AbortSignal.timeout(10_000);
+    for (;;) {
+      const snapshot = (await (
+        await fetch(base + 'snapshot', { signal })
+      ).json()) as Snapshot;
+      assert.equal(snapshot.error, null);
+      const full = snapshot.candidate?.full ?? snapshot.lastGood?.full;
+      if (!full) {
+        await delay(50, undefined, { signal });
+        continue;
+      }
+      const response = await fetch(base + 'media/' + full.resource, { signal });
+      assert.equal(response.status, 200);
+      const rgb = ffmpeg(
+        [
+          '-i',
+          'pipe:0',
+          '-vf',
+          'scale=1:1',
+          '-pix_fmt',
+          'rgb24',
+          '-f',
+          'rawvideo',
+          'pipe:1',
+        ],
+        Buffer.from(await response.arrayBuffer()),
+      );
+      assert.equal(rgb.length, 24 * 3);
+      assert.ok(rgb[0]! > 230 && rgb[1]! < 30 && rgb[2]! < 30);
+      break;
+    }
   },
 );
 

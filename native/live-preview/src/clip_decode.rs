@@ -2,16 +2,66 @@ use crate::{
     session::{ClipPreview, ClipPreviewSource},
     thumbnail, waveform,
 };
-use std::{future::Future, io, process::Stdio, sync::Arc, time::Duration};
+use std::{
+    future::Future,
+    io,
+    process::Stdio,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 use tokio::{
     io::AsyncReadExt,
     process::{ChildStdout, Command},
-    sync::{RwLock, Semaphore, watch},
+    sync::{Notify, OwnedRwLockWriteGuard, RwLock, Semaphore, watch},
     time::{Instant, sleep_until},
 };
 
 const THUMBNAILS: usize = 6;
 const WAVEFORMS: usize = 2;
+
+#[derive(Default)]
+pub struct MediaAdmission {
+    background: Arc<RwLock<()>>,
+    clip_demand: AtomicUsize,
+    changed: Notify,
+}
+
+impl MediaAdmission {
+    fn request_clip(&self) -> ClipDemand<'_> {
+        self.clip_demand.fetch_add(1, Ordering::AcqRel);
+        self.changed.notify_one();
+        ClipDemand(self)
+    }
+
+    pub fn clips_requested(&self) -> bool {
+        self.clip_demand.load(Ordering::Acquire) != 0
+    }
+
+    pub fn try_full_playback(&self) -> Option<OwnedRwLockWriteGuard<()>> {
+        // A speculative render yields to actual clip codec demand. The adapter
+        // still has its normal lane for interactive frames and short playback.
+        if self.clips_requested() {
+            return None;
+        }
+        self.background.clone().try_write_owned().ok()
+    }
+
+    pub async fn clip_activity(&self) {
+        self.changed.notified().await;
+    }
+}
+
+struct ClipDemand<'a>(&'a MediaAdmission);
+
+impl Drop for ClipDemand<'_> {
+    fn drop(&mut self) {
+        self.0.clip_demand.fetch_sub(1, Ordering::AcqRel);
+        self.0.changed.notify_one();
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Failure {
@@ -29,21 +79,21 @@ pub struct ClipDecodes {
     jobs: Arc<RwLock<()>>,
     thumbnail_indexes: Arc<thumbnail::ThumbnailIndexes>,
     stopping: watch::Sender<bool>,
+    admission: Arc<MediaAdmission>,
 }
 
-impl Default for ClipDecodes {
-    fn default() -> Self {
+impl ClipDecodes {
+    pub fn new(admission: Arc<MediaAdmission>) -> Self {
         Self {
             thumbnails: Arc::new(Semaphore::new(THUMBNAILS)),
             waveforms: Arc::new(Semaphore::new(WAVEFORMS)),
             jobs: Arc::default(),
             thumbnail_indexes: Arc::default(),
             stopping: watch::channel(false).0,
+            admission,
         }
     }
-}
 
-impl ClipDecodes {
     pub async fn decode(&self, lease: ClipPreview, cancelled: watch::Receiver<bool>) -> Reply {
         let (slots, queue, decode) = match &lease.source {
             ClipPreviewSource::Thumbnail(..) => (&self.thumbnails, 12, 8),
@@ -57,6 +107,7 @@ impl ClipDecodes {
         }
         let mut job = DecodeJob {
             slots,
+            admission: &self.admission,
             deadline: Instant::now() + Duration::from_secs(queue),
             decode_timeout: Some(Duration::from_secs(decode)),
             shutdown,
@@ -88,6 +139,7 @@ impl ClipDecodes {
 
 pub struct DecodeJob<'a> {
     slots: &'a Semaphore,
+    admission: &'a MediaAdmission,
     deadline: Instant,
     decode_timeout: Option<Duration>,
     shutdown: watch::Receiver<bool>,
@@ -131,6 +183,9 @@ impl DecodeJob<'_> {
             .until(slots.acquire())
             .await?
             .map_err(|_| Failure::Cancelled)?;
+        let admission = self.admission;
+        let _demand = admission.request_clip();
+        let _clip = self.until(admission.background.read()).await?;
         if let Some(timeout) = self.decode_timeout.take() {
             self.deadline = Instant::now() + timeout;
         }
@@ -189,12 +244,44 @@ mod tests {
     use tokio::time::timeout;
 
     #[tokio::test]
+    async fn clip_demand_waits_for_an_active_full_playback_to_stop() {
+        let slots = Semaphore::new(1);
+        let admission = MediaAdmission::default();
+        let full = admission.try_full_playback().unwrap();
+        let (_owner, shutdown) = watch::channel(false);
+        let (_caller, cancelled) = watch::channel(false);
+        let mut job = DecodeJob {
+            slots: &slots,
+            admission: &admission,
+            deadline: Instant::now() + Duration::from_secs(2),
+            decode_timeout: Some(Duration::from_secs(2)),
+            shutdown,
+            cancelled,
+        };
+        let mut codec = Command::new("/bin/sh");
+        codec.args(["-c", "printf jpeg"]);
+        let decode = job.capture(codec, 4);
+        tokio::pin!(decode);
+        tokio::select! {
+            biased;
+            _ = &mut decode => panic!("full playback still owns the overlapping codec work"),
+            _ = admission.clip_activity() => {}
+        }
+        assert!(admission.clips_requested());
+        drop(full);
+        assert_eq!(decode.await.unwrap(), b"jpeg");
+        assert!(!admission.clips_requested());
+    }
+
+    #[tokio::test]
     async fn a_waiting_index_does_not_hold_the_only_codec_slot() {
         let slots = Semaphore::new(1);
+        let admission = MediaAdmission::default();
         let (_owner, shutdown) = watch::channel(false);
         let (_caller, cancelled) = watch::channel(false);
         let make_job = || DecodeJob {
             slots: &slots,
+            admission: &admission,
             deadline: Instant::now() + Duration::from_secs(2),
             decode_timeout: Some(Duration::from_secs(2)),
             shutdown: shutdown.clone(),
@@ -223,10 +310,13 @@ mod tests {
             let (stopping, shutdown) = watch::channel(false);
             let (cancel, cancelled) = watch::channel(false);
             let (running, started) = oneshot::channel();
+            let admission = Arc::new(MediaAdmission::default());
+            let codec_admission = admission.clone();
             let codec = tokio::spawn(async move {
                 let slots = Semaphore::new(1);
                 let mut job = DecodeJob {
                     slots: &slots,
+                    admission: &codec_admission,
                     deadline: Instant::now() + Duration::from_secs(5),
                     decode_timeout: None,
                     shutdown,
@@ -246,6 +336,10 @@ mod tests {
                 .await
                 .unwrap()
                 .unwrap();
+            assert!(admission.try_full_playback().is_none());
+            timeout(Duration::from_secs(1), admission.clip_activity())
+                .await
+                .unwrap();
             if disconnect {
                 cancel.send_replace(true);
             } else {
@@ -260,6 +354,10 @@ mod tests {
             );
             assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
             assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH));
+            timeout(Duration::from_secs(1), admission.clip_activity())
+                .await
+                .unwrap();
+            assert!(admission.try_full_playback().is_some());
         }
     }
 }
