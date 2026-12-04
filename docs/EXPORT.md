@@ -82,6 +82,8 @@ Revision planning and execution share the confirmed encoder selection for
 the same delivery settings. Revision evidence uses the stream metadata
 already read for the verified delivery. It checks the staged file identity
 and scans the encoded packet timestamps and payloads before publication.
+The publisher rechecks the verified stage before committing it, including
+after any report preparation callback.
 Approved picture or audio streams are read from private copies. When both
 come from the same verified source with the same suffix, they share one
 copy and a single input. OpenCut rechecks the approved paths before publication.

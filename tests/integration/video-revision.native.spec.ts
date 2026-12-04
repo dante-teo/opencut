@@ -234,6 +234,44 @@ test('approved picture and audio use private inputs and reject a changed source 
     assert.deepEqual(await readFile(output), previous);
   }));
 
+test('a stage change after MP4 verification leaves the previous delivery in place', () =>
+  fixture(async (dir) => {
+    const output = join(dir, 'delivery.mp4');
+    for (const change of ['verification hook', 'publication callback']) {
+      await writeFile(output, 'previous delivery');
+      let verified = '';
+      await assert.rejects(
+        renderVideoTimeline({
+          width: 96,
+          height: 64,
+          frameRate: { numerator: 24, denominator: 1 },
+          frameCount: 12,
+          segments: [{ kind: 'gap', frameCount: 12 }],
+          output,
+          overwrite: true,
+          quality: 'fast',
+          encoder: 'software',
+          async onVerifiedOutput(staged) {
+            verified = staged;
+            if (change === 'verification hook')
+              await writeFile(staged, 'changed stage');
+          },
+          async publishOutput(_result, publish) {
+            if (change === 'publication callback')
+              await writeFile(verified, 'changed stage');
+            await publish();
+          },
+        }),
+        {
+          code: 'SOURCE_CHANGED',
+          message: /changed during staged MP4 verification/,
+        },
+        change,
+      );
+      assert.equal(await readFile(output, 'utf8'), 'previous delivery', change);
+    }
+  }));
+
 test('render plan distinguishes holds from fresh samples on a slower delivery grid', () =>
   fixture(async (dir) => {
     const media = join(dir, 'camera.mp4');

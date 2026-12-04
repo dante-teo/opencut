@@ -8,7 +8,7 @@ import {
   useRustPicture,
 } from './picture-backend.js';
 import { compareAudioPackets } from './export-verification.js';
-import { countDecodedVideo } from './media-engine.js';
+import { verifyStagedDelivery } from './delivery-verification.js';
 import { prepareProfessionalMix } from './professional-mix.js';
 import type { AudioMixCache } from './professional-mix.js';
 import type { AudioMixReport } from './audio-mastering.js';
@@ -49,15 +49,11 @@ import {
 import { constants } from 'node:fs';
 import type { Stats } from 'node:fs';
 import { dirname, extname, join, resolve } from 'node:path';
-import {
-  probeMedia,
-  isStillImage,
-  sameFrameRate,
-  videoSourceDuration,
-} from './probe.js';
+import { probeMedia, isStillImage, videoSourceDuration } from './probe.js';
 import type { MediaMetadata } from './probe.js';
 import {
   inspectPictureColor,
+  pictureColor,
   pictureColorDiagnostic,
   pictureInputMatrix,
 } from './picture-color.js';
@@ -109,13 +105,10 @@ import { pictureSeekCheck } from './picture-seek.js';
 import { stageTransformLayer } from './transform-layer.js';
 import type { GraphicLayer } from './graphics.js';
 import {
-  describeEncodedPicture,
-  inspectProbedEncodedPicture,
   inspectPicturePackets,
-  PictureTimestampError,
-  verifyDeliveryStreamTiming,
   verifyMuxedPictureTiming,
 } from './revision-media.js';
+import type { describeEncodedPicture } from './revision-media.js';
 import type { TransformLayerOptions } from './transform-layer.js';
 import { rasterizeTextLayer } from './text.js';
 import {
@@ -185,13 +178,6 @@ interface VisualTransition {
   layers: TransitionLayer[];
 }
 
-const pictureColor = {
-  colorRange: 'tv',
-  colorSpace: 'bt709',
-  colorPrimaries: 'bt709',
-  colorTransfer: 'bt709',
-  chromaLocation: 'center',
-} as const;
 /** Composition surfaces are full-range RGB. Convert once before caching or delivery. */
 const deliveryColorFilter =
   `format=yuv420p,setparams=range=${pictureColor.colorRange}:colorspace=${pictureColor.colorSpace}:` +
@@ -1121,7 +1107,7 @@ async function prepareTimeline(
     prepared.timelinePlan = {
       color: {
         working: 'sdr-rgb',
-        delivery: pictureColor,
+        delivery: { ...pictureColor },
         sources: sourceColors,
       },
       ranges,
@@ -2217,95 +2203,30 @@ async function executeVideoTimeline(
       indeterminate: true,
     });
     verification.verifying(false);
-    const stagedIdentity = sourceIdentity(rendered);
-    const metadata = await probeMedia(rendered, options.signal, {
-      stage: 'verifying encoded MP4',
-    });
-    let evidence:
-      Promise<ReturnType<typeof describeEncodedPicture>> | undefined;
-    function checkOutputIdentity() {
-      checkRenderSignal(options.signal);
-      const observed = sourceIdentity(rendered);
-      if (!stagedIdentity || observed !== stagedIdentity)
-        throw new SourceChangedError(
-          rendered,
-          'picture verification',
-          stagedIdentity,
-          observed,
-        );
-    }
-    const inspectOutputPicture = () =>
-      (evidence ??= (async () => {
-        checkOutputIdentity();
-        try {
-          return await inspectProbedEncodedPicture(metadata, options.signal);
-        } finally {
-          checkOutputIdentity();
-        }
-      })());
-    const video = metadata.video;
-    const frameRateRatio = video?.frameRateRatio ?? null;
-    const frameRateMatches = sameFrameRate(
-      frameRateRatio,
-      numerator,
-      denominator,
+    const {
+      metadata,
+      checkIdentity: checkStagedOutput,
+      inspectPicture: inspectOutputPicture,
+    } = await verifyStagedDelivery(
+      rendered,
+      {
+        codec,
+        width: outputWidth,
+        height: outputHeight,
+        frameRate,
+        frameCount,
+        durationSeconds,
+        audioSampleRate: options.audioSampleRate ?? 48000,
+        audioChannels: options.audioChannels ?? 2,
+        copiedPicture: !!prepared.sourcePicture,
+        checkStreamTiming: !!(
+          options.range ||
+          options.pictureFrom ||
+          options.audioFrom
+        ),
+      },
+      options.signal,
     );
-    const actualDuration = metadata.durationSeconds;
-    const containerDurationMatches =
-      actualDuration !== null &&
-      Math.abs(actualDuration - durationSeconds) <= 0.0011;
-    if (options.range || options.pictureFrom || options.audioFrom) {
-      verifyDeliveryStreamTiming(metadata, durationSeconds, frameCount);
-      if (!frameRateMatches)
-        throw new PictureTimestampError({
-          field: 'Video frame rate',
-          expected: `${numerator}/${denominator}`,
-          actual: frameRateRatio,
-          unit: 'fps',
-        });
-      if (!containerDurationMatches)
-        throw new PictureTimestampError(
-          {
-            field: 'Container duration',
-            expected: durationSeconds,
-            actual: actualDuration,
-            unit: 'seconds',
-          },
-          frameCount - 1,
-        );
-    }
-    // Decode/count output frames, rather than trusting container duration alone.
-    const counted = await countDecodedVideo(rendered, options.signal);
-    if (
-      video?.codec !== codec ||
-      video.colorRange !== pictureColor.colorRange ||
-      video.colorSpace !== pictureColor.colorSpace ||
-      video.colorPrimaries !== pictureColor.colorPrimaries ||
-      video.colorTransfer !== pictureColor.colorTransfer ||
-      (!prepared.sourcePicture &&
-        video.chromaLocation !== pictureColor.chromaLocation) ||
-      metadata.streams.length !== 2 ||
-      metadata.audio?.codec !== 'aac' ||
-      metadata.audio.sampleRate !== (options.audioSampleRate ?? 48000) ||
-      metadata.audio.channels !== (options.audioChannels ?? 2) ||
-      metadata.audio.startTimeSeconds !== 0 ||
-      metadata.audio.durationSeconds === null ||
-      Math.abs(metadata.audio.durationSeconds - durationSeconds) > 0.0011 ||
-      video.width !== outputWidth ||
-      video.height !== outputHeight ||
-      !frameRateMatches ||
-      video.durationSeconds === null ||
-      Math.abs(video.durationSeconds - durationSeconds) > 0.000002 ||
-      !containerDurationMatches ||
-      video.startTimeSeconds !== 0 ||
-      counted !== frameCount
-    )
-      throw new MediaError(
-        `Render verification failed. Expected ${codec} ${outputWidth}×${outputHeight} BT.709 limited range${prepared.sourcePicture ? '' : ' with centered chroma'}, ${numerator}/${denominator} fps, ${frameCount} frames and ${durationSeconds}s with AAC ${options.audioSampleRate ?? 48000} Hz /${options.audioChannels ?? 2} channels. ` +
-          `Decoded ${video?.codec} ${video?.width}×${video?.height}, ${video?.colorSpace}/${video?.colorPrimaries}/${video?.colorTransfer}/${video?.colorRange}, chroma ${video?.chromaLocation}, ${video?.frameRateRatio} fps, ${counted} frames, video ${video?.durationSeconds}s, audio ${metadata.audio?.durationSeconds}s ${metadata.audio?.codec} ${metadata.audio?.sampleRate} Hz /${metadata.audio?.channels} channels, container ${metadata.durationSeconds}s. ` +
-          'Check source decodability and trim ranges.',
-      );
-    checkRenderSignal(options.signal);
     let encodedPicture: ReturnType<typeof describeEncodedPicture> | undefined;
     if (options.pictureFrom) {
       const actual = await inspectOutputPicture();
@@ -2341,6 +2262,7 @@ async function executeVideoTimeline(
           key,
           rendered,
           numerator,
+          checkStagedOutput,
           options.signal,
         )),
         status: 'saved',
@@ -2367,6 +2289,7 @@ async function executeVideoTimeline(
       encodedPicture,
       inspectOutputPicture,
     );
+    checkStagedOutput();
     if (options.audioFrom)
       checkExternalSource(options.audioFrom, 'audio reuse');
     checkRenderSignal(options.signal);
@@ -2411,7 +2334,7 @@ async function executeVideoTimeline(
       }),
     };
     const publish = async () => {
-      checkRenderSignal(options.signal);
+      checkStagedOutput();
       checkRenderBudget();
       if (options.audioFrom)
         checkExternalSource(options.audioFrom, 'audio reuse');
@@ -2423,7 +2346,7 @@ async function executeVideoTimeline(
               `Refusing to overwrite non-regular output '${path}'.`,
             );
           await protectSourceFiles(options, destination, picture?.path);
-          checkRenderSignal(options.signal);
+          checkStagedOutput();
           checkRenderBudget();
           // Same-filesystem rename replaces a complete file atomically.
           await rename(rendered, path);

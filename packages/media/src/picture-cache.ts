@@ -310,6 +310,7 @@ export async function saveEncodedPicture(
   key: string,
   path: string,
   timescale: number,
+  checkSource: () => void,
   signal?: AbortSignal,
 ) {
   const ffmpeg = [
@@ -328,6 +329,7 @@ export async function saveEncodedPicture(
     '-c:v',
     'copy',
   ];
+  checkSource();
   const fingerprint = await runMediaTool(
     'ffmpeg',
     [...ffmpeg, '-f', 'hash', '-hash', 'sha256', 'pipe:1'],
@@ -338,6 +340,7 @@ export async function saveEncodedPicture(
       stage: `identifying verified picture in '${path}'`,
     },
   );
+  checkSource();
   const hash = /^SHA256=([a-f0-9]{64})$/.exec(
     fingerprint.toString().trim(),
   )?.[1];
@@ -345,6 +348,7 @@ export async function saveEncodedPicture(
     throw new MediaError('Could not identify the encoded picture packets.');
   const id = `${key}.${hash}`;
   const saved = await cache.store(id, async (output) => {
+    checkSource();
     await runMediaTool(
       'ffmpeg',
       [
@@ -363,6 +367,7 @@ export async function saveEncodedPicture(
         stage: `saving verified picture '${id}'`,
       },
     );
+    checkSource();
     await accountRenderFile(output);
     return probeMedia(output, signal, { stage: 'verifying saved picture' });
   });

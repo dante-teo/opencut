@@ -2,6 +2,14 @@ import { sourceColorMatrix } from '@opencut/shared';
 import { nativeKernels } from './native-kernels.js';
 import type { MediaStream } from './probe.js';
 
+export const pictureColor = Object.freeze({
+  colorRange: 'tv',
+  colorSpace: 'bt709',
+  colorPrimaries: 'bt709',
+  colorTransfer: 'bt709',
+  chromaLocation: 'center',
+} as const);
+
 /** Use a scale-filter name understood by every supported FFmpeg version. */
 export function pictureInputMatrix(
   ...source: Parameters<typeof sourceColorMatrix>
