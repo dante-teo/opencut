@@ -1,15 +1,21 @@
 use crate::model::WaveformSource;
 use std::{process::Stdio, time::Duration};
-use tokio::{io::AsyncReadExt, process::Command, time::timeout};
+use tokio::{
+    io::AsyncReadExt,
+    process::Command,
+    time::{error::Elapsed, timeout},
+};
 
 // Preserve audible frequencies before reducing the samples to display peaks.
 const SAMPLE_RATE: usize = 48_000;
 const BINS: usize = 768;
 
-pub async fn decode(source: &WaveformSource, seek: f64, duration: f64) -> Option<Vec<u8>> {
-    timeout(Duration::from_secs(5), decode_peaks(source, seek, duration))
-        .await
-        .ok()?
+pub async fn decode(
+    source: &WaveformSource,
+    seek: f64,
+    duration: f64,
+) -> Result<Option<Vec<u8>>, Elapsed> {
+    timeout(Duration::from_secs(5), decode_peaks(source, seek, duration)).await
 }
 
 async fn decode_peaks(source: &WaveformSource, seek: f64, duration: f64) -> Option<Vec<u8>> {

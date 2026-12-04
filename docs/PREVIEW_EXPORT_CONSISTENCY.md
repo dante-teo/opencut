@@ -69,7 +69,9 @@ A tab keeps the last valid frame or playback while authoring or compilation
 fails. A decoded PNG can replace a paused frame before the matching playback
 file is ready. During play, the next version needs decoded video and buffered
 audio/video at the current position before it takes over. Switching progressive
-MP4 files can briefly buffer at a window boundary.
+MP4 files can briefly buffer at a window boundary. Timeline thumbnails and
+waveforms retry temporary failures while their clips are visible. Scrolling
+away or replacing the revision cancels obsolete requests.
 
 ## Picture backend parity
 

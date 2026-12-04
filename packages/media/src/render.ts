@@ -2149,8 +2149,13 @@ function renderScratch(
 
 /** Execute the shared headless pipeline and publish only a verified, complete file. */
 export function renderVideoTimeline(options: VideoTimelineOptions) {
-  return withExportProgress(options.onProgress, (onProgress) =>
-    executeVideoTimeline(onProgress ? { ...options, onProgress } : options),
+  return withExportProgress(
+    options.onProgress,
+    (onProgress, signal) =>
+      executeVideoTimeline(
+        onProgress ? { ...options, onProgress, signal } : options,
+      ),
+    options.signal,
   );
 }
 

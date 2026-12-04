@@ -315,13 +315,17 @@ async function processRecipe(
         )
           declaredCadence = step.media.frameRate;
       };
+      const requirements = {
+        requiresBeauty: !!analysis,
+        requiresInterpolationSamples: !!step.interpolation,
+      };
       if (plan) {
         const cached = await findMediaEntry(
           directory,
           key,
           step.format,
           signal,
-          !!analysis,
+          requirements,
         );
         if (!cached) {
           plan.steps.push({
@@ -442,22 +446,23 @@ async function processRecipe(
             );
           const metadata = await probeRecipeMedia(output, signal);
           validateRecipeOutput(source, metadata, step);
-          let interpolationSamples: MediaEntry['interpolationSamples'];
+          let interpolationSamples:
+            Awaited<ReturnType<typeof fingerprintFile>> | undefined;
           if (step.interpolation) {
-            const { bytes, sha256 } = await fingerprintFile(
+            const samples = await fingerprintFile(
               interpolationSamplePath(output),
               signal,
             );
             if (
-              bytes !==
+              samples.bytes !==
                 step.interpolation.timing.frameCount *
                   interpolationSampleBytes ||
-              bytes > limits.maxTemporaryBytes - info.size
+              samples.bytes > limits.maxTemporaryBytes - info.size
             )
               throw new MediaError(
                 'Interpolation sample report has an invalid length or exceeds the temporary file limit.',
               );
-            interpolationSamples = { bytes, sha256 };
+            interpolationSamples = samples;
           }
           accountRenderBytes(info.size + (interpolationSamples?.bytes ?? 0));
           assertCurrent(current);
@@ -467,7 +472,7 @@ async function processRecipe(
             ...(interpolationSamples && { interpolationSamples }),
           };
         },
-        !!analysis,
+        requirements,
       );
       assertCurrent(current);
       report(reused ? 'cache-hit' : 'completed');

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   lstat,
   mkdir,
@@ -13,6 +14,7 @@ import {
   fileIdentity,
   interpolationSamplePath,
   MediaError,
+  SourceChangedError,
 } from '@opencut/media';
 import { beautyReportSchema } from './beauty-report.js';
 import type { BeautyRenderReport } from './beauty-report.js';
@@ -33,7 +35,6 @@ export type MediaEntry = IdentifiedMedia & {
   beauty?: BeautyRenderReport;
   interpolationSamples?: { bytes: number; sha256: string };
 };
-export type MediaFingerprint = Pick<MediaEntry, 'identity' | 'sha256'>;
 export const mediaStageDirectory = (directory: string, key: string) =>
   join(directory, `.${key}.stage`);
 
@@ -61,18 +62,44 @@ const mediaCacheReceipt = z.strictObject({
   ),
 });
 
+type MediaReceipt = z.infer<typeof mediaCacheReceipt>;
+type ReceiptRequirements = {
+  requiresBeauty?: boolean;
+  requiresInterpolationSamples?: boolean;
+};
+type Fingerprint = Awaited<ReturnType<typeof fingerprintFile>>;
+export type MediaFingerprint = Pick<Fingerprint, 'identity' | 'sha256'>;
+type CacheArtifact = Fingerprint & {
+  name: string;
+  role: 'cache-media' | 'cache-manifest';
+  links: number;
+};
+type VerifiedMediaEntry = MediaEntry & { artifacts: CacheArtifact[] };
+type EncodedMediaEntry = Omit<
+  Pick<MediaEntry, 'metadata' | 'beauty' | 'interpolationSamples'>,
+  'interpolationSamples'
+> & {
+  interpolationSamples?: Fingerprint;
+};
+
+export async function hasOnlyMediaArtifacts(
+  path: string,
+  { artifacts }: VerifiedMediaEntry,
+) {
+  const names = await readdir(path);
+  return (
+    names.length === artifacts.length &&
+    artifacts.every(({ name }) => names.includes(name))
+  );
+}
+
 export async function materializeMediaEntry(
   directory: string,
   key: string,
   format: string,
   signal: AbortSignal,
-  encode: (
-    output: string,
-  ) => Promise<
-    | MediaMetadata
-    | Pick<MediaEntry, 'metadata' | 'beauty' | 'interpolationSamples'>
-  >,
-  requiresBeauty = false,
+  encode: (output: string) => Promise<MediaMetadata | EncodedMediaEntry>,
+  requirements: ReceiptRequirements = {},
 ) {
   const release = await fileLease(
     join(directory, `.lock-${key.slice(0, 2)}.sqlite`),
@@ -104,7 +131,7 @@ export async function materializeMediaEntry(
       key,
       format,
       signal,
-      requiresBeauty,
+      requirements,
     );
     if (cached?.directory === target)
       return { entry: cached.entry, reused: true };
@@ -122,34 +149,41 @@ export async function materializeMediaEntry(
     delete metadata.path;
     const beauty = result.beauty;
     const interpolationSamples = result.interpolationSamples;
-    if (requiresBeauty && !beauty)
+    if (requirements.requiresBeauty && !beauty)
       throw new MediaError(
         'Beauty cache entry is missing its processing report.',
       );
-    const { bytes, sha256, identity } = await fingerprintFile(output, signal);
+    const media = await fingerprintFile(output, signal);
+    const samples = interpolationSamples && interpolationSamplePath(output);
     await syncPath(output);
-    if (interpolationSamples) await syncPath(interpolationSamplePath(output));
+    if (samples) await syncPath(samples);
     await writeCheckpoint(join(attempt, 'result.json'), {
       version: 1,
       key,
-      bytes,
-      sha256,
+      bytes: media.bytes,
+      sha256: media.sha256,
       metadataSha256: hashJson(metadata),
       metadata,
       ...(beauty && { beauty, beautySha256: hashJson(beauty) }),
-      ...(interpolationSamples && { interpolationSamples }),
+      ...(interpolationSamples && {
+        interpolationSamples: {
+          bytes: interpolationSamples.bytes,
+          sha256: interpolationSamples.sha256,
+        },
+      }),
+    } satisfies MediaReceipt);
+    const fingerprints = new Map<string, MediaFingerprint>([[output, media]]);
+    if (samples && interpolationSamples)
+      fingerprints.set(samples, interpolationSamples);
+    const entry = await readMediaEntry(attempt, key, format, signal, {
+      ...requirements,
+      fingerprints,
     });
-    return await publish(
-      attempt,
-      {
-        metadata: { ...metadata, path: output },
-        identity,
-        sha256,
-        ...(beauty && { beauty }),
-        ...(interpolationSamples && { interpolationSamples }),
-      },
-      false,
-    );
+    if (!entry || !(await hasOnlyMediaArtifacts(attempt, entry)))
+      throw new MediaError(
+        'Recipe cache artifacts changed before publication.',
+      );
+    return await publish(attempt, entry, false);
   } finally {
     try {
       await rm(staging, { recursive: true, force: true });
@@ -165,13 +199,17 @@ export async function findMediaEntry(
   key: string,
   format: string,
   signal?: AbortSignal,
-  requiresBeauty = false,
-): Promise<{ directory: string; entry: MediaEntry } | undefined> {
+  requirements: ReceiptRequirements = {},
+): Promise<{ directory: string; entry: VerifiedMediaEntry } | undefined> {
   const target = join(directory, key);
   const published = async () => {
-    const entry = await readMediaEntry(target, key, format, signal, {
-      requiresBeauty,
-    });
+    const entry = await readMediaEntry(
+      target,
+      key,
+      format,
+      signal,
+      requirements,
+    );
     return entry && { directory: target, entry };
   };
   const cached = await published();
@@ -187,9 +225,16 @@ export async function findMediaEntry(
   for (const name of attempts) {
     if (!/^attempt-[a-zA-Z0-9]{6}$/.test(name)) continue;
     const attempt = join(staging, name);
-    const entry = await readMediaEntry(attempt, key, format, signal, {
-      requiresBeauty,
-    }).catch(async (error: unknown) => {
+    const entry = await (async () => {
+      const entry = await readMediaEntry(
+        attempt,
+        key,
+        format,
+        signal,
+        requirements,
+      );
+      if (entry && (await hasOnlyMediaArtifacts(attempt, entry))) return entry;
+    })().catch(async (error: unknown) => {
       // An inspector can race a writer moving the attempt to its final location.
       if (signal?.aborted || (await ifPresent(lstat(attempt)))) throw error;
     });
@@ -204,6 +249,7 @@ export async function mediaCacheMissReason(directory: string, key: string) {
     : ('entry-missing' as const);
 }
 
+/** Version 1 records the primary payload and optionally its interpolation samples. */
 export async function readMediaEntry(
   target: string,
   key: string,
@@ -211,61 +257,118 @@ export async function readMediaEntry(
   signal?: AbortSignal,
   {
     requiresBeauty = false,
-    fingerprint,
-  }: {
-    requiresBeauty?: boolean;
-    fingerprint?: MediaFingerprint | undefined;
+    requiresInterpolationSamples = false,
+    fingerprints,
+  }: ReceiptRequirements & {
+    fingerprints?: ReadonlyMap<string, MediaFingerprint>;
   } = {},
-): Promise<MediaEntry | undefined> {
-  const path = join(target, `media.${format}`);
+): Promise<VerifiedMediaEntry | undefined> {
+  const name = `media.${format}`;
+  const path = join(target, name);
   const manifest = join(target, 'result.json');
   try {
-    if (
-      !(await lstat(target)).isDirectory() ||
-      !(await lstat(manifest)).isFile()
-    )
-      return;
-    const info = await lstat(path);
-    if (!info.isFile()) return;
-    const parsed = mediaCacheReceipt.safeParse(
-      JSON.parse(await readFile(manifest, 'utf8')),
-    );
+    const directory = await lstat(target, { bigint: true });
+    if (!directory.isDirectory()) return;
+    const receiptInfo = await lstat(manifest, { bigint: true });
+    const receiptIdentity = fileIdentity(receiptInfo);
+    if (!receiptIdentity) return;
+    const raw = await readFile(manifest, 'utf8');
+    const parsed = mediaCacheReceipt.safeParse(JSON.parse(raw));
     if (!parsed.success) return;
     const receipt = parsed.data;
     const { metadata, beauty, interpolationSamples } = receipt;
     if (
       receipt.key !== key ||
       (requiresBeauty && !beauty) ||
-      receipt.bytes !== info.size ||
+      (requiresInterpolationSamples && !interpolationSamples) ||
       hashJson(metadata) !== receipt.metadataSha256 ||
       (beauty && hashJson(beauty) !== receipt.beautySha256)
     )
       return;
     signal?.throwIfAborted();
-    // The receipt was read again. Reuse the hash only for the same payload identity.
-    const { bytes, sha256, identity } =
-      fingerprint?.sha256 === receipt.sha256 &&
-      fingerprint.identity === fileIdentity(await lstat(path, { bigint: true }))
-        ? { ...fingerprint, bytes: info.size }
-        : await fingerprintFile(path, signal);
-    if (receipt.bytes === bytes && receipt.sha256 === sha256)
-      return {
-        metadata: { ...metadata, path },
-        identity,
-        sha256,
-        ...(beauty && { beauty }),
-        ...(interpolationSamples && { interpolationSamples }),
-      };
+    const media = await verifyPayload(name, receipt);
+    if (!media) return;
+    const artifacts: CacheArtifact[] = [
+      media,
+      {
+        name: 'result.json',
+        role: 'cache-manifest',
+        identity: receiptIdentity,
+        bytes: Number(receiptInfo.size),
+        links: Number(receiptInfo.nlink),
+        sha256: createHash('sha256').update(raw).digest('hex'),
+      },
+    ];
+    if (interpolationSamples) {
+      const samples = await verifyPayload(
+        interpolationSamplePath(name),
+        interpolationSamples,
+      );
+      if (!samples) return;
+      artifacts.push(samples);
+    }
+    for (const artifact of artifacts)
+      if (
+        fileIdentity(
+          await lstat(join(target, artifact.name), { bigint: true }),
+        ) !== artifact.identity
+      )
+        return;
+    const observed = await lstat(target, { bigint: true });
+    if (
+      !observed.isDirectory() ||
+      observed.ino !== directory.ino ||
+      observed.dev !== directory.dev
+    )
+      return;
+    signal?.throwIfAborted();
+    return {
+      metadata: { ...metadata, path },
+      identity: media.identity,
+      sha256: media.sha256,
+      artifacts,
+      ...(beauty && { beauty }),
+      ...(interpolationSamples && { interpolationSamples }),
+    };
   } catch (error) {
     if (
       !missing(error) &&
       !(error instanceof SyntaxError) &&
+      !(error instanceof SourceChangedError) &&
       !(
         error instanceof Error &&
         'code' in error &&
-        ['ENOTDIR', 'EISDIR'].includes(String(error.code))
+        ['ENOTDIR', 'EISDIR', 'ELOOP'].includes(String(error.code))
       )
     )
       throw error;
+  }
+
+  async function verifyPayload(
+    filename: string,
+    expected: { bytes: number; sha256: string },
+  ): Promise<CacheArtifact | undefined> {
+    const payload = join(target, filename);
+    const info = await lstat(payload, { bigint: true });
+    const identity = fileIdentity(info);
+    if (!identity || info.size !== BigInt(expected.bytes)) return;
+    // Only reuse a hash after reading the receipt and checking the same identity again.
+    const known = fingerprints?.get(payload);
+    const verified =
+      known?.identity === identity && known.sha256 === expected.sha256
+        ? { ...known, bytes: expected.bytes }
+        : await fingerprintFile(payload, signal);
+    if (
+      verified.bytes !== expected.bytes ||
+      verified.sha256 !== expected.sha256 ||
+      verified.identity !== identity
+    )
+      return;
+    return {
+      name: filename,
+      role: 'cache-media',
+      links: Number(info.nlink),
+      ...verified,
+    };
   }
 }

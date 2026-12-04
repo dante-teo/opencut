@@ -3,7 +3,7 @@ import { copyFile } from 'node:fs/promises';
 import {
   sourceIdentity as videoInputIdentity,
   SourceChangedError,
-} from '@opencut/media';
+} from '@opencut/media/source-integrity';
 import type { fingerprintSourceFile, MediaMetadata } from '@opencut/media';
 export { videoInputIdentity };
 

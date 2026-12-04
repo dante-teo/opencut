@@ -178,8 +178,10 @@ export async function runRecipeProcess(
           const time = /^out_time_us=(\d+)/.exec(line);
           if (time) onTime(Number(time[1]) / 1_000_000);
         }
-      } catch (error) {
-        stop(error);
+      } catch (cause) {
+        stop(
+          new MediaError('OpenCut recipe progress handler failed.', { cause }),
+        );
       }
     });
     child.stderr.on('data', (chunk: Buffer) => {

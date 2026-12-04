@@ -1,4 +1,5 @@
 import { performance } from 'node:perf_hooks';
+import { MediaError } from './process.js';
 
 export interface RenderProgress {
   event: 'progress';
@@ -63,29 +64,62 @@ export function renderCompositionProgress(
 /** Use the outermost render entry point's clock through every nested stage. */
 export async function withExportProgress<T>(
   onProgress: ProgressReporter | undefined,
-  run: (report: ProgressReporter | undefined) => Promise<T>,
+  run: (
+    report: ProgressReporter | undefined,
+    signal: AbortSignal | undefined,
+  ) => Promise<T>,
+  signal?: AbortSignal,
 ) {
-  if (!onProgress || trackedCallbacks.has(onProgress)) return run(onProgress);
+  if (!onProgress || trackedCallbacks.has(onProgress))
+    return run(onProgress, signal);
   const notify = onProgress;
+  const controller = new AbortController();
+  const active = signal
+    ? AbortSignal.any([signal, controller.signal])
+    : controller.signal;
+  let observerFailure: MediaError | undefined;
   const started = performance.now();
   let lastVisible = started;
   let lastEvent = started;
   let current: RenderProgress | undefined;
   function emit(event: RenderProgress, now: number) {
     lastEvent = now;
-    notify({
-      ...event,
-      exportElapsedSeconds: (now - started) / 1000,
-      idleSeconds: (now - lastVisible) / 1000,
-    });
+    try {
+      notify({
+        ...event,
+        exportElapsedSeconds: (now - started) / 1000,
+        idleSeconds: (now - lastVisible) / 1000,
+      });
+    } catch (cause) {
+      if (event.stage === 'ready') {
+        process.emitWarning(
+          'OpenCut ready progress handler failed: ' + String(cause),
+        );
+        return;
+      }
+      observerFailure ??= new MediaError(
+        'OpenCut render progress handler failed.',
+        { cause },
+      );
+      controller.abort(observerFailure);
+    }
   }
   const timer = setInterval(() => {
     const now = performance.now();
-    if (current && now - lastEvent >= 4000)
-      emit({ ...current, heartbeat: true }, now);
+    // The final verification notification runs before publication. Leave the
+    // commit and its receipts free of timer callbacks after that boundary.
+    if (
+      active.aborted ||
+      !current ||
+      current.stage === 'ready' ||
+      (current.stage === 'verification' && current.percent === 100)
+    )
+      return;
+    if (now - lastEvent >= 4000) emit({ ...current, heartbeat: true }, now);
   }, 5000);
   timer.unref();
   function report(event: RenderProgress) {
+    if (observerFailure) throw observerFailure;
     const now = performance.now();
     if (
       !current ||
@@ -100,6 +134,7 @@ export async function withExportProgress<T>(
       lastVisible = now;
     current = event;
     emit(event, now);
+    if (observerFailure) throw observerFailure;
   }
   trackedCallbacks.add(report);
   try {
@@ -107,7 +142,11 @@ export async function withExportProgress<T>(
       stage: 'preparation',
       indeterminate: true,
     }).start();
-    return await run(report);
+    const result = await run(report, active);
+    if (observerFailure) throw observerFailure;
+    return result;
+  } catch (error) {
+    throw observerFailure ?? error;
   } finally {
     clearInterval(timer);
     trackedCallbacks.delete(report);

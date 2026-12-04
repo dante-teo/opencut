@@ -111,12 +111,15 @@ export function renderCompiledVideo(
   output: string,
   options: CompiledVideoRenderOptions = {},
 ) {
-  return withExportProgress(options.onProgress, (onProgress) =>
-    executeCompiledRender(
-      video,
-      output,
-      onProgress ? { ...options, onProgress } : options,
-    ),
+  return withExportProgress(
+    options.onProgress,
+    (onProgress, signal) =>
+      executeCompiledRender(
+        video,
+        output,
+        onProgress ? { ...options, onProgress, signal } : options,
+      ),
+    options.signal,
   );
 }
 
@@ -365,20 +368,24 @@ export async function renderVideo(
     ...options
   }: VideoRenderOptions = {},
 ) {
-  return withExportProgress(options.onProgress, async (onProgress) => {
-    const video = await compileVideo(file, {
-      signal: options.signal,
-      preview: options.burnSubtitles === false,
-      processing,
-      quality: options.quality ?? 'quality',
-      params,
-      audioMixEdit,
-      musicSelection,
-    });
-    return renderCompiledVideo(
-      video,
-      output,
-      onProgress ? { ...options, onProgress } : options,
-    );
-  });
+  return withExportProgress(
+    options.onProgress,
+    async (onProgress, signal) => {
+      const video = await compileVideo(file, {
+        signal,
+        preview: options.burnSubtitles === false,
+        processing,
+        quality: options.quality ?? 'quality',
+        params,
+        audioMixEdit,
+        musicSelection,
+      });
+      return renderCompiledVideo(
+        video,
+        output,
+        onProgress ? { ...options, onProgress, signal } : options,
+      );
+    },
+    options.signal,
+  );
 }

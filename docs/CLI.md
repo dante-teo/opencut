@@ -344,7 +344,8 @@ refer to whole directories. The plan performs no moves or deletions.
   recipe entries used by the current timeline, an existing delivery, or
   another timeline in the same cache.
 - `eligible` includes unused verified recipe directories attributed only to
-  the selected timeline.
+  the selected timeline. OpenCut verifies the media and any interpolation
+  sample sidecar recorded in the recipe receipt.
 - `uncertain` includes entries without ownership evidence, directories
   with unexpected contents, and unclassified artifacts. Incomplete build
   receipts or dependency discovery prevent eligibility.
@@ -1469,8 +1470,12 @@ The benchmark checks cold and warm previews with eight minutes of
 audio analysis, three sampled frames from a 9,000-frame source, and
 1080p and 4K software exports from a short sequence of trimmed footage.
 The JSON includes elapsed time, sampled process-tree RSS, scratch size,
-and hashes of decoded video or PNG output. Use the same Node, FFmpeg,
-power settings and machine for both runs.
+fixture hashes and hashes of decoded video or PNG output. The repeated SDK
+case reports compilation latency and post-GC memory across 160 evaluations.
+Use `--case index --case render --case authoring` to measure the workflows
+that can run without Chromium. The SDK case always uses the checkout's
+built SDK. Use the same Node, FFmpeg, power settings and machine for both
+runs.
 
 On an M1 Max with macOS 27.0.1, Node 24.12.0 and FFmpeg 9.1, the median of
 three cold audio-dependent previews dropped from 5.07 to 3.09 seconds

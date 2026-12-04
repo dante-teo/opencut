@@ -127,6 +127,7 @@ For an ordinary footage edit, follow the media workflow below.
    with `opencut subtitles export DEFINITION --output final.srt` if requested.
 6. For variants, use `defineVideo(shape, compose)` with `videoParams` and
    reusable TypeScript helpers. Validate a sample with `--params params.json`.
+   Keep module evaluation finite and read authoring diagnostics on stderr.
    Run `opencut batch DEFINITION --variants variants.json --output-dir outputs --json`.
    Read each result and retry corrected entries with `--only id,id`.
 7. If interrupted, run `opencut build inspect DEFINITION --json` with the

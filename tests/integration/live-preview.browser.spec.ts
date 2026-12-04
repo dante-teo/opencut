@@ -255,7 +255,7 @@ async function traceTimelineMotion(page: Page) {
           delay: typeof options === 'object' ? (options.delay ?? 0) : 0,
           thumbnails: Array.from(
             this.querySelectorAll('img'),
-            (image) => image.getAttribute('src') ?? '',
+            (image) => image.dataset.source ?? '',
           ),
         });
       return animate.call(this, frames, options);
@@ -454,6 +454,22 @@ test(
     await mkdir(scratch);
     const scratchAlias = join(directory, 'temporary-link');
     await symlink(scratch, scratchAlias, 'dir');
+    const tools = join(directory, 'tools');
+    const waveformTimeout = join(directory, 'waveform-timeout');
+    await mkdir(tools);
+    await writeFile(
+      join(tools, 'ffmpeg'),
+      `#!/bin/sh
+export PATH="$OPENCUT_TEST_ORIGINAL_PATH"
+for argument do
+  if [ "$argument" = aresample=48000:async=1:first_pts=0 ] && mkdir "$OPENCUT_TEST_WAVEFORM_TIMEOUT" 2>/dev/null; then
+    exec sleep 15
+  fi
+done
+exec "$OPENCUT_TEST_FFMPEG" "$@"
+`,
+      { mode: 0o700 },
+    );
     const child = spawn(
       process.execPath,
       [
@@ -473,6 +489,10 @@ test(
         env: {
           ...process.env,
           OPENCUT_LIVE_TIMINGS: '1',
+          OPENCUT_TEST_ORIGINAL_PATH: process.env.PATH,
+          OPENCUT_TEST_FFMPEG: ffmpeg,
+          OPENCUT_TEST_WAVEFORM_TIMEOUT: waveformTimeout,
+          PATH: tools + ':' + process.env.PATH,
           TMPDIR: scratchAlias,
         },
       },
@@ -574,13 +594,23 @@ test(
     const busyWaveform = gate();
     t.after(() => busyWaveform.open());
     let waveformAttempts = 0;
+    const waveformStatuses: number[] = [];
+    one.on('response', (response) => {
+      if (response.url().endsWith('/clip%3Atone-clip'))
+        waveformStatuses.push(response.status());
+    });
     await one.route('**/waveform/*/clip%3Atone-clip', async (route) => {
-      if (++waveformAttempts <= 4) {
+      waveformAttempts++;
+      if (waveformAttempts === 1) {
         await busyWaveform.promise;
         await route.fulfill({ status: 503 });
-      } else {
-        await route.continue();
-      }
+      } else if (waveformAttempts === 2) await route.abort('connectionreset');
+      else await route.continue();
+    });
+    let thumbnailAttempts = 0;
+    await one.route('**/thumbnail/*/clip%3Apicture/1', async (route) => {
+      if (++thumbnailAttempts === 1) await route.fulfill({ status: 503 });
+      else await route.continue();
     });
     await one.goto(base);
     const initial = (await until((value) => Boolean(value.candidate?.revision)))
@@ -608,19 +638,39 @@ test(
       3,
       JSON.stringify(initial.timeline.tracks[0]),
     );
-    const backgrounds = await tiles.evaluateAll((elements) =>
-      elements.map((element) => getComputedStyle(element).backgroundImage),
+    await one.waitForFunction(() => {
+      const tiles = [
+        ...document.querySelectorAll(
+          '[data-item="clip:picture"] .clip-thumbnail',
+        ),
+      ];
+      return (
+        tiles.length === 3 &&
+        tiles.every((tile) =>
+          getComputedStyle(tile).backgroundImage.startsWith('url("blob:'),
+        )
+      );
+    });
+    const sizes = await tiles.evaluateAll((elements) =>
+      Promise.all(
+        elements.map(async (element) => {
+          const image = new Image();
+          image.src = getComputedStyle(element).backgroundImage.slice(5, -2);
+          await image.decode();
+          return image.naturalWidth;
+        }),
+      ),
     );
-    for (const background of backgrounds) {
-      const url = /^url\("(.*)"\)$/.exec(background)?.[1];
-      assert.ok(url, background);
-      const image =
-        thumbnailResponses.get(url) ??
-        (await one.waitForResponse((response) => response.url() === url));
-      assert.equal(image.status(), 200, background + '\n' + diagnostics);
-      assert.equal(image.headers()['content-type'], 'image/jpeg');
-      assert.ok((await image.body()).byteLength > 100);
+    assert.ok(sizes.every((width) => width > 0 && width <= 120));
+    for (const slot of [0, 1, 2]) {
+      const url =
+        base + 'thumbnail/' + initial.generation + '/clip%3Apicture/' + slot;
+      const image = thumbnailResponses.get(url);
+      assert.equal(image?.status(), 200, url + '\n' + diagnostics);
+      assert.equal(image?.headers()['content-type'], 'image/jpeg');
     }
+    assert.equal(thumbnailAttempts, 2);
+    await one.unroute('**/thumbnail/*/clip%3Apicture/1');
     const wave = one.locator('[data-item="clip:tone-clip"] .clip-waveform');
     const firstCanvas = await wave.elementHandle();
     assert.equal(waveformAttempts, 1);
@@ -630,7 +680,9 @@ test(
       .waitFor();
     // The original canvas must paint without a zoom, scroll, or other redraw.
     assert.equal(await firstCanvas.getAttribute('data-ready'), '');
-    assert.equal(waveformAttempts, 5);
+    assert.equal(waveformAttempts, 4);
+    assert.deepEqual(waveformStatuses, [503, 503, 200]);
+    assert.ok((await stat(waveformTimeout)).isDirectory());
     await one.unroute('**/waveform/*/clip%3Atone-clip');
     const signal = await wave.evaluate((element) => {
       const canvas = element as HTMLCanvasElement;
@@ -1122,9 +1174,12 @@ test(
     );
     await stillTile.waitFor();
     assert.equal(await stillTile.count(), 1);
-    assert.match(
-      (await stillTile.getAttribute('style')) ?? '',
-      /clip%3Astill-thumbnail\/1/,
+    await reduced.waitForFunction(() =>
+      getComputedStyle(
+        document.querySelector(
+          '[data-item="clip:still-thumbnail"] .clip-thumbnail',
+        )!,
+      ).backgroundImage.startsWith('url("blob:'),
     );
     for (const [clip, channel] of [
       ['clip:tail-thumbnail', 2],

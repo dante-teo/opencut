@@ -1,9 +1,11 @@
 import { parentPort, workerData } from 'node:worker_threads';
-import { findSourceChange } from '@opencut/media';
-import type { VideoParameters } from './video-definition.js';
+import { findSourceChange } from '@opencut/media/source-integrity';
+import type { VideoParameters } from './video-authoring.js';
 import { readDefinitionScript } from './video-script.js';
 
 const port = parentPort!;
+// A pending top-level await remains owned by the caller until its deadline or cancellation.
+port.ref();
 const { path, params, traceImports } = workerData as {
   path: string;
   traceImports: boolean;

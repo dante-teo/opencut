@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import {
   access,
@@ -19,7 +20,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { probeMedia } from '@opencut/sdk';
+import { probeMedia, renderVideo } from '@opencut/sdk';
+import { startPictureCodec } from '../../packages/media/src/media-engine.js';
 import { fixtureDirectory } from '../fixture-paths.js';
 import {
   command,
@@ -2813,6 +2815,24 @@ test('cleanup applies a reviewed plan and preserves shared cache, active deliver
   await writeFile(join(unknown, 'unexplained'), 'test');
   const recipeDir = join(cache, exclusive.key);
   const receipt = join(recipeDir, 'result.json');
+  const payload = join(recipeDir, `media.${exclusive.format}`);
+  const samples = payload + '.samples';
+  // Exercise the version 1 interpolation inventory with real cached video.
+  // Producing native interpolation samples requires VideoToolbox.
+  const originalSamples = Buffer.alloc(4 * 24);
+  for (let frame = 0; frame < 4; frame++)
+    originalSamples.writeBigInt64LE(BigInt(frame), frame * 24);
+  await writeFile(samples, originalSamples);
+  await writeFile(
+    receipt,
+    JSON.stringify({
+      ...JSON.parse(await readFile(receipt, 'utf8')),
+      interpolationSamples: {
+        bytes: originalSamples.length,
+        sha256: createHash('sha256').update(originalSamples).digest('hex'),
+      },
+    }),
+  );
   const before = await readFile(receipt);
   const inspectArgs = [
     'inspect',
@@ -2824,7 +2844,6 @@ test('cleanup applies a reviewed plan and preserves shared cache, active deliver
   ];
   const inspect = () => json(...inspectArgs).data.cleanupPlan;
   const preload = join(directory, 'count-cache-reads.mjs');
-  const payload = join(recipeDir, `media.${exclusive.format}`);
   await writeFile(
     preload,
     `
@@ -2857,8 +2876,23 @@ if (isMainThread) {
   });
   assert.equal(measured.status, 0, measured.stderr);
   assert.deepEqual(JSON.parse(measured.stderr), { payloadReads: 1 });
-  const plan = JSON.parse(measured.stdout).cleanupPlan;
+  const measuredInventory = JSON.parse(measured.stdout);
+  const plan = measuredInventory.cleanupPlan;
+  assert.deepEqual(
+    measuredInventory.files.find(
+      ({ resolvedPath }: { resolvedPath: string }) => resolvedPath === samples,
+    )?.roles,
+    ['cache-media'],
+  );
   assert.equal(plan.eligible.length, 1);
+  assert.deepEqual(
+    plan.eligible[0].files.map(({ name }: { name: string }) => name),
+    [
+      `media.${exclusive.format}`,
+      'result.json',
+      `media.${exclusive.format}.samples`,
+    ],
+  );
   assert.equal(plan.eligible[0].path, recipeDir);
   assert.ok(plan.eligible[0].bytes > before.length);
   assert.ok(
@@ -2897,6 +2931,24 @@ if (isMainThread) {
     ),
   );
   await rm(join(recipeDir, 'unexplained'));
+  const alias = join(directory, 'samples-alias');
+  await link(samples, alias);
+  assert.equal(inspect().eligible.length, 0);
+  await rm(alias);
+  await rename(samples, alias);
+  await symlink(alias, samples);
+  assert.equal(inspect().eligible.length, 0);
+  await rm(samples);
+  await rename(alias, samples);
+  const damagedSamples = Buffer.from(originalSamples);
+  damagedSamples[0] = damagedSamples[0]! ^ 1;
+  await writeFile(samples, damagedSamples);
+  assert.equal(inspect().eligible.length, 0);
+  assert.equal(
+    run(...inspectArgs.slice(0, -1), '--apply-cleanup', plan.planId).status,
+    1,
+  );
+  await writeFile(samples, originalSamples);
   const corrupt = await readFile(payload);
   corrupt[0] = corrupt[0]! ^ 1;
   await writeFile(payload, corrupt);
@@ -2964,6 +3016,88 @@ if (isMainThread) {
   );
   assert.deepEqual(rerendered.outputFingerprint, active.outputFingerprint);
 });
+
+test(
+  'a throwing transform observer fails after closing its native worker',
+  { timeout: 15_000 },
+  async () => {
+    const signal = AbortSignal.timeout(10_000);
+    const cause = new Error('transform observer');
+    const { child, closed } = startPictureCodec(
+      [
+        '-v',
+        'error',
+        '-nostdin',
+        '-stats_period',
+        '0.02',
+        '-progress',
+        'pipe:1',
+        '-f',
+        'lavfi',
+        '-i',
+        'testsrc2=size=128x72:rate=30',
+        '-f',
+        'null',
+        '-',
+      ],
+      signal,
+      false,
+      () => {
+        throw cause;
+      },
+    );
+    child.stdin?.end();
+    await assert.rejects(closed, (error: Error) => error.cause === cause);
+    assert.throws(() => process.kill(child.pid!, 0), { code: 'ESRCH' });
+  },
+);
+
+test(
+  'a throwing encode observer leaves the previous MP4 and report intact',
+  { timeout: 15_000 },
+  async (t) => {
+    const directory = await mkdtemp(
+      join(fixtureDirectory, 'progress-failure-'),
+    );
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const definition = join(directory, 'edit.video.ts');
+    const output = join(directory, 'delivery.mp4');
+    await writeFile(
+      definition,
+      `export default {
+    canvas: { width: 128, height: 72, frameRate: 30, durationFrames: 30 },
+    tracks: [{ type: 'text', clips: [{ at: 0, duration: 30, text: { content: 'Opening' } }] }],
+  };`,
+    );
+    const { data: saved } = json(
+      'render',
+      definition,
+      '-o',
+      output,
+      '--encoder',
+      'software',
+    );
+    const picture = await readFile(output);
+    const report = await readFile(saved.renderReport);
+    const cause = new Error('encode observer');
+    await assert.rejects(
+      renderVideo(definition, output, {
+        encoder: 'software',
+        overwrite: true,
+        onProgress(event) {
+          if (event.stage === 'encoding' && event.processedFrames > 0)
+            throw cause;
+        },
+      }),
+      (error: Error) => error.cause === cause,
+    );
+    assert.deepEqual(await readFile(output), picture);
+    assert.deepEqual(await readFile(saved.renderReport), report);
+    assert.ok(
+      (await readdir(directory)).every((name) => !name.startsWith('.opencut-')),
+    );
+  },
+);
 
 test('scratch budget stops an export and preserves a previous delivery', async (t) => {
   const directory = await mkdtemp(join(fixtureDirectory, 'scratch-limit-'));

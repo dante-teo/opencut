@@ -150,11 +150,13 @@ export class TimelineView {
     const geometry = () =>
       captureTimeline(this.items, this.tracks, this.markers);
     const previous = animation ? geometry() : undefined;
+    this.media.beginDraw();
     this.items.clear();
     this.tracks.clear();
     this.markers.clear();
     if (!model) {
       this.sheet.replaceChildren();
+      this.media.endDraw();
       return;
     }
     const left = this.viewport.scrollLeft;
@@ -305,5 +307,6 @@ export class TimelineView {
             ? this.media.motionImages(animation.generation, id)
             : [],
       );
+    this.media.endDraw();
   }
 }

@@ -80,7 +80,6 @@ function ffmpeg(
     killSignal: 'SIGKILL',
     windowsHide: true,
   });
-  if (progress) child.stdout!.on('data', progress);
   let diagnostics = '';
   child.stderr!.setEncoding('utf8').on('data', (chunk: string) => {
     diagnostics = (diagnostics + chunk).slice(-16384);
@@ -88,21 +87,36 @@ function ffmpeg(
   const closed = new Promise<void>((resolve, reject) => {
     let failure: Error | undefined;
     child.on('error', (error) => {
-      failure = error;
+      failure ??= error;
     });
-    const untrack = trackRenderProcess(child.pid, (error) => {
-      failure = error;
+    const stop = (error: Error) => {
+      failure ??= error;
       child.kill('SIGKILL');
-    });
+    };
+    const untrack = trackRenderProcess(child.pid, stop);
+    if (progress)
+      child.stdout!.on('data', (chunk: Buffer) => {
+        if (failure || signal.aborted) return;
+        try {
+          progress(chunk);
+        } catch (cause) {
+          stop(
+            new MediaError('OpenCut transform progress handler failed.', {
+              cause,
+            }),
+          );
+        }
+      });
     child.once('close', (code, signal) => {
       untrack();
       if (signal === 'SIGXFSZ' || /File too large/i.test(diagnostics))
         reject(new MediaError('Render exceeded its temporary disk budget.'));
-      else if (code === 0 && !failure) resolve();
+      else if (failure) reject(failure);
+      else if (code === 0) resolve();
       else
         reject(
           new MediaError(
-            `FFmpeg transform ${decode ? 'decode' : 'encode'} failed: ${diagnostics.trim() || failure?.message || code}`,
+            `FFmpeg transform ${decode ? 'decode' : 'encode'} failed: ${diagnostics.trim() || code}`,
           ),
         );
     });

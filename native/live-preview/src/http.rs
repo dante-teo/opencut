@@ -84,7 +84,7 @@ async fn same_origin(State(web): State<Web>, request: Request, next: Next) -> Re
     headers.insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
     headers.insert(header::CONTENT_SECURITY_POLICY,
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
             .parse().unwrap());
     response
 }
@@ -179,20 +179,19 @@ async fn clip_preview(web: Web, generation: u64, id: String, kind: ClipPreviewKi
     let Ok(Ok(_permit)) = timeout(wait, slots.acquire()).await else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
-    let (mime, bytes) = match &lease.source {
+    let (mime, decoded) = match &lease.source {
         ClipPreviewSource::Thumbnail(source, time) => {
-            let Ok(image) = thumbnail::decode(source, *time).await else {
-                return StatusCode::SERVICE_UNAVAILABLE.into_response();
-            };
-            ("image/jpeg", image)
+            ("image/jpeg", thumbnail::decode(source, *time).await)
         }
         ClipPreviewSource::Waveform(source, seek, duration) => (
             "application/octet-stream",
             waveform::decode(source, *seek, *duration).await,
         ),
     };
-    let Some(bytes) = bytes else {
-        return StatusCode::NOT_FOUND.into_response();
+    let bytes = match decoded {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
     (
         [

@@ -196,12 +196,25 @@ export function startPictureCodec(
     windowsHide: true,
   });
   const worker = superviseNativeJob(child, child.stdio[3]!, signal, 16384);
-  if (progress) child.stdout!.on('data', progress);
+  if (progress)
+    child.stdout!.on('data', (chunk: Buffer) => {
+      if (worker.stopping || signal.aborted) return;
+      try {
+        progress(chunk);
+      } catch (cause) {
+        worker.stop(
+          new MediaError('OpenCut transform progress handler failed.', {
+            cause,
+          }),
+        );
+      }
+    });
   const closed = worker.done.then(
     ({ code, killedBy, diagnostics, failure, spawnError }) => {
       if (exceededFileLimit(killedBy, diagnostics))
         throw renderDiskBudgetError('encoding a picture layer');
-      const error = failure ?? spawnError;
+      if (failure) throw failure;
+      const error = spawnError;
       if (code !== 0 || error)
         throw new MediaError(
           `FFmpeg transform ${decode ? 'decode' : 'encode'} failed: ${diagnostics || error?.message || code}`,

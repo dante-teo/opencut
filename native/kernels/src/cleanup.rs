@@ -57,8 +57,11 @@ pub fn remove_reviewed_cache_entry(
             .file_name()
             .ok_or_else(|| io::Error::other("Missing cache entry name."))?;
         if path.parent() != stage.parent()
-            || files.len() != 2
+            || !(2..=3).contains(&files.len())
             || files[1].name != "result.json"
+            || files
+                .get(2)
+                .is_some_and(|samples| samples.name != format!("{}.samples", files[0].name))
             || !matches!(
                 files[0].name.as_str(),
                 "media.mov" | "media.mp4" | "media.png" | "media.wav" | "media.flac"
@@ -79,11 +82,13 @@ pub fn remove_reviewed_cache_entry(
             return Err(io::Error::other("Cache directory changed after review."));
         }
         let names = fs::read_dir(&*entry)?.collect::<io::Result<Vec<_>>>()?;
-        if names.len() != files.len()
-            || !file_matches(entry, &files[0])?
-            || !file_matches(entry, &files[1])?
-        {
+        if names.len() != files.len() {
             return Err(io::Error::other("Cache files changed after review."));
+        }
+        for file in &files {
+            if !file_matches(entry, file)? {
+                return Err(io::Error::other("Cache files changed after review."));
+            }
         }
         for file in files {
             fs::remove_file(entry.join(&file.name))?;

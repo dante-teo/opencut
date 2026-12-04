@@ -277,7 +277,17 @@ before the audio stream starts.
 The `onProgress` callback receives the asset ID, zero-based step index,
 cache key, output `format`, and a `status` of `started`, `processing`, `completed`, or
 `cache-hit`. `seconds` is the output media time reported during processing.
-Pass a signal to `compileVideo` or `renderVideo` to cancel preprocessing.
+Render and recipe progress listeners run synchronously. A listener exception
+before publication fails the operation after its workers stop, with the
+exception available as the error cause. Published renders stay successful if
+a `ready` listener throws. OpenCut reports that exception as a warning.
+
+Pass an AbortSignal to `compileVideo` or `renderVideo` to cancel authoring and
+preprocessing. OpenCut evaluates each authored file and its local imports in a
+fresh worker and stops the worker on completion, cancellation, or a ten-minute
+authoring timeout. Authoring logs go to stderr so CLI stdout can carry JSON.
+Use trusted definitions because authoring code has normal Node filesystem and
+network access.
 
 `VideoProcessingOptions` accepts `maxTemporaryBytes`, `maxNativeBytes`,
 `maxBufferedFrames`, `maxPixels`, and `timeoutMs`. See the

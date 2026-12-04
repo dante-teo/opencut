@@ -12,6 +12,10 @@
       "types": "./dist/native-kernels.d.ts",
       "import": "./dist/native-kernels.js"
     },
+    "./source-integrity": {
+      "types": "./dist/source-integrity.d.ts",
+      "import": "./dist/source-integrity.js"
+    },
     "./render-options": {
       "types": "./dist/render-options.d.ts",
       "import": "./dist/render-options.js"

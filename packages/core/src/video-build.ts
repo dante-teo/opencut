@@ -725,19 +725,20 @@ export async function listDefinitionBuildArtifacts(
         cacheEntries.set(media, verified);
       }
       const entry = await verified;
-      files.push({
-        path: media,
-        ...(entry && {
-          role: 'cache-media',
-          cacheFingerprint: { identity: entry.identity, sha256: entry.sha256 },
-        }),
-        owner: 'assets.' + assetId,
-      });
-      files.push({
-        path: join(cache, key, 'result.json'),
-        ...(entry && { role: 'cache-manifest' }),
-        owner: 'assets.' + assetId,
-      });
+      const owner = 'assets.' + assetId;
+      if (entry)
+        for (const { name, role, identity, sha256 } of entry.artifacts)
+          files.push({
+            path: join(cache, key, name),
+            role,
+            owner,
+            cacheFingerprint: { identity, sha256 },
+          });
+      else
+        files.push(
+          { path: media, owner },
+          { path: join(cache, key, 'result.json'), owner },
+        );
     }
     for (const name of (await readdir(directory)).sort()) {
       if (!/^render-[a-f0-9]{64}\.json$/.test(name)) continue;

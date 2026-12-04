@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { SourceChangedError } from '@opencut/media';
+import { SourceChangedError } from '@opencut/media/source-integrity';
 import { findPackageJSON, isBuiltin, registerHooks } from 'node:module';
 import { dirname, isAbsolute, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -8,11 +8,11 @@ import {
   definitionLoadError,
   resolveVideoDefinition,
   VideoDefinitionError,
-} from './video-definition.js';
+} from './video-authoring.js';
 import type {
   ResolvedVideoDefinition,
   VideoParameters,
-} from './video-definition.js';
+} from './video-authoring.js';
 import { identifyVideoInput, videoInputIdentity } from './video-input.js';
 import type { RecordVideoInput, VideoInput } from './video-input.js';
 
@@ -24,6 +24,7 @@ export type ScriptImport = {
 };
 
 const sdk = '@opencut/sdk';
+const authoringTimeoutMs = 600_000;
 
 function isModuleNotFound(error: unknown) {
   return (
@@ -207,48 +208,80 @@ export async function readIsolatedDefinitionScript(
   worker.stdout.pipe(process.stderr, { end: false });
   worker.stderr.pipe(process.stderr, { end: false });
   let abort = () => {};
+  let deadline: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await new Promise<ResolvedVideoDefinition>((resolve, reject) => {
-      abort = () => reject(signal?.reason);
-      signal?.addEventListener('abort', abort, { once: true });
-      if (signal?.aborted) abort();
-      worker.on(
-        'message',
-        (
-          message:
-            | { input: VideoInput }
-            | { edge: ScriptImport }
-            | { result: ResolvedVideoDefinition }
-            | { error: string; sourceChange?: SourceChangedError['change'] },
-        ) => {
-          if ('input' in message) {
-            record?.(message.input);
-          } else if ('edge' in message) trace?.(message.edge);
-          else if ('error' in message) {
-            const change = message.sourceChange;
-            const cause =
-              change &&
-              new SourceChangedError(
-                change.path,
-                change.stage,
-                change.before,
-                change.after,
-              );
-            if (cause) Object.assign(cause.change, change);
-            reject(new VideoDefinitionError(message.error, { cause }));
-          } else resolve(message.result);
-        },
-      );
-      worker.on('error', reject);
-      worker.on('exit', (code) =>
-        reject(
-          new VideoDefinitionError(
-            `Definition worker exited (${code}) while loading '${path}'.`,
+    const result = await new Promise<ResolvedVideoDefinition>(
+      (resolve, reject) => {
+        let finished = false;
+        const fail = (cause: unknown) => {
+          if (finished) return;
+          finished = true;
+          reject(cause);
+        };
+        abort = () => fail(signal?.reason);
+        deadline = setTimeout(
+          () =>
+            fail(
+              new VideoDefinitionError(
+                `Definition worker timed out while loading '${path}'.`,
+              ),
+            ),
+          authoringTimeoutMs,
+        );
+        signal?.addEventListener('abort', abort, { once: true });
+        if (signal?.aborted) abort();
+        worker.on(
+          'message',
+          (
+            message:
+              | { input: VideoInput }
+              | { edge: ScriptImport }
+              | { result: ResolvedVideoDefinition }
+              | { error: string; sourceChange?: SourceChangedError['change'] },
+          ) => {
+            if (finished) return;
+            try {
+              if ('input' in message) {
+                record?.(message.input);
+              } else if ('edge' in message) trace?.(message.edge);
+              else if ('error' in message) {
+                const change = message.sourceChange;
+                const cause =
+                  change &&
+                  new SourceChangedError(
+                    change.path,
+                    change.stage,
+                    change.before,
+                    change.after,
+                  );
+                if (cause) Object.assign(cause.change, change);
+                fail(new VideoDefinitionError(message.error, { cause }));
+              } else {
+                finished = true;
+                resolve(message.result);
+              }
+            } catch (cause) {
+              fail(cause);
+            }
+          },
+        );
+        worker.on('messageerror', (cause) =>
+          fail(definitionLoadError(path, cause)),
+        );
+        worker.on('error', (cause) => fail(definitionLoadError(path, cause)));
+        worker.on('exit', (code) =>
+          fail(
+            new VideoDefinitionError(
+              `Definition worker exited (${code}) while loading '${path}'.`,
+            ),
           ),
-        ),
-      );
-    });
+        );
+      },
+    );
+    signal?.throwIfAborted();
+    return result;
   } finally {
+    clearTimeout(deadline);
     signal?.removeEventListener('abort', abort);
     await worker.terminate();
   }
