@@ -1476,8 +1476,9 @@ Use `--case index --case render --case authoring` to measure the workflows
 that can run without Chromium. `--case planning` measures compilation and
 standalone planning on a 128-clip, 20,000-cue preview timeline near the
 600-second limit. It records the plan hash and exercises the caption limit
-without trying to burn all cues into one export. The SDK cases always use
-the checkout's built SDK. Use the same Node, FFmpeg, power settings and
+without trying to burn all cues into one export. `--case embedded` compares
+repeated exact samples on a synthetic VFR source with a one-shot decode
+for every request. The SDK and embedded cases use the checkout's build. Use the same Node, FFmpeg, power settings and
 machine for both runs.
 
 On an M1 Max with macOS 27.0.1, Node 24.12.0 and FFmpeg 9.1, the median of

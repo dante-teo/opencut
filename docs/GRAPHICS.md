@@ -456,7 +456,9 @@ existing frame sampling.
 
 The browser host prepares one bounded surface at a time, seeks at an
 explicit sample, waits for readiness associated with the request, and
-captures it with transparency. React components can call
+captures it with transparency. During one render, an identical exact-time
+sample from pinned video can reuse the PNG resource within a bounded cache.
+React components can call
 `useGraphicReadiness()` and register a promise synchronously from a
 layout effect. Resolve it after the work needed for that frame, such as
 canvas drawing, completes. The runtime also waits for required fonts and

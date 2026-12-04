@@ -16,7 +16,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 GENERATED = ROOT / "tests/fixtures/generated"
-CASES = ("spectrum", "index", "render", "authoring", "planning")
+CASES = ("spectrum", "index", "render", "authoring", "planning", "embedded")
 
 
 def ffmpeg(*options):
@@ -177,6 +177,47 @@ console.log(JSON.stringify(rows));
     return [json.loads(subprocess.check_output(["node", str(script)])) for _ in range(runs)]
 
 
+def embedded_benchmark(work, runs):
+    source = work / "embedded.mp4"
+    ffmpeg(
+        "-f", "lavfi", "-i", "testsrc2=s=640x360:r=24:d=3",
+        "-vf", r"select=not(between(n\,18\,31))", "-fps_mode", "vfr",
+        "-threads", "2", "-c:v", "libx264", "-bf", "3", str(source),
+    )
+    script = work / "embedded.mjs"
+    media = (ROOT / "packages/media/dist/index.js").as_uri()
+    script.write_text("""
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { createEmbeddedMediaSampler, decodeStillFrame, probeMedia } from """ + json.dumps(media) + """;
+
+const source = await probeMedia('embedded.mp4');
+const clock = [0n, 15n, 22n, 37n, 8n, 57n];
+const results = {};
+for (const mode of process.argv.slice(2)) {
+  const sample = createEmbeddedMediaSampler();
+  const started = performance.now();
+  const hash = createHash('sha256');
+  for (let pass = 1n; pass <= 5n; pass++) {
+    for (const frame of clock) {
+      const time = { numerator: frame * pass, denominator: 24n * pass };
+      const resource = mode === 'cached'
+        ? await sample(source, 'benchmark-source', time)
+        : 'data:image/png;base64,' + (await decodeStillFrame(source, time, false)).toString('base64');
+      hash.update(resource);
+    }
+  }
+  results[mode] = { elapsedMs: performance.now() - started, sha256: hash.digest('hex') };
+}
+assert.equal(results.cached.sha256, results.oneShot.sha256);
+console.log(JSON.stringify(results));
+""", encoding="utf-8")
+    cases = ("oneShot", "cached")
+    return [json.loads(subprocess.check_output(
+        ["node", str(script), *(cases if index % 2 == 0 else reversed(cases))]
+    )) for index in range(runs)]
+
+
 def benchmark(entry, repeats, work, cases):
     measure = runpy.run_path(str(ROOT / "tests/reference-motion/measure.py"))["run"]
     scratch = work / "scratch"
@@ -233,9 +274,11 @@ def benchmark(entry, repeats, work, cases):
         rows["authoring"] = authoring_benchmark(work, repeats)
     if "planning" in cases:
         rows["planning"] = planning_benchmark(work, repeats)
+    if "embedded" in cases:
+        rows["embedded"] = embedded_benchmark(work, repeats)
     fixtures = {}
     for name in ("tōne.wav", "plate.mp4", "long.mp4", "spectrum.video.ts", "media.video.ts",
-                 "authoring.video.ts", "local.ts", "maximum.video.ts"):
+                 "authoring.video.ts", "local.ts", "maximum.video.ts", "embedded.mp4"):
         file = work / name
         if file.is_file():
             with file.open("rb") as source:

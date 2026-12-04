@@ -13,6 +13,7 @@ export {
 export { orientedSource, resolveSourceWindow } from './source-window.js';
 export {
   decodeStillFrame,
+  createEmbeddedMediaSampler,
   extractFrame,
   readVideoPresentationTicks,
 } from './frame.js';

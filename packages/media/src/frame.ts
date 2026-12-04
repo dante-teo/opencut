@@ -1,4 +1,5 @@
 import { sourceColorMatrix } from '@opencut/shared';
+import { LRUCache } from 'lru-cache';
 import { link, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
 import { probeMedia } from './probe.js';
@@ -147,10 +148,67 @@ export async function readVideoPresentationTicks(
   return ticks;
 }
 
+type ExactSourceTime = { numerator: bigint; denominator: bigint };
+
+/** Reuse immutable browser resources within one render of pinned media. */
+export function createEmbeddedMediaSampler() {
+  const completed = new LRUCache<string, string>({
+    max: 128,
+    maxSize: 32 * 1024 * 1024,
+    sizeCalculation: (resource) => resource.length * 2,
+  });
+  const pending = new Map<
+    string,
+    {
+      signal: AbortSignal | undefined;
+      resource: Promise<string>;
+    }
+  >();
+  return async (
+    source: MediaMetadata,
+    identity: string,
+    time: ExactSourceTime,
+    signal?: AbortSignal,
+  ) => {
+    signal?.throwIfAborted();
+    if (time.numerator < 0n || time.denominator <= 0n)
+      throw new MediaError('Frame is outside source bounds.');
+    let a = time.numerator;
+    let b = time.denominator;
+    while (b !== 0n) [a, b] = [b, a % b];
+    const key = JSON.stringify([
+      source.path,
+      identity,
+      source.video?.index,
+      (time.numerator / a).toString(),
+      (time.denominator / a).toString(),
+    ]);
+    const cached = completed.get(key);
+    if (cached) return cached;
+    const inflight = pending.get(key);
+    if (inflight && inflight.signal === signal) return inflight.resource;
+    const resource = (async () => {
+      const png = await decodeStillFrame(source, time, false, signal);
+      signal?.throwIfAborted();
+      const value = 'data:image/png;base64,' + png.toString('base64');
+      completed.set(key, value);
+      return value;
+    })();
+    // Separate cancellation domains may use completed samples, but each
+    // active decode stays owned by the request that can cancel it.
+    if (!inflight) pending.set(key, { signal, resource });
+    try {
+      return await resource;
+    } finally {
+      if (pending.get(key)?.resource === resource) pending.delete(key);
+    }
+  };
+}
+
 /** Decode the frame covering a media timestamp using the same selection as project freeze. */
 export async function decodeStillFrame(
   source: MediaMetadata,
-  timestamp: number | { numerator: bigint; denominator: bigint },
+  timestamp: number | ExactSourceTime,
   fullSize: boolean,
   signal?: AbortSignal,
   preserveSourcePixels = false,

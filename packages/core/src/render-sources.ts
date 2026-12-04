@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import {
   accountRenderFile,
-  decodeStillFrame,
+  createEmbeddedMediaSampler,
   exposeGraphic,
   MediaError,
   openGraphicsRenderer,
@@ -107,6 +107,7 @@ export async function withRenderSources<T>(
     const sourceSnapshot = pinnedPlan
       ? async (path: string) => path
       : snapshotSource;
+    let sampleMedia: ReturnType<typeof createEmbeddedMediaSampler> | undefined;
     const decodeMedia = async (
       graphic: GraphicLayer,
       sample: number | import('./time.js').RationalTime,
@@ -119,7 +120,8 @@ export async function withRenderSources<T>(
         graphic.mediaFrames ?? {},
       )) {
         const info = plan.sourceMetadata.get(path);
-        if (!info)
+        const identity = video.sourceIdentity(path);
+        if (!info || !identity)
           throw new MediaError(
             `Missing pinned source for media frame '${id}'.`,
           );
@@ -132,13 +134,12 @@ export async function withRenderSources<T>(
           denominator: denominator * offsetDenominator,
         };
         const snapshot = await sourceSnapshot(path);
-        const png = await decodeStillFrame(
+        resources[id] = await (sampleMedia ??= createEmbeddedMediaSampler())(
           { ...info, path: snapshot },
+          identity,
           timestamp,
-          false,
           signal,
         );
-        resources[id] = 'data:image/png;base64,' + png.toString('base64');
       }
       return resources;
     };

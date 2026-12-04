@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { extractFrame } from './frame.js';
+import { createEmbeddedMediaSampler, extractFrame } from './frame.js';
 import { probeMedia } from './probe.js';
 import type { MediaMetadata, MediaStream } from './probe.js';
 import { runMediaTool } from './process.js';
@@ -55,6 +55,34 @@ beforeEach(async () => {
   vi.mocked(runMediaTool).mockResolvedValue(png);
 });
 afterEach(async () => rm(directory, { recursive: true, force: true }));
+
+it('shares exact embedded frame resources within one identity and cancellation domain', async () => {
+  vi.mocked(runMediaTool).mockImplementation(async (tool) =>
+    tool === 'ffprobe' ? Buffer.from('0\n1\n') : png,
+  );
+  const sample = createEmbeddedMediaSampler();
+  const signal = new AbortController();
+  const time = { numerator: 1n, denominator: 24n };
+  const equivalent = { numerator: 30n, denominator: 720n };
+  const [first, shared] = await Promise.all([
+    sample(media, 'source-one', time, signal.signal),
+    sample(media, 'source-one', equivalent, signal.signal),
+  ]);
+  expect(first).toBe('data:image/png;base64,' + png.toString('base64'));
+  expect(shared).toBe(first);
+  expect(runMediaTool).toHaveBeenCalledTimes(2);
+  await sample(media, 'source-one', equivalent);
+  expect(runMediaTool).toHaveBeenCalledTimes(2);
+  await sample(media, 'source-two', equivalent);
+  expect(runMediaTool).toHaveBeenCalledTimes(4);
+  signal.abort();
+  await expect(
+    sample(media, 'source-one', time, signal.signal),
+  ).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+  expect(runMediaTool).toHaveBeenCalledTimes(4);
+});
 
 describe('frame extraction', () => {
   it('selects the probed stream and writes a new PNG only after successful decoding', async () => {
