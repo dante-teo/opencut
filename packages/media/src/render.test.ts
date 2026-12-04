@@ -16,6 +16,7 @@ import type { VideoTimelineOptions } from './render.js';
 import { probeMedia } from './probe.js';
 import type { MediaMetadata, MediaStream } from './probe.js';
 import { MediaError, runMediaTool } from './process.js';
+import { nativeKernels } from './native-kernels.js';
 import {
   countDecodedVideo,
   runPictureRender,
@@ -951,4 +952,35 @@ it('rejects preview range resampling and oversized previews before execution', a
     renderVideoTimeline({ ...options, maxDimension: 1921 }),
   ).rejects.toThrow('Preview size');
   expect(runMediaTool).not.toHaveBeenCalled();
+});
+
+it('selects the same ordered picture inputs as a half-open range scan', () => {
+  const clips = Array.from({ length: 64 }, (_, i) => {
+    const startFrame = (i * 41) % 71;
+    return { id: String(i), startFrame, endFrame: startFrame + 2 + (i % 9) };
+  });
+  clips.push({ id: 'base', startFrame: 0, endFrame: 100 });
+  const transitions = [
+    { startFrame: 30, endFrame: 39, members: ['1', '20'] },
+    { startFrame: 10, endFrame: 21, members: ['3', '5'] },
+    { startFrame: 34, endFrame: 42, members: ['2', '3'] },
+  ];
+  const index = new (nativeKernels().PictureInputIndex)(clips, transitions);
+  for (const startFrame of [82, 0, 42, 9, 21, 10, 37, 0, 30, 100]) {
+    for (const length of [1, 2, 16]) {
+      const endFrame = startFrame + length;
+      const overlaps = (item: { startFrame: number; endFrame: number }) =>
+        item.startFrame < endFrame && startFrame < item.endFrame;
+      const selected = transitions.filter(overlaps);
+      const members = new Set(selected.flatMap(({ members }) => members));
+      expect(index.select({ startFrame, endFrame })).toEqual({
+        clips: clips.flatMap((clip, i) =>
+          overlaps(clip) || members.has(clip.id) ? [i] : [],
+        ),
+        transitions: transitions.flatMap((transition, i) =>
+          overlaps(transition) ? [i] : [],
+        ),
+      });
+    }
+  }
 });

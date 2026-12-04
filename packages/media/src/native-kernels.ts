@@ -166,11 +166,12 @@ interface Kernels {
     seek: string[];
     frames: number;
   }): { args: string[]; width: number; height: number };
-  selectPictureInputs(
+  PictureInputIndex: new (
     clips: (FrameRange & { id: string })[],
     transitions: (FrameRange & { members: string[] })[],
-    range: FrameRange,
-  ): { clips: number[]; transitions: number[] };
+  ) => {
+    select(range: FrameRange): { clips: number[]; transitions: number[] };
+  };
   boundPictureInputs(
     layers: FrameRange[],
     range: FrameRange,

@@ -214,6 +214,71 @@ test('quick clip and frame previews scale group crops and offsets into preview p
   }
 });
 
+test('bounded quick preview applies the same clip transforms as a single frame', async (t) => {
+  await mkdir(fixtureDirectory, { recursive: true });
+  const directory = await mkdtemp(join(fixtureDirectory, 'preview-bounded-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = (name: string) => join(directory, name);
+  const project = path('edit.video.ts');
+  const frameCount = 34;
+  await writeFile(
+    path('Red.svg'),
+    '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="96"><rect width="160" height="96" fill="red"/></svg>',
+  );
+  const definition: VideoDefinition = {
+    canvas: {
+      width: 160,
+      height: 96,
+      frameRate: 24,
+      durationFrames: frameCount,
+    },
+    assets: { red: { kind: 'graphic', renderer: 'svg', path: 'Red.svg' } },
+    tracks: [
+      {
+        type: 'video',
+        clips: Array.from({ length: frameCount }, (_, at) => ({
+          asset: 'red',
+          at,
+          duration: 1,
+          visual: { x: 48, scale: 0.5 },
+        })),
+      },
+    ],
+  };
+  await writeFile(project, 'export default ' + JSON.stringify(definition));
+  const video = await compileVideo(project, { preview: true, quality: 'fast' });
+  const preview = previewVideo(video);
+  const output = path('preview.mp4');
+  const clip = await preview.clip(
+    { startFrame: 0, endFrame: frameCount },
+    output,
+    { maxDimension: 80, quick: true },
+  );
+  assert.deepEqual([clip.width, clip.height], [80, 48]);
+  assert.ok(clip.pictureRanges && clip.pictureRanges.length > 1);
+  const reference = path('frame.png');
+  await preview.frame(0, reference, { maxDimension: 80, previewAtSize: true });
+  for (const file of [reference, output]) {
+    const rgb = ffmpeg([
+      '-i',
+      file,
+      '-frames:v',
+      '1',
+      '-pix_fmt',
+      'rgb24',
+      '-f',
+      'rawvideo',
+      'pipe:1',
+    ]);
+    const red = (x: number) => rgb[(24 * clip.width + x) * 3]!;
+    assert.ok(red(38) < 40, `position before the transformed layer in ${file}`);
+    assert.ok(
+      red(77) > 180,
+      `position inside the transformed layer in ${file}`,
+    );
+  }
+});
+
 test(
   'Rust and legacy picture backends match previews, exports and reused cache ranges',
   { timeout: 120_000 },

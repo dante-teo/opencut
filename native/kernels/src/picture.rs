@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use napi_derive::napi;
 
@@ -449,30 +449,113 @@ pub struct SelectedInputs {
 }
 
 #[napi]
-pub fn select_picture_inputs(
-    clips: Vec<PictureInput>,
-    transitions: Vec<PictureTransitionInput>,
-    range: FrameRange,
-) -> SelectedInputs {
-    let overlaps = |start, end| start < range.end_frame && range.start_frame < end;
-    let mut members = HashSet::new();
-    let mut selected_transitions = Vec::new();
-    for (i, t) in transitions.iter().enumerate() {
-        if overlaps(t.start_frame, t.end_frame) {
-            selected_transitions.push(i as u32);
-            members.extend(t.members.iter().map(String::as_str));
+pub struct PictureInputIndex {
+    clips: InputRanges,
+    transitions: InputRanges,
+    transition_members: Vec<Vec<u32>>,
+}
+
+#[napi]
+impl PictureInputIndex {
+    #[napi(constructor)]
+    pub fn new(clips: Vec<PictureInput>, transitions: Vec<PictureTransitionInput>) -> Self {
+        let mut by_id: HashMap<&str, Vec<u32>> = HashMap::new();
+        for (index, clip) in clips.iter().enumerate() {
+            by_id.entry(&clip.id).or_default().push(index as u32);
+        }
+        let transition_members = transitions
+            .iter()
+            .map(|transition| {
+                transition
+                    .members
+                    .iter()
+                    .filter_map(|id| by_id.get(id.as_str()))
+                    .flatten()
+                    .copied()
+                    .collect()
+            })
+            .collect();
+        Self {
+            clips: InputRanges::new(clips.iter().map(|clip| FrameRange {
+                start_frame: clip.start_frame,
+                end_frame: clip.end_frame,
+            })),
+            transitions: InputRanges::new(transitions.iter().map(|transition| FrameRange {
+                start_frame: transition.start_frame,
+                end_frame: transition.end_frame,
+            })),
+            transition_members,
         }
     }
-    SelectedInputs {
-        clips: clips
-            .iter()
+
+    #[napi]
+    pub fn select(&self, range: FrameRange) -> SelectedInputs {
+        let mut clips = self.clips.overlapping(range);
+        let mut transitions = self.transitions.overlapping(range);
+        for &index in &transitions {
+            clips.extend(&self.transition_members[index as usize]);
+        }
+        clips.sort_unstable();
+        clips.dedup();
+        transitions.sort_unstable();
+        SelectedInputs { clips, transitions }
+    }
+}
+
+struct IndexedInput {
+    range: FrameRange,
+    index: u32,
+    max_end: i64,
+}
+
+struct InputRanges(Vec<IndexedInput>);
+
+impl InputRanges {
+    fn new(ranges: impl Iterator<Item = FrameRange>) -> Self {
+        let mut entries: Vec<_> = ranges
             .enumerate()
-            .filter(|(_, clip)| {
-                members.contains(clip.id.as_str()) || overlaps(clip.start_frame, clip.end_frame)
+            .map(|(index, range)| IndexedInput {
+                range,
+                index: index as u32,
+                max_end: range.end_frame,
             })
-            .map(|(i, _)| i as u32)
-            .collect(),
-        transitions: selected_transitions,
+            .collect();
+        entries.sort_unstable_by_key(|entry| entry.range.start_frame);
+        // Median splits give a balanced tree stored in one contiguous array.
+        fn index(entries: &mut [IndexedInput]) -> i64 {
+            let (left, tree) = entries.split_at_mut(entries.len() / 2);
+            let Some((root, right)) = tree.split_first_mut() else {
+                return i64::MIN;
+            };
+            root.max_end = root.max_end.max(index(left)).max(index(right));
+            root.max_end
+        }
+        index(&mut entries);
+        Self(entries)
+    }
+
+    fn overlapping(&self, range: FrameRange) -> Vec<u32> {
+        fn visit(entries: &[IndexedInput], range: FrameRange, result: &mut Vec<u32>) {
+            let (left, tree) = entries.split_at(entries.len() / 2);
+            let Some((root, right)) = tree.split_first() else {
+                return;
+            };
+            if root.max_end <= range.start_frame {
+                return;
+            }
+            visit(left, range, result);
+            if root.range.start_frame < range.end_frame {
+                if root.range.end_frame > range.start_frame {
+                    result.push(root.index);
+                }
+                visit(right, range, result);
+            }
+        }
+        let mut result = Vec::new();
+        if range.start_frame < range.end_frame {
+            visit(&self.0, range, &mut result);
+        }
+        result
     }
 }
 

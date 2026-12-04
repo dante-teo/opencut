@@ -16,7 +16,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 GENERATED = ROOT / "tests/fixtures/generated"
-CASES = ("spectrum", "index", "render", "authoring", "planning", "embedded")
+CASES = ("spectrum", "index", "render", "authoring", "planning", "embedded", "picture-selection")
 
 
 def ffmpeg(*options):
@@ -218,6 +218,49 @@ console.log(JSON.stringify(results));
     )) for index in range(runs)]
 
 
+def picture_selection_benchmark(work, runs):
+    script = work / "picture-selection.mjs"
+    kernels = (ROOT / "packages/media/dist/native-kernels.js").as_uri()
+    script.write_text("""
+import { createHash } from 'node:crypto';
+import { nativeKernels } from """ + json.dumps(kernels) + """;
+
+const kernels = nativeKernels();
+const ranges = Array.from({ length: 600 }, (_, frame) => ({
+  startFrame: frame * 100, endFrame: frame * 100 + 100,
+}));
+const clips = [
+  ...Array.from({ length: 128 }, (_, i) => ({
+    id: 'clip-' + i, startFrame: i * 460, endFrame: (i + 1) * 460,
+  })),
+  ...Array.from({ length: 20_000 }, (_, i) => ({
+    id: 'cue-' + i, startFrame: i * 3, endFrame: i * 3 + 3,
+  })),
+];
+const transitions = Array.from({ length: 127 }, (_, i) => ({
+  startFrame: (i + 1) * 460 - 12, endFrame: (i + 1) * 460 + 12,
+  members: ['clip-' + i, 'clip-' + (i + 1)],
+}));
+const rows = [];
+for (let round = 0; round <= Number(process.argv[2]); round++) {
+  const started = performance.now();
+  const index = kernels.PictureInputIndex
+    ? new kernels.PictureInputIndex(clips, transitions)
+    : undefined;
+  const selected = ranges.map((range) => index
+    ? index.select(range)
+    : kernels.selectPictureInputs(clips, transitions, range));
+  const elapsedMs = performance.now() - started;
+  if (round > 0) rows.push({
+    elapsedMs,
+    sha256: createHash('sha256').update(JSON.stringify(selected)).digest('hex'),
+  });
+}
+console.log(JSON.stringify(rows));
+""", encoding="utf-8")
+    return json.loads(subprocess.check_output(["node", str(script), str(runs)]))
+
+
 def benchmark(entry, repeats, work, cases):
     measure = runpy.run_path(str(ROOT / "tests/reference-motion/measure.py"))["run"]
     scratch = work / "scratch"
@@ -276,6 +319,8 @@ def benchmark(entry, repeats, work, cases):
         rows["planning"] = planning_benchmark(work, repeats)
     if "embedded" in cases:
         rows["embedded"] = embedded_benchmark(work, repeats)
+    if "picture-selection" in cases:
+        rows["picture-selection"] = picture_selection_benchmark(work, repeats)
     fixtures = {}
     for name in ("tōne.wav", "plate.mp4", "long.mp4", "spectrum.video.ts", "media.video.ts",
                  "authoring.video.ts", "local.ts", "maximum.video.ts", "embedded.mp4"):

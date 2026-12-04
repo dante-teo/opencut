@@ -52,6 +52,9 @@ functions with the authoring and graphics code. The addon applies color grades
 directly to the renderer's RGBA buffer and preserves the alpha channel. It also
 partitions picture cache ranges in layer order, identifies changed intervals
 between revisions, and chooses which coded picture ranges to copy or re-encode.
+When ranges need rendering, they share an indexed list of authored picture
+inputs. Range selection includes active transition members in their original
+layer order. Each quick-preview range applies its composition scale once.
 Cache keys still include the original layer order, graphic identity, and font
 raster. Export review compares decoded RGB frames through the same addon.
 

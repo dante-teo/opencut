@@ -118,8 +118,8 @@ import type { MusicLoudnessReport } from './music-comparison.js';
 
 import {
   boundPictureInputs,
+  indexPictureInputs,
   maxPictureInputs,
-  selectPictureInputs,
 } from './bounded-picture.js';
 import { maxRenderedSubtitleCues, maxTimelineClips } from '@opencut/shared';
 
@@ -1682,6 +1682,9 @@ async function prepareTimeline(
       }
     }
     if (!prepared.sourcePicture) {
+      // Child ranges use authored geometry. Each child applies its own
+      // preview scaling or composes at project size for delivery reuse.
+      let selectInputs: ReturnType<typeof indexPictureInputs> | undefined;
       const segmentOptions = { ...options };
       delete segmentOptions.segments;
       if (reusePreviewPicture) {
@@ -1706,10 +1709,10 @@ async function prepareTimeline(
               {
                 ...segmentOptions,
                 signal,
-                ...selectPictureInputs(visualClips, transitions, {
-                  startFrame,
-                  endFrame,
-                }),
+                ...(selectInputs ??= indexPictureInputs(
+                  authoredVisuals,
+                  authoredTransitions,
+                ))({ startFrame, endFrame }),
                 range: { startFrame, endFrame },
                 outputFrameRate: undefined,
               },
