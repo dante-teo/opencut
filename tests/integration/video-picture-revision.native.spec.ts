@@ -13,6 +13,11 @@ import {
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { compileVideo } from '../../packages/core/dist/video-files.js';
+import {
+  planPictureRevision,
+  renderPictureRevision,
+} from '../../packages/core/dist/video-picture-revision.js';
 import { fixtureDirectory } from '../fixture-paths.js';
 import { runTool } from '../../scripts/fixture-lib.js';
 
@@ -449,6 +454,85 @@ test('HEVC revision moves a closed packet range past a 1.8 second insert', async
     { ...span(0, 120), action: 'copy' },
     { ...span(120, 240), sourceStartFrame: 228, action: 'copy' },
   ]);
+});
+
+test('a changed picture revision stage cannot be published after verification', async (t) => {
+  await mkdir(fixtureDirectory, { recursive: true });
+  const directory = await mkdtemp(join(fixtureDirectory, 'revision-stage-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const edit = join(directory, 'edit.video.ts');
+  const baseline = join(directory, 'approved.mp4');
+  const output = join(directory, 'revision.mp4');
+  const write = (content: string) =>
+    writeFile(
+      edit,
+      'export default ' +
+        JSON.stringify({
+          canvas: { width: 96, height: 64, frameRate: 24, durationFrames: 72 },
+          tracks: [
+            {
+              type: 'text',
+              clips: [{ at: 0, duration: 12, text: { content } }],
+            },
+          ],
+        }),
+    );
+  await write('Opening');
+  const render = spawnSync(
+    process.execPath,
+    [
+      entry,
+      'render',
+      edit,
+      '-o',
+      baseline,
+      '--revision-evidence',
+      '--quality',
+      'fast',
+      '--encoder',
+      'software',
+      '--keyframe-interval',
+      '12',
+      '--json',
+    ],
+    { encoding: 'utf8', timeout: 30_000 },
+  );
+  assert.equal(render.status, 0, render.stderr || render.stdout);
+  const { revisionEvidence, outputFingerprint } = JSON.parse(render.stdout);
+  await write('New opening');
+  const video = await compileVideo(edit);
+  const preflight = await planPictureRevision(
+    video,
+    baseline,
+    output,
+    revisionEvidence,
+    outputFingerprint,
+  );
+  assert.equal(
+    preflight.report.status,
+    'eligible',
+    preflight.report.reasons.join('\n'),
+  );
+  await assert.rejects(
+    renderPictureRevision(video, output, revisionEvidence, preflight, {
+      async publishOutput(_result, commit) {
+        const scratch = (await readdir(directory)).find((name) =>
+          name.startsWith('.opencut-picture-revision-'),
+        );
+        assert.ok(scratch);
+        await writeFile(
+          join(directory, scratch, 'delivery.mp4'),
+          'changed revision stage',
+        );
+        await commit();
+      },
+    }),
+    {
+      code: 'SOURCE_CHANGED',
+      message: /changed during staged revision verification/,
+    },
+  );
+  await assert.rejects(readFile(output), { code: 'ENOENT' });
 });
 
 test('local revision reports timestamp failures and produces a reusable fallback', async (t) => {

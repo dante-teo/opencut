@@ -13,6 +13,7 @@ import {
   renderVideoTimeline,
   runMediaTool,
   sameFrameRate,
+  SourceChangedError,
   verifyDeliveryStreamTiming,
   verifyMuxedPictureTiming,
 } from '@opencut/media';
@@ -39,7 +40,7 @@ import {
   missing,
 } from './video-integrity.js';
 import type { FileFingerprint } from './video-integrity.js';
-import { videoInputIdentity } from './video-input.js';
+import { copyVideoInput, videoInputIdentity } from './video-input.js';
 
 interface Range {
   startFrame: number;
@@ -434,6 +435,15 @@ export async function renderPictureRevision(
     const baselineHashes = orderedHashes(picture);
     preflight.checkInputs();
     checkBaseline();
+    const approved = join(scratch, 'approved.mp4');
+    accountRenderBytes(preflight.baselineFingerprint.bytes);
+    await copyVideoInput(
+      baseline,
+      identity,
+      approved,
+      signal,
+      'picture revision snapshot',
+    );
     const layout = video.layoutAssertions?.length
       ? await inspectVideoLayout(video, {
           burnSubtitles: settings.burnSubtitles,
@@ -453,7 +463,7 @@ export async function renderPictureRevision(
             '-ss',
             seconds(sourceStart),
             '-i',
-            baseline,
+            approved,
             ...videoArgs,
             '-frames:v',
             String(length(segment)),
@@ -564,7 +574,7 @@ export async function renderPictureRevision(
           '-i',
           joined,
           '-i',
-          baseline,
+          approved,
           '-map',
           '0:v:0',
           '-map',
@@ -593,6 +603,19 @@ export async function renderPictureRevision(
         },
       });
 
+    const deliveryIdentity = videoInputIdentity(staged);
+    const checkDelivery = () => {
+      signal?.throwIfAborted();
+      const observed = videoInputIdentity(staged);
+      if (!deliveryIdentity || observed !== deliveryIdentity)
+        throw new SourceChangedError(
+          staged,
+          'staged revision verification',
+          deliveryIdentity,
+          observed,
+        );
+    };
+    checkDelivery();
     const delivery = await inspectPicturePackets(staged, signal);
     verifyMuxedPictureTiming(joinedPicture, delivery);
     const metadata = await probeMedia(staged, signal);
@@ -609,7 +632,7 @@ export async function renderPictureRevision(
       );
     const audioIdentity =
       report.audio === 'reuse'
-        ? await compareAudioPackets(baseline, staged, signal, {
+        ? await compareAudioPackets(approved, staged, signal, {
             includeTiming: true,
           })
         : undefined;
@@ -617,6 +640,7 @@ export async function renderPictureRevision(
       throw new MediaError(
         'The approved audio packets did not survive the mux.',
       );
+    if (audioIdentity) audioIdentity.approvedMaster = baseline;
     const joins = segments.slice(1).map(({ startFrame }) => startFrame);
     const joinFrames = [
       ...new Set(joins.flatMap((frame) => [frame - 1, frame])),
@@ -663,6 +687,7 @@ export async function renderPictureRevision(
       decodedMd5: hashes[i],
     }));
     const outputFingerprint = await fingerprintFile(staged, signal);
+    checkDelivery();
     const result = {
       path,
       width: evidence.width,
@@ -703,6 +728,7 @@ export async function renderPictureRevision(
     const publish = async () => {
       preflight.checkInputs();
       checkBaseline();
+      checkDelivery();
       await link(staged, path);
     };
     if (options.publishOutput) await options.publishOutput(result, publish);

@@ -572,6 +572,9 @@ new baseline render report enables shifted reuse on subsequent revisions.
 The preflight uses existing recipe cache entries. Run without `--preflight`
 to process missing recipes. An equivalent mix keeps the approved AAC packets.
 A changed mix runs through the normal audio renderer and alignment check.
+During rendering, OpenCut copies the verified baseline to private scratch and
+uses that copy for packet reads. It rechecks the baseline and the verified
+delivery stage before publication.
 Preflight checks rendered text as well as authored text. A font fallback
 can change the rendered pixels, and a report that predates text raster
 evidence can require those ranges to be encoded again during a picture edit.
