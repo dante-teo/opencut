@@ -190,6 +190,9 @@ retained revisions, so one tab can keep browsing an earlier timeline after
 another tab switches. An admitted decode holds its own lease until it finishes.
 The service shares in-flight work and bounded cached results across retained
 revisions that use the same pinned source, stream, and sample or range.
+A shared decode remains active while any request is waiting. When the last
+request disconnects, the service cancels the decode and keeps its slot until
+the codec has stopped. A full request queue returns a retryable response.
 
 The thumbnail decoder uses the same exact presentation clock as embedded
 video. It requests the covering tick on the selected stream and checks from

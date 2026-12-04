@@ -168,24 +168,25 @@ async fn clip_preview(web: Web, generation: u64, id: String, kind: ClipPreviewKi
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
-    let slot = web.clip_previews.get(&lease.source);
+    let Some(slot) = web.clip_previews.get(&lease.source) else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
     let mime = match kind {
         ClipPreviewKind::Thumbnail(_) => "image/jpeg",
         ClipPreviewKind::Waveform => "application/octet-stream",
     };
     let result = slot
-        .get_or_try_init(|| async {
+        .load(move |cancelled| async move {
             web.clip_decodes
-                .decode(lease)
+                .decode(lease, cancelled)
                 .await
                 .map(|bytes| bytes.map(Bytes::from))
-                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
         })
         .await;
     let bytes = match result {
-        Ok(Some(bytes)) => bytes.clone(),
+        Ok(Some(bytes)) => bytes,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
-        Err(status) => return status.into_response(),
+        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
     (
         [
