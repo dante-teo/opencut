@@ -323,6 +323,11 @@ cards accept an optional captured `icon` URL. For direct template entries,
 without launching Chromium. Templates embedded in a custom component
 check their props during rendering.
 
+A direct template sends its resolved placement props to Chromium once per
+matching graphics surface. Changes to the props get a separate surface.
+Each frame still mounts a fresh React tree and waits for images and fonts.
+Existing portable bundles can continue sending props with each frame.
+
 Templates scale with the logical surface and have bilingual defaults. Chart
 labels ellipsize in a single line. Other text wraps, with clipping at the
 surface edge for very long content.

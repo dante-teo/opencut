@@ -15,12 +15,22 @@ export interface GraphicFrame {
   mediaFrames?: Record<string, string>;
 }
 
+interface FrameTimings {
+  mountMs: number;
+  resourceScanMs: number;
+  readinessMs: number;
+  paintMs: number;
+}
+
 declare global {
   interface Window {
     renderOpenCutGraphic(
       frame: GraphicFrame,
       requestId: number,
+      profile?: boolean,
     ): Promise<number>;
+    openCutGraphicTimings?: FrameTimings;
+    setOpenCutTemplateProps?(props: Record<string, unknown>): void;
     setOpenCutGraphicResources(
       resources: Record<string, string>,
     ): Promise<void> | void;
@@ -32,12 +42,18 @@ export function installGraphic(
   component: ComponentType,
   fontAliases = false,
   seed?: number,
+  { fixedTemplateProps = false } = {},
 ) {
   if (!component)
     throw new Error('Export a React component as the default export.');
   const host = document.getElementById('graphic')!;
   let root: ReturnType<typeof createRoot> | undefined;
   let resources: Record<string, string> = {};
+  let templateProps: Record<string, unknown> | undefined;
+  if (fixedTemplateProps)
+    window.setOpenCutTemplateProps = (props) => {
+      templateProps = Object.freeze(props);
+    };
   const decodedImages = new Map<string, Promise<void>>();
   window.setOpenCutGraphicResources = async (captured) => {
     resources = Object.freeze(captured);
@@ -65,7 +81,9 @@ export function installGraphic(
   window.renderOpenCutGraphic = async (
     { timing, props, audio, mediaFrames },
     requestId,
+    profile,
   ) => {
+    const started = profile ? performance.now() : 0;
     const readiness: Promise<unknown>[] = [];
     const animation =
       seed === undefined ? undefined : { seed, prepare: [] as (() => void)[] };
@@ -97,11 +115,12 @@ export function installGraphic(
               audio,
             },
           },
-          createElement(component, props),
+          createElement(component, templateProps ?? props),
         ),
       );
     });
     if (errors.length) throw errors[0];
+    const mounted = profile ? performance.now() : 0;
     const images = Array.from(document.images, (image) => {
       image.loading = 'eager';
       return image.decode();
@@ -160,10 +179,12 @@ export function installGraphic(
         images.push(image.decode());
       }
     }
+    const scanned = profile ? performance.now() : 0;
     await Promise.all([document.fonts.ready, ...images, ...readiness]);
     for (const font of document.fonts)
       if (font.status === 'error')
         throw new Error(`Could not load font '${font.family}'.`);
+    const ready = profile ? performance.now() : 0;
     if (animation) {
       for (const prepare of animation.prepare) prepare();
       if (document.getAnimations().length)
@@ -173,6 +194,13 @@ export function installGraphic(
       // Synchronize with paint while keeping time on the requested source frame.
       await new Promise<void>((ready) => nextPaint(() => ready()));
     }
+    if (profile)
+      window.openCutGraphicTimings = {
+        mountMs: mounted - started,
+        resourceScanMs: scanned - mounted,
+        readinessMs: ready - scanned,
+        paintMs: performance.now() - ready,
+      };
     return requestId;
   };
 }

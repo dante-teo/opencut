@@ -60,6 +60,10 @@ authored typography.
 React components
 render in Chromium, including inline SVG. Standalone SVG uses its browser-free
 rasterizer. The renderer passes completed surfaces to the media pipeline.
+For direct built-in templates, the browser keeps a surface-local snapshot of
+the placement props. The immutable layer identifies the snapshot for all its
+samples. Newly built template bundles advertise support to the renderer so
+older portable bundles keep their per-frame prop transfer.
 
 The bundled Rust Node addon provides synchronous timeline operations for the SDK,
 the planner, and the renderer. It compares rational times, maps clip source

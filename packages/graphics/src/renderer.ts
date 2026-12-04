@@ -57,6 +57,7 @@ interface Surface {
   key: string;
   context: BrowserContext;
   page: Page;
+  fixedTemplateProps: boolean;
   error?: string;
 }
 
@@ -64,6 +65,7 @@ export function openReactGraphics(
   cjkFont: () => Promise<Buffer>,
   track: (pid: number | undefined, stop: (error: Error) => void) => () => void,
 ) {
+  const profile = process.env.OPENCUT_GRAPHICS_BENCHMARK === '1';
   let worker:
     Promise<{ server: BrowserServer; browser: Promise<Browser> }> | undefined;
   let view: Surface | undefined;
@@ -148,7 +150,7 @@ export function openReactGraphics(
 
   async function surface(
     bundle: ReactGraphicBundle,
-    { width, height }: GraphicFrame['timing'],
+    { timing: { width, height }, props }: GraphicFrame,
     key: string,
   ) {
     if (bundle.backend !== reactGraphicsBackend)
@@ -177,7 +179,7 @@ export function openReactGraphics(
       reducedMotion: 'no-preference',
     });
     const page = await context.newPage();
-    const next: Surface = { key, context, page };
+    const next: Surface = { key, context, page, fixedTemplateProps: false };
     const diagnostic = graphicsDiagnostics(bundle.sourceMap);
     view = next;
     await context.routeWebSocket('**/*', (socket) => socket.close());
@@ -227,9 +229,17 @@ export function openReactGraphics(
       next.error ??= diagnostic(error);
     });
     await page.goto(origin + '/', { waitUntil: 'load', timeout: startTimeout });
-    await page.evaluate(
-      (resources) => window.setOpenCutGraphicResources(resources),
-      bundle.resources,
+    next.fixedTemplateProps = await page.evaluate(
+      async ({ resources, templateProps }) => {
+        await window.setOpenCutGraphicResources(resources);
+        if (!templateProps || !window.setOpenCutTemplateProps) return false;
+        window.setOpenCutTemplateProps(templateProps);
+        return true;
+      },
+      {
+        resources: bundle.resources,
+        templateProps: bundle.template ? props : undefined,
+      },
     );
     return next;
   }
@@ -240,14 +250,22 @@ export function openReactGraphics(
       bundle: ReactGraphicBundle,
       request: GraphicFrame,
       signal?: AbortSignal,
+      preparedTemplateKey?: string,
     ) {
       signal?.throwIfAborted();
       if (closePromise) throw new Error('The graphics renderer is closed.');
       if (active)
         throw new Error('The graphics renderer already has a pending frame.');
       const { width, height } = request.timing;
+      const started = profile ? performance.now() : 0;
       // Distinct prop values must not share a page's module state.
-      const key = JSON.stringify([bundle.key, width, height, request.props]);
+      const key = JSON.stringify([
+        bundle.key,
+        width,
+        height,
+        (bundle.template && preparedTemplateKey) || request.props,
+      ]);
+      const keyReady = profile ? performance.now() : 0;
       const limit = AbortSignal.timeout(
         view?.key === key ? frameTimeout : 2 * startTimeout + frameTimeout,
       );
@@ -260,16 +278,36 @@ export function openReactGraphics(
       };
       controller.addEventListener('abort', abort, { once: true });
       try {
-        const current = await surface(bundle, request.timing, key);
+        const reusedSurface = view?.key === key;
+        const current = await surface(bundle, request, key);
         const { page } = current;
         controller.throwIfAborted();
-        const completed = await page.evaluate(
-          ({ request, requestId }) =>
-            window.renderOpenCutGraphic(request, requestId),
-          { request, requestId },
+        const surfaceReady = profile ? performance.now() : 0;
+        const reply = await page.evaluate(
+          async ({ request, requestId, profile }) => {
+            const completed = await window.renderOpenCutGraphic(
+              request,
+              requestId,
+              profile,
+            );
+            return profile
+              ? { completed, timings: window.openCutGraphicTimings }
+              : completed;
+          },
+          {
+            request: current.fixedTemplateProps
+              ? { ...request, props: {} }
+              : request,
+            requestId,
+            profile,
+          },
         );
-        if (bundle.version === 2 && completed !== requestId)
+        if (
+          bundle.version === 2 &&
+          (typeof reply === 'object' ? reply.completed : reply) !== requestId
+        )
           throw new Error('Chromium returned a stale graphics frame.');
+        const captured = profile ? performance.now() : 0;
         const png = await page.screenshot({
           omitBackground: true,
           timeout: frameTimeout,
@@ -278,6 +316,19 @@ export function openReactGraphics(
         if (page.url() !== origin + '/')
           throw new Error('Graphics navigation is disabled.');
         controller.throwIfAborted();
+        if (profile)
+          process.stderr.write(
+            JSON.stringify({
+              event: 'graphics-benchmark',
+              frame: request.timing.frame,
+              reusedSurface,
+              surfaceKeyMs: keyReady - started,
+              surfaceMs: surfaceReady - keyReady,
+              frameRoundTripMs: captured - surfaceReady,
+              screenshotMs: performance.now() - captured,
+              ...(typeof reply === 'object' ? reply.timings : undefined),
+            }) + '\n',
+          );
         return png;
       } catch (cause) {
         if (budgetError) throw budgetError;

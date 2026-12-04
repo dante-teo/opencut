@@ -1580,6 +1580,8 @@ From a source checkout, build the CLI and run the revision benchmark.
 python3 scripts/revision-benchmark.py --runs 3
 python3 scripts/revision-benchmark.py --static-svg --runs 3
 python3 scripts/revision-benchmark.py --graphics-only --quality fast --runs 3
+OPENCUT_GRAPHICS_BENCHMARK=1 python3 scripts/revision-benchmark.py \
+  --graphics-template --quality fast --runs 3
 ```
 
 It measures a burned-in caption edit, a four-frame graphic move and a
@@ -1601,6 +1603,10 @@ fresh picture ranges. The report includes time to a playable review and
 export, individual stage durations, sampled process-tree RSS and scratch
 usage, and decoded frame and transparent input checks. Compare stage
 durations individually because some stages overlap.
+`--graphics-template` measures a built-in `LowerThird` with a pinned image
+at the same resolutions. Set `OPENCUT_GRAPHICS_BENCHMARK=1` to record
+surface setup, React mount, resource scan and readiness, paint synchronization,
+and screenshot timings for individual raster requests.
 
 To reproduce the 1,730-frame picture revision fixture, run the native
 integration test after building the CLI. The default run uses a small

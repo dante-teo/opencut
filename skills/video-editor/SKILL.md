@@ -162,7 +162,8 @@ place `kind: 'graphic'` assets on video tracks. React requires the pinned
 Chromium Headless Shell. Static SVG uses the same composition commands
 without a browser and supports text with bundled or declared local fonts.
 For direct built-in templates, `validate` and `package` check asset defaults
-and placement props. React errors carry mapped source locations when
+and placement props. Direct templates reuse their placement props between
+frame captures and still sample the requested source time. React errors carry mapped source locations when
 available. Keep animation source-local and use matching preview/export quality.
 See [React and SVG graphics](../../docs/GRAPHICS.md).
 

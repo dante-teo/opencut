@@ -2,17 +2,21 @@
 """Measure playable reviews and exports for a subtitle, four-frame cue move and music swap."""
 
 import argparse
+import base64
 import hashlib
 import json
 import runpy
 import os
 from pathlib import Path
 import platform
+import random
 import shutil
 import statistics
+import struct
 import subprocess
 import tempfile
 import time
+import zlib
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,6 +35,28 @@ def execute(args):
 
 def write_json(path, value):
     path.write_text(json.dumps(value) + "\n", encoding="utf-8")
+
+
+def graphic_portrait():
+    # A textured 512px illustration exercises image transfer and readiness.
+    side = 512
+    noise = random.Random(58)
+    pixels = bytearray()
+    for y in range(side):
+        pixels.append(0)
+        for x in range(side):
+            head = (x - 256) ** 2 + (y - 200) ** 2 < 92**2
+            shoulders = (x - 256) ** 2 + (y - 438) ** 2 < 156**2
+            color = (190, 124, 81) if head else (73, 100, 146) if shoulders else (95, 190, 170)
+            pixels.extend(channel + noise.randrange(-30, 31) for channel in color)
+
+    def chunk(kind, data):
+        return (struct.pack(">I", len(data)) + kind + data
+                + struct.pack(">I", zlib.crc32(kind + data)))
+
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", side, side, 8, 2, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
+    return "data:image/png;base64," + base64.b64encode(png).decode()
 
 
 def generated_project(directory, static_svg=False):
@@ -239,6 +265,7 @@ def benchmark(directory, args, project):
 def graphics_benchmark(directory, args):
     helpers = runpy.run_path(ROOT / "tests/reference-motion/measure.py")
     results = []
+    portrait = graphic_portrait() if args.graphics_template else None
     for width, height in ((1080, 1920), (2160, 3840)):
         folder = directory / str(height)
         folder.mkdir()
@@ -246,7 +273,13 @@ def graphics_benchmark(directory, args):
         scratch = folder / "scratch"
         scratch.mkdir()
         definition = folder / "transition.video.ts"
-        (folder / "Transition.tsx").write_text("""
+        transition = folder / "Transition.tsx"
+        if portrait:
+            asset = {"kind": "graphic", "renderer": "template", "template": "LowerThird",
+                     "durationFrames": 72, "props": {"name": "Motion study", "role": "Live graphics",
+                                                      "portrait": portrait}}
+        else:
+            transition.write_text("""
 import { useGraphicFrame, useGraphicTiming } from '@opencut/graphics/react';
 export default function Transition() {
   const tick = Math.floor(useGraphicFrame() / 4);
@@ -259,17 +292,17 @@ export default function Transition() {
   </svg>;
 }
 """, encoding="utf-8")
+            asset = {"kind": "graphic", "renderer": "react", "path": transition.name, "durationFrames": 72}
         definition.write_text("export default " + json.dumps({
             "canvas": {"width": width, "height": height, "frameRate": 60, "durationFrames": 72,
                        "backgroundColor": "#304080"},
-            "assets": {
-                "transition": {"kind": "graphic", "renderer": "react", "path": "Transition.tsx",
-                               "durationFrames": 72},
-            },
+            "assets": {"transition": asset},
             "tracks": [{"id": "graphics", "type": "video", "clips": [
                 {"id": "wash", "asset": "transition", "at": 0, "sourceOut": 72}
             ]}],
         }) + ";", encoding="utf-8")
+        fixture_hashes = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+                          for path in (definition, transition) if path.is_file()}
         env = ["--recipe-cache", folder / "recipes", "--json"]
 
         def profile(label, command):
@@ -285,6 +318,10 @@ export default function Transition() {
                  if key in e}
                 for e in events if e.get("event") == "progress" and e.get("percent") == 100
             ]
+            graphics = [{key: value for key, value in e.items() if key != "event"}
+                        for e in events if e.get("event") == "graphics-benchmark"]
+            if graphics:
+                row["graphicsFrames"] = graphics
             return row
 
         def samples(file):
@@ -325,7 +362,8 @@ export default function Transition() {
             if row["cold"]["sampleFrameHashes"] != row["warm"]["sampleFrameHashes"]:
                 raise RuntimeError("Cold and warm exports differ.")
             rows.append(row)
-        results.append({"width": width, "height": height, "fps": 60, "runs": rows})
+        results.append({"width": width, "height": height, "fps": 60,
+                        "fixtureSha256": fixture_hashes, "runs": rows})
     return {"graphics": results}
 
 
@@ -340,6 +378,8 @@ def main():
     ))
     workload = parser.add_mutually_exclusive_group()
     workload.add_argument("--graphics-only", action="store_true")
+    workload.add_argument("--graphics-template", action="store_true",
+                          help="Measure repeated frames of a built-in LowerThird instead of authored JSX.")
     workload.add_argument("--static-svg", action="store_true",
                           help="Use browser-free SVG overlays in the generated revision workload.")
     parser.add_argument("--encoder", choices=("software", "videotoolbox"), default="software")
@@ -349,6 +389,7 @@ def main():
     parser.add_argument("--music-candidate")
     parser.add_argument("--video-bitrate", type=int)
     args = parser.parse_args()
+    args.graphics_only |= args.graphics_template
     CLI = ["node", args.cli.resolve(strict=True)]
     provenance = runpy.run_path(str(ROOT / "scripts/benchmark_provenance.py"))["benchmark_provenance"]
     try:
@@ -400,9 +441,10 @@ def main():
         "ffmpeg": execute(["ffmpeg", "-version"])[0].stdout.splitlines()[0],
         "renderSettings": {"encoder": args.encoder, "quality": args.quality, "videoBitrateKbps": args.video_bitrate,
                            "recipeWorkers": 1},
-        "project": "Generated transparent React/SVG wipe at 1080p and 4K, 60 fps" if args.graphics_only else
+        "project": "Generated LowerThird at 1080p and 4K, 60 fps" if args.graphics_template else
+                   "Generated transparent React/SVG wipe at 1080p and 4K, 60 fps" if args.graphics_only else
                    (str(args.baseline.resolve()) if args.baseline else "Generated 180×320, 24 fps, six-second project"),
-        "graphicsBackend": "custom" if args.baseline else "static-svg" if args.static_svg else "react",
+        "graphicsBackend": "custom" if args.baseline else "static-svg" if args.static_svg else "template" if args.graphics_template else "react",
         "runsPerCase": args.runs,
         "cacheDefinitions": {"cold": "Empty OpenCut picture and recipe caches; operating-system caches are uncontrolled.",
                              "warm": "A populated graphics raster cache with the picture cache cleared." if args.graphics_only else "Independent copy of the OpenCut caches seeded by the baseline."},
