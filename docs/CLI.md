@@ -1478,6 +1478,9 @@ The idle watch case uses Linux and strace to count source stat calls while
 a synthetic project with local imports sits ready in Live Preview.
 The `render-process-starts` case uses strace to count tool starts and
 temporary picture-plan file traffic independently of the timed runs.
+It also counts bytes transferred by read, write, and copy calls on files
+inside the generated workspace. Memory mappings and filesystem reflinks
+are outside those syscall byte counts.
 `--case codec-waits` counts media-engine child polls while exporting
 synthetic rotated footage with the same lossless intermediate path as a render.
 `--case held-overlay` measures overlapping static SVG and transparent image

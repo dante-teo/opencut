@@ -456,7 +456,9 @@ def render_process_starts(entry, work, runs, project="media"):
         trace = work / f"render-execs-{project}-{i}.trace"
         output = work / f"render-execs-{project}-{i}.mp4"
         result = subprocess.run([
-            "strace", "-f", "-qq", "-y", "-e", "trace=execve,openat,write,wait4,waitid", "-o", str(trace),
+            "strace", "-ff", "-qq", "-y", "-e",
+            "trace=execve,openat,read,pread64,readv,write,pwrite64,writev,copy_file_range,wait4,waitid",
+            "-o", str(trace),
             "node", str(entry), "render", project + ".video.ts", "--encoder", "software",
             "--quality", "fast", "--width", "1920", "--height", "1080",
             "--output", str(output), "--json",
@@ -465,7 +467,11 @@ def render_process_starts(entry, work, runs, project="media"):
             if "ptrace" in result.stderr and "Operation not permitted" in result.stderr:
                 return {"skipped": "The execution environment denied ptrace."}
             raise RuntimeError(result.stderr)
-        lines = trace.read_text().splitlines()
+        processes = [
+            file.read_text(errors="replace").splitlines()
+            for file in work.glob(trace.name + ".*")
+        ]
+        lines = [line for events in processes for line in events]
         execs = [line for line in lines if "execve(\"" in line]
         plan_opens = [
             line for line in lines
@@ -475,10 +481,11 @@ def render_process_starts(entry, work, runs, project="media"):
             int(match[1]) for line in lines
             if (match := re.search(r'write\(\d+<[^>]*\.opencut-picture-[\da-f-]+\.json>.* = (\d+)$', line))
         ]
-        engine_pids = {
-            line.split(maxsplit=1)[0] for line in execs
-            if re.search(r'execve\("[^"]*/opencut-media-engine"', line)
-        }
+        engine_processes = [
+            events for events in processes
+            if any(re.search(r'^execve\("[^"]*/opencut-media-engine"', line) for line in events)
+        ]
+        file_read, file_written = trace_file_bytes(lines, work)
         rows.append({
             "execveCalls": len(execs),
             "rssSamplerStarts": sum('execve("/bin/ps",' in line for line in execs),
@@ -486,12 +493,36 @@ def render_process_starts(entry, work, runs, project="media"):
             "picturePlanReads": sum("O_RDONLY" in line for line in plan_opens),
             "picturePlanBytesWritten": sum(plan_writes),
             "codecNonblockingWaits": sum(
-                "wait4(" in line and "WNOHANG" in line and line.split(maxsplit=1)[0] in engine_pids
-                for line in lines
+                line.startswith("wait4(") and "WNOHANG" in line
+                for events in engine_processes for line in events
             ),
+            "workspaceFileBytesRead": file_read,
+            "workspaceFileBytesWritten": file_written,
             "picture": ffmpeg("-i", str(output), "-map", "0:v:0", "-f", "hash", "-").decode().strip(),
         })
     return rows
+
+
+def trace_file_bytes(lines, work):
+    root = str(work) + os.sep
+    transfer = re.compile(r'^(read|pread64|readv|write|pwrite64|writev)\(\d+<([^>]+)>.* = (\d+)$')
+    copy = re.compile(r'^copy_file_range\(\d+<([^>]+)>, [^,]+, \d+<([^>]+)>.* = (\d+)$')
+    read = written = 0
+    for line in lines:
+        if match := transfer.search(line):
+            operation, path, count = match.groups()
+            if path.startswith(root):
+                if operation.startswith(("read", "pread")):
+                    read += int(count)
+                else:
+                    written += int(count)
+        elif match := copy.search(line):
+            source, destination, count = match.groups()
+            if source.startswith(root):
+                read += int(count)
+            if destination.startswith(root):
+                written += int(count)
+    return read, written
 
 
 def benchmark(entry, repeats, work, cases):
