@@ -4,19 +4,71 @@ import { once } from 'node:events';
 import {
   mkdir,
   mkdtemp,
+  readFile,
   rm,
   stat,
   truncate,
   writeFile,
 } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
+import type { TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import type { Snapshot } from '../../apps/preview-web/src/protocol.js';
 import { fixtureDirectory } from '../fixture-paths.js';
 import { ffmpeg } from './media-comparison.js';
+
+async function thumbnailService(
+  t: TestContext,
+  file: string,
+  id: string,
+  env = process.env,
+) {
+  const child = spawn(
+    process.execPath,
+    [
+      resolve('apps/cli/dist/index.js'),
+      'preview',
+      file,
+      '--watch',
+      '--ui',
+      '--no-open',
+      '--json',
+    ],
+    { stdio: ['ignore', 'pipe', 'pipe'], env },
+  );
+  const closed = once(child, 'close');
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null)
+      child.kill('SIGTERM');
+    await closed;
+  });
+  let diagnostic = '';
+  child.stderr.setEncoding('utf8').on('data', (chunk) => {
+    diagnostic += chunk;
+  });
+  const lines = createInterface({ input: child.stdout });
+  const signal = AbortSignal.timeout(20_000);
+  const [line] = await Promise.race([
+    once(lines, 'line', { signal }),
+    closed.then(() => {
+      throw new Error(diagnostic);
+    }),
+  ]);
+  const { url } = JSON.parse(line);
+  for (;;) {
+    const snapshot = (await (
+      await fetch(url + 'snapshot', { signal })
+    ).json()) as Snapshot;
+    assert.equal(snapshot.error, null, diagnostic);
+    const current = snapshot.candidate ?? snapshot.lastGood;
+    if (current?.timeline.tracks[0]?.items[0]?.hasThumbnails)
+      return `${url}thumbnail/${current.generation}/${encodeURIComponent(id)}/1`;
+    await delay(50, undefined, { signal });
+  }
+}
 
 test(
   'Live Preview finds the covering thumbnail in a negative-origin VFR gap',
@@ -72,71 +124,110 @@ test(
           ],
         }),
     );
-    const child = spawn(
-      process.execPath,
+    const url = await thumbnailService(t, file, 'clip:gap-hold');
+    const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+    assert.equal(response.status, 200);
+    const rgb = ffmpeg(
       [
-        resolve('apps/cli/dist/index.js'),
-        'preview',
-        file,
-        '--watch',
-        '--ui',
-        '--no-open',
-        '--json',
+        '-i',
+        'pipe:0',
+        '-vf',
+        'scale=1:1',
+        '-pix_fmt',
+        'rgb24',
+        '-f',
+        'rawvideo',
+        'pipe:1',
       ],
-      { stdio: ['ignore', 'pipe', 'pipe'] },
+      Buffer.from(await response.arrayBuffer()),
     );
-    const closed = once(child, 'close');
-    t.after(async () => {
-      if (child.exitCode === null && child.signalCode === null)
-        child.kill('SIGTERM');
-      await closed;
-    });
-    let diagnostic = '';
-    child.stderr.setEncoding('utf8').on('data', (chunk) => {
-      diagnostic += chunk;
-    });
-    const lines = createInterface({ input: child.stdout });
-    const signal = AbortSignal.timeout(20_000);
-    const [line] = await Promise.race([
-      once(lines, 'line', { signal }),
-      closed.then(() => {
-        throw new Error(diagnostic);
-      }),
+    assert.ok(
+      rgb[0]! > 230 && rgb[1]! < 30 && rgb[2]! < 30,
+      `Expected red before the gap, got ${[...rgb]}.`,
+    );
+  },
+);
+
+test(
+  'a Linux thumbnail codec stops when the preview service is killed',
+  {
+    skip: process.platform !== 'linux',
+    timeout: 30_000,
+  },
+  async (t) => {
+    await mkdir(fixtureDirectory, { recursive: true });
+    const directory = await mkdtemp(
+      join(fixtureDirectory, 'live-codec-owner-'),
+    );
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    ffmpeg([
+      '-f',
+      'lavfi',
+      '-i',
+      'color=red:s=96x64',
+      '-frames:v',
+      '1',
+      '-threads',
+      '1',
+      join(directory, 'input.png'),
     ]);
-    const { url } = JSON.parse(line);
-    for (;;) {
-      const snapshot = (await (
-        await fetch(url + 'snapshot', { signal })
-      ).json()) as Snapshot;
-      assert.equal(snapshot.error, null, diagnostic);
-      const current = snapshot.candidate ?? snapshot.lastGood;
-      if (current?.timeline.tracks[0]?.items[0]?.hasThumbnails) {
-        const response = await fetch(
-          `${url}thumbnail/${current.generation}/clip%3Agap-hold/1`,
-          { signal },
-        );
-        assert.equal(response.status, 200, diagnostic);
-        const rgb = ffmpeg(
-          [
-            '-i',
-            'pipe:0',
-            '-vf',
-            'scale=1:1',
-            '-pix_fmt',
-            'rgb24',
-            '-f',
-            'rawvideo',
-            'pipe:1',
-          ],
-          Buffer.from(await response.arrayBuffer()),
-        );
-        assert.ok(
-          rgb[0]! > 230 && rgb[1]! < 30 && rgb[2]! < 30,
-          `Expected red before the gap, got ${[...rgb]}.`,
-        );
-        break;
-      }
-      await delay(50, undefined, { signal });
+    const file = join(directory, 'edit.video.ts');
+    await writeFile(
+      file,
+      `export default {
+    canvas: {width: 96, height: 64, frameRate: 24, durationFrames: 4},
+    assets: {still: {kind: 'image', path: 'input.png'}},
+    tracks: [{type: 'video', clips: [{id: 'first', asset: 'still', at: 0, duration: 4}]}]
+  };`,
+    );
+    const { stdout } = await promisify(execFile)('which', ['ffmpeg']);
+    const marker = join(directory, 'decoder');
+    await writeFile(
+      join(directory, 'ffmpeg'),
+      `#!/bin/sh
+for argument do
+  if [ "$argument" = mjpeg ]; then
+    printf '%s %s\\n' "$$" "$PPID" > "$OPENCUT_THUMBNAIL_TEST_PID"
+    exec sleep 20
+  fi
+done
+exec "$OPENCUT_THUMBNAIL_TEST_FFMPEG" "$@"
+`,
+      { mode: 0o755 },
+    );
+    const url = await thumbnailService(t, file, 'clip:first', {
+      ...process.env,
+      PATH: [directory, process.env.PATH ?? ''].join(delimiter),
+      TMPDIR: directory,
+      OPENCUT_THUMBNAIL_TEST_PID: marker,
+      OPENCUT_THUMBNAIL_TEST_FFMPEG: stdout.trim(),
+    });
+    const response = fetch(url, { signal: AbortSignal.timeout(10_000) }).catch(
+      () => undefined,
+    );
+    const stop = AbortSignal.timeout(5_000);
+    let ids = '';
+    while (!ids.endsWith('\n')) {
+      await delay(20, undefined, { signal: stop });
+      ids = await readFile(marker, 'utf8').catch(() => '');
+    }
+    const [codec, owner] = ids.trim().split(' ').map(Number);
+    assert.ok(codec && owner && owner !== process.pid);
+    const running = async () => {
+      const status = await readFile(`/proc/${codec}/stat`, 'utf8').catch(
+        () => '',
+      );
+      const state = status[status.lastIndexOf(') ') + 2];
+      return state !== undefined && state !== 'Z';
+    };
+    try {
+      assert.equal(await running(), true);
+      process.kill(owner, 'SIGKILL');
+      const reaped = AbortSignal.timeout(2_000);
+      while (await running()) await delay(30, undefined, { signal: reaped });
+      assert.equal(await response, undefined);
+    } finally {
+      if (await running()) process.kill(codec, 'SIGKILL');
     }
   },
 );

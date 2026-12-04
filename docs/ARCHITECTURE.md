@@ -176,6 +176,8 @@ Thumbnail and waveform requests have separate concurrency limits and timeouts.
 Each admitted decode owns its process group. On cancellation or timeout, it
 reaps the child before releasing the source lease and concurrency slot. Session
 shutdown drains these jobs before releasing the private source directory.
+On Linux, the kernel also stops an active codec if the preview service is
+killed before it can drain its jobs.
 The browser retries visible clip media after a timeout or codec failure, with
 delays up to one second. Preview playback and export use the shared renderer.
 

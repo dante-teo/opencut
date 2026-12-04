@@ -124,6 +124,23 @@ impl DecodeJob {
         if Instant::now() >= self.deadline {
             return Err(Failure::Deadline);
         }
+        #[cfg(target_os = "linux")]
+        {
+            let owner = std::process::id() as libc::pid_t;
+            // The runtime drives normal cleanup. The kernel also stops the
+            // decoder if the service itself is killed before it can drain.
+            unsafe {
+                command.pre_exec(move || {
+                    if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    if libc::getppid() != owner {
+                        return Err(io::Error::from_raw_os_error(libc::ESRCH));
+                    }
+                    Ok(())
+                });
+            }
+        }
         let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
