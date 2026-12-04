@@ -5,14 +5,18 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 from pathlib import Path
 import resource
 import runpy
+import statistics
 import subprocess
+import time
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 GENERATED = ROOT / "tests/fixtures/generated"
+CASES = ("spectrum", "index", "render", "authoring")
 
 
 def ffmpeg(*options):
@@ -23,17 +27,20 @@ def write_definition(path, value):
     path.write_text("export default " + json.dumps(value) + ";\n", encoding="utf-8")
 
 
-def make_projects():
+def make_projects(cases):
     frames = 30 * 480
-    ffmpeg("-f", "lavfi", "-i", "sine=f=221:sample_rate=48000:d=480", "tōne.wav")
-    ffmpeg(
-        "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30000/1001:d=3",
-        "-threads", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "plate.mp4",
-    )
-    ffmpeg(
-        "-f", "lavfi", "-i", "testsrc2=s=32x32:r=30:d=300",
-        "-threads", "2", "-c:v", "libx264", "long.mp4",
-    )
+    if "spectrum" in cases:
+        ffmpeg("-f", "lavfi", "-i", "sine=f=221:sample_rate=48000:d=480", "tōne.wav")
+    if "render" in cases:
+        ffmpeg(
+            "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30000/1001:d=3",
+            "-threads", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "plate.mp4",
+        )
+    if "index" in cases:
+        ffmpeg(
+            "-f", "lavfi", "-i", "testsrc2=s=32x32:r=30:d=300",
+            "-threads", "2", "-c:v", "libx264", "long.mp4",
+        )
     write_definition(Path("spectrum.video.ts"), {
         "version": 3,
         "canvas": {
@@ -78,15 +85,59 @@ def make_projects():
     })
 
 
-def benchmark(entry, repeats, work):
+def authoring_benchmark(work, runs):
+    # Keep a real local module allocation reachable from each imported namespace.
+    # The result itself is small and every iteration compiles the public SDK entry.
+    (work / "local.ts").write_text(
+        "export const values = new Array(131072).fill(42);\n", encoding="utf-8",
+    )
+    (work / "authoring.video.ts").write_text(
+        "import { values } from './local.ts';\n"
+        "export default { name: String(values[0]), canvas: { width: 192, height: 108, "
+        "frameRate: 30, durationFrames: 1 }, tracks: [] };\n", encoding="utf-8",
+    )
+    script = work / "authoring.mjs"
+    script.write_text("""
+import assert from 'node:assert/strict';
+import { compileVideo } from '@opencut/sdk';
+
+const retained = [];
+const compileMs = [];
+for (let i = 1; i <= 160; i++) {
+  const started = performance.now();
+  const video = await compileVideo('authoring.video.ts', {
+    processing: { cacheDirectory: 'authoring-cache' },
+  });
+  assert.equal(video.project.metadata.name, '42');
+  if (i > 20) compileMs.push(performance.now() - started);
+  if (i % 20 === 0) {
+    global.gc();
+    const { heapUsed, rss } = process.memoryUsage();
+    retained.push({ compilations: i, heapUsed, rss });
+  }
+}
+console.log(JSON.stringify({ retained, compileMs }));
+""", encoding="utf-8")
+    rows = []
+    for _ in range(runs):
+        started = time.monotonic()
+        row = json.loads(subprocess.check_output(["node", "--expose-gc", str(script)]))
+        row["elapsedSeconds"] = time.monotonic() - started
+        row["compileMedianMs"] = statistics.median(row["compileMs"])
+        row["compileP95Ms"] = statistics.quantiles(row["compileMs"], n=100, method="inclusive")[94]
+        rows.append(row)
+    return rows
+
+
+def benchmark(entry, repeats, work, cases):
     measure = runpy.run_path(str(ROOT / "tests/reference-motion/measure.py"))["run"]
     scratch = work / "scratch"
     scratch.mkdir()
-    make_projects()
+    make_projects(cases)
     rows = {}
 
     def run(case, repeat, command, extension):
-        name = f"{case}-{repeat}"
+        name = f"{repeat}-{case}"
         output = f"{name}.{extension}"
         before = resource.getrusage(resource.RUSAGE_CHILDREN)
         result = measure(
@@ -105,29 +156,57 @@ def benchmark(entry, repeats, work):
             result["picture"] = ffmpeg(
                 "-i", output, "-map", "0:v:0", "-f", "hash", "-",
             ).decode().strip()
+        events = (work / (name + ".stderr")).read_text().splitlines()
+        result["stageWork"] = [
+            event for line in events if line.startswith("{")
+            for event in [json.loads(line)]
+            if event.get("event") == "progress" and event.get("percent") == 100
+        ]
         rows.setdefault(case, []).append(result)
 
     for repeat in range(repeats):
-        for mode in ("cold", "warm"):
-            run(f"spectrum-{mode}", repeat, [
-                "preview", "frame", "spectrum.video.ts", "--frame", "7500",
-                "--recipe-cache", f"recipe-{repeat}",
+        if "spectrum" in cases:
+            for mode in ("cold", "warm"):
+                run(f"spectrum-{mode}", repeat, [
+                    "preview", "frame", "spectrum.video.ts", "--frame", "7500",
+                    "--recipe-cache", f"recipe-{repeat}",
+                ], "png")
+        if "index" in cases:
+            run("index", repeat, [
+                "preview", "contact-sheet", "long.mp4", "--frames", "0,4500,8999",
             ], "png")
-        run("index", repeat, [
-            "preview", "contact-sheet", "long.mp4", "--frames", "0,4500,8999",
-        ], "png")
-        for name, width, height in [("1080p", "1920", "1080"), ("4K", "3840", "2160")]:
-            run(name + "-render", repeat, [
-                "render", "media.video.ts", "--encoder", "software",
-                "--quality", "fast", "--width", width, "--height", height,
-            ], "mp4")
-    return rows
+        if "render" in cases:
+            for name, width, height in [("1080p", "1920", "1080"), ("4K", "3840", "2160")]:
+                run(name + "-render", repeat, [
+                    "render", "media.video.ts", "--encoder", "software",
+                    "--quality", "fast", "--width", width, "--height", height,
+                ], "mp4")
+    if "authoring" in cases:
+        rows["authoring"] = authoring_benchmark(work, repeats)
+    fixtures = {}
+    for name in ("tōne.wav", "plate.mp4", "long.mp4", "spectrum.video.ts", "media.video.ts",
+                 "authoring.video.ts", "local.ts"):
+        file = work / name
+        if file.is_file():
+            with file.open("rb") as source:
+                fixtures[name] = hashlib.file_digest(source, "sha256").hexdigest()
+    return {
+        "sourceRevision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+        "host": {"platform": platform.platform(), "logicalCPUs": len(os.sched_getaffinity(0))
+                 if hasattr(os, "sched_getaffinity") else os.cpu_count()},
+        "node": subprocess.check_output(["node", "--version"], text=True).strip(),
+        "ffmpeg": subprocess.check_output(["ffmpeg", "-version"], text=True).splitlines()[0],
+        "fixtureSha256": fixtures,
+        "cases": rows,
+    }
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, default=ROOT / "apps/cli/dist/index.js")
     parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--case", action="append", choices=CASES,
+                        help="Select a workload. Repeat to run several (default: all).")
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be positive")
@@ -140,7 +219,7 @@ def main():
         work = Path(directory)
         os.chdir(work)
         try:
-            print(json.dumps(benchmark(entry, args.runs, work), indent=2))
+            print(json.dumps(benchmark(entry, args.runs, work, args.case or CASES), indent=2))
         finally:
             os.chdir(cwd)
 
