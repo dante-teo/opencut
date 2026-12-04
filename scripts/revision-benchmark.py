@@ -33,14 +33,25 @@ def write_json(path, value):
     path.write_text(json.dumps(value) + "\n", encoding="utf-8")
 
 
-def generated_project(directory):
+def generated_project(directory, static_svg=False):
     def ffmpeg(source, *options):
         execute(["ffmpeg", "-v", "error", "-nostdin", "-n", "-f", "lavfi", "-i", source, *options])
 
     ffmpeg("testsrc2=s=180x320:r=24:d=6", "-c:v", "libx264", "-threads", "2", directory / "plate.mp4")
     for name, frequency in [("voice", 410), ("music-a", 190), ("music-b", 695)]:
         ffmpeg(f"sine=f={frequency}:sample_rate=48000:d=6", directory / (name + ".wav"))
-    (directory / "Graphic.tsx").write_text("""
+    if static_svg:
+        graphics = {}
+        for name, x, y, color in (("glitter", 10, 40, "#f5db71"), ("card", 106, 120, "#d74545")):
+            filename = name + ".svg"
+            (directory / filename).write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" width="180" height="320">'
+                f'<rect x="{x}" y="{y}" width="30" height="60" fill="{color}"/></svg>',
+                encoding="utf-8",
+            )
+            graphics[name] = {"kind": "graphic", "renderer": "svg", "path": filename}
+    else:
+        (directory / "Graphic.tsx").write_text("""
 import { useGraphicFrame } from '@opencut/graphics/react';
 export default function Graphic({ card }) {
   const x = Math.min(useGraphicFrame(), 12) * 8 + 10;
@@ -49,6 +60,12 @@ export default function Graphic({ card }) {
   </svg>;
 }
 """, encoding="utf-8")
+        graphic = {"kind": "graphic", "renderer": "react", "path": "Graphic.tsx"}
+        graphics = {
+            "glitter": {**graphic, "durationFrames": 36},
+            "card": {**graphic, "durationFrames": 48, "props": {"card": True},
+                     "staticRanges": [{"startFrame": 12, "endFrame": 48}]},
+        }
 
     def track(id, type, *clips, **extra):
         return {"id": id, "type": type, "clips": clips, **extra}
@@ -56,14 +73,11 @@ export default function Graphic({ card }) {
     def clip(id, asset, at, source_out, **extra):
         return {"id": id, "asset": asset, "at": at, "sourceOut": source_out, **extra}
 
-    graphic = {"kind": "graphic", "renderer": "react", "path": "Graphic.tsx"}
     definition = {
         "canvas": {"width": 180, "height": 320, "frameRate": 24, "durationFrames": 144},
         "assets": {
             "plate": {"kind": "video", "path": "plate.mp4"},
-            "glitter": {**graphic, "durationFrames": 36},
-            "card": {**graphic, "durationFrames": 48, "props": {"card": True},
-                     "staticRanges": [{"startFrame": 12, "endFrame": 48}]},
+            **graphics,
             **{key: {"kind": "audio", "path": f"{key}.wav"} for key in ("voice", "music-a", "music-b")},
         },
         "tracks": [
@@ -296,7 +310,10 @@ export default function Transition() {
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", type=int, default=3)
-    parser.add_argument("--graphics-only", action="store_true")
+    workload = parser.add_mutually_exclusive_group()
+    workload.add_argument("--graphics-only", action="store_true")
+    workload.add_argument("--static-svg", action="store_true",
+                          help="Use browser-free SVG overlays in the generated revision workload.")
     parser.add_argument("--encoder", choices=("software", "videotoolbox"), default="software")
     parser.add_argument("--quality", choices=("fast", "quality", "maximum"), default="quality")
     for key in ("baseline", "caption", "glitter", "music", "marks"):
@@ -311,6 +328,8 @@ def main():
     custom = (args.baseline, args.caption, args.glitter, args.music, args.marks)
     if any(custom) and not all(custom):
         parser.error("Supply --baseline, --caption, --glitter, --music and --marks together.")
+    if args.static_svg and args.baseline:
+        parser.error("--static-svg applies to the generated workload.")
     if not args.baseline:
         if FIXTURES.is_symlink():
             parser.error("The generated fixture directory must not be a symlink.")
@@ -320,15 +339,25 @@ def main():
         if args.graphics_only:
             result = graphics_benchmark(directory, args)
         else:
-            project = (*[path.resolve() for path in custom],
-                   ["--music-candidate", args.music_candidate] if args.music_candidate else []) if args.baseline else generated_project(directory)
+            if args.baseline:
+                selection = ["--music-candidate", args.music_candidate] if args.music_candidate else []
+                project = (*[path.resolve() for path in custom], selection)
+            else:
+                project = generated_project(directory, args.static_svg)
+                fixture_sha256 = {
+                    path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+                    for path in sorted(directory.iterdir()) if path.is_file()
+                }
             result = benchmark(directory, args, project)
+            if not args.baseline:
+                result["fixtureSha256"] = fixture_sha256
     processor = platform.processor() or platform.machine()
     if platform.system() == "Darwin":
         processor = execute(["sysctl", "-n", "machdep.cpu.brand_string"])[0].stdout.strip()
     print(json.dumps({
         "openCut": json.loads(execute([*CLI, "--version", "--json"])[0].stdout)["version"],
         "hardware": {"processor": processor, "logicalCPUs": os.cpu_count(), "platform": platform.platform()},
+        "node": execute(["node", "--version"])[0].stdout.strip(),
         "ffmpeg": execute(["ffmpeg", "-version"])[0].stdout.splitlines()[0],
         "sourceRevision": execute(["git", "rev-parse", "HEAD"])[0].stdout.strip(),
         "workingTreeChanges": bool(execute(["git", "status", "--porcelain"])[0].stdout.strip()),
@@ -336,6 +365,7 @@ def main():
                            "recipeWorkers": 1},
         "project": "Generated transparent React/SVG wipe at 1080p and 4K, 60 fps" if args.graphics_only else
                    (str(args.baseline.resolve()) if args.baseline else "Generated 180×320, 24 fps, six-second project"),
+        "graphicsBackend": "custom" if args.baseline else "static-svg" if args.static_svg else "react",
         "runsPerCase": args.runs,
         "cacheDefinitions": {"cold": "Empty OpenCut picture and recipe caches; operating-system caches are uncontrolled.",
                              "warm": "A populated graphics raster cache with the picture cache cleared." if args.graphics_only else "Independent copy of the OpenCut caches seeded by the baseline."},

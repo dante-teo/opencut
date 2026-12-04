@@ -1527,6 +1527,7 @@ From a source checkout, build the CLI and run the revision benchmark.
 
 ```zsh
 python3 scripts/revision-benchmark.py --runs 3
+python3 scripts/revision-benchmark.py --static-svg --runs 3
 python3 scripts/revision-benchmark.py --graphics-only --quality fast --runs 3
 ```
 
@@ -1535,6 +1536,10 @@ music-only swap on a generated vertical project. The JSON on stdout records
 times to playable review and full export, the host and encoder settings,
 cold and baseline-seeded cache runs, per-range cache decisions and changed
 dependencies, and the costliest graphics tasks. Stage clocks can overlap.
+The generated workload records its input hashes and Node version. Use
+`--static-svg` to measure the same three edit operations with static overlays
+on a host without the pinned Chromium renderer. Compare runs with the same
+graphics backend.
 Use `--baseline`, `--caption`, `--glitter`, `--music` and `--marks` to
 run the same cases with prepared project definitions. Use
 `--music-candidate` if the music revision is a different track selection
