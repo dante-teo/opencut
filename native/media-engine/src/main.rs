@@ -1,6 +1,7 @@
 mod audio;
 mod audio_packets;
 mod dialogue;
+mod embedded_frames;
 mod owned_codec;
 mod packets;
 mod picture_render;
@@ -15,7 +16,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-const PROTOCOL: u32 = 6;
+const PROTOCOL: u32 = 7;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 #[derive(Deserialize)]
@@ -71,6 +72,9 @@ enum Job {
         max_file_bytes: u64,
         max_resident_bytes: u64,
         timeout_ms: u64,
+    },
+    EmbeddedFrames {
+        request: embedded_frames::SampleRequest,
     },
     RenderPicture {
         plan: PathBuf,
@@ -293,6 +297,9 @@ fn run() -> Result<()> {
                             resident_bytes: max_resident_bytes,
                         }),
                     )?;
+                }
+                Job::EmbeddedFrames { request } => {
+                    embedded_frames::sample(request, limit, &mut output)?;
                 }
                 Job::RenderPicture { plan } => {
                     picture_render::render(&plan, limit, &mut output)?;

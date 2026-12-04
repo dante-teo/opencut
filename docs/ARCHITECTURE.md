@@ -111,6 +111,10 @@ work fails to stop. Tool diagnostics remain on stderr.
 Software recipe jobs use this owner and enforce their deadline and process
 RSS limit in Rust. The codec receives the per-file byte limit directly.
 The renderer still meters cumulative scratch writes at the job level.
+Embedded video samples can share short native PNG windows within one render
+of a pinned source. The worker selects covering frames using integer PTS and
+uses the next observed PTS as the exclusive cache boundary. The renderer
+can request a single frame when a window is unavailable.
 
 A short-lived executable fits these jobs because each consumes one
 prepared source and produces a bounded result. It links against the

@@ -32,7 +32,7 @@ it('reports the render memory helper independently of FFmpeg availability', () =
   expect(report.media.engine).toEqual({
     status: 'available',
     version: report.application.version,
-    protocol: 6,
+    protocol: 7,
   });
   expect(report.media.rssHelper).toEqual(
     process.platform === 'darwin'

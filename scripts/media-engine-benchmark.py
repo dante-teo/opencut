@@ -193,15 +193,18 @@ import { createEmbeddedMediaSampler, decodeStillFrame, probeMedia } from """ + j
 
 const source = await probeMedia('embedded.mp4');
 const clock = [0n, 15n, 22n, 37n, 8n, 57n];
+const sequential = Array.from({length: 60}, (_, frame) => BigInt(frame));
 const results = {};
 for (const mode of process.argv.slice(2)) {
   const sample = createEmbeddedMediaSampler();
   const started = performance.now();
   const hash = createHash('sha256');
-  for (let pass = 1n; pass <= 5n; pass++) {
-    for (const frame of clock) {
+  const forward = mode.startsWith('sequential');
+  const useSampler = mode === 'cached' || mode === 'sequentialWindow';
+  for (let pass = 1n; pass <= (forward ? 1n : 5n); pass++) {
+    for (const frame of forward ? sequential : clock) {
       const time = { numerator: frame * pass, denominator: 24n * pass };
-      const resource = mode === 'cached'
+      const resource = useSampler
         ? await sample(source, 'benchmark-source', time)
         : 'data:image/png;base64,' + (await decodeStillFrame(source, time, false)).toString('base64');
       hash.update(resource);
@@ -210,9 +213,10 @@ for (const mode of process.argv.slice(2)) {
   results[mode] = { elapsedMs: performance.now() - started, sha256: hash.digest('hex') };
 }
 assert.equal(results.cached.sha256, results.oneShot.sha256);
+assert.equal(results.sequentialWindow.sha256, results.sequentialOneShot.sha256);
 console.log(JSON.stringify(results));
 """, encoding="utf-8")
-    cases = ("oneShot", "cached")
+    cases = ("oneShot", "cached", "sequentialOneShot", "sequentialWindow")
     return [json.loads(subprocess.check_output(
         ["node", str(script), *(cases if index % 2 == 0 else reversed(cases))]
     )) for index in range(runs)]

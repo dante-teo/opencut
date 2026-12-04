@@ -385,8 +385,9 @@ Set `scene: { version: 1, units: 'px', children: [...] }`. Use
   Each entry supplies a video asset ID and optional rational `offset` in
   seconds. OpenCut adds the offset to the graphic source time exactly and
   samples the covering frame from the pinned video. A sample exactly on a
-  frame's presentation timestamp selects that frame. Use up to two references
-  per graphic. An out-of-range sample reports a rendering error.
+  frame's presentation timestamp selects that frame. Nearby forward requests
+  can share a lossless decode window on the pinned source clock. Use up to two
+  references per graphic. An out-of-range sample reports a rendering error.
 - Text takes explicit pixel bounds, size, color, alignment and optional
   font and stroke. Newlines break lines. Use `runs` for styled spans with
   separate font, weight and color. Apply motion to the text box or use a

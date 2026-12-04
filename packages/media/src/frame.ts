@@ -4,6 +4,7 @@ import { link, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
 import { probeMedia } from './probe.js';
 import type { MediaMetadata } from './probe.js';
+import { readEmbeddedFrameWindow } from './media-engine.js';
 import { MediaError, runMediaTool } from './process.js';
 import { fitDisplayScale } from './video-filter.js';
 
@@ -111,7 +112,7 @@ export async function extractFrame(
 export async function readVideoPresentationTicks(
   path: string,
   streamIndex: number,
-  from: number,
+  from: number | undefined,
   to: number,
   signal?: AbortSignal,
   inputArguments: string[] = [],
@@ -126,7 +127,7 @@ export async function readVideoPresentationTicks(
       '-select_streams',
       String(streamIndex),
       '-read_intervals',
-      `${from.toFixed(6)}%${to.toFixed(6)}`,
+      `${from?.toFixed(6) ?? ''}%${to.toFixed(6)}`,
       '-show_frames',
       '-show_entries',
       'frame=best_effort_timestamp',
@@ -149,6 +150,46 @@ export async function readVideoPresentationTicks(
 }
 
 type ExactSourceTime = { numerator: bigint; denominator: bigint };
+type EmbeddedFrameWindow = NonNullable<
+  Awaited<ReturnType<typeof readEmbeddedFrameWindow>>
+>;
+
+function videoTimeBase(video: NonNullable<MediaMetadata['video']>) {
+  const [numerator, denominator] = (video.timeBase ?? '')
+    .split('/')
+    .map(Number);
+  if (
+    numerator === undefined ||
+    denominator === undefined ||
+    !Number.isSafeInteger(numerator) ||
+    !Number.isSafeInteger(denominator) ||
+    numerator <= 0 ||
+    denominator <= 0
+  )
+    return;
+  return { numerator, denominator };
+}
+
+function windowFrame(
+  window: EmbeddedFrameWindow,
+  time: ExactSourceTime,
+  originMicros: number,
+  timeBase: NonNullable<ReturnType<typeof videoTimeBase>>,
+) {
+  const sample =
+    (time.numerator * 1_000_000n + BigInt(originMicros) * time.denominator) *
+    BigInt(timeBase.denominator);
+  const unit = BigInt(timeBase.numerator) * time.denominator * 1_000_000n;
+  if (sample >= window.endTick * unit) return;
+  return window.frames.findLast(({ tick }) => tick * unit <= sample)?.png;
+}
+
+function nextEmbeddedSample(previous: ExactSourceTime, time: ExactSourceTime) {
+  const delta =
+    time.numerator * previous.denominator -
+    previous.numerator * time.denominator;
+  return delta > 0n && delta * 4n <= previous.denominator * time.denominator;
+}
 
 /** Reuse immutable browser resources within one render of pinned media. */
 export function createEmbeddedMediaSampler() {
@@ -157,6 +198,13 @@ export function createEmbeddedMediaSampler() {
     maxSize: 32 * 1024 * 1024,
     sizeCalculation: (resource) => resource.length * 2,
   });
+  const windows = new LRUCache<string, EmbeddedFrameWindow>({
+    max: 4,
+    maxSize: 32 * 1024 * 1024,
+    sizeCalculation: (window) => window.bytes,
+  });
+  const previousSamples = new LRUCache<string, ExactSourceTime>({ max: 128 });
+  const unavailableWindows = new LRUCache<string, true>({ max: 128 });
   const pending = new Map<
     string,
     {
@@ -176,19 +224,80 @@ export function createEmbeddedMediaSampler() {
     let a = time.numerator;
     let b = time.denominator;
     while (b !== 0n) [a, b] = [b, a % b];
-    const key = JSON.stringify([
+    const { video } = source;
+    const timeBase = video && videoTimeBase(video);
+    const originMicros = Math.round((source.startTimeSeconds ?? 0) * 1_000_000);
+    const matrix =
+      video &&
+      sourceColorMatrix(
+        video.colorSpace,
+        video.width ?? 0,
+        video.height ?? 0,
+        video.codec,
+      );
+    const sourceKey = JSON.stringify([
       source.path,
       identity,
-      source.video?.index,
-      (time.numerator / a).toString(),
-      (time.denominator / a).toString(),
+      video?.index,
+      timeBase,
+      originMicros,
+      matrix,
     ]);
+    const exact = {
+      numerator: time.numerator / a,
+      denominator: time.denominator / a,
+    };
+    const key = JSON.stringify([
+      sourceKey,
+      exact.numerator.toString(),
+      exact.denominator.toString(),
+    ]);
+    const previous = previousSamples.get(sourceKey);
+    previousSamples.set(sourceKey, exact);
     const cached = completed.get(key);
     if (cached) return cached;
     const inflight = pending.get(key);
     if (inflight && inflight.signal === signal) return inflight.resource;
     const resource = (async () => {
-      const png = await decodeStillFrame(source, time, false, signal);
+      let png: Buffer | undefined;
+      const seconds = Number(time.numerator) / Number(time.denominator);
+      if (
+        video &&
+        timeBase &&
+        matrix &&
+        Number.isSafeInteger(originMicros) &&
+        Number.isFinite(seconds) &&
+        seconds < (source.durationSeconds ?? Infinity)
+      ) {
+        const window = windows.get(sourceKey);
+        if (window) png = windowFrame(window, exact, originMicros, timeBase);
+        if (
+          !png &&
+          previous &&
+          nextEmbeddedSample(previous, exact) &&
+          !unavailableWindows.has(sourceKey)
+        ) {
+          const decoded = await readEmbeddedFrameWindow(
+            {
+              path: source.path,
+              stream: video.index,
+              originMicros,
+              timeBaseNumerator: timeBase.numerator,
+              timeBaseDenominator: timeBase.denominator,
+              sampleNumerator: exact.numerator.toString(),
+              sampleDenominator: exact.denominator.toString(),
+              scaleFilter: fitDisplayScale(640, 360, matrix),
+            },
+            signal,
+          );
+          if (decoded) {
+            signal?.throwIfAborted();
+            windows.set(sourceKey, decoded);
+            png = windowFrame(decoded, exact, originMicros, timeBase);
+          } else unavailableWindows.set(sourceKey, true);
+        }
+      }
+      png ??= await decodeStillFrame(source, time, false, signal);
       signal?.throwIfAborted();
       const value = 'data:image/png;base64,' + png.toString('base64');
       completed.set(key, value);
@@ -230,27 +339,19 @@ export async function decodeStillFrame(
   // Probe from the preceding seek point through the target, retaining VFR PTS.
   // Interval end is absolute: a relative duration would start at the seek point.
   const origin = source.startTimeSeconds ?? 0;
+  const originMicros = Math.round(origin * 1_000_000);
   const target = origin + seconds;
-  const [numerator, denominator] = (video.timeBase ?? '')
-    .split('/')
-    .map(Number);
-  if (
-    !numerator ||
-    !denominator ||
-    !Number.isSafeInteger(numerator) ||
-    !Number.isSafeInteger(denominator) ||
-    numerator < 0 ||
-    denominator < 0
-  )
+  const timeBase = videoTimeBase(video);
+  if (!timeBase)
     throw new MediaError('Video time base is unavailable for cached frames.');
+  const { numerator, denominator } = timeBase;
   // ffprobe reports the container start in AV_TIME_BASE (microseconds).
   // Compare exact project times to integer PTS without rounding either side.
   let seekFrom = Math.floor(target * 1_000_000);
   let limit: { left: bigint; right: bigint } | undefined;
   if (exact) {
     const targetMicros =
-      exact.numerator * 1_000_000n +
-      BigInt(Math.round(origin * 1_000_000)) * exact.denominator;
+      exact.numerator * 1_000_000n + BigInt(originMicros) * exact.denominator;
     limit = {
       left: BigInt(numerator) * exact.denominator * 1_000_000n,
       right: targetMicros * BigInt(denominator),
@@ -262,22 +363,35 @@ export async function decodeStillFrame(
         : targetMicros;
     seekFrom = Number(floor / exact.denominator);
   }
-  const frames = await readVideoPresentationTicks(
-    source.path,
-    video.index,
-    seekFrom / 1_000_000,
-    target + 1,
-    signal,
-  );
-  let presentationTicks: number | undefined;
-  for (const ticks of frames) {
-    if (
-      (presentationTicks === undefined || ticks > presentationTicks) &&
-      (limit
-        ? BigInt(ticks) * limit.left <= limit.right
-        : (ticks * numerator) / denominator <= target)
-    )
-      presentationTicks = ticks;
+  const coveringTick = async (from: number | undefined) => {
+    let covering: number | undefined;
+    for (const ticks of await readVideoPresentationTicks(
+      source.path,
+      video.index,
+      from,
+      target + 1,
+      signal,
+    )) {
+      if (
+        (covering === undefined || ticks > covering) &&
+        (limit
+          ? BigInt(ticks) * limit.left <= limit.right
+          : (ticks * numerator) / denominator <= target)
+      )
+        covering = ticks;
+    }
+    return covering;
+  };
+  let presentationTicks = await coveringTick(seekFrom / 1_000_000);
+  // Some demuxers land after a requested timestamp inside a VFR gap.
+  // Only widen the seek when the initial probe did not see a predecessor.
+  for (let preroll = 1_000_000; presentationTicks === undefined; preroll *= 2) {
+    const from = seekFrom - preroll;
+    if (from <= originMicros || !Number.isSafeInteger(from)) {
+      presentationTicks = await coveringTick(undefined);
+      break;
+    }
+    presentationTicks = await coveringTick(from / 1_000_000);
   }
   if (presentationTicks === undefined)
     throw new MediaError('No frame covers the requested source time.');

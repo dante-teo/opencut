@@ -20,10 +20,28 @@ import {
   trackRenderProcess,
 } from './render-budget.js';
 
-const protocol = 6;
+const protocol = 7;
 const executable = new URL('../dist/opencut-media-engine', import.meta.url);
 const reinstall = 'Reinstall OpenCut or rebuild @opencut/media with Cargo.';
 const maxAudioBytes = 64 * 1024 * 1024;
+const pngSignature = Buffer.from('89504e470d0a1a0a', 'hex');
+
+type EmbeddedFrameRequest = {
+  path: string;
+  stream: number;
+  originMicros: number;
+  timeBaseNumerator: number;
+  timeBaseDenominator: number;
+  sampleNumerator: string;
+  sampleDenominator: string;
+  scaleFilter: string;
+};
+
+type EmbeddedFrameWindow = {
+  endTick: bigint;
+  frames: { tick: bigint; png: Buffer }[];
+  bytes: number;
+};
 
 type Job =
   | {
@@ -63,6 +81,7 @@ type Job =
       maxResidentBytes: number;
       timeoutMs: number;
     }
+  | { kind: 'embeddedFrames'; request: EmbeddedFrameRequest }
   | { kind: 'renderPicture'; plan: string }
   | { kind: 'verifyPictureRange'; path: string; start: number; end: number }
   | { kind: 'countVideo'; path: string };
@@ -442,6 +461,51 @@ export async function indexDecodedVideo(
     ticks.push(Number(result.readBigInt64LE(offset + 16)));
   }
   return { firstPts, ticks, frameClock };
+}
+
+export async function readEmbeddedFrameWindow(
+  request: EmbeddedFrameRequest,
+  signal?: AbortSignal,
+): Promise<EmbeddedFrameWindow | undefined> {
+  const maxFrames = 8;
+  const maxPngBytes = 2 * 1024 * 1024;
+  const bytes = await runMediaJob(
+    { kind: 'embeddedFrames', request },
+    `sampling embedded video '${request.path}'`,
+    12 + maxFrames * (12 + maxPngBytes),
+    signal,
+    undefined,
+    60_000,
+  );
+  if (!bytes.length) return;
+  const invalid = () =>
+    new MediaError('OpenCut returned an invalid embedded video window.');
+  if (bytes.length < 12) throw invalid();
+  const endTick = bytes.readBigInt64LE();
+  const count = bytes.readUInt32LE(8);
+  if (count < 2 || count > maxFrames) throw invalid();
+  const frames: EmbeddedFrameWindow['frames'] = [];
+  let offset = 12;
+  for (let i = 0; i < count; i++) {
+    if (offset + 12 > bytes.length) throw invalid();
+    const tick = bytes.readBigInt64LE(offset);
+    const length = bytes.readUInt32LE(offset + 8);
+    offset += 12;
+    if (
+      length < 8 ||
+      length > maxPngBytes ||
+      offset + length > bytes.length ||
+      tick >= endTick ||
+      (i > 0 && tick <= frames[i - 1]!.tick)
+    )
+      throw invalid();
+    const png = bytes.subarray(offset, offset + length);
+    if (!png.subarray(0, 8).equals(pngSignature)) throw invalid();
+    frames.push({ tick, png });
+    offset += length;
+  }
+  if (offset !== bytes.length) throw invalid();
+  return { endTick, frames, bytes: bytes.length };
 }
 
 export async function countDecodedVideo(path: string, signal?: AbortSignal) {

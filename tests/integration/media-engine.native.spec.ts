@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
+  createEmbeddedMediaSampler,
+  decodeStillFrame,
   inspectEncodedPicture,
   inspectPicturePackets,
+  probeMedia,
   randomAccessFrames,
 } from '../../packages/media/dist/index.js';
 import { once } from 'node:events';
@@ -30,6 +33,112 @@ const engine = fileURLToPath(
 const sample = fileURLToPath(
   new URL('../distribution/smoke.video.ts', import.meta.url),
 );
+
+test('native embedded windows preserve the VFR sample oracle and reuse codec starts', async (t) => {
+  await mkdir(fixtureDirectory, { recursive: true });
+  const directory = await mkdtemp(join(fixtureDirectory, 'embedded-window-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const tools = join(directory, 'tools');
+  await mkdir(tools);
+  const count = join(directory, 'starts');
+  for (const tool of ['ffmpeg', 'ffprobe']) {
+    const executable = execFileSync('which', [tool], {
+      encoding: 'utf8',
+    }).trim();
+    const quoted = "'" + executable.replaceAll("'", "'\"'\"'") + "'";
+    await writeFile(
+      join(tools, tool),
+      `#!/bin/sh
+echo ${tool} >> "$OPENCUT_TEST_EMBEDDED_STARTS"
+exec ${quoted} "$@"
+`,
+      { mode: 0o755 },
+    );
+  }
+  for (const origin of [0, 2, -2]) {
+    const path = join(directory, `vfr-${origin}.${origin < 0 ? 'ts' : 'mp4'}`);
+    execFileSync('ffmpeg', [
+      '-v',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc2=s=128x72:r=24:d=2',
+      '-copyts',
+      '-vf',
+      `select=not(between(n\\,8\\,14)),setpts=PTS+${origin}/TB`,
+      '-fps_mode',
+      'passthrough',
+      '-c:v',
+      'libx264',
+      '-threads',
+      '2',
+      '-g',
+      origin < 0 ? '1' : '12',
+      '-bf',
+      origin < 0 ? '0' : '3',
+      '-avoid_negative_ts',
+      'disabled',
+      ...(origin < 0 ? ['-mpegts_copyts', '1'] : []),
+      path,
+    ]);
+    const source = await probeMedia(path);
+    assert.equal(source.startTimeSeconds, origin);
+    const clock = Array.from({ length: 38 }, (_, frame) => ({
+      numerator: BigInt(frame),
+      denominator: 24n,
+    }));
+    const reference = new Map<number, string>();
+    for (const [i, time] of clock.entries())
+      reference.set(
+        i,
+        'data:image/png;base64,' +
+          (await decodeStillFrame(source, time, false)).toString('base64'),
+      );
+    const previousPath = process.env.PATH;
+    const previousTrace = process.env.OPENCUT_TEST_EMBEDDED_STARTS;
+    await writeFile(count, '');
+    process.env.PATH = [tools, previousPath ?? ''].join(delimiter);
+    process.env.OPENCUT_TEST_EMBEDDED_STARTS = count;
+    try {
+      const sampler = createEmbeddedMediaSampler();
+      for (const i of [...clock.keys(), 12, 8, 34, 0]) {
+        assert.equal(
+          await sampler(source, `immutable-${origin}`, clock[i]!),
+          reference.get(i),
+          `origin ${origin}, frame ${i}`,
+        );
+      }
+      const starts = (await readFile(count, 'utf8')).trim().split('\n');
+      assert.ok(starts.length < clock.length, JSON.stringify(starts));
+      t.diagnostic(
+        `origin ${origin}: ${starts.length} codec and probe starts for ${clock.length} sequential samples`,
+      );
+
+      const abort = new AbortController();
+      const aborted = createEmbeddedMediaSampler();
+      await aborted(source, `cancelled-${origin}`, clock[0]!);
+      const pending = aborted(
+        source,
+        `cancelled-${origin}`,
+        clock[1]!,
+        abort.signal,
+      );
+      abort.abort();
+      await assert.rejects(pending, { name: 'RenderCancelledError' });
+      assert.equal(
+        await aborted(source, `cancelled-${origin}`, clock[1]!),
+        reference.get(1),
+      );
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH;
+      else process.env.PATH = previousPath;
+      if (previousTrace === undefined)
+        delete process.env.OPENCUT_TEST_EMBEDDED_STARTS;
+      else process.env.OPENCUT_TEST_EMBEDDED_STARTS = previousTrace;
+    }
+  }
+});
 
 test('native media jobs reject an incompatible protocol before opening inputs', () => {
   const { status, stdout, stderr } = spawnSync(
