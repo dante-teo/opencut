@@ -164,7 +164,10 @@ the selected stream's clock or decodes a still or frozen frame. The waveform
 decoder reads stereo audio at 48 kHz over the trimmed source range and keeps
 the largest sample magnitude across both channels in each display bin.
 Thumbnail and waveform requests have separate concurrency limits and timeouts.
-When the service is busy, the browser retries visible waveforms with increasing
+Each admitted decode owns its process group. On cancellation or timeout, it
+reaps the child before releasing the source lease and concurrency slot. Session
+shutdown drains these jobs before releasing the private source directory.
+The browser retries visible clip media after a timeout or codec failure, with
 delays up to one second. Preview playback and export use the shared renderer.
 
 Interactive frames and nearby playback windows can cancel background full

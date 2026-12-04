@@ -1,11 +1,8 @@
 use crate::{
-    clip_preview_cache::{ClipPreviewCache, MAX_BYTES},
+    clip_decode::ClipDecodes,
+    clip_preview_cache::ClipPreviewCache,
     model::Kind,
-    session::{
-        ClipPreviewKind, ClipPreviewSource, Control, LeaseRequest, PreviewRequest, Rejection,
-        Resources,
-    },
-    thumbnail, waveform,
+    session::{ClipPreviewKind, Control, LeaseRequest, PreviewRequest, Rejection, Resources},
 };
 use axum::{
     Json, Router,
@@ -24,7 +21,6 @@ use std::{collections::HashMap, convert::Infallible, io::SeekFrom, sync::Arc, ti
 use tokio::{
     io::{AsyncReadExt, AsyncSeekExt},
     sync::{Semaphore, mpsc, oneshot, watch},
-    time::timeout,
 };
 use tokio_util::io::ReaderStream;
 
@@ -38,8 +34,7 @@ pub struct Web {
     pub resources: Resources,
     pub streams: Arc<Semaphore>,
     pub clip_previews: Arc<ClipPreviewCache>,
-    pub thumbnails: Arc<Semaphore>,
-    pub waveforms: Arc<Semaphore>,
+    pub clip_decodes: ClipDecodes,
 }
 
 pub fn router(web: Web, token: &str) -> Router {
@@ -173,11 +168,6 @@ async fn clip_preview(web: Web, generation: u64, id: String, kind: ClipPreviewKi
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
-    let (slots, wait) = match kind {
-        // A queued request can outlive the animation that preloaded it.
-        ClipPreviewKind::Thumbnail(_) => (&web.thumbnails, Duration::from_secs(12)),
-        ClipPreviewKind::Waveform => (&web.waveforms, Duration::from_secs(5)),
-    };
     let slot = web.clip_previews.get(&lease.source);
     let mime = match kind {
         ClipPreviewKind::Thumbnail(_) => "image/jpeg",
@@ -185,22 +175,11 @@ async fn clip_preview(web: Web, generation: u64, id: String, kind: ClipPreviewKi
     };
     let result = slot
         .get_or_try_init(|| async {
-            let Ok(Ok(_permit)) = timeout(wait, slots.acquire()).await else {
-                return Err(StatusCode::SERVICE_UNAVAILABLE);
-            };
-            let decoded = match &lease.source {
-                ClipPreviewSource::Thumbnail(source, time) => {
-                    thumbnail::decode(source, *time).await
-                }
-                ClipPreviewSource::Waveform(source, seek, duration) => {
-                    waveform::decode(source, *seek, *duration).await
-                }
-            };
-            let bytes = decoded.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-            if bytes.as_ref().is_some_and(|bytes| bytes.len() > MAX_BYTES) {
-                return Err(StatusCode::INTERNAL_SERVER_ERROR);
-            }
-            Ok(bytes.map(Bytes::from))
+            web.clip_decodes
+                .decode(lease)
+                .await
+                .map(|bytes| bytes.map(Bytes::from))
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
         })
         .await;
     let bytes = match result {

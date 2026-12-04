@@ -1017,8 +1017,9 @@ preparation.
 Video clips show frames sampled from their trimmed source range. Stills and
 freeze frames show a single source image. On audio tracks, waveforms show
 peaks from each clip's trimmed source before timeline gain, fades, and mixing.
-Play the edit to check the mix. When the service is busy, the browser retries
-waveform requests while their clips are visible.
+Play the edit to check the mix. The browser retries temporary thumbnail and
+waveform failures while their clips are visible. Missing sources stay blank
+until the timeline changes.
 
 Saves preserve the current project time, playback intent, volume, zoom, and
 scroll position. Outlines show pending edits while each tab keeps its current

@@ -843,8 +843,14 @@ test(
       `#!/bin/sh
 export PATH="$OPENCUT_TEST_ORIGINAL_PATH"
 for argument do
-  if [ "$argument" = aresample=48000:async=1:first_pts=0 ] && mkdir "$OPENCUT_TEST_WAVEFORM_TIMEOUT" 2>/dev/null; then
-    exec sleep 15
+  if [ "$argument" = aresample=48000:async=1:first_pts=0 ]; then
+    if mkdir "$OPENCUT_TEST_WAVEFORM_TIMEOUT" 2>/dev/null; then
+      printf '%s\n' "$$" > "$OPENCUT_TEST_WAVEFORM_TIMEOUT/pid"
+      exec sleep 15
+    fi
+    if mkdir "$OPENCUT_TEST_WAVEFORM_TIMEOUT/failed" 2>/dev/null; then
+      exit 1
+    fi
   fi
 done
 exec "$OPENCUT_TEST_FFMPEG" "$@"
@@ -1061,9 +1067,11 @@ exec "$OPENCUT_TEST_FFMPEG" "$@"
       .waitFor();
     // The original canvas must paint without a zoom, scroll, or other redraw.
     assert.equal(await firstCanvas.getAttribute('data-ready'), '');
-    assert.equal(waveformAttempts, 4);
-    assert.deepEqual(waveformStatuses, [503, 503, 200]);
-    assert.ok((await stat(waveformTimeout)).isDirectory());
+    assert.equal(waveformAttempts, 5);
+    assert.deepEqual(waveformStatuses, [503, 503, 503, 200]);
+    const timedOutCodec = Number(await readFile(join(waveformTimeout, 'pid')));
+    assert.ok(timedOutCodec > 1);
+    assert.throws(() => process.kill(timedOutCodec, 0), { code: 'ESRCH' });
     await one.unroute('**/waveform/*/clip%3Atone-clip');
     const signal = await wave.evaluate((element) => {
       const canvas = element as HTMLCanvasElement;

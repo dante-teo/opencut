@@ -1,51 +1,53 @@
-use crate::model::{Rate, ThumbnailSampling, ThumbnailSource};
-use std::{process::Stdio, time::Duration};
-use tokio::{
-    process::Command,
-    time::{error::Elapsed, timeout},
+use crate::{
+    clip_decode::{DecodeJob, Failure, Reply},
+    clip_preview_cache::MAX_BYTES,
+    model::{Rate, ThumbnailSampling, ThumbnailSource},
 };
+use tokio::process::Command;
 
-pub async fn decode(source: &ThumbnailSource, time: f64) -> Result<Option<Vec<u8>>, Elapsed> {
-    // Long GOPs can require decoding several seconds of preroll twice.
-    let result = timeout(Duration::from_secs(8), async {
-        let seek = match &source.sampling {
-            ThumbnailSampling::Still => 0.0,
-            ThumbnailSampling::Video {
-                container_start,
-                stream_start,
+pub async fn decode(job: &mut DecodeJob, source: &ThumbnailSource, time: f64) -> Reply {
+    let seek = match &source.sampling {
+        ThumbnailSampling::Still => 0.0,
+        ThumbnailSampling::Video {
+            container_start,
+            stream_start,
+            time_base,
+            ..
+        } => {
+            let Some(presentation) = covering_frame(
+                job,
+                source,
+                stream_start + time,
+                *container_start,
                 time_base,
-                ..
-            } => {
-                let presentation =
-                    covering_frame(source, stream_start + time, *container_start, time_base)
-                        .await?;
-                // Seek slightly before the selected PTS so rounding does not skip it.
-                (presentation - container_start - 0.000001).max(0.0)
-            }
-        };
-        decode_jpeg(source, seek).await
-    })
-    .await;
-    if result.is_err() && std::env::var_os("OPENCUT_LIVE_TIMINGS").is_some() {
-        eprintln!("Live Preview thumbnail decode timed out");
-    }
-    result
+            )
+            .await?
+            else {
+                return Ok(None);
+            };
+            // Seek slightly before the selected PTS so rounding does not skip it.
+            (presentation - container_start - 0.000001).max(0.0)
+        }
+    };
+    decode_jpeg(job, source, seek).await
 }
 
 async fn covering_frame(
+    job: &mut DecodeJob,
     source: &ThumbnailSource,
     target: f64,
     container_start: f64,
     time_base: &Rate,
-) -> Option<f64> {
+) -> Result<Option<f64>, Failure> {
     if !target.is_finite() || time_base.numerator == 0 || time_base.denominator == 0 {
-        return None;
+        return Ok(None);
     }
     // ffprobe seeks to a keyframe and reports presentation ticks on the
     // container clock. Include preroll so the covering frame precedes the sample.
     let start = (target - 1.0).max(container_start);
     let end = target + 1.0;
-    let output = Command::new("ffprobe")
+    let mut command = Command::new("ffprobe");
+    command
         .args([
             "-v",
             "error",
@@ -65,28 +67,20 @@ async fn covering_frame(
             "-of",
             "csv=p=0",
         ])
-        .arg(&source.path)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .output()
-        .await
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
+        .arg(&source.path);
+    let output = job.capture(command, 4 * 1024 * 1024).await?;
     let at =
         |ticks: i64| (ticks as f64 * time_base.numerator as f64) / time_base.denominator as f64;
-    std::str::from_utf8(&output.stdout)
-        .ok()?
+    Ok(std::str::from_utf8(&output)
+        .map_err(|_| Failure::Codec)?
         .lines()
         .filter_map(|line| line.split(',').next()?.parse::<i64>().ok())
         .filter(|&ticks| at(ticks) <= target)
         .max()
-        .map(at)
+        .map(at))
 }
 
-async fn decode_jpeg(source: &ThumbnailSource, seek: f64) -> Option<Vec<u8>> {
+async fn decode_jpeg(job: &mut DecodeJob, source: &ThumbnailSource, seek: f64) -> Reply {
     // Accept only the pinned path and stream supplied by the compiler.
     let mut command = Command::new("ffmpeg");
     command
@@ -119,10 +113,13 @@ async fn decode_jpeg(source: &ThumbnailSource, seek: f64) -> Option<Vec<u8>> {
             "-f",
             "image2pipe",
             "pipe:1",
-        ])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    let output = command.output().await.ok()?;
-    (output.status.success() && output.stdout.starts_with(&[0xff, 0xd8])).then_some(output.stdout)
+        ]);
+    let output = job.capture(command, MAX_BYTES).await?;
+    if output.is_empty() {
+        return Ok(None);
+    }
+    if !output.starts_with(&[0xff, 0xd8]) {
+        return Err(Failure::Codec);
+    }
+    Ok(Some(output))
 }

@@ -96,7 +96,8 @@ For an ordinary footage edit, follow the media workflow below.
    essential caption, panel, watermark and coverage geometry.
 4. Open `opencut preview DEFINITION --watch --ui` for interactive browser
    review. Visible timeline clips show video and image thumbnails or waveforms
-   from the trimmed audio source. Use playback to check gains, fades, and the mix.
+   from the trimmed audio source. Temporary failures retry while clips remain
+   visible. Use playback to check gains, fades, and the mix.
    On save, the timeline animates confirmed splits, joins, additions,
    deletions, ripples, moves, replacements, trims, slips and newly added
    transitions unless reduced motion is enabled. Keep explicit clip and track
