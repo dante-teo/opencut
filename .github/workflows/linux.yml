@@ -47,6 +47,8 @@ jobs:
           node --import tsx --test --test-concurrency=1 \
             tests/integration/compositing.native.spec.ts \
             tests/integration/live-adapter.native.spec.ts
+          node --import tsx --test --test-name-pattern='raw picture codecs' \
+            tests/integration/media-engine.native.spec.ts
           node --import tsx --test --test-name-pattern='throwing .*observer|unsupported HDR' \
             tests/integration/cli-render-qa.native.spec.ts
           OPENCUT_LIVE_BROWSER_PATH=/usr/bin/chromium pnpm test:live-preview

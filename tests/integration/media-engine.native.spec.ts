@@ -217,8 +217,7 @@ setInterval(() => {}, 1000);
       await awaitCondition(() => output.length > 0);
       assert.equal(output, 'frame bytes');
       child.stdio[3]!.destroy();
-      const [, signal] = await closed;
-      assert.equal(signal, 'SIGKILL');
+      assert.deepEqual(await closed, [1, null]);
       await awaitCondition(() => hasExited(codec));
     } finally {
       child.stdio[3]!.destroy();
