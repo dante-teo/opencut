@@ -201,7 +201,9 @@ file path relative to the authored definition. See the
 - Use `opencut timeline patch --dry-run` to check frame ranges, ripple movement
   and source availability before writing a new definition. For a client note
   on one shot, use `review --source-comparison` with the delivery, definition
-  and matching report. Use a `replace-source` patch to keep the shot's timing
+  and matching report. Compare cut timing in all three panels. Trim recipes
+  shift the original panel's source position while preserving the authored rate.
+  Use a `replace-source` patch to keep the shot's timing
   while changing the take, and choose embedded audio explicitly if needed.
   Put `replace-source` before any `trim` of that clip in the same patch.
   Use `insert-dialogue` to restore a picture, cleaned audio and caption together.

@@ -8,6 +8,7 @@ import {
   planProjectRender,
   type Project,
 } from './index.js';
+import { sourceOriginNanoseconds } from './clip-timing.js';
 
 const rate = { numerator: 30, denominator: 1 };
 const time = (frame: number) => frameTime(frame, rate);
@@ -83,6 +84,44 @@ describe('constant clip speed', () => {
     const source = evaluateTimelineFrame(project, 1).activeClips[0]!.sourceTime;
     expect(source.numerator / source.denominator).toBeCloseTo(31 / 30, 8);
     expect(() => planProjectRender(project)).not.toThrow();
+  });
+
+  it('maps the signed source origin before truncating to decoder nanoseconds', () => {
+    const clip = {
+      timelineStart: { numerator: 1, denominator: 6 },
+      sourceIn: { numerator: 1, denominator: 3 },
+      sourceOut: time(90),
+    };
+    expect(sourceOriginNanoseconds(clip)).toBe(166_666_666);
+    expect(sourceOriginNanoseconds(clip, time(6))).toBe(366_666_666);
+    expect(
+      sourceOriginNanoseconds({
+        ...clip,
+        timelineStart: clip.sourceIn,
+        sourceIn: clip.timelineStart,
+      }),
+    ).toBe(-166_666_666);
+    expect(
+      sourceOriginNanoseconds({
+        ...clip,
+        speed: { numerator: 30_000, denominator: 10_010 },
+      }),
+    ).toBe(-166_167_166);
+  });
+
+  it('rejects origin overflow at the decoder boundary without rounding a valid integer', () => {
+    const clip = {
+      timelineStart: time(0),
+      sourceIn: {
+        numerator: Number.MAX_SAFE_INTEGER,
+        denominator: 1_000_000_000,
+      },
+      sourceOut: { numerator: Number.MAX_SAFE_INTEGER, denominator: 1 },
+    };
+    expect(sourceOriginNanoseconds(clip)).toBe(Number.MAX_SAFE_INTEGER);
+    expect(() => sourceOriginNanoseconds(clip, time(1))).toThrow(
+      /exceeds the exact nanosecond range/,
+    );
   });
 
   it('rejects invalid speeds, same-track collisions and fades that no longer fit', () => {

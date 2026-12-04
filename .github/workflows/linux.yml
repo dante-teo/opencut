@@ -57,6 +57,8 @@ jobs:
           node --import tsx --test --test-name-pattern='share a private copy|watch observes imports|cached revision evidence' \
             tests/integration/video-build.native.spec.ts tests/integration/video-watch.native.spec.ts \
             tests/integration/video-revision.native.spec.ts
+          node --import tsx --test --test-name-pattern='source comparison preserves' \
+            tests/integration/video-picture-revision.native.spec.ts
           OPENCUT_LIVE_BROWSER_PATH=/usr/bin/chromium pnpm test:live-preview
       - name: Render and verify the opening card
         run: |

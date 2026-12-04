@@ -801,7 +801,9 @@ opencut review approved.mp4 --source-comparison --definition edit.video.ts \
 ```
 
 Open `source-review/index.html` to play the original at the delivery
-crop and scale, the processed source, and the delivered picture. The
+crop and scale, the processed source, and the delivered picture. When
+recipes only shift the source clock, the original panel keeps the
+authored rate and applies the trim offset before sampling. The
 JSON includes source stream dimensions, frame rate, codec and bitrate
 when available. Use `--from` and `--to` for an exclusive project-frame
 range within one shot, up to 20 seconds. When a report is missing or stale,

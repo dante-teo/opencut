@@ -454,9 +454,9 @@ function validSourceOrigin(
   retiming: NonNullable<VisualTimelineClip['retiming']>,
 ) {
   return (
-    Number.isInteger(retiming.sourceOriginNs) &&
+    Number.isSafeInteger(retiming.sourceOriginNs) &&
     (retiming.localSourceOriginNs === undefined ||
-      Number.isInteger(retiming.localSourceOriginNs))
+      Number.isSafeInteger(retiming.localSourceOriginNs))
   );
 }
 

@@ -55,7 +55,9 @@ rasterizer. The renderer passes completed surfaces to the media pipeline.
 The bundled Rust Node addon provides synchronous timeline operations for the SDK,
 the planner, and the renderer. It compares rational times, maps clip source
 positions, snaps to the project frame grid, selects active clips and transitions,
-and finds keyframe segments. TypeScript shares the interpolation and easing
+and finds keyframe segments. Render planning and source review share the exact
+source mapping before converting to FFmpeg's integer nanosecond clock.
+TypeScript shares the interpolation and easing
 functions with the authoring and graphics code. The addon applies color grades
 directly to the renderer's RGBA buffer and preserves the alpha channel. It also
 partitions picture cache ranges in layer order, identifies changed intervals

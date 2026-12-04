@@ -137,14 +137,34 @@ fn js_bigint(value: BigInt) -> JsBigInt {
 /// Preserve the unreduced fraction exposed by the TypeScript SDK.
 #[napi]
 pub fn map_timeline_position(time: Time, from: Time, to: Time, rate: Time) -> SourcePosition {
+    let (numerator, denominator) = source_position_parts(time, from, to, rate);
+    SourcePosition {
+        numerator: js_bigint(numerator),
+        denominator: js_bigint(denominator),
+    }
+}
+
+fn source_position_parts(time: Time, from: Time, to: Time, rate: Time) -> (BigInt, BigInt) {
     let (elapsed, span) = difference(time, from);
     let offset_denominator = span * rate.denominator;
-    SourcePosition {
-        numerator: js_bigint(
-            elapsed * rate.numerator * to.denominator + to.numerator * &offset_denominator,
-        ),
-        denominator: js_bigint(offset_denominator * to.denominator),
+    (
+        elapsed * rate.numerator * to.denominator + to.numerator * &offset_denominator,
+        offset_denominator * to.denominator,
+    )
+}
+
+/// Quantize an exact source origin once for the FFmpeg nanosecond clock.
+#[napi]
+pub fn source_origin_nanoseconds(time: Time, from: Time, to: Time, rate: Time) -> Result<i64> {
+    if ![time, from, to, rate].into_iter().all(Time::is_safe) || rate.numerator == 0 {
+        return Err(Error::from_reason("Invalid source clock position."));
     }
+    let (numerator, denominator) = source_position_parts(time, from, to, rate);
+    let nanoseconds: BigInt = numerator * 1_000_000_000 / denominator;
+    i64::try_from(nanoseconds)
+        .ok()
+        .filter(|&value| (-MAX_SAFE..=MAX_SAFE).contains(&i128::from(value)))
+        .ok_or_else(|| Error::from_reason("Source origin exceeds the exact nanosecond range."))
 }
 
 #[napi(object)]

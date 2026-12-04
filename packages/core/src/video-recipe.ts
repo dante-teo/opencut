@@ -2,7 +2,7 @@ import { basename, dirname } from 'node:path';
 import { beautySource } from '@opencut/media';
 import { isActiveBeautyEffect, isActiveBeautyStep } from './beauty-schema.js';
 import type { BeautyRenderReport } from './beauty-report.js';
-import { rationalTime } from './time.js';
+import { addTimes, rationalTime } from './time.js';
 import type { RationalTime } from './time.js';
 import {
   interpolationTiming,
@@ -741,6 +741,35 @@ export function originalRecipeTime(
   return seconds === undefined
     ? time
     : rationalTime(BigInt(Math.round(seconds * 1_000_000)), 1_000_000n);
+}
+
+export function originalRecipeBounds(
+  sourceIn: RationalTime,
+  sourceOut: RationalTime,
+  recipe: VideoRecipeInspection | undefined,
+) {
+  const preservesRate = !(recipe?.steps ?? []).some(
+    ({ parameters }) => parameters.type === 'smoothSlowMotion',
+  );
+  if (preservesRate) {
+    const offset = originalRecipeTime({ numerator: 0, denominator: 1 }, recipe);
+    try {
+      return {
+        sourceIn: addTimes(sourceIn, offset),
+        sourceOut: addTimes(sourceOut, offset),
+        preservesRate,
+      };
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      // Keep the existing microsecond representation if the exact sum
+      // cannot cross the JSON boundary as safe integers.
+    }
+  }
+  return {
+    sourceIn: originalRecipeTime(sourceIn, recipe),
+    sourceOut: originalRecipeTime(sourceOut, recipe),
+    preservesRate,
+  };
 }
 
 export function beautyReports(recipes: readonly VideoRecipeInspection[]) {

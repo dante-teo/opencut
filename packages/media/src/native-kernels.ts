@@ -350,6 +350,7 @@ interface Kernels {
     to: Time,
     rate: Time,
   ): ExactPosition;
+  sourceOriginNanoseconds(time: Time, from: Time, to: Time, rate: Time): number;
   KeyframeChannel: new (times: Time[]) => {
     locate(
       time: Time,
