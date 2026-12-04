@@ -780,14 +780,27 @@ test('30-to-60 interpolation exposes actual presentation times and cut and capti
   const cache = file('recipes');
   const moving = file('moving.mp4');
   const cut = file('cut.mp4');
-  const nativeInterpolation = await access(
-    resolve('packages/media/dist/video-interpolate'),
-  ).then(
-    () => true,
-    () => false,
-  );
-  const width = nativeInterpolation ? 360 : 96;
-  const height = nativeInterpolation ? 480 : 128;
+  let interpolationQuality: 'fast' | 'quality' | undefined;
+  if (process.platform === 'darwin') {
+    const system = json('system', 'inspect').data;
+    const processors = system.videoToolbox?.frameProcessors;
+    if (
+      processors?.['low-latency-interpolation']?.status === 'reported-supported'
+    )
+      interpolationQuality = 'fast';
+    else if (
+      processors?.['frame-rate-conversion-quality']?.status ===
+      'reported-supported'
+    )
+      interpolationQuality = 'quality';
+    else
+      t.diagnostic(
+        'VideoToolbox interpolation unavailable. Using software-interpolated fixture frames.',
+      );
+  }
+  const nativeInterpolation = interpolationQuality !== undefined;
+  const width = nativeInterpolation ? 640 : 96;
+  const height = nativeInterpolation ? 360 : 128;
   ffmpeg([
     '-f',
     'lavfi',
@@ -838,12 +851,12 @@ test('30-to-60 interpolation exposes actual presentation times and cut and capti
                   ? 'moving-interpolated.mp4'
                   : 'moving.mp4',
               ...(rate === 60 &&
-                nativeInterpolation && {
+                interpolationQuality && {
                   recipe: [
                     {
                       type: 'interpolateFrames',
                       numerator: 60,
-                      quality: 'fast',
+                      quality: interpolationQuality,
                     },
                   ],
                 }),
