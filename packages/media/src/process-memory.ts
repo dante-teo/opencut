@@ -1,11 +1,6 @@
-import { execFile } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { inspectNativeExecutable } from './native-executable.js';
 import { MediaError } from './process.js';
 import { nativeKernels } from './native-kernels.js';
-
-type ProcessSelection =
-  { pids: readonly number[]; groups?: readonly number[] } | { group: number };
 
 const mac = process.platform === 'darwin';
 const nativeSampler = new URL('./process-memory', import.meta.url);
@@ -19,11 +14,7 @@ export async function inspectRenderMemory() {
       ...helper,
       hint: `OpenCut RSS helper: ${helper.status}. ${reinstallHint}`,
     };
-  const sampled = await new Promise<boolean>((resolve) => {
-    sampleProcessMemory({ pids: [process.pid] }, (error, bytes) =>
-      resolve(!error && bytes > 0),
-    );
-  });
+  const sampled = await sampleProcessMemory([process.pid], []).catch(() => 0);
   return sampled
     ? helper
     : {
@@ -33,69 +24,24 @@ export async function inspectRenderMemory() {
       };
 }
 
-export function sampleProcessMemory(
-  selection: ProcessSelection,
-  result: (failure: MediaError | null, bytes: number) => void,
+export async function sampleProcessMemory(
+  pids: readonly number[],
+  groups: readonly number[],
 ) {
-  const fail = (
-    cause: unknown,
-    message = cause instanceof Error ? cause.message : String(cause),
-  ) =>
-    result(
-      new MediaError(`Cannot sample native memory: ${message}`, { cause }),
-      0,
-    );
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    if (process.platform === 'linux') {
-      const [pids, groups] =
-        'group' in selection
-          ? [[], [selection.group]]
-          : [selection.pids, selection.groups ?? []];
-      const sample = nativeKernels().sampleProcessMemory(pids, groups);
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const deadline = new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error('RSS sampling timed out.')),
-          1000,
-        );
-      });
-      void Promise.race([sample, deadline])
-        .finally(() => clearTimeout(timer))
-        .then((bytes) => result(null, bytes), fail);
-      return;
-    }
-    execFile(
-      fileURLToPath(nativeSampler),
-      'group' in selection
-        ? ['group', String(selection.group)]
-        : ['pids', ...selection.pids.map(String)],
-      { timeout: 1000, maxBuffer: 1024 },
-      (error, stdout, stderr) => {
-        const diagnostic = stderr.trim();
-        if (error || diagnostic) {
-          if (error?.code === 'ENOENT')
-            fail(error, `OpenCut RSS helper is missing. ${reinstallHint}`);
-          else fail(error ?? diagnostic, diagnostic || undefined);
-          return;
-        }
-        let bytes: number;
-        try {
-          bytes = integer(stdout.trim());
-          if (!Number.isSafeInteger(bytes))
-            throw new Error('Invalid RSS total.');
-        } catch (cause) {
-          fail(cause);
-          return;
-        }
-        result(null, bytes);
-      },
-    );
+    const sample = nativeKernels().sampleProcessMemory(pids, groups);
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error('RSS sampling timed out.')),
+        1000,
+      );
+    });
+    return await Promise.race([sample, deadline]);
   } catch (cause) {
-    fail(cause);
+    const message = cause instanceof Error ? cause.message : String(cause);
+    throw new MediaError(`Cannot sample native memory: ${message}`, { cause });
+  } finally {
+    clearTimeout(timer);
   }
-}
-
-function integer(value: string) {
-  if (!/^\d+$/.test(value)) throw new Error('Invalid RSS sample.');
-  return Number(value);
 }

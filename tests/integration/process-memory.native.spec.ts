@@ -54,9 +54,9 @@ test(
 );
 
 test(
-  'Linux RSS samples detached groups and unique PIDs without starting a tool',
+  'native RSS samples detached groups and unique PIDs without starting a tool',
   {
-    skip: process.platform !== 'linux',
+    skip: !['darwin', 'linux'].includes(process.platform),
   },
   async () => {
     const child = spawn('/bin/sh', ['-c', '/bin/sleep 10 & echo "$!"; wait'], {
@@ -95,7 +95,7 @@ test(
 );
 
 test(
-  'macOS RSS helper totals the detached recipe group and tolerates exited PIDs',
+  'macOS native RSS agrees with the packaged helper',
   {
     skip: process.platform !== 'darwin',
   },
@@ -122,8 +122,13 @@ test(
       const single = await rss('pids', leader);
       const both = await rss('pids', leader, worker);
       const group = await rss('group', leader);
+      const native = await nativeKernels().sampleProcessMemory(
+        [leader, worker],
+        [leader],
+      );
       assert.ok(single > 0 && both > single && group > single);
       assert.ok(Math.abs(group - both) <= 1024 * 1024);
+      assert.ok(Math.abs(native - group) <= 1024 * 1024);
     } finally {
       process.kill(-leader, 'SIGTERM');
       await exit;

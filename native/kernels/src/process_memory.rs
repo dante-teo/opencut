@@ -1,14 +1,14 @@
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use napi::{Env, Task, bindgen_prelude::AsyncTask};
 use napi_derive::napi;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub struct MemorySample {
     pids: Vec<u32>,
     groups: Vec<u32>,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 impl Task for MemorySample {
     type Output = u64;
     type JsValue = f64;
@@ -29,7 +29,7 @@ impl Task for MemorySample {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[napi]
 pub fn sample_process_memory(pids: Vec<u32>, groups: Vec<u32>) -> AsyncTask<MemorySample> {
     AsyncTask::new(MemorySample { pids, groups })

@@ -141,9 +141,9 @@ The frame index carries integer PTS, duration, and relative presentation ticks
 with a 32 MiB limit. Node owns each completed response and retains it for the
 caller or existing cache. The Rust worker and its codec children share a private process
 group. Node enforces cancellation and timeouts, can sample that group's memory
-under the render budget, and keeps an owner pipe open. On Linux, Rust samples
-active process groups and standalone workers in one pass without starting a
-process. The sampling work runs off the Node event loop.
+under the render budget, and keeps an owner pipe open. On Linux and macOS,
+Rust samples active process groups and standalone workers together without
+starting a process. The sampling work runs off the Node event loop.
 On cancellation or parent exit, owner-pipe EOF makes the Rust worker stop
 and reap its children. A watchdog terminates the private process group if
 work fails to stop. Tool diagnostics remain on stderr.

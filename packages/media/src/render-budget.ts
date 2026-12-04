@@ -51,23 +51,7 @@ export async function withRenderBudget<T>(
     const groups = active
       .filter(([, child]) => child.group)
       .map(([pid]) => pid);
-    const selections =
-      process.platform === 'linux'
-        ? [{ pids, groups }]
-        : [
-            ...(pids.length ? [{ pids }] : []),
-            ...groups.map((group) => ({ group })),
-          ];
-    void Promise.all(
-      selections.map(
-        (selection) =>
-          new Promise<{ error: MediaError | null; bytes: number }>((resolve) =>
-            sampleProcessMemory(selection, (error, bytes) =>
-              resolve({ error, bytes }),
-            ),
-          ),
-      ),
-    ).then((results) => {
+    const finishSample = (error: MediaError | undefined, measured: number) => {
       sampling = false;
       if (
         finished ||
@@ -75,15 +59,17 @@ export async function withRenderBudget<T>(
         !active.some(([pid, child]) => children.get(pid) === child)
       )
         return;
-      const error = results.find(({ error }) => error)?.error;
-      const measured = results.reduce((total, { bytes }) => total + bytes, 0);
       if (!error && measured <= limits.maxNativeBytes) return;
       budget.nativeFailure =
         error ?? new MediaError('Render exceeded its native memory budget.');
       // A sampling result applies to the render, including siblings admitted
       // while the sample was in progress.
       for (const { stop } of children.values()) stop(budget.nativeFailure);
-    });
+    };
+    void sampleProcessMemory(pids, groups).then(
+      (bytes) => finishSample(undefined, bytes),
+      (error: MediaError) => finishSample(error, 0),
+    );
   }, 50);
   try {
     return await storage.run(budget, render);
