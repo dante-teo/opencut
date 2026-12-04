@@ -20,7 +20,7 @@ import {
   trackRenderProcess,
 } from './render-budget.js';
 
-const protocol = 5;
+const protocol = 6;
 const executable = new URL('../dist/opencut-media-engine', import.meta.url);
 const reinstall = 'Reinstall OpenCut or rebuild @opencut/media with Cargo.';
 const maxAudioBytes = 64 * 1024 * 1024;
@@ -56,6 +56,13 @@ type Job =
       input: boolean;
       maxFileBytes?: number;
     }
+  | {
+      kind: 'softwareRecipe';
+      args: string[];
+      maxFileBytes: number;
+      maxResidentBytes: number;
+      timeoutMs: number;
+    }
   | { kind: 'renderPicture'; plan: string }
   | { kind: 'verifyPictureRange'; path: string; start: number; end: number }
   | { kind: 'countVideo'; path: string };
@@ -72,13 +79,13 @@ export async function inspectMediaEngine() {
       };
 }
 
-function jobArguments(job: Job) {
+function jobArguments(job: Job, maxAllocationBytes = renderAllocationLimit()) {
   return [
     '--job',
     JSON.stringify({
       protocol,
       release: manifest.version,
-      maxAllocationBytes: renderAllocationLimit(),
+      maxAllocationBytes,
       job,
     }),
   ];
@@ -188,37 +195,16 @@ export function startPictureCodec(
 ) {
   checkRenderSignal(signal);
   const maxFileBytes = decode ? undefined : renderFileLimit();
-  const job = jobArguments({
-    kind: 'pictureCodec',
-    args,
-    input: !decode,
-    ...(maxFileBytes !== undefined && { maxFileBytes }),
-  });
-  // The raw input pipe can finish independently of the owner pipe.
-  const child = spawn(fileURLToPath(executable), job, {
-    detached: true,
-    stdio: [
-      decode ? 'ignore' : 'pipe',
-      decode || progress ? 'pipe' : 'ignore',
-      'pipe',
-      'pipe',
-    ],
-    windowsHide: true,
-  });
-  const worker = superviseNativeJob(child, child.stdio[3]!, signal, 16384);
-  if (progress)
-    child.stdout!.on('data', (chunk: Buffer) => {
-      if (worker.stopping || signal.aborted) return;
-      try {
-        progress(chunk);
-      } catch (cause) {
-        worker.stop(
-          new MediaError('OpenCut transform progress handler failed.', {
-            cause,
-          }),
-        );
-      }
-    });
+  const { child, worker } = startOwnedCodec(
+    {
+      kind: 'pictureCodec',
+      args,
+      input: !decode,
+      ...(maxFileBytes !== undefined && { maxFileBytes }),
+    },
+    signal,
+    progress,
+  );
   const closed = worker.done.then(
     ({ code, killedBy, diagnostics, failure, spawnError }) => {
       if (exceededFileLimit(killedBy, diagnostics))
@@ -232,6 +218,70 @@ export function startPictureCodec(
     },
   );
   return { child, closed };
+}
+
+function startOwnedCodec(
+  job: Extract<Job, { kind: 'pictureCodec' | 'softwareRecipe' }>,
+  signal: AbortSignal,
+  progress?: (chunk: Buffer) => void,
+  maxAllocationBytes?: number,
+) {
+  const recipe = job.kind === 'softwareRecipe';
+  const input = !recipe && job.input;
+  // Raw picture input can finish independently of the owner pipe.
+  const child = spawn(
+    fileURLToPath(executable),
+    jobArguments(job, maxAllocationBytes),
+    {
+      detached: true,
+      stdio: [
+        input ? 'pipe' : 'ignore',
+        !input || progress ? 'pipe' : 'ignore',
+        'pipe',
+        'pipe',
+      ],
+      windowsHide: true,
+    },
+  );
+  const worker = superviseNativeJob(
+    child,
+    child.stdio[3]!,
+    signal,
+    recipe ? 8192 : 16384,
+  );
+  if (progress)
+    child.stdout!.on('data', (chunk: Buffer) => {
+      if (worker.stopping || signal.aborted) return;
+      try {
+        progress(chunk);
+      } catch (cause) {
+        worker.stop(
+          new MediaError(
+            recipe
+              ? 'OpenCut recipe progress handler failed.'
+              : 'OpenCut transform progress handler failed.',
+            { cause },
+          ),
+        );
+      }
+    });
+  return { child, worker };
+}
+
+export async function runSoftwareRecipeCodec(
+  job: Extract<Job, { kind: 'softwareRecipe' }>,
+  maxAllocationBytes: number,
+  signal: AbortSignal,
+  progress: (chunk: Buffer) => void,
+) {
+  checkRenderSignal(signal);
+  const { worker } = startOwnedCodec(job, signal, progress, maxAllocationBytes);
+  // The native deadline owns codec cleanup. Keep a watchdog for a hung owner.
+  const timeout = setTimeout(
+    () => worker.stop(new MediaError('Recipe step exceeded its time limit.')),
+    job.timeoutMs + 1000,
+  );
+  return await worker.done.finally(() => clearTimeout(timeout));
 }
 
 async function runMediaJob(

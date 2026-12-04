@@ -108,6 +108,9 @@ active process groups and standalone workers in one process-table sample.
 On cancellation or parent exit, owner-pipe EOF makes the Rust worker stop
 and reap its codec. A watchdog terminates the private process group if
 work fails to stop. Tool diagnostics remain on stderr.
+Software recipe jobs use this owner and enforce their deadline and process
+RSS limit in Rust. The codec receives the per-file byte limit directly.
+The renderer still meters cumulative scratch writes at the job level.
 
 A short-lived executable fits these jobs because each consumes one
 prepared source and produces a bounded result. It links against the

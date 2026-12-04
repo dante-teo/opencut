@@ -42,6 +42,7 @@ pub fn codec(
     allocation: Option<u32>,
     input: bool,
     max_file_bytes: Option<u64>,
+    limits: Option<crate::owned_codec::Limits>,
 ) -> Result<()> {
     let mut command = ffmpeg(allocation, max_file_bytes)?;
     command
@@ -54,9 +55,14 @@ pub fn codec(
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit());
     crate::owned_codec::start(&mut command)?;
-    let status = crate::owned_codec::wait()?;
+    let kind = if limits.is_some() {
+        "recipe step"
+    } else {
+        "picture codec"
+    };
+    let status = crate::owned_codec::wait_with_limits(limits)?;
     if !status.success() {
-        return Err(format!("FFmpeg picture codec failed ({status}).").into());
+        return Err(format!("FFmpeg {kind} failed ({status}).").into());
     }
     Ok(())
 }

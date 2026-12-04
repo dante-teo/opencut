@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { cpus, release, version } from 'node:os';
 import { MediaError, checkRenderSignal, runMediaTool } from './process.js';
+import { runSoftwareRecipeCodec } from './media-engine.js';
 import { sampleProcessMemory } from './process-memory.js';
 import { renderDiskBudgetError, renderFileLimit } from './render-budget.js';
 
@@ -28,15 +29,13 @@ type NativeRecipePipeline = {
   encoder: string[];
 };
 
-function ffmpegLimits(limits: RecipeProcessLimits, maxAllocationBytes: number) {
+function ffmpegLimits(limits: RecipeProcessLimits) {
   return [
     '-nostdin',
     '-hide_banner',
     '-loglevel',
     'error',
     '-xerror',
-    '-max_alloc',
-    String(maxAllocationBytes),
     '-filter_threads',
     '1',
     '-filter_complex_threads',
@@ -50,6 +49,50 @@ function ffmpegLimits(limits: RecipeProcessLimits, maxAllocationBytes: number) {
   ];
 }
 
+function recipeProgress(onTime: (seconds: number) => void) {
+  let pending = '';
+  return (chunk: Buffer) => {
+    const lines = (pending + chunk.toString('utf8')).split('\n');
+    pending = lines.pop()!.slice(-1024);
+    for (const line of lines) {
+      const time = /^out_time_us=(\d+)/.exec(line);
+      if (time) onTime(Number(time[1]) / 1_000_000);
+    }
+  };
+}
+
+function recipeFileLimit(
+  limits: RecipeProcessLimits,
+  exportFileLimit: number | undefined,
+) {
+  return exportFileLimit !== undefined &&
+    exportFileLimit <= limits.maxTemporaryBytes
+    ? renderDiskBudgetError('processing a media recipe')
+    : new MediaError('Recipe step exceeded its temporary file limit.');
+}
+
+function recipeFailure(
+  label: string,
+  status: number | string | null,
+  diagnostic: string,
+  maxAllocationBytes: number,
+) {
+  const error = new MediaError(
+    `${label} failed: ${diagnostic.trim() || status}`,
+  );
+  // FFmpeg's allocation cap can reject a packet before the RSS sampler sees
+  // an overage. Classify only requests above the actual cap.
+  const refusedAllocation =
+    typeof status === 'number' &&
+    status !== 0 &&
+    [...diagnostic.matchAll(failedPacketAllocation)].some(
+      ([, size]) => Number(size) > maxAllocationBytes,
+    );
+  return refusedAllocation
+    ? new MediaError(nativeMemoryLimitMessage, { cause: error })
+    : error;
+}
+
 export async function runRecipeProcess(
   invocation: string[] | NativeRecipePipeline,
   limits: RecipeProcessLimits,
@@ -57,24 +100,65 @@ export async function runRecipeProcess(
   onTime: (seconds: number) => void,
 ) {
   checkRenderSignal(signal);
-  const pipeline = !Array.isArray(invocation);
   const exportFileLimit = renderFileLimit();
-  if (
-    !pipeline &&
-    process.platform !== 'darwin' &&
-    process.platform !== 'linux'
-  )
-    throw new MediaError('Bounded recipe processing requires macOS or Linux.');
   const maxAllocationBytes = Math.min(limits.maxNativeBytes, 2_147_483_647);
-  const ffmpeg = ffmpegLimits(limits, maxAllocationBytes);
-  let command = 'exec ffmpeg "$@" </dev/null 3<&-';
-  let args: string[];
-  if (pipeline) {
-    const { timingPipe, decoder, worker, encoder } = invocation;
-    const decode = [...ffmpeg, ...decoder];
-    // Pair the raw stream with one timing record per frame. The shell opens
-    // the metadata pipe before exec so a decoder startup failure closes it.
-    command = `
+  const onChunk = recipeProgress(onTime);
+  if (Array.isArray(invocation)) {
+    if (process.platform !== 'darwin' && process.platform !== 'linux')
+      throw new MediaError(
+        'Bounded recipe processing requires macOS or Linux.',
+      );
+    const { code, killedBy, diagnostics, failure, spawnError } =
+      await runSoftwareRecipeCodec(
+        {
+          kind: 'softwareRecipe',
+          args: [...ffmpegLimits(limits), ...progress, ...invocation],
+          maxFileBytes: Math.floor(
+            Math.min(limits.maxTemporaryBytes, exportFileLimit ?? Infinity),
+          ),
+          maxResidentBytes: limits.maxNativeBytes,
+          timeoutMs: limits.timeoutMs,
+        },
+        maxAllocationBytes,
+        signal,
+        onChunk,
+      );
+    signal.throwIfAborted();
+    if (failure) throw failure;
+    if (spawnError)
+      throw new MediaError(
+        'Cannot launch the OpenCut media engine for a recipe.',
+        { cause: spawnError },
+      );
+    if (code === 81)
+      throw new MediaError('Recipe step exceeded its time limit.');
+    if (code === 82) throw new MediaError(nativeMemoryLimitMessage);
+    if (code === 83) throw new MediaError(diagnostics.split('\n').at(-1));
+    if (
+      killedBy === 'SIGXFSZ' ||
+      /File too large|File ?size limit exceeded|signal: 25\b/i.test(diagnostics)
+    )
+      throw recipeFileLimit(limits, exportFileLimit);
+    if (code !== 0 || diagnostics)
+      throw recipeFailure(
+        'FFmpeg recipe step',
+        killedBy ?? code,
+        diagnostics,
+        maxAllocationBytes,
+      );
+    return;
+  }
+
+  const { timingPipe, decoder, worker, encoder, label } = invocation;
+  const ffmpeg = [
+    '-max_alloc',
+    String(maxAllocationBytes),
+    ...ffmpegLimits(limits),
+  ];
+  const decode = [...ffmpeg, ...decoder];
+  // Pair the raw stream with one timing record per frame. The shell opens
+  // the metadata pipe before exec so a decoder startup failure closes it.
+  const command = `
       set -o pipefail
       fifo=$1
       worker=$2
@@ -91,20 +175,17 @@ export async function runRecipeProcess(
         OS_ACTIVITY_MODE=disable "$worker" "\${native[@]}" 3<"$fifo" |
         ffmpeg "$@" 3<&-
     `;
-    args = [
-      timingPipe,
-      worker.executable,
-      String(worker.args.length),
-      String(decode.length),
-      ...worker.args,
-      ...decode,
-      ...ffmpeg,
-      ...progress,
-      ...encoder,
-    ];
-  } else {
-    args = [...ffmpeg, ...progress, ...invocation];
-  }
+  const args = [
+    timingPipe,
+    worker.executable,
+    String(worker.args.length),
+    String(decode.length),
+    ...worker.args,
+    ...decode,
+    ...ffmpeg,
+    ...progress,
+    ...encoder,
+  ];
   // The caller holds stdin open. EOF kills the group even after a caller SIGKILL.
   const launch = `
     ulimit -f "$1" || exit 125
@@ -115,7 +196,7 @@ export async function runRecipeProcess(
   `;
   await new Promise<void>((resolve, reject) => {
     const child = spawn(
-      pipeline ? '/bin/bash' : '/bin/sh',
+      '/bin/bash',
       [
         '-c',
         launch,
@@ -126,7 +207,6 @@ export async function runRecipeProcess(
       { detached: true, stdio: ['pipe', 'pipe', 'pipe'] },
     );
     let diagnostic = '';
-    let pending = '';
     let failure: unknown;
     let killTimer: NodeJS.Timeout | undefined;
     let sampling = false;
@@ -158,26 +238,18 @@ export async function runRecipeProcess(
     const monitor = setInterval(() => {
       if (sampling || failure || child.pid === undefined) return;
       sampling = true;
-      sampleProcessMemory(
-        pipeline ? { group: child.pid } : { pids: [child.pid] },
-        (error, bytes) => {
-          sampling = false;
-          if (closed) return;
-          if (error) stop(error);
-          else if (bytes > limits.maxNativeBytes)
-            stop(new MediaError(nativeMemoryLimitMessage));
-        },
-      );
+      sampleProcessMemory({ group: child.pid }, (error, bytes) => {
+        sampling = false;
+        if (closed) return;
+        if (error) stop(error);
+        else if (bytes > limits.maxNativeBytes)
+          stop(new MediaError(nativeMemoryLimitMessage));
+      });
     }, 50);
     child.stdout.on('data', (chunk: Buffer) => {
       if (failure) return;
-      const lines = (pending + chunk.toString('utf8')).split('\n');
-      pending = lines.pop()!.slice(-1024);
       try {
-        for (const line of lines) {
-          const time = /^out_time_us=(\d+)/.exec(line);
-          if (time) onTime(Number(time[1]) / 1_000_000);
-        }
+        onChunk(chunk);
       } catch (cause) {
         stop(
           new MediaError('OpenCut recipe progress handler failed.', { cause }),
@@ -206,30 +278,12 @@ export async function runRecipeProcess(
         sig === 'SIGXFSZ' ||
         /File too large|File ?size limit exceeded/i.test(diagnostic)
       )
+        reject(recipeFileLimit(limits, exportFileLimit));
+      else if (code !== 0)
         reject(
-          exportFileLimit !== undefined &&
-            exportFileLimit <= limits.maxTemporaryBytes
-            ? renderDiskBudgetError('processing a media recipe')
-            : new MediaError('Recipe step exceeded its temporary file limit.'),
+          recipeFailure(label, sig ?? code, diagnostic, maxAllocationBytes),
         );
-      else if (code !== 0 || (!pipeline && diagnostic)) {
-        const error = new MediaError(
-          `${pipeline ? invocation.label : 'FFmpeg recipe step'} failed: ${diagnostic.trim() || sig || code}`,
-        );
-        // FFmpeg's per-allocation cap can reject a packet before the RSS
-        // sampler sees an overage. Only classify requests above the actual cap.
-        const refusedAllocation =
-          code !== null &&
-          code !== 0 &&
-          [...diagnostic.matchAll(failedPacketAllocation)].some(
-            ([, size]) => Number(size) > maxAllocationBytes,
-          );
-        reject(
-          refusedAllocation
-            ? new MediaError(nativeMemoryLimitMessage, { cause: error })
-            : error,
-        );
-      } else resolve();
+      else resolve();
     });
     signal.addEventListener('abort', cancel, { once: true });
     if (signal.aborted) cancel();

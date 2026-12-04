@@ -11,10 +11,11 @@ use std::error::Error;
 use std::io::{self, BufWriter, Write};
 use std::path::PathBuf;
 use std::process::{self, ChildStdout, Command, Stdio};
+use std::time::Duration;
 
 use serde::Deserialize;
 
-const PROTOCOL: u32 = 5;
+const PROTOCOL: u32 = 6;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 #[derive(Deserialize)]
@@ -64,6 +65,12 @@ enum Job {
         args: Vec<String>,
         input: bool,
         max_file_bytes: Option<u64>,
+    },
+    SoftwareRecipe {
+        args: Vec<String>,
+        max_file_bytes: u64,
+        max_resident_bytes: u64,
+        timeout_ms: u64,
     },
     RenderPicture {
         plan: PathBuf,
@@ -144,7 +151,10 @@ fn run() -> Result<()> {
                 )
                 .into());
             }
-            owned_codec::watch_owner(matches!(&request.job, Job::PictureCodec { .. }))?;
+            owned_codec::watch_owner(matches!(
+                &request.job,
+                Job::PictureCodec { .. } | Job::SoftwareRecipe { .. }
+            ))?;
             let limit = request.max_allocation_bytes;
             let mut output = BufWriter::with_capacity(64 * 1024, io::stdout().lock());
             match request.job {
@@ -265,7 +275,24 @@ fn run() -> Result<()> {
                     input,
                     max_file_bytes,
                 } => {
-                    picture_render::codec(args, limit, input, max_file_bytes)?;
+                    picture_render::codec(args, limit, input, max_file_bytes, None)?;
+                }
+                Job::SoftwareRecipe {
+                    args,
+                    max_file_bytes,
+                    max_resident_bytes,
+                    timeout_ms,
+                } => {
+                    picture_render::codec(
+                        args,
+                        limit,
+                        false,
+                        Some(max_file_bytes),
+                        Some(owned_codec::Limits {
+                            timeout: Duration::from_millis(timeout_ms),
+                            resident_bytes: max_resident_bytes,
+                        }),
+                    )?;
                 }
                 Job::RenderPicture { plan } => {
                     picture_render::render(&plan, limit, &mut output)?;
@@ -313,6 +340,9 @@ fn run() -> Result<()> {
 fn main() {
     if let Err(err) = run() {
         eprintln!("{err}");
-        process::exit(1);
+        process::exit(
+            err.downcast_ref::<owned_codec::LimitError>()
+                .map_or(1, owned_codec::LimitError::exit_code),
+        );
     }
 }

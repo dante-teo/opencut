@@ -324,3 +324,81 @@ if (args.includes('-count_frames')) {
     }
   },
 );
+
+test('software recipe jobs enforce file, memory, and time limits and reap their codec', async (t) => {
+  await mkdir(fixtureDirectory, { recursive: true });
+  const directory = await mkdtemp(join(fixtureDirectory, 'recipe-owner-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const marker = join(directory, 'codec.pid');
+  const output = join(directory, 'media.bin');
+  await writeFile(
+    join(directory, 'ffmpeg'),
+    `#!/usr/bin/env node
+import { writeFileSync } from 'node:fs';
+const { OPENCUT_TEST_RECIPE_MODE: mode, OPENCUT_TEST_RECIPE_PID: marker,
+        OPENCUT_TEST_RECIPE_OUTPUT: output } = process.env;
+writeFileSync(marker, String(process.pid));
+if (mode === 'write') {
+  writeFileSync(output, Buffer.alloc(48 * 1024, 42));
+} else {
+  if (mode === 'memory') globalThis.memory = Buffer.alloc(128 * 1024 * 1024, 42);
+  setInterval(() => {}, 1000);
+}
+`,
+    { mode: 0o755 },
+  );
+  const [release, protocol] = execFileSync(engine, ['--protocol'], {
+    encoding: 'utf8',
+  })
+    .trim()
+    .split(' ');
+  for (const [mode, code] of [
+    ['write', 0],
+    ['memory', 82],
+    ['deadline', 81],
+  ] as const) {
+    await rm(marker, { force: true });
+    const child = spawn(
+      engine,
+      [
+        '--job',
+        JSON.stringify({
+          protocol: Number(protocol),
+          release,
+          job: {
+            kind: 'softwareRecipe',
+            args: [],
+            maxFileBytes: 64 * 1024,
+            maxResidentBytes: (mode === 'memory' ? 96 : 512) * 1024 ** 2,
+            timeoutMs: mode === 'deadline' ? 500 : 5000,
+          },
+        }),
+      ],
+      {
+        detached: true,
+        stdio: ['ignore', 'ignore', 'pipe', 'pipe'],
+        env: {
+          ...process.env,
+          PATH: [directory, process.env.PATH ?? ''].join(delimiter),
+          OPENCUT_TEST_RECIPE_MODE: mode,
+          OPENCUT_TEST_RECIPE_PID: marker,
+          OPENCUT_TEST_RECIPE_OUTPUT: output,
+        },
+      },
+    );
+    let diagnostics = '';
+    child.stderr!.setEncoding('utf8').on('data', (chunk: string) => {
+      diagnostics += chunk;
+    });
+    const closed = once(child, 'close');
+    try {
+      assert.deepEqual(await closed, [code, null], diagnostics);
+      const pid = Number(await readFile(marker, 'utf8'));
+      assert.ok(pid > 0 && hasExited(pid), `unreaped codec in ${mode}`);
+    } finally {
+      child.stdio[3]!.destroy();
+      await closed;
+    }
+  }
+  assert.equal((await stat(output)).size, 48 * 1024);
+});
