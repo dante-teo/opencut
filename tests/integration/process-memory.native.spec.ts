@@ -13,6 +13,20 @@ const helper = fileURLToPath(
   new URL('../../packages/media/dist/process-memory', import.meta.url),
 );
 
+function spawnResidentGroup() {
+  return spawn(
+    '/bin/sh',
+    [
+      '-c',
+      '"$1" -e "$2" & wait',
+      'opencut-rss-test',
+      process.execPath,
+      'const resident = Buffer.alloc(8 * 1024 ** 2, 1); setInterval(() => resident[0], 10_000); console.log(process.pid);',
+    ],
+    { detached: true, stdio: ['ignore', 'pipe', 'inherit'] },
+  );
+}
+
 test(
   'a render memory failure reaps its worker and closes the job to further work',
   {
@@ -59,10 +73,7 @@ test(
     skip: !['darwin', 'linux'].includes(process.platform),
   },
   async () => {
-    const child = spawn('/bin/sh', ['-c', '/bin/sleep 10 & echo "$!"; wait'], {
-      detached: true,
-      stdio: ['ignore', 'pipe', 'inherit'],
-    });
+    const child = spawnResidentGroup();
     const exit = once(child, 'exit');
     const signal = AbortSignal.timeout(5_000);
     const { sampleProcessMemory } = nativeKernels();
@@ -100,10 +111,7 @@ test(
     skip: process.platform !== 'darwin',
   },
   async () => {
-    const child = spawn('/bin/sh', ['-c', '/bin/sleep 10 & echo "$!"; wait'], {
-      detached: true,
-      stdio: ['ignore', 'pipe', 'inherit'],
-    });
+    const child = spawnResidentGroup();
     const exit = once(child, 'exit');
     const signal = AbortSignal.timeout(5_000);
     async function rss(mode: 'pids' | 'group', ...pids: number[]) {
@@ -115,10 +123,12 @@ test(
     }
     assert.ok(child.pid);
     const leader = child.pid;
+    let worker: number | undefined;
     try {
       const [chunk] = await once(child.stdout, 'data', { signal });
-      const worker = Number(chunk.toString().trim());
-      assert.ok(Number.isSafeInteger(worker) && worker > 1);
+      const reported = Number(chunk.toString().trim());
+      assert.ok(Number.isSafeInteger(reported) && reported > 1);
+      worker = reported;
       const single = await rss('pids', leader);
       const both = await rss('pids', leader, worker);
       const group = await rss('group', leader);
@@ -130,7 +140,8 @@ test(
       assert.ok(Math.abs(group - both) <= 1024 * 1024);
       assert.ok(Math.abs(native - group) <= 1024 * 1024);
     } finally {
-      process.kill(-leader, 'SIGTERM');
+      if (worker && child.exitCode === null) process.kill(worker, 'SIGTERM');
+      if (!worker) process.kill(-leader, 'SIGTERM');
       await exit;
     }
     assert.equal(await rss('pids', leader), 0);
