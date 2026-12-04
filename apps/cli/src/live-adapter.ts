@@ -290,11 +290,16 @@ async function execute(command: Command, signal: AbortSignal) {
   handle.command = command;
   if (command.op === 'resolve') {
     verifyInputs(handle);
-    if (handle.evaluated.empty) {
-      const { timeline } = handle.evaluated;
+    const { evaluated } = handle;
+    if (evaluated.empty) {
+      const { timeline } = evaluated;
       return { timeline, revision: hashJson(timeline) };
     }
-    const video = await handle.evaluated.resolve(signal);
+    const video = await withDefaultRenderBudget(
+      signal,
+      () => evaluated.resolve(signal),
+      { maxTemporaryBytes },
+    );
     verifyInputs(handle);
     const pinnedPlan = await video.resolveRender();
     const { sourceMetadata, ...plan } = pinnedPlan;

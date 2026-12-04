@@ -1067,6 +1067,9 @@ complete preview as it becomes available. Window boundaries can briefly buffer
 while the next file loads.
 
 Each session caps the space used by source snapshots and playback files.
+Each revision resolution also limits new recipe output written to scratch.
+Verified recipe cache hits and the private source snapshots have separate
+accounting.
 If files in use temporarily leave too little room for the complete preview,
 the service retries when enough space becomes available. Still frames and
 short windows keep priority. If the complete file itself exceeds the cache

@@ -158,6 +158,9 @@ worker, and encoder through frame pipes and a separate scene timing pipe. A
 startup error or failed stage stops and reaps the other stages. Recipe children
 inherit the lower of the recipe and enclosing render file limits.
 The renderer still meters cumulative scratch writes at the job level.
+During Live Preview, recipe materialization and playback rendering run
+under the same per-operation render policy. The session separately accounts
+for its retained source snapshots and playback media.
 Rust derives the default worker and memory limits from host capacity. On
 Linux it caps them at the CPU availability and the smallest visible cgroup
 v2 memory limit. The system report still shows installed memory separately.

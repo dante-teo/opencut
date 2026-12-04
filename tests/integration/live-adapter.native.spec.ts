@@ -21,7 +21,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import type { Snapshot } from '../../apps/preview-web/src/protocol.js';
 import { fixtureDirectory } from '../fixture-paths.js';
-import { ffmpeg } from './media-comparison.js';
+import { command, ffmpeg } from './media-comparison.js';
 
 async function thumbnailService(
   t: TestContext,
@@ -383,25 +383,91 @@ exec "$OPENCUT_THUMBNAIL_TEST_FFMPEG" "$@"
   },
 );
 
+function liveAdapter(
+  t: TestContext,
+  directory: string,
+  file: string,
+  renderBudget: number,
+  sourceBudget: number,
+) {
+  const cacheDirectory = join(directory, 'recipes');
+  const child = spawn(
+    process.execPath,
+    [
+      resolve('apps/cli/dist/live-adapter.js'),
+      JSON.stringify({
+        file,
+        watchFiles: [],
+        values: {},
+        size: 96,
+        quality: 'fast',
+        processing: { cacheDirectory },
+      }),
+      directory,
+    ],
+    {
+      stdio: ['pipe', 'pipe', 'inherit'],
+      env: {
+        ...process.env,
+        TMPDIR: directory,
+        OPENCUT_LIVE_SOURCE_BYTES: String(sourceBudget),
+        OPENCUT_LIVE_RENDER_BYTES: String(renderBudget),
+      },
+    },
+  );
+  const closed = once(child, 'close');
+  t.after(async () => {
+    child.stdin.end();
+    await closed;
+  });
+  const replies = createInterface({ input: child.stdout })[
+    Symbol.asyncIterator
+  ]();
+  type Reply = {
+    requestId: number;
+    event: 'input' | 'done' | 'error';
+    message?: string;
+    result?: { width?: number; height?: number };
+  };
+  let requestId = 0;
+  async function replyTo(op: string, start = 0, end = 0) {
+    const id = ++requestId;
+    child.stdin.write(
+      JSON.stringify({
+        protocol: 1,
+        requestId: id,
+        generation: 1,
+        op,
+        start,
+        end,
+      }) + '\n',
+    );
+    for (;;) {
+      const reply = await replies.next();
+      assert.ok(!reply.done, 'Live Preview adapter closed before replying');
+      const value = JSON.parse(reply.value) as Reply;
+      assert.equal(value.requestId, id);
+      if (value.event === 'input') continue;
+      return value;
+    }
+  }
+
+  return { cacheDirectory, replyTo };
+}
+
 test(
   'Live Preview renders stills, windows, and full playback from the same budgeted source snapshot',
-  {
-    timeout: 30_000,
-  },
+  { timeout: 30_000 },
   async (t) => {
     await mkdir(fixtureDirectory, { recursive: true });
     const directory = await mkdtemp(join(fixtureDirectory, 'live-pinned-'));
     t.after(() => rm(directory, { recursive: true, force: true }));
     const source = join(directory, 'source.mp4');
-    await promisify(execFile)(process.env.FFMPEG_PATH ?? 'ffmpeg', [
-      '-v',
-      'error',
+    ffmpeg([
       '-f',
       'lavfi',
       '-i',
-      'color=red:size=96x64:rate=12',
-      '-t',
-      '2',
+      'color=red:size=96x64:rate=12:d=2',
       '-c:v',
       'libx264',
       '-pix_fmt',
@@ -420,70 +486,17 @@ test(
       ],
     };
     await writeFile(file, 'export default ' + JSON.stringify(definition));
-    const child = spawn(
-      process.execPath,
-      [
-        resolve('apps/cli/dist/live-adapter.js'),
-        JSON.stringify({
-          file,
-          watchFiles: [],
-          values: {},
-          size: 96,
-          quality: 'fast',
-          processing: {},
-        }),
-        directory,
-      ],
-      {
-        stdio: ['pipe', 'pipe', 'inherit'],
-        env: {
-          ...process.env,
-          TMPDIR: directory,
-          OPENCUT_LIVE_SOURCE_BYTES: String(renderBudget * 4),
-          OPENCUT_LIVE_RENDER_BYTES: String(renderBudget),
-        },
-      },
+    const { replyTo } = liveAdapter(
+      t,
+      directory,
+      file,
+      renderBudget,
+      renderBudget * 4,
     );
-    const closed = once(child, 'close');
-    t.after(async () => {
-      child.stdin.end();
-      await closed;
-    });
-    const replies = createInterface({ input: child.stdout })[
-      Symbol.asyncIterator
-    ]();
-    type Reply = {
-      requestId: number;
-      event: 'input' | 'done' | 'error';
-      message?: string;
-      result?: { width?: number; height?: number };
-    };
-    let requestId = 0;
-    async function request(op: string, start = 0, end = 0) {
-      const id = ++requestId;
-      child.stdin.write(
-        JSON.stringify({
-          protocol: 1,
-          requestId: id,
-          generation: 1,
-          op,
-          start,
-          end,
-        }) + '\n',
-      );
-      for (;;) {
-        const reply = await replies.next();
-        assert.ok(!reply.done, 'Live Preview adapter closed before replying');
-        const value = JSON.parse(reply.value) as Reply;
-        assert.equal(value.requestId, id);
-        if (value.event === 'input') continue;
-        assert.equal(value.event, 'done', value.message);
-        return value.result;
-      }
+    for (const op of ['evaluate', 'resolve']) {
+      const reply = await replyTo(op);
+      assert.equal(reply.event, 'done', reply.message);
     }
-
-    await request('evaluate');
-    await request('resolve');
     // Changing the authored path cannot affect the already-resolved revision.
     await rm(source);
     for (const [op, start, end, extension] of [
@@ -491,12 +504,78 @@ test(
       ['window', 10, 14, 'mp4'],
       ['full', 0, 24, 'mp4'],
     ] as const) {
-      const output = await request(op, start, end);
+      const reply = await replyTo(op, start, end);
+      assert.equal(reply.event, 'done', reply.message);
+      const output = reply.result;
       assert.deepEqual([output?.width, output?.height], [96, 64]);
       const info = await stat(
-        join(directory, 'media-' + requestId + '.' + extension),
+        join(directory, 'media-' + reply.requestId + '.' + extension),
       );
       assert.ok(info.size > 0 && info.size < renderBudget);
     }
+  },
+);
+
+test(
+  'Live Preview bounds recipe writes during revision resolution',
+  { timeout: 20_000 },
+  async (t) => {
+    if (
+      !command('ffmpeg', ['-hide_banner', '-h', 'full']).includes(
+        'filter_buffered_frames',
+      )
+    ) {
+      t.skip(
+        'This FFmpeg lacks the filter buffer limit required by software recipes.',
+      );
+      return;
+    }
+    await mkdir(fixtureDirectory, { recursive: true });
+    const directory = await mkdtemp(
+      join(fixtureDirectory, 'live-recipe-budget-'),
+    );
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    ffmpeg([
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc2=s=128x96:r=12:d=2',
+      '-c:v',
+      'libx264',
+      join(directory, 'source.mp4'),
+    ]);
+    const file = join(directory, 'edit.video.ts');
+    await writeFile(
+      file,
+      `export default {
+    canvas: { width: 96, height: 64, frameRate: 12, durationFrames: 24 },
+    assets: { input: { kind: 'video', path: 'source.mp4', recipe: [{ type: 'resize', width: 96, height: 64 }] } },
+    tracks: [{ type: 'video', clips: [{ asset: 'input', at: 0, sourceOut: 24 }] }],
+  };`,
+    );
+    const { replyTo, cacheDirectory } = liveAdapter(
+      t,
+      directory,
+      file,
+      1024,
+      32 * 1024 * 1024,
+    );
+    const declared = await replyTo('evaluate');
+    assert.equal(declared.event, 'done', declared.message);
+    const resolved = await replyTo('resolve');
+    assert.equal(resolved.event, 'error', JSON.stringify(resolved));
+    assert.match(resolved.message ?? '', /temporary disk budget/i);
+    assert.deepEqual(
+      (await readdir(cacheDirectory)).filter(
+        (name) => !name.startsWith('.lock-'),
+      ),
+      [],
+    );
+    assert.equal((await replyTo('release')).event, 'done');
+    assert.ok(
+      !(await readdir(directory, { recursive: true })).some((name) =>
+        name.startsWith('adapter/sources/'),
+      ),
+    );
   },
 );
