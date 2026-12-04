@@ -36,6 +36,22 @@ const reportSchema = z.object({
   preflight: z.object({ event: z.string() }).optional(),
   verification: z.object({ completeDecode: z.boolean() }).optional(),
   outputFingerprint: z.unknown().optional(),
+  build: z
+    .object({
+      render: z
+        .object({ quality: z.enum(['fast', 'quality', 'maximum']).optional() })
+        .optional(),
+    })
+    .optional()
+    .catch(undefined),
+  revisionEvidence: z
+    .object({
+      settings: z.object({
+        quality: z.enum(['fast', 'quality', 'maximum']).optional(),
+      }),
+    })
+    .optional()
+    .catch(undefined),
 });
 
 export async function readDeliveryReport(
@@ -82,7 +98,14 @@ export async function readDeliveryReport(
       );
   }
   const output = fromReport(report.path);
-  const delivery = { reportPath, output };
+  const delivery = {
+    reportPath,
+    output,
+    definitionVerified: report.definitionPath !== undefined,
+    quality:
+      report.build?.render?.quality ??
+      report.revisionEvidence?.settings.quality,
+  };
   const expected = fileFingerprintSchema.safeParse(report.outputFingerprint);
   if (!expected.success)
     return {
@@ -92,6 +115,8 @@ export async function readDeliveryReport(
   const actual = await inspectOutputFingerprint(output, signal);
   return {
     ...delivery,
+    fingerprint: expected.data,
+    observedIdentity: actual?.identity,
     reason: !actual
       ? 'missing-or-unreadable-output'
       : matchesFingerprint(actual, expected.data)
@@ -153,7 +178,7 @@ export type PublishVideoDelivery = <Result extends DeliveryResult>(
 export class DeliveryPublicationError extends MediaError {}
 
 export async function withVideoDeliveryReport<T extends DeliveryResult>(
-  video: Pick<CompiledVideo, 'path' | 'project'>,
+  video: Pick<CompiledVideo, 'path' | 'project' | 'definition' | 'recipes'>,
   output: string,
   {
     overwrite,
@@ -170,7 +195,11 @@ export async function withVideoDeliveryReport<T extends DeliveryResult>(
     deliveryReportVersion,
     opencutVersion: getApplicationInfo().version,
     definitionPath: video.path,
-    contactTimeline: describeProjectContactTimeline(video.project),
+    contactTimeline: describeProjectContactTimeline(
+      video.project,
+      video.definition.assets,
+      video.recipes,
+    ),
   };
   const existing = await checkDeliveryReportDestination(output, overwrite);
   const decorate = <Result extends DeliveryResult>(result: Result) => {

@@ -2,12 +2,16 @@ import {
   createExportReview,
   exportReviewMarksSchema,
   exportReviewNotesSchema,
+  exportSourceMappingSchema,
   inspectExportReviewNotes,
 } from '@opencut/core/video';
 import { join } from 'node:path';
 import { withCommandCancellation } from './cancellation.js';
 import { commandUsage, type CommandOptions } from './commands.js';
-import { readJsonArgument } from './json-argument.js';
+import { readJsonArgument, readParams } from './json-argument.js';
+import { readMixControls } from './mix-options.js';
+import { parseProcessingControls } from './recipe-options.js';
+import { loadVideo } from './video.js';
 import { UsageError } from './usage.js';
 
 export async function runExportReview(
@@ -18,9 +22,36 @@ export async function runExportReview(
   const { output, marks, notes, against, json } = values;
   return withCommandCancellation(async (signal) => {
     if (command === 'review export') {
-      if (!output?.trim()) throw new UsageError(commandUsage(command));
+      const { definition, 'source-mapping': sourceMapping } = values;
+      if (!output?.trim() || (sourceMapping !== undefined && !definition))
+        throw new UsageError(commandUsage(command));
       const result = await createExportReview(file, {
         output,
+        renderReport: values['render-report'],
+        mapping:
+          sourceMapping === undefined
+            ? undefined
+            : exportSourceMappingSchema.parse(
+                await readJsonArgument('source-mapping', sourceMapping, signal),
+              ),
+        loadVideo: definition
+          ? async (report) => {
+              const { audioMixEdit, musicSelection } = await readMixControls(
+                values,
+                signal,
+              );
+              const settings = report?.revisionEvidence?.settings;
+              return loadVideo(definition, {
+                params: await readParams(values.params, signal),
+                processing: parseProcessingControls(values),
+                signal,
+                audioMixEdit,
+                musicSelection,
+                quality: settings?.quality,
+                preview: settings?.burnSubtitles === false,
+              });
+            }
+          : undefined,
         marks:
           marks === undefined
             ? undefined

@@ -24,6 +24,14 @@ import {
   matchesFingerprint,
 } from './video-integrity.js';
 import type { FileFingerprint } from './video-integrity.js';
+import {
+  exportReviewCaptions,
+  exportReviewTimelineOffset,
+  prepareExportDialogue,
+  readExportDialogueReport,
+} from './video-export-dialogue.js';
+import type { ExportSourceMapping } from './video-export-dialogue.js';
+import type { CompiledVideo } from './video-compiler.js';
 import { exportReviewPlayer } from './video-export-review-player.js';
 
 const seconds = z.number().finite().nonnegative();
@@ -38,6 +46,7 @@ const noteSchema = reviewRange
   .extend({
     checkpoint: title.optional(),
     reviewed: z.enum(['listening', 'viewing', 'both']),
+    audioSource: z.enum(['final', 'location', 'dialogue']).optional(),
     text: z.string().trim().min(1).max(8000),
   })
   .strict();
@@ -110,6 +119,13 @@ export async function createExportReview(
   path: string,
   options: {
     output: string;
+    renderReport?: string | undefined;
+    loadVideo?:
+      | ((
+          report: Awaited<ReturnType<typeof readExportDialogueReport>>,
+        ) => Promise<CompiledVideo>)
+      | undefined;
+    mapping?: ExportSourceMapping | undefined;
     marks?: z.infer<typeof exportReviewMarksSchema> | undefined;
     signal?: AbortSignal | undefined;
   },
@@ -129,7 +145,7 @@ export async function createExportReview(
   const output = resolve(options.output);
   const stage = await mkdtemp(join(dirname(output), '.opencut-export-review-'));
   const file = 'export.mp4';
-  const result = {
+  const manifest = {
     version: 1,
     name: basename(path),
     exportFingerprint: fingerprint,
@@ -154,6 +170,29 @@ export async function createExportReview(
     const copied = await fingerprintFile(copy, signal);
     if (!matchesFingerprint(copied, fingerprint))
       throw new MediaError('Review copy does not match the exact export.');
+    const report = await readExportDialogueReport(
+      source.source,
+      fingerprint,
+      options.renderReport,
+      signal,
+    );
+    const dialogue =
+      options.loadVideo &&
+      (await prepareExportDialogue(
+        await options.loadVideo(report),
+        stage,
+        durationSeconds,
+        report,
+        options.mapping,
+        signal,
+      ));
+    const result = {
+      ...manifest,
+      subtitles: dialogue ? dialogue.subtitles : exportReviewCaptions(report),
+      timelineOffsetSeconds:
+        dialogue?.timelineOffsetSeconds ?? exportReviewTimelineOffset(report),
+      ...(dialogue && { dialogue }),
+    };
     source.check();
     await writeFile(
       join(stage, 'index.json'),

@@ -368,6 +368,32 @@ Only verified entries in the selected recipe cache can appear in `eligible`.
 Picture caches, audio mix caches, untracked previews, and unrecognized
 temporary files require manual review.
 
+### Delivered project closeout
+
+```sh
+opencut inspect dependencies edit.video.ts --recipe-cache ./recipes \
+  --render-report final.mp4.render.json --closeout --cleanup-plan --json
+opencut inspect dependencies edit.video.ts --recipe-cache ./recipes \
+  --render-report final.mp4.render.json --closeout --apply-cleanup "$plan_id" --dry-run --json
+opencut inspect dependencies edit.video.ts --recipe-cache ./recipes \
+  --render-report final.mp4.render.json --closeout --apply-cleanup "$plan_id" --json
+```
+
+Use the plan ID from the closeout inspection. The report must identify the
+selected definition and match the delivered MP4's fingerprint. Closeout can
+include recipe outputs still used by the retained timeline. Each eligible
+directory must have exclusive ownership in the cache's build receipts and
+match a recipe that the current definition can rebuild with available inputs.
+Other timelines recorded in the same cache, uncertain entries, source
+dependencies, delivery files, and receipts stay protected.
+
+The closeout dry run shows `wouldMove`, with paths, reasons, and estimated bytes.
+Apply rechecks the plan under the cache lease and moves eligible directories to
+the OS Trash on supported macOS and Linux filesystems. The report lists `moved`
+and `movedBytes`. `permanentlyReclaimedBytes` is zero. Recover a moved cache
+directory from Trash using the reported original path. On macOS, you can also
+drag the directory out of Trash and return it to the reported path.
+
 ## Delivery reports
 
 `render`, `remix`, and `batch` write a report beside each completed MP4.
@@ -429,7 +455,20 @@ pairing uses its exact frame times to avoid container timestamp rounding.
 
 The new directory contains `report.json` and one side-by-side PNG per sample,
 with the approved preview on the left. The same JSON is printed to stdout.
-Each sample reports the two frame indices and the shared time in seconds.
+Each sample's `presentation` records the export and preview frame indices and
+their actual MP4 presentation times. A sample can be `shared-preview-time`,
+`between-preview-frames-in-interpolated-shot`, or `unverified`. The second
+status requires a matching delivery report that identifies the interpolation
+recipe for that shot and timestamps that bracket the master sample. Off-grid
+comparisons include the following preview frame and its PNG when available.
+The report retains the original luma checks and exit status. `nearShotCut`
+and `nearSubtitleChange` describe boundaries within one delivery frame.
+Boundary checks link the frames immediately before and at the boundary.
+For older reports, add `--definition edit.video.ts --recipe-cache ./recipes`
+to recover timeline evidence from retained recipe outputs. OpenCut checks
+the definition against the report's picture evidence before using it.
+It reads the adjacent report when you omit `--render-report`.
+
 `timing` reports the absolute difference between start times as `startErrorSeconds`,
 the expected delivery frame count and duration, and any first delivery
 frame-clock mismatch with expected and actual times.
@@ -692,6 +731,8 @@ graphic source frames.
 
 ```sh
 opencut review export approved.mp4 --marks marks.json --output export-review
+opencut review export final.mp4 --definition edit.video.ts \
+  --render-report final.mp4.render.json --marks marks.json --output dialogue-review
 opencut review notes approved.mp4 --notes review-notes.json --json
 opencut review notes approved.mp4 --notes review-notes.json --against revised.mp4 --json
 ```
@@ -703,12 +744,42 @@ to jump to its start, or turn on **Loop range**. You can edit the start and
 end in seconds to record feedback for a different range.
 
 ```json
-[{ "name": "Breakfast question and reply", "start": "0:25", "end": "0:33" }]
+[{ "name": "Question and reply", "start": 27, "end": 31 }]
 ```
+
+Supply the delivered edit with `--definition` to review the original camera
+audio and the active audio clips routed as dialogue. Use the original render
+parameters and mix settings when they were supplied on the command line.
+OpenCut looks for the adjacent render report by default. The page shows the
+timeline clock, active subtitles, and original camera path and source time.
+Choose **Original location audio**, **Cleaned dialogue**, or **Final exported
+mix** while playing or looping. The source auditions follow the export
+clock. The final mix plays from the exact MP4 and includes the delivery's
+music ducking and mastering.
+
+The technical evidence identifies verified placements. A separately
+processed dialogue file can have a verified timeline placement and an
+unverified match to the original recording clock. To explicitly align a
+camera clip and a dialogue clip, add `--source-mapping mapping.json`.
+Use the clip IDs and a matching project and delivery frame at the start of
+the alignment. Both frame numbers use the definition's frame grid.
+
+```json
+{
+  "clipId": "camera-take",
+  "projectStartFrame": 810,
+  "deliveryStartFrame": 810,
+  "dialogueClipId": "clean-take"
+}
+```
+
+The page labels that correspondence as editor-supplied. Choose the end of
+your loop after the reply and the music return so both are audible.
 
 After watching or listening, add a note and click **Download notes** before
 closing the page. The notes record the export fingerprint, time range,
-feedback, and what the reviewer checked. `review notes` verifies the
+feedback, and what the reviewer checked. New listening notes also record the
+selected audio source. `review notes` verifies the
 fingerprint against the supplied MP4. With `--against`, matching MP4
 fingerprints keep the notes `current`, even if an adjacent report is stale.
 

@@ -76,6 +76,7 @@ export {
   exportReviewNotesSchema,
   inspectExportReviewNotes,
 } from './video-export-review.js';
+export { exportSourceMappingSchema } from './video-export-dialogue.js';
 export { renderVideo, renderCompiledVideo } from './video-render.js';
 export { create4K60Delivery } from './video-delivery.js';
 export type { Delivery4K60Options } from './video-delivery.js';

@@ -16,5 +16,8 @@ num-bigint = "0.4"
 opencut-process-memory = { path = "../process-memory" }
 opencut-source-watch = { path = "../source-watch" }
 
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+trash = { version = "=5.2.9", default-features = false }
+
 [build-dependencies]
 napi-build = "=2.1.3"

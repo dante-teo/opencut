@@ -131,6 +131,10 @@ interface Kernels {
     primaries?: string | null,
     matrix?: string | null,
   ): 'hdr' | 'wide-gamut' | null;
+  trashReviewedCacheEntry(
+    path: string,
+    files: { name: string; identity: string; bytes: number }[],
+  ): string | null;
   removeReviewedCacheEntry(
     path: string,
     stage: string,

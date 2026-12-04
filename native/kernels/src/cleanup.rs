@@ -38,6 +38,69 @@ fn file_matches(directory: &Path, file: &ReviewedCacheFile) -> io::Result<bool> 
             ))
 }
 
+fn check_reviewed_entry(path: &Path, files: &[ReviewedCacheFile]) -> io::Result<()> {
+    if !fs::symlink_metadata(path)?.is_dir() {
+        return Err(io::Error::other("Cache directory changed after review."));
+    }
+    if fs::read_dir(path)?.count() != files.len() {
+        return Err(io::Error::other(
+            "Cache directory contents changed after review.",
+        ));
+    }
+    for file in files {
+        if !file_matches(path, file)? {
+            return Err(io::Error::other("Cache files changed after review."));
+        }
+    }
+    Ok(())
+}
+
+fn reviewed_recipe(path: &Path, files: &[ReviewedCacheFile]) -> bool {
+    let key = path.file_name().and_then(|name| name.to_str());
+    key.is_some_and(|name| name.len() == 64 && name.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        && files.get(1).is_some_and(|file| file.name == "result.json")
+        && matches!(
+            files[0].name.as_str(),
+            "media.mov" | "media.mp4" | "media.png" | "media.wav" | "media.flac"
+        )
+        && (files.len() == 2
+            || (files.len() == 3 && files[2].name == format!("{}.samples", files[0].name)))
+}
+
+#[napi]
+pub fn trash_reviewed_cache_entry(path: String, files: Vec<ReviewedCacheFile>) -> Option<String> {
+    let path = Path::new(&path);
+    let result = (|| -> io::Result<()> {
+        if !reviewed_recipe(path, &files) {
+            return Err(io::Error::other("Invalid reviewed recipe directory."));
+        }
+        check_reviewed_entry(path, &files)?;
+        move_to_trash(path)
+    })();
+    result.err().map(|error| error.to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn move_to_trash(path: &Path) -> io::Result<()> {
+    use trash::macos::{DeleteMethod, TrashContextExtMacos};
+    let mut context = trash::TrashContext::new();
+    context.set_delete_method(DeleteMethod::NsFileManager);
+    context.delete(path).map_err(io::Error::other)
+}
+
+#[cfg(target_os = "linux")]
+fn move_to_trash(path: &Path) -> io::Result<()> {
+    trash::delete(path).map_err(io::Error::other)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn move_to_trash(_path: &Path) -> io::Result<()> {
+    Err(io::Error::new(
+        ErrorKind::Unsupported,
+        "OS Trash is unavailable on this platform.",
+    ))
+}
+
 #[napi]
 pub fn remove_reviewed_cache_entry(
     path: String,
@@ -56,20 +119,7 @@ pub fn remove_reviewed_cache_entry(
         let name = path
             .file_name()
             .ok_or_else(|| io::Error::other("Missing cache entry name."))?;
-        if path.parent() != stage.parent()
-            || !(2..=3).contains(&files.len())
-            || files[1].name != "result.json"
-            || files
-                .get(2)
-                .is_some_and(|samples| samples.name != format!("{}.samples", files[0].name))
-            || !matches!(
-                files[0].name.as_str(),
-                "media.mov" | "media.mp4" | "media.png" | "media.wav" | "media.flac"
-            )
-            || !name.to_str().is_some_and(|name| {
-                name.len() == 64 && name.bytes().all(|byte| byte.is_ascii_hexdigit())
-            })
-        {
+        if path.parent() != stage.parent() || !reviewed_recipe(path, &files) {
             return Err(io::Error::other("Invalid reviewed recipe directory."));
         }
         if !fs::symlink_metadata(path)?.is_dir() {
@@ -78,18 +128,7 @@ pub fn remove_reviewed_cache_entry(
         let target = stage.join(name);
         fs::rename(path, &target)?;
         let entry = claimed.insert(target);
-        if !fs::symlink_metadata(&*entry)?.is_dir() {
-            return Err(io::Error::other("Cache directory changed after review."));
-        }
-        let names = fs::read_dir(&*entry)?.collect::<io::Result<Vec<_>>>()?;
-        if names.len() != files.len() {
-            return Err(io::Error::other("Cache files changed after review."));
-        }
-        for file in &files {
-            if !file_matches(entry, file)? {
-                return Err(io::Error::other("Cache files changed after review."));
-            }
-        }
+        check_reviewed_entry(entry, &files)?;
         for file in files {
             fs::remove_file(entry.join(&file.name))?;
             result.removed_bytes += file.bytes;
