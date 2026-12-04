@@ -69,6 +69,7 @@ jobs:
           OPENCUT_TEST_MACOS_TRASH: '1'
         run: |
           pnpm build
+          pnpm fixtures:generate
           test -x packages/media/dist/video-interpolate
           export OPENCUT_LIVE_BROWSER_PATH="$(node --input-type=module -e 'import { chromium } from "playwright-core"; console.log(chromium.executablePath())')"
           test -x "$OPENCUT_LIVE_BROWSER_PATH"
@@ -85,7 +86,6 @@ jobs:
           pnpm typecheck
           pnpm lint
           pnpm format:check
-          pnpm fixtures:generate
           python3 tests/reference-motion/fixtures.py --adapters-only
           pnpm fixtures:validate
           pnpm test:fixtures
