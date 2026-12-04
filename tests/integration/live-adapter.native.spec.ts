@@ -12,8 +12,134 @@ import {
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
+import type { Snapshot } from '../../apps/preview-web/src/protocol.js';
 import { fixtureDirectory } from '../fixture-paths.js';
+import { ffmpeg } from './media-comparison.js';
+
+test(
+  'Live Preview finds the covering thumbnail in a negative-origin VFR gap',
+  { timeout: 30_000 },
+  async (t) => {
+    await mkdir(fixtureDirectory, { recursive: true });
+    const directory = await mkdtemp(
+      join(fixtureDirectory, 'live-vfr-thumbnail-'),
+    );
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    ffmpeg([
+      '-f',
+      'lavfi',
+      '-i',
+      'color=red:s=128x72:r=24:d=4',
+      '-copyts',
+      '-vf',
+      'drawbox=color=blue:t=fill:enable=gte(t\\,2),select=not(between(n\\,8\\,45)),setpts=PTS-2/TB',
+      '-fps_mode',
+      'passthrough',
+      '-threads',
+      '1',
+      '-g',
+      '1',
+      '-bf',
+      '0',
+      '-c:v',
+      'libx264',
+      '-avoid_negative_ts',
+      'disabled',
+      '-mpegts_copyts',
+      '1',
+      join(directory, 'input.ts'),
+    ]);
+    const file = join(directory, 'edit.video.ts');
+    await writeFile(
+      file,
+      'export default ' +
+        JSON.stringify({
+          canvas: { width: 128, height: 72, frameRate: 24, durationFrames: 12 },
+          assets: {
+            gap: {
+              kind: 'image',
+              path: 'input.ts',
+              freezeFrame: { numerator: 3, denominator: 2 },
+            },
+          },
+          tracks: [
+            {
+              type: 'video',
+              clips: [{ id: 'gap-hold', asset: 'gap', at: 0, duration: 12 }],
+            },
+          ],
+        }),
+    );
+    const child = spawn(
+      process.execPath,
+      [
+        resolve('apps/cli/dist/index.js'),
+        'preview',
+        file,
+        '--watch',
+        '--ui',
+        '--no-open',
+        '--json',
+      ],
+      { stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    const closed = once(child, 'close');
+    t.after(async () => {
+      if (child.exitCode === null && child.signalCode === null)
+        child.kill('SIGTERM');
+      await closed;
+    });
+    let diagnostic = '';
+    child.stderr.setEncoding('utf8').on('data', (chunk) => {
+      diagnostic += chunk;
+    });
+    const lines = createInterface({ input: child.stdout });
+    const signal = AbortSignal.timeout(20_000);
+    const [line] = await Promise.race([
+      once(lines, 'line', { signal }),
+      closed.then(() => {
+        throw new Error(diagnostic);
+      }),
+    ]);
+    const { url } = JSON.parse(line);
+    for (;;) {
+      const snapshot = (await (
+        await fetch(url + 'snapshot', { signal })
+      ).json()) as Snapshot;
+      assert.equal(snapshot.error, null, diagnostic);
+      const current = snapshot.candidate ?? snapshot.lastGood;
+      if (current?.timeline.tracks[0]?.items[0]?.hasThumbnails) {
+        const response = await fetch(
+          `${url}thumbnail/${current.generation}/clip%3Agap-hold/1`,
+          { signal },
+        );
+        assert.equal(response.status, 200, diagnostic);
+        const rgb = ffmpeg(
+          [
+            '-i',
+            'pipe:0',
+            '-vf',
+            'scale=1:1',
+            '-pix_fmt',
+            'rgb24',
+            '-f',
+            'rawvideo',
+            'pipe:1',
+          ],
+          Buffer.from(await response.arrayBuffer()),
+        );
+        assert.ok(
+          rgb[0]! > 230 && rgb[1]! < 30 && rgb[2]! < 30,
+          `Expected red before the gap, got ${[...rgb]}.`,
+        );
+        break;
+      }
+      await delay(50, undefined, { signal });
+    }
+  },
+);
 
 test(
   'Live Preview renders stills, windows, and full playback from the same budgeted source snapshot',

@@ -5,6 +5,7 @@ use std::{
 };
 
 use num_bigint::BigInt;
+use opencut_media_clock::{PresentationClock, format_micros, seek_before_tick};
 use serde::Deserialize;
 
 use crate::{
@@ -35,12 +36,6 @@ struct Window {
     frames: Vec<(i64, Vec<u8>)>,
 }
 
-fn micros(value: i64) -> String {
-    let sign = if value < 0 { "-" } else { "" };
-    let absolute = value.unsigned_abs();
-    format!("{sign}{}.{:06}", absolute / 1_000_000, absolute % 1_000_000)
-}
-
 pub fn sample(request: SampleRequest, limit: Option<u32>, mut output: impl Write) -> Result<()> {
     let Some(Window { guard, frames }) = window(&request, limit) else {
         return Ok(());
@@ -56,29 +51,17 @@ pub fn sample(request: SampleRequest, limit: Option<u32>, mut output: impl Write
 }
 
 fn window(request: &SampleRequest, limit: Option<u32>) -> Option<Window> {
-    if request.time_base_numerator == 0
-        || request.time_base_denominator == 0
-        || request.sample_numerator.len() > 64
-        || request.sample_denominator.len() > 64
-    {
+    if request.sample_numerator.len() > 64 || request.sample_denominator.len() > 64 {
         return None;
     }
     let n: BigInt = request.sample_numerator.parse().ok()?;
     let d: BigInt = request.sample_denominator.parse().ok()?;
-    if n < BigInt::ZERO || d <= BigInt::ZERO {
-        return None;
-    }
-    let target: BigInt = n * 1_000_000u32 + &d * request.origin_micros;
-    let floor = if target < BigInt::ZERO {
-        &target - (&d - 1u32)
-    } else {
-        target.clone()
-    };
-    let seek = i64::try_from(floor / &d).ok()?;
-    let probe_end = seek.checked_add(1_000_001)?;
-    let before = seek.saturating_sub(1_000_000);
+    let time_base = (request.time_base_numerator, request.time_base_denominator);
+    let clock = PresentationClock::new(n, d, request.origin_micros, time_base)?;
+    let probe_end = clock.target_micros.checked_add(1_000_001)?;
+    let before = clock.target_micros.saturating_sub(1_000_000);
     let interval_start = if before > request.origin_micros {
-        micros(before)
+        format_micros(before)
     } else {
         String::new()
     };
@@ -93,7 +76,7 @@ fn window(request: &SampleRequest, limit: Option<u32>) -> Option<Window> {
         ])
         .arg(request.stream.to_string())
         .arg("-read_intervals")
-        .arg(format!("{interval_start}%{}", micros(probe_end)))
+        .arg(format!("{interval_start}%{}", format_micros(probe_end)))
         .args([
             "-show_frames",
             "-show_entries",
@@ -103,17 +86,14 @@ fn window(request: &SampleRequest, limit: Option<u32>) -> Option<Window> {
         ])
         .arg(&request.path)
         .stderr(Stdio::null());
-    let left = d * request.time_base_numerator * 1_000_000u32;
-    let right = target * request.time_base_denominator;
-    let mut ticks = process_output(probe, |frames| covering_window(frames, left, right)).ok()?;
+    let mut ticks =
+        process_output(probe, |frames| covering_window(frames, clock.covering_tick)).ok()?;
     let guard = ticks.pop()?;
     // The next observed tick is the exclusive end of the cache's coverage.
     if ticks.len() < 2 {
         return None;
     }
-    let presentation =
-        ticks[0] as f64 * request.time_base_numerator as f64 / request.time_base_denominator as f64;
-    let seek = (presentation - request.origin_micros as f64 / 1_000_000.0 - 0.000001).max(0.0);
+    let seek = seek_before_tick(ticks[0], time_base, request.origin_micros)?;
     let select = ticks
         .iter()
         .map(|tick| format!("eq(pts,{tick})"))
@@ -130,7 +110,7 @@ fn window(request: &SampleRequest, limit: Option<u32>) -> Option<Window> {
             "-copyts",
             "-ss",
         ])
-        .arg(format!("{seek:.6}"))
+        .arg(format_micros(seek))
         .args(["-noaccurate_seek", "-i"])
         .arg(&request.path)
         .arg("-map")
@@ -157,7 +137,7 @@ fn window(request: &SampleRequest, limit: Option<u32>) -> Option<Window> {
     Some(Window { guard, frames })
 }
 
-fn covering_window(source: impl Read, left: BigInt, right: BigInt) -> Result<Vec<i64>> {
+fn covering_window(source: impl Read, target_tick: i64) -> Result<Vec<i64>> {
     let mut reader = BufReader::new(source);
     let mut line = String::new();
     let mut covering = None;
@@ -178,7 +158,7 @@ fn covering_window(source: impl Read, left: BigInt, right: BigInt) -> Result<Vec
             return Err("Picture frame presentation ticks are not strictly ordered.".into());
         }
         previous = Some(tick);
-        if &left * tick <= right {
+        if tick <= target_tick {
             covering = Some(tick);
         } else if next.len() < MAX_FRAMES {
             next.push(tick);
@@ -235,15 +215,12 @@ mod tests {
     fn keeps_the_covering_tick_and_uses_the_next_tick_as_a_guard() {
         let ticks = b"-90\n-87\n-75\n-72\n0\n3\n7\n12\n15\n16\n20\n21\n";
         assert_eq!(
-            covering_window(&ticks[..], 3.into(), (-225).into()).unwrap(),
+            covering_window(&ticks[..], -75).unwrap(),
             [-75, -72, 0, 3, 7, 12, 15, 16, 20],
         );
-        assert_eq!(
-            covering_window(&ticks[..], 3.into(), (-226).into()).unwrap()[0],
-            -87,
-        );
-        assert!(covering_window(&ticks[..], 3.into(), (-271).into()).is_err());
-        assert!(covering_window(&b"0\n2\n2\n"[..], 1.into(), 0.into()).is_err());
+        assert_eq!(covering_window(&ticks[..], -76).unwrap()[0], -87,);
+        assert!(covering_window(&ticks[..], -91).is_err());
+        assert!(covering_window(&b"0\n2\n2\n"[..], 0).is_err());
     }
 
     #[test]

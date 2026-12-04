@@ -1,51 +1,75 @@
 use crate::{
     clip_decode::{DecodeJob, Failure, Reply},
     clip_preview_cache::MAX_BYTES,
-    model::{Rate, ThumbnailSampling, ThumbnailSource},
+    model::{ThumbnailSampling, ThumbnailSource, ThumbnailTime},
 };
+use opencut_media_clock::{PresentationClock, format_micros, seek_before_tick};
 use tokio::process::Command;
 
-pub async fn decode(job: &mut DecodeJob, source: &ThumbnailSource, time: f64) -> Reply {
-    let seek = match &source.sampling {
-        ThumbnailSampling::Still => 0.0,
+fn origin_micros(seconds: f64) -> Option<i64> {
+    let micros = (seconds * 1_000_000.0).round();
+    (micros.abs() <= ((1u64 << 53) - 1) as f64).then_some(micros as i64)
+}
+
+pub async fn decode(job: &mut DecodeJob, source: &ThumbnailSource, time: ThumbnailTime) -> Reply {
+    let (seek, tick) = match &source.sampling {
+        ThumbnailSampling::Still => (0, None),
         ThumbnailSampling::Video {
             container_start,
             stream_start,
             time_base,
             ..
         } => {
-            let Some(presentation) = covering_frame(
-                job,
-                source,
-                stream_start + time,
-                *container_start,
-                time_base,
-            )
-            .await?
+            let Some(container) = origin_micros(*container_start) else {
+                return Ok(None);
+            };
+            let Some(origin) = origin_micros(*stream_start) else {
+                return Ok(None);
+            };
+            let time_base = (time_base.numerator, time_base.denominator);
+            let Some(clock) =
+                PresentationClock::new(time.numerator, time.denominator, origin, time_base)
             else {
                 return Ok(None);
             };
-            // Seek slightly before the selected PTS so rounding does not skip it.
-            (presentation - container_start - 0.000001).max(0.0)
+            let Some(tick) = covering_frame(job, source, clock, container).await? else {
+                return Ok(None);
+            };
+            let Some(seek) = seek_before_tick(tick, time_base, container) else {
+                return Ok(None);
+            };
+            (seek, Some(tick))
         }
     };
-    decode_jpeg(job, source, seek).await
+    decode_jpeg(job, source, seek, tick).await
 }
 
 async fn covering_frame(
     job: &mut DecodeJob,
     source: &ThumbnailSource,
-    target: f64,
-    container_start: f64,
-    time_base: &Rate,
-) -> Result<Option<f64>, Failure> {
-    if !target.is_finite() || time_base.numerator == 0 || time_base.denominator == 0 {
-        return Ok(None);
+    clock: PresentationClock,
+    container: i64,
+) -> Result<Option<i64>, Failure> {
+    let start = clock.target_micros.saturating_sub(1_000_000);
+    let start = (start > container).then_some(start);
+    let end = clock.target_micros.saturating_add(1_000_001);
+    let frame = probe_covering(job, source, start, end, clock.covering_tick).await?;
+    if frame.is_none() && start.is_some() {
+        // A seek within a VFR gap can land on the next keyframe. Inspect from
+        // the input head when the near probe returned no covering tick.
+        probe_covering(job, source, None, end, clock.covering_tick).await
+    } else {
+        Ok(frame)
     }
-    // ffprobe seeks to a keyframe and reports presentation ticks on the
-    // container clock. Include preroll so the covering frame precedes the sample.
-    let start = (target - 1.0).max(container_start);
-    let end = target + 1.0;
+}
+
+async fn probe_covering(
+    job: &mut DecodeJob,
+    source: &ThumbnailSource,
+    start: Option<i64>,
+    end: i64,
+    target: i64,
+) -> Result<Option<i64>, Failure> {
     let mut command = Command::new("ffprobe");
     command
         .args([
@@ -59,7 +83,11 @@ async fn covering_frame(
         ])
         .arg(source.stream.to_string())
         .arg("-read_intervals")
-        .arg(format!("{start:.6}%{end:.6}"))
+        .arg(format!(
+            "{}%{}",
+            start.map(format_micros).unwrap_or_default(),
+            format_micros(end)
+        ))
         .args([
             "-show_frames",
             "-show_entries",
@@ -69,53 +97,64 @@ async fn covering_frame(
         ])
         .arg(&source.path);
     let output = job.capture(command, 4 * 1024 * 1024).await?;
-    let at =
-        |ticks: i64| (ticks as f64 * time_base.numerator as f64) / time_base.denominator as f64;
     Ok(std::str::from_utf8(&output)
         .map_err(|_| Failure::Codec)?
         .lines()
         .filter_map(|line| line.split(',').next()?.parse::<i64>().ok())
-        .filter(|&ticks| at(ticks) <= target)
-        .max()
-        .map(at))
+        .filter(|&tick| tick <= target && tick.unsigned_abs() < (1u64 << 53))
+        .max())
 }
 
-async fn decode_jpeg(job: &mut DecodeJob, source: &ThumbnailSource, seek: f64) -> Reply {
+async fn decode_jpeg(
+    job: &mut DecodeJob,
+    source: &ThumbnailSource,
+    seek: i64,
+    tick: Option<i64>,
+) -> Reply {
     // Accept only the pinned path and stream supplied by the compiler.
     let mut command = Command::new("ffmpeg");
+    command.args([
+        "-v",
+        "error",
+        "-nostdin",
+        "-protocol_whitelist",
+        "file",
+        "-threads",
+        "1",
+        "-filter_threads",
+        "1",
+    ]);
+    if tick.is_some() {
+        command.args(["-copyts", "-noaccurate_seek"]);
+    }
+    let scale = "scale=120:68:force_original_aspect_ratio=decrease";
+    let filter = tick.map_or_else(
+        || scale.to_owned(),
+        |tick| format!("select='eq(pts,{tick})',{scale}"),
+    );
     command
-        .args([
-            "-v",
-            "error",
-            "-nostdin",
-            "-protocol_whitelist",
-            "file",
-            "-threads",
-            "1",
-            "-filter_threads",
-            "1",
-            "-ss",
-        ])
-        .arg(format!("{seek:.6}"))
+        .arg("-ss")
+        .arg(format_micros(seek))
         .arg("-i")
         .arg(&source.path)
         .arg("-map")
         .arg(format!("0:{}", source.stream))
-        .args([
-            "-frames:v",
-            "1",
-            "-vf",
-            "scale=120:68:force_original_aspect_ratio=decrease",
-            "-c:v",
-            "mjpeg",
-            "-threads",
-            "1",
-            "-f",
-            "image2pipe",
-            "pipe:1",
-        ]);
+        .args(["-frames:v", "1", "-vf"])
+        .arg(filter);
+    if tick.is_some() {
+        command.args(["-fps_mode", "passthrough"]);
+    }
+    command.args([
+        "-c:v",
+        "mjpeg",
+        "-threads",
+        "1",
+        "-f",
+        "image2pipe",
+        "pipe:1",
+    ]);
     let output = job.capture(command, MAX_BYTES).await?;
-    if output.is_empty() {
+    if output.is_empty() && tick.is_none() {
         return Ok(None);
     }
     if !output.starts_with(&[0xff, 0xd8]) {

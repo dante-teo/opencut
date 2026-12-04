@@ -1,4 +1,7 @@
-use crate::{model::ThumbnailSampling, session::ClipPreviewSource};
+use crate::{
+    model::{ThumbnailSampling, ThumbnailTime},
+    session::ClipPreviewSource,
+};
 use axum::body::Bytes;
 use std::{
     collections::VecDeque,
@@ -25,7 +28,7 @@ struct Key {
 enum Sample {
     Still,
     Thumbnail {
-        time: u64,
+        time: ThumbnailTime,
         origin: u64,
         stream_start: u64,
         time_base: (u64, u64),
@@ -48,7 +51,7 @@ impl From<&ClipPreviewSource> for Key {
                         time_base,
                         ..
                     } => Sample::Thumbnail {
-                        time: time.to_bits(),
+                        time: *time,
                         origin: container_start.to_bits(),
                         stream_start: stream_start.to_bits(),
                         time_base: (time_base.numerator, time_base.denominator),

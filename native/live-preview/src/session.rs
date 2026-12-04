@@ -122,7 +122,7 @@ pub enum ClipPreviewKind {
 }
 
 pub enum ClipPreviewSource {
-    Thumbnail(model::ThumbnailSource, f64),
+    Thumbnail(model::ThumbnailSource, model::ThumbnailTime),
     Waveform(model::WaveformSource, f64, f64),
 }
 

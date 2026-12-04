@@ -11,6 +11,11 @@ pub struct Rate {
 }
 
 impl Rate {
+    fn is_safe_time(&self) -> bool {
+        const MAX_SAFE: u64 = (1 << 53) - 1;
+        self.numerator <= MAX_SAFE && (1..=MAX_SAFE).contains(&self.denominator)
+    }
+
     pub(crate) fn compare(&self, other: &Self) -> Ordering {
         (u128::from(self.numerator) * u128::from(other.denominator))
             .cmp(&(u128::from(other.numerator) * u128::from(self.denominator)))
@@ -154,6 +159,25 @@ pub struct WaveformSource {
     pub seek_offset: f64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThumbnailTime {
+    pub numerator: u128,
+    pub denominator: u128,
+}
+
+impl ThumbnailTime {
+    fn reduced(numerator: u128, denominator: u128) -> Self {
+        let (mut a, mut b) = (numerator, denominator);
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        Self {
+            numerator: numerator / a,
+            denominator: denominator / a,
+        }
+    }
+}
+
 fn serialize_source_availability<T, S: Serializer>(
     source: &Option<T>,
     serializer: S,
@@ -162,20 +186,34 @@ fn serialize_source_availability<T, S: Serializer>(
 }
 
 impl Item {
-    pub fn thumbnail_at(&self, slot: u8) -> Option<(&ThumbnailSource, f64)> {
-        let fraction = [0.12, 0.5, 0.88].get(usize::from(slot))?;
+    pub fn thumbnail_at(&self, slot: u8) -> Option<(&ThumbnailSource, ThumbnailTime)> {
+        let percent = *[12u128, 50, 88].get(usize::from(slot))?;
         let thumbnail = self.thumbnail.as_ref()?;
         let timestamp = match &thumbnail.sampling {
-            ThumbnailSampling::Still => 0.0,
+            ThumbnailSampling::Still => ThumbnailTime {
+                numerator: 0,
+                denominator: 1,
+            },
             ThumbnailSampling::Video {
                 freeze: Some(at), ..
-            } => at.seconds(),
+            } => {
+                if !at.is_safe_time() {
+                    return None;
+                }
+                ThumbnailTime::reduced(at.numerator.into(), at.denominator.into())
+            }
             ThumbnailSampling::Video { freeze: None, .. } => {
-                let (start, end) = self.source.as_ref()?.range_seconds()?;
-                start + (end - start) * fraction
+                let ClipSource { start, end, .. } = self.source.as_ref()?;
+                if !start.is_safe_time() || !end.is_safe_time() || !start.compare(end).is_lt() {
+                    return None;
+                }
+                let n = u128::from(start.numerator) * u128::from(end.denominator) * (100 - percent)
+                    + u128::from(end.numerator) * u128::from(start.denominator) * percent;
+                let d = u128::from(start.denominator) * u128::from(end.denominator) * 100;
+                ThumbnailTime::reduced(n, d)
             }
         };
-        (timestamp.is_finite() && timestamp >= 0.0).then_some((thumbnail, timestamp))
+        Some((thumbnail, timestamp))
     }
 
     pub fn waveform_range(&self) -> Option<(&WaveformSource, f64, f64)> {
@@ -381,7 +419,16 @@ mod tests {
         let picture = last_good.timeline.item("clip:a").unwrap();
         let sound = last_good.timeline.item("clip:sound").unwrap();
         let (source, time) = picture.thumbnail_at(1).unwrap();
-        assert_eq!((source.stream, time), (1, 2.0));
+        assert_eq!(
+            (source.stream, time),
+            (
+                1,
+                ThumbnailTime {
+                    numerator: 2,
+                    denominator: 1
+                }
+            )
+        );
         assert!(picture.thumbnail_at(3).is_none());
         assert!(picture.waveform_range().is_none());
         let (source, seek, duration) = sound.waveform_range().unwrap();
@@ -421,7 +468,13 @@ mod tests {
             },
         });
         for slot in 0..3 {
-            assert_eq!(item.thumbnail_at(slot).unwrap().1, 1.75);
+            assert_eq!(
+                item.thumbnail_at(slot).unwrap().1,
+                ThumbnailTime {
+                    numerator: 7,
+                    denominator: 4
+                }
+            );
         }
         assert!(item.thumbnail_at(3).is_none());
     }

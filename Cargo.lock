@@ -542,6 +542,7 @@ dependencies = [
  "futures-util",
  "getrandom",
  "libc",
+ "opencut-media-clock",
  "opencut-source-watch",
  "serde",
  "serde_json",
@@ -551,11 +552,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "opencut-media-clock"
+version = "0.1.0"
+dependencies = [
+ "num-bigint",
+]
+
+[[package]]
 name = "opencut-media-engine"
 version = "0.1.0"
 dependencies = [
  "libc",
  "num-bigint",
+ "opencut-media-clock",
  "opencut-process-memory",
  "realfft",
  "serde",
