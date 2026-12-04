@@ -1,4 +1,9 @@
 import { z } from 'zod';
+import {
+  parameterized,
+  VideoDefinitionError,
+} from './video-authoring-result.js';
+import type { ParameterizedVideo } from './video-authoring-result.js';
 import type { VideoDefinition } from './video-definition.js';
 
 export type VideoParameterValue =
@@ -12,16 +17,6 @@ export interface VideoParameters {
   readonly [key: string]: VideoParameterValue;
 }
 const parametersSchema = z.record(z.string(), z.json());
-const parameterized = Symbol('videoParameters');
-
-interface ParameterizedVideo {
-  [parameterized](value?: VideoParameters): Promise<ResolvedVideoDefinition>;
-}
-
-export interface ResolvedVideoDefinition {
-  value: unknown;
-  params?: VideoParameters;
-}
 
 /** Zod builders for the strict parameter shape of a TypeScript definition. */
 export const videoParams = z;
@@ -72,30 +67,5 @@ function invalidParameters(error: z.ZodError) {
         ({ path, message }) => [`params`, ...path].join('.') + ': ' + message,
       )
       .join('\n'),
-  );
-}
-
-export async function resolveVideoDefinition(
-  value: unknown,
-  params?: VideoParameters,
-): Promise<ResolvedVideoDefinition> {
-  if (value && typeof value === 'object' && parameterized in value)
-    return (value as ParameterizedVideo)[parameterized](params);
-  if (params !== undefined)
-    throw new VideoDefinitionError(
-      'params: This definition does not declare external parameters.',
-    );
-  return { value };
-}
-
-export class VideoDefinitionError extends Error {
-  override name = 'VideoDefinitionError';
-  readonly code = 'INVALID_VIDEO_DEFINITION';
-}
-
-export function definitionLoadError(path: string, cause: unknown) {
-  return new VideoDefinitionError(
-    `Cannot load '${path}': ${cause instanceof Error ? cause.message : String(cause)}`,
-    { cause },
   );
 }

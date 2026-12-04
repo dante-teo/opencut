@@ -30,6 +30,8 @@ Node loads executable TypeScript definitions and resolves their imports, paramet
 and assets. Each authored evaluation gets a fresh worker, which owns the local
 module graph and terminates before compilation returns. Cancellation or a
 ten-minute evaluation deadline stops a pending or CPU-bound script.
+Plain definitions can load without starting the parameter-schema library in
+the worker. Authored parameter builders still use the same schema validation.
 TypeScript validates the project and assembles the render plan,
 including layer ordering and mix routing. Rust validates delivery dimensions
 and resolves the output frame grid from the exact composition rate and

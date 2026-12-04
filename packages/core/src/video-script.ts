@@ -8,11 +8,9 @@ import {
   definitionLoadError,
   resolveVideoDefinition,
   VideoDefinitionError,
-} from './video-authoring.js';
-import type {
-  ResolvedVideoDefinition,
-  VideoParameters,
-} from './video-authoring.js';
+} from './video-authoring-result.js';
+import type { ResolvedVideoDefinition } from './video-authoring-result.js';
+import type { VideoParameters } from './video-authoring.js';
 import { identifyVideoInput, videoInputIdentity } from './video-input.js';
 import type { RecordVideoInput, VideoInput } from './video-input.js';
 

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { VideoDefinitionError } from './video-authoring.js';
+import { VideoDefinitionError } from './video-authoring-result.js';
 import { nativeKernels } from '@opencut/media/native-kernels';
 import {
   assetSchema,
@@ -182,11 +182,13 @@ export function isVideoDefinitionPath(file: string) {
 
 export {
   defineVideo,
-  definitionLoadError,
   validateVideoParameters,
   videoParams,
-  VideoDefinitionError,
 } from './video-authoring.js';
+export {
+  definitionLoadError,
+  VideoDefinitionError,
+} from './video-authoring-result.js';
 export type { VideoParameters } from './video-authoring.js';
 
 /** Qualify a local ID with its placement scopes for clips, transitions, or cues. */
