@@ -11,6 +11,51 @@ import type { Project } from './index.js';
 const rate = { numerator: 30000, denominator: 1001 };
 const at = (frame: number) => frameTime(frame, rate);
 
+it('reports exact subtitle timing, canvas and word errors in authored order', () => {
+  const project = createProject({
+    id: 'example',
+    name: 'Caption checks',
+    settings: { width: 320, height: 180, frameRate: rate, durationFrames: 30 },
+  });
+  const max = Number.MAX_SAFE_INTEGER;
+  project.subtitles = {
+    style: {},
+    cues: [
+      {
+        id: 'valid',
+        text: 'Exact',
+        start: at(0),
+        end: { numerator: 2002, denominator: 60000 },
+        words: [{ from: 0, to: 5, start: at(0), end: at(1) }],
+      },
+      { id: 'example', text: 'Reversed', start: at(32), end: at(31) },
+      {
+        id: 'precise',
+        text: 'Too precise',
+        start: { numerator: 1, denominator: max },
+        end: { numerator: 1, denominator: max - 1 },
+      },
+      {
+        id: 'late-word',
+        text: 'Late',
+        start: at(2),
+        end: at(4),
+        words: [{ from: 0, to: 4, start: at(0), end: at(3) }],
+      },
+    ],
+  };
+  const checked = validateProject(project);
+  expect(checked.success).toBe(false);
+  if (checked.success) return;
+  expect(checked.error.issues.map(({ path, code }) => [path, code])).toEqual([
+    ['/subtitles/cues/1/id', 'duplicate_id'],
+    ['/subtitles/cues/1/end', 'timeline_bounds'],
+    ['/subtitles/cues/1/end', 'invalid_range'],
+    ['/subtitles/cues/2/end', 'time_overflow'],
+    ['/subtitles/cues/3/words', 'invalid_range'],
+  ]);
+});
+
 function example(): Project {
   const project = createProject({
     id: 'project-demo',

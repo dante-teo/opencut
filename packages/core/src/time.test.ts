@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { nativeKernels } from '@opencut/media/native-kernels';
 import {
   addTimes,
   compareTimes,
@@ -47,6 +48,23 @@ describe('exact rational time', () => {
     expect(() =>
       subtractTimes({ numerator: 1, denominator: 3 }, expected),
     ).toThrow(RangeError);
+  });
+
+  it('validates both denominators and safe integers when planning on a native clock', () => {
+    const { framePosition } = nativeKernels();
+    const at = { numerator: 1001, denominator: 30_000 };
+    const rate = { numerator: 30_000, denominator: 1001 };
+    expect(framePosition(at, rate)).toMatchObject({
+      floor: 1,
+      ceil: 1,
+      aligned: true,
+    });
+    expect(() =>
+      framePosition({ ...at, denominator: -1 }, { ...rate, denominator: -1 }),
+    ).toThrow('Timeline frame denominators must be positive.');
+    expect(() =>
+      framePosition({ ...at, numerator: Number.MAX_SAFE_INTEGER + 1 }, rate),
+    ).toThrow('a safe nonnegative time and a positive rate');
   });
 
   it('preserves exact sums, differences, and native ordering across scaled fractions', () => {

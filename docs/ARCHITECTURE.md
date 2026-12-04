@@ -45,8 +45,9 @@ SDK render queries return detached copies. The first inspection of a compiled
 revision builds native timeline indexes that subsequent inspections reuse.
 Preparing audio-dependent
 graphics derives their cache keys for each request and leaves the compiled
-revision intact. Rust groups overlapping subtitle cues and assigns display
-lanes using exact boundaries before TypeScript applies authored typography.
+revision intact. Rust checks subtitle timing in one pass, groups overlapping
+cues, and assigns display lanes on exact boundaries. TypeScript applies the
+authored typography.
 React components
 render in Chromium, including inline SVG. Standalone SVG uses its browser-free
 rasterizer. The renderer passes completed surfaces to the media pipeline.

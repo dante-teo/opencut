@@ -311,6 +311,16 @@ interface Kernels {
   ): (FrameRange & { action: 'copy' | 'encode'; sourceStartFrame?: number })[];
   gradeRgba(pixels: Buffer, grade: ColorGrade): void;
   compareTimelineTimes(left: Time, right: Time): -1 | 0 | 1;
+  checkSubtitleTiming(
+    cues: readonly { start: Time; end: Time }[],
+    declaredEnd: Time | undefined,
+    wordCues: readonly number[],
+  ): {
+    cue: number;
+    afterCanvas: boolean;
+    problem?: 'invalid_range' | 'time_overflow';
+    duration?: Time;
+  }[];
   framePosition(
     time: Time,
     rate: Time,

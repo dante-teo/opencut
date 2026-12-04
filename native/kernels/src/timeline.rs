@@ -18,6 +18,13 @@ impl Time {
         (i128::from(self.numerator) * i128::from(other.denominator))
             .cmp(&(i128::from(other.numerator) * i128::from(self.denominator)))
     }
+
+    fn is_safe(self) -> bool {
+        self.numerator >= 0
+            && i128::from(self.numerator) <= MAX_SAFE
+            && self.denominator > 0
+            && i128::from(self.denominator) <= MAX_SAFE
+    }
 }
 
 #[napi(object)]
@@ -29,14 +36,20 @@ pub struct FramePosition {
 }
 
 fn position(time: Time, rate: Time) -> Result<FramePosition> {
-    let ticks = i128::from(time.numerator) * i128::from(rate.numerator);
-    let size = i128::from(time.denominator) * i128::from(rate.denominator);
-    if size <= 0 {
+    if time.denominator <= 0 || rate.denominator <= 0 {
         return Err(Error::new(
             Status::InvalidArg,
             "Timeline frame denominators must be positive.",
         ));
     }
+    if !time.is_safe() || !rate.is_safe() || rate.numerator == 0 {
+        return Err(Error::new(
+            Status::InvalidArg,
+            "Timeline frames require a safe nonnegative time and a positive rate.",
+        ));
+    }
+    let ticks = i128::from(time.numerator) * i128::from(rate.numerator);
+    let size = i128::from(time.denominator) * i128::from(rate.denominator);
     let floor = ticks / size;
     let aligned = ticks % size == 0;
     Ok(FramePosition {
@@ -141,6 +154,72 @@ pub struct ClipInterval {
 }
 
 #[napi(object)]
+pub struct SubtitleTimingCheck {
+    pub cue: u32,
+    pub after_canvas: bool,
+    pub problem: Option<String>,
+    pub duration: Option<Time>,
+}
+
+#[napi]
+pub fn check_subtitle_timing(
+    cues: Vec<ClipInterval>,
+    declared_end: Option<Time>,
+    word_cues: Vec<u32>,
+) -> Result<Vec<SubtitleTimingCheck>> {
+    if declared_end.is_some_and(|end| !end.is_safe())
+        || cues.len() > 20_000
+        || word_cues
+            .last()
+            .is_some_and(|&last| last as usize >= cues.len())
+        || word_cues.windows(2).any(|pair| pair[0] >= pair[1])
+    {
+        return Err(Error::from_reason("Invalid subtitle timing input."));
+    }
+    let mut words = word_cues.into_iter().peekable();
+    let mut checks = Vec::new();
+    for (cue, ClipInterval { start, end }) in (0u32..).zip(cues) {
+        if !start.is_safe() || !end.is_safe() {
+            return Err(Error::from_reason("Invalid subtitle time."));
+        }
+        let has_words = words.next_if_eq(&cue).is_some();
+        let after_canvas = declared_end.is_some_and(|limit| end.compare(limit).is_gt());
+        let (problem, duration) = if !start.compare(end).is_lt() {
+            (Some("invalid_range".to_owned()), None)
+        } else {
+            match subtitle_duration(start, end) {
+                Some(duration) => (None, has_words.then_some(duration)),
+                None => (Some("time_overflow".to_owned()), None),
+            }
+        };
+        if after_canvas || problem.is_some() || duration.is_some() {
+            checks.push(SubtitleTimingCheck {
+                cue,
+                after_canvas,
+                problem,
+                duration,
+            });
+        }
+    }
+    Ok(checks)
+}
+
+fn subtitle_duration(start: Time, end: Time) -> Option<Time> {
+    let n = i128::from(end.numerator) * i128::from(start.denominator)
+        - i128::from(start.numerator) * i128::from(end.denominator);
+    let d = i128::from(start.denominator) * i128::from(end.denominator);
+    let (mut a, mut b) = (n, d);
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    let (n, d) = (n / a, d / a);
+    (n <= MAX_SAFE && d <= MAX_SAFE).then_some(Time {
+        numerator: n as i64,
+        denominator: d as i64,
+    })
+}
+
+#[napi(object)]
 pub struct SubtitlePlacement {
     pub cue: u32,
     pub group: u32,
@@ -149,16 +228,10 @@ pub struct SubtitlePlacement {
 
 #[napi]
 pub fn place_subtitle_cues(cues: Vec<ClipInterval>) -> Result<Vec<SubtitlePlacement>> {
-    let valid = |time: Time| {
-        time.numerator >= 0
-            && i128::from(time.numerator) <= MAX_SAFE
-            && time.denominator > 0
-            && i128::from(time.denominator) <= MAX_SAFE
-    };
     let mut events = Vec::with_capacity(cues.len() * 2);
     for (cue, interval) in cues.into_iter().enumerate() {
-        if !valid(interval.start)
-            || !valid(interval.end)
+        if !interval.start.is_safe()
+            || !interval.end.is_safe()
             || !interval.start.compare(interval.end).is_lt()
         {
             return Err(Error::new(
