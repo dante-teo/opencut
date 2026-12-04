@@ -20,7 +20,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { chromium, webkit } from 'playwright-core';
 import type { Page, Response as BrowserResponse, Route } from 'playwright-core';
-import type { Snapshot } from '../../apps/preview-web/src/protocol.js';
+import type { Snapshot, Version } from '../../apps/preview-web/src/protocol.js';
 import { fixtureDirectory } from '../fixture-paths.js';
 
 const run = promisify(execFile);
@@ -412,12 +412,19 @@ test(
     await page.addInitScript(() => {
       const subscribe = EventSource.prototype.addEventListener;
       EventSource.prototype.addEventListener = function (
-        type,
-        listener,
-        options,
+        type: string,
+        listener:
+          | EventListenerOrEventListenerObject
+          | ((this: EventSource, event: MessageEvent) => unknown),
+        options?: boolean | AddEventListenerOptions,
       ) {
         if (type !== 'message' || typeof listener !== 'function')
-          return subscribe.call(this, type, listener, options);
+          return subscribe.call(
+            this,
+            type,
+            listener as EventListenerOrEventListenerObject,
+            options,
+          );
         return subscribe.call(
           this,
           type,
@@ -527,12 +534,12 @@ test(
       () =>
         (
           window as Window & {
-            windowPlaybackEvidence: {
+            windowPlaybackEvidence?: {
               windows: { frame: number; start: number; end: number }[];
               audible: boolean[];
             };
           }
-        ).windowPlaybackEvidence,
+        ).windowPlaybackEvidence!,
     );
     assert.deepEqual(evidence.windows, [
       { frame: 0, start: 0, end: 209 },

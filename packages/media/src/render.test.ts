@@ -911,10 +911,10 @@ it.each([
     const divisor = BigInt(inputN) * BigInt(outputD);
     const expected = Number((ticks + divisor - 1n) / divisor);
     const outputFrameRate = { numerator: outputN, denominator: outputD };
+    const pictureOnly = { ...options, visualClips: [] };
+    delete pictureOnly.segments;
     const summary = await validateVideoTimeline({
-      ...options,
-      visualClips: [],
-      segments: undefined,
+      ...pictureOnly,
       frameCount,
       frameRate: { numerator: inputN, denominator: inputD },
       outputFrameRate,
