@@ -1481,6 +1481,8 @@ Both benchmark drivers record the CLI entry's SHA-256 and the Git revision of
 the checkout that contains it. If you built from an exported source archive,
 pass its full commit ID with `--source-revision` so the report records the
 archive's supplied revision.
+SDK and kernel workloads load the packages from the selected build. Workloads
+that require packages or capabilities absent from that build report a skip.
 
 The idle watch case uses Linux and strace to count source stat calls while
 a synthetic project with local imports sits ready in Live Preview.

@@ -32,6 +32,19 @@ def write_definition(path, value):
     path.write_text("export default " + json.dumps(value) + ";\n", encoding="utf-8")
 
 
+def benchmark_module(entry, package, filename="index.js"):
+    cli = entry.parent.parent
+    candidates = [entry.parent / "node_modules" / "@opencut" / package,
+                  cli / "node_modules" / "@opencut" / package]
+    if cli.name == "cli" and cli.parent.name == "apps":
+        candidates.append(cli.parent.parent / "packages" / package)
+    for candidate in candidates:
+        module = candidate / "dist" / filename
+        if module.is_file():
+            return json.dumps(module.resolve().as_uri())
+    raise FileNotFoundError(f"The selected CLI build has no built @opencut/{package}/{filename}.")
+
+
 def make_projects(cases):
     frames = 30 * 480
     if "spectrum" in cases:
@@ -174,7 +187,7 @@ def make_projects(cases):
         })
 
 
-def authoring_benchmark(work, runs):
+def authoring_benchmark(entry, work, runs):
     # Keep a real local module allocation reachable from each imported namespace.
     # The result itself is small and every iteration compiles the public SDK entry.
     (work / "local.ts").write_text(
@@ -188,7 +201,7 @@ def authoring_benchmark(work, runs):
     script = work / "authoring.mjs"
     script.write_text("""
 import assert from 'node:assert/strict';
-import { compileVideo } from '@opencut/sdk';
+import { compileVideo } from """ + benchmark_module(entry, "sdk") + """;
 
 const retained = [];
 const compileMs = [];
@@ -238,14 +251,14 @@ def make_maximum_timeline(work):
     })
 
 
-def planning_benchmark(work, runs):
+def planning_benchmark(entry, work, runs):
     make_maximum_timeline(work)
     script = work / "planning.mjs"
     script.write_text("""
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { compileVideo } from '@opencut/sdk';
-import { planProjectRender } from '@opencut/core';
+import { compileVideo } from """ + benchmark_module(entry, "sdk") + """;
+import { planProjectRender } from """ + benchmark_module(entry, "core") + """;
 
 const rows = [];
 for (let i = 0; i < 6; i++) {
@@ -270,13 +283,13 @@ console.log(JSON.stringify(rows));
     return [json.loads(subprocess.check_output(["node", str(script)])) for _ in range(runs)]
 
 
-def timeline_sample_benchmark(work, runs):
+def timeline_sample_benchmark(entry, work, runs):
     make_maximum_timeline(work)
     script = work / "timeline-sample.mjs"
     script.write_text("""
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { compileVideo, previewVideo } from '@opencut/sdk';
+import { compileVideo, previewVideo } from """ + benchmark_module(entry, "sdk") + """;
 
 const video = await compileVideo('maximum.video.ts', { preview: true });
 const preview = previewVideo(video);
@@ -302,7 +315,7 @@ console.log(JSON.stringify({ samplesMs, sha256: hash.digest('hex') }));
     return rows
 
 
-def embedded_benchmark(work, runs):
+def embedded_benchmark(entry, work, runs):
     source = work / "embedded.mp4"
     ffmpeg(
         "-f", "lavfi", "-i", "testsrc2=s=640x360:r=24:d=3",
@@ -310,22 +323,26 @@ def embedded_benchmark(work, runs):
         "-threads", "2", "-c:v", "libx264", "-bf", "3", str(source),
     )
     script = work / "embedded.mjs"
-    media = (ROOT / "packages/media/dist/index.js").as_uri()
     script.write_text("""
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { createEmbeddedMediaSampler, decodeStillFrame, probeMedia } from """ + json.dumps(media) + """;
+import * as media from """ + benchmark_module(entry, "media") + """;
+const { createEmbeddedMediaSampler, decodeStillFrame, probeMedia } = media;
 
 const source = await probeMedia('embedded.mp4');
 const clock = [0n, 15n, 22n, 37n, 8n, 57n];
 const sequential = Array.from({length: 60}, (_, frame) => BigInt(frame));
 const results = {};
 for (const mode of process.argv.slice(2)) {
-  const sample = createEmbeddedMediaSampler();
+  const useSampler = mode === 'cached' || mode === 'sequentialWindow';
+  if (useSampler && !createEmbeddedMediaSampler) {
+    results[mode] = { skipped: 'The selected build predates reusable embedded sampling.' };
+    continue;
+  }
+  const sample = createEmbeddedMediaSampler?.();
   const started = performance.now();
   const hash = createHash('sha256');
   const forward = mode.startsWith('sequential');
-  const useSampler = mode === 'cached' || mode === 'sequentialWindow';
   for (let pass = 1n; pass <= (forward ? 1n : 5n); pass++) {
     for (const frame of forward ? sequential : clock) {
       const time = { numerator: frame * pass, denominator: 24n * pass };
@@ -337,8 +354,10 @@ for (const mode of process.argv.slice(2)) {
   }
   results[mode] = { elapsedMs: performance.now() - started, sha256: hash.digest('hex') };
 }
-assert.equal(results.cached.sha256, results.oneShot.sha256);
-assert.equal(results.sequentialWindow.sha256, results.sequentialOneShot.sha256);
+if (createEmbeddedMediaSampler) {
+  assert.equal(results.cached.sha256, results.oneShot.sha256);
+  assert.equal(results.sequentialWindow.sha256, results.sequentialOneShot.sha256);
+}
 console.log(JSON.stringify(results));
 """, encoding="utf-8")
     cases = ("oneShot", "cached", "sequentialOneShot", "sequentialWindow")
@@ -347,14 +366,17 @@ console.log(JSON.stringify(results));
     )) for index in range(runs)]
 
 
-def picture_selection_benchmark(work, runs):
+def picture_selection_benchmark(entry, work, runs):
     script = work / "picture-selection.mjs"
-    kernels = (ROOT / "packages/media/dist/native-kernels.js").as_uri()
     script.write_text("""
 import { createHash } from 'node:crypto';
-import { nativeKernels } from """ + json.dumps(kernels) + """;
+import { nativeKernels } from """ + benchmark_module(entry, "media", "native-kernels.js") + """;
 
 const kernels = nativeKernels();
+if (!kernels.PictureInputIndex && !kernels.selectPictureInputs) {
+  console.log(JSON.stringify({ skipped: 'The selected build predates indexed picture selection.' }));
+  process.exit(0);
+}
 const ranges = Array.from({ length: 600 }, (_, frame) => ({
   startFrame: frame * 100, endFrame: frame * 100 + 100,
 }));
@@ -627,16 +649,14 @@ def benchmark(entry, repeats, work, cases):
                     or result["ownedRssAfterExit"] or output.exists()):
                 raise RuntimeError(f"Render cancellation did not stop cleanly: {result}")
             rows.setdefault("render-cancellation", []).append(result)
-    if "authoring" in cases:
-        rows["authoring"] = authoring_benchmark(work, repeats)
-    if "planning" in cases:
-        rows["planning"] = planning_benchmark(work, repeats)
-    if "timeline-samples" in cases:
-        rows["timeline-samples"] = timeline_sample_benchmark(work, repeats)
-    if "embedded" in cases:
-        rows["embedded"] = embedded_benchmark(work, repeats)
-    if "picture-selection" in cases:
-        rows["picture-selection"] = picture_selection_benchmark(work, repeats)
+    for case, measure in (("authoring", authoring_benchmark), ("planning", planning_benchmark),
+                          ("timeline-samples", timeline_sample_benchmark), ("embedded", embedded_benchmark),
+                          ("picture-selection", picture_selection_benchmark)):
+        if case in cases:
+            try:
+                rows[case] = measure(entry, work, repeats)
+            except FileNotFoundError as error:
+                rows[case] = {"skipped": str(error)}
     if "watch-idle" in cases:
         rows["watch-idle"] = watch_idle_benchmark(entry, work, repeats)
     if "render-process-starts" in cases:
