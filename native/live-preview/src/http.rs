@@ -1,4 +1,5 @@
 use crate::{
+    clip_preview_cache::{ClipPreviewCache, MAX_BYTES},
     model::Kind,
     session::{
         ClipPreviewKind, ClipPreviewSource, Control, LeaseRequest, PreviewRequest, Rejection,
@@ -8,7 +9,7 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    body::Body,
+    body::{Body, Bytes},
     extract::{DefaultBodyLimit, Path, Request, State},
     http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
@@ -36,6 +37,7 @@ pub struct Web {
     pub controls: mpsc::Sender<Control>,
     pub resources: Resources,
     pub streams: Arc<Semaphore>,
+    pub clip_previews: Arc<ClipPreviewCache>,
     pub thumbnails: Arc<Semaphore>,
     pub waveforms: Arc<Semaphore>,
 }
@@ -176,22 +178,35 @@ async fn clip_preview(web: Web, generation: u64, id: String, kind: ClipPreviewKi
         ClipPreviewKind::Thumbnail(_) => (&web.thumbnails, Duration::from_secs(12)),
         ClipPreviewKind::Waveform => (&web.waveforms, Duration::from_secs(5)),
     };
-    let Ok(Ok(_permit)) = timeout(wait, slots.acquire()).await else {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    let slot = web.clip_previews.get(&lease.source);
+    let mime = match kind {
+        ClipPreviewKind::Thumbnail(_) => "image/jpeg",
+        ClipPreviewKind::Waveform => "application/octet-stream",
     };
-    let (mime, decoded) = match &lease.source {
-        ClipPreviewSource::Thumbnail(source, time) => {
-            ("image/jpeg", thumbnail::decode(source, *time).await)
-        }
-        ClipPreviewSource::Waveform(source, seek, duration) => (
-            "application/octet-stream",
-            waveform::decode(source, *seek, *duration).await,
-        ),
-    };
-    let bytes = match decoded {
-        Ok(Some(bytes)) => bytes,
+    let result = slot
+        .get_or_try_init(|| async {
+            let Ok(Ok(_permit)) = timeout(wait, slots.acquire()).await else {
+                return Err(StatusCode::SERVICE_UNAVAILABLE);
+            };
+            let decoded = match &lease.source {
+                ClipPreviewSource::Thumbnail(source, time) => {
+                    thumbnail::decode(source, *time).await
+                }
+                ClipPreviewSource::Waveform(source, seek, duration) => {
+                    waveform::decode(source, *seek, *duration).await
+                }
+            };
+            let bytes = decoded.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+            if bytes.as_ref().is_some_and(|bytes| bytes.len() > MAX_BYTES) {
+                return Err(StatusCode::INTERNAL_SERVER_ERROR);
+            }
+            Ok(bytes.map(Bytes::from))
+        })
+        .await;
+    let bytes = match result {
+        Ok(Some(bytes)) => bytes.clone(),
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
-        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        Err(status) => return status.into_response(),
     };
     (
         [

@@ -1,4 +1,5 @@
 mod adapter;
+mod clip_preview_cache;
 mod http;
 mod model;
 mod revision_diff;
@@ -120,6 +121,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         controls,
         resources,
         streams: Arc::new(Semaphore::new(32)),
+        clip_previews: Default::default(),
         thumbnails: Arc::new(Semaphore::new(6)),
         waveforms: Arc::new(Semaphore::new(2)),
     };

@@ -135,6 +135,8 @@ switches revisions. Visible timeline clips request thumbnails and waveforms
 from the revision they display. The session resolves those requests against
 retained revisions, so one tab can keep browsing an earlier timeline after
 another tab switches. An admitted decode holds its own lease until it finishes.
+The service shares in-flight work and bounded cached results across retained
+revisions that use the same pinned source, stream, and sample or range.
 
 The thumbnail decoder selects the video frame covering each sample time on
 the selected stream's clock or decodes a still or frozen frame. The waveform
