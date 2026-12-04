@@ -26,6 +26,16 @@ type Display = {
   node: HTMLVideoElement | HTMLImageElement;
   media: Media;
 };
+type PlaybackDisplay = Display & { node: HTMLVideoElement };
+type Lookahead = {
+  owner: PlaybackDisplay;
+  version: Version;
+  frame: number;
+  abort: AbortController;
+  state:
+    | { kind: 'requesting' }
+    | { kind: 'buffering' | 'ready'; next: PlaybackDisplay };
+};
 let snapshot: Snapshot | null = null;
 let shown: Version | null = null;
 let display: Display | null = null;
@@ -38,6 +48,9 @@ let task: { generation: number; abort: AbortController } | null = null;
 let requestId = 0;
 let seekTimer: number | undefined;
 let activeSeek = false;
+let lookahead: Lookahead | null = null;
+let failedLookahead: Display | null = null;
+let windowLatencyMs = 2400;
 
 const timeline = new TimelineView(
   byId('timeline'),
@@ -203,6 +216,7 @@ function preferred() {
 }
 
 function invalidateTask() {
+  clearLookahead();
   task?.abort.abort();
   task = null;
 }
@@ -210,6 +224,8 @@ function invalidateTask() {
 function update() {
   const version = preferred();
   if (task && task.generation !== version?.generation) invalidateTask();
+  if (lookahead && lookahead.version.generation !== version?.generation)
+    clearLookahead();
   renderState();
   if (!version?.revision || task || activeSeek || localError) return;
   if (
@@ -227,7 +243,9 @@ function update() {
   if (shown?.generation === version.generation && !target) {
     if (!playing && !current) return;
     if (playing && current && !current.paused) return;
+    if (playing && current?.ended && lookahead?.owner === display) return;
   }
+  clearLookahead();
   const abort = new AbortController();
   task = { generation: version.generation, abort };
   void prepare(version, abort.signal)
@@ -306,6 +324,7 @@ function dispose(current: Display | null) {
 function commit(version: Version, frame: number, next: Display | null) {
   const previous = display;
   display = next;
+  failedLookahead = null;
   shown = version;
   actual = version.timeline.frameCount
     ? { frame, rate: version.timeline.frameRate }
@@ -316,6 +335,8 @@ function commit(version: Version, frame: number, next: Display | null) {
     next.node.dataset.generation = String(version.generation);
     next.node.dataset.frame = String(frame);
     next.node.dataset.kind = next.media.kind;
+    next.node.dataset.start = String(next.media.start);
+    next.node.dataset.end = String(next.media.end);
     delete next.node.dataset.staged;
   }
   dispose(previous);
@@ -324,6 +345,11 @@ function commit(version: Version, frame: number, next: Display | null) {
 }
 
 function stage<T extends HTMLVideoElement | HTMLImageElement>(node: T) {
+  delete node.dataset.generation;
+  delete node.dataset.frame;
+  delete node.dataset.kind;
+  delete node.dataset.start;
+  delete node.dataset.end;
   node.dataset.staged = '';
   picture.append(node);
   return node;
@@ -390,11 +416,13 @@ async function buffer(
   frame: number,
   rate: Timeline['frameRate'],
   signal: AbortSignal,
+  center = true,
 ) {
   const timeout = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
   await waitFor(node, ['loadedmetadata'], () => node.readyState >= 1, timeout);
-  // Center inside the requested frame to avoid a decoder selecting its prior neighbor.
-  const time = seconds(frame - media.start + 0.25, rate);
+  // Center user seeks inside a frame to avoid selecting its prior neighbor.
+  // Window continuation starts at the exact frame boundary.
+  const time = seconds(frame - media.start + (center ? 0.25 : 0), rate);
   if (Math.abs(node.currentTime - time) > 0.001) node.currentTime = time;
   await waitFor(
     node,
@@ -412,6 +440,126 @@ async function buffer(
     },
     timeout,
   );
+}
+
+function stagePlayback(media: Media): PlaybackDisplay {
+  const node = stage(players.find((player) => player !== display?.node)!);
+  node.muted = true;
+  node.src = 'media/' + media.resource;
+  return { media, node };
+}
+
+async function startPlayback(video: HTMLVideoElement, signal?: AbortSignal) {
+  video.volume = Number(volume.value);
+  video.muted = video.volume === 0;
+  watchPlayback(video);
+  try {
+    await video.play();
+  } catch (cause) {
+    if (signal?.aborted || display?.node !== video || !playing) return;
+    playing = false;
+    message =
+      cause instanceof DOMException && cause.name === 'NotAllowedError'
+        ? 'Press Play to resume.'
+        : 'Playback paused.';
+    renderState();
+  }
+}
+
+function recordWindowLatency(started: number, media: Media) {
+  if (media.kind === 'window')
+    windowLatencyMs = Math.max(
+      performance.now() - started,
+      windowLatencyMs * 0.8,
+    );
+}
+
+function clearLookahead() {
+  const current = lookahead;
+  lookahead = null;
+  if (!current) return;
+  current.abort.abort();
+  if (current.state.kind !== 'requesting') dispose(current.state.next);
+}
+
+function promoteLookahead(current: Lookahead) {
+  if (
+    lookahead !== current ||
+    current.state.kind !== 'ready' ||
+    !current.owner.node.ended ||
+    !playing ||
+    target ||
+    display !== current.owner ||
+    preferred()?.generation !== current.version.generation
+  )
+    return false;
+  lookahead = null;
+  const { next } = current.state;
+  commit(current.version, current.frame, next);
+  void startPlayback(next.node);
+  return true;
+}
+
+function prepareNextWindow(video: HTMLVideoElement, mediaTime: number) {
+  if (
+    !shown ||
+    !playing ||
+    target ||
+    task ||
+    lookahead ||
+    activeSeek ||
+    !display ||
+    display.node !== video ||
+    display === failedLookahead ||
+    preferred()?.generation !== shown.generation ||
+    display.media.kind !== 'window' ||
+    display.media.end >= shown.timeline.frameCount
+  )
+    return;
+  const { media } = display;
+  const { frameRate } = shown.timeline;
+  const remaining =
+    (seconds(media.end - media.start, frameRate) - mediaTime) * 1000;
+  const lead = Math.min(8000, Math.max(1250, windowLatencyMs * 1.25 + 250));
+  if (remaining > lead) return;
+  const current: Lookahead = {
+    owner: display as PlaybackDisplay,
+    version: shown,
+    frame: media.end,
+    abort: new AbortController(),
+    state: { kind: 'requesting' },
+  };
+  lookahead = current;
+  const signal = AbortSignal.any([
+    current.abort.signal,
+    AbortSignal.timeout(20_000),
+  ]);
+  const started = performance.now();
+  void (async () => {
+    try {
+      const next = await choosePlayback(current.version, current.frame, signal);
+      if (signal.aborted || current !== lookahead) {
+        release(next);
+        signal.throwIfAborted();
+        return;
+      }
+      const staged = stagePlayback(next);
+      current.state = { kind: 'buffering', next: staged };
+      await buffer(staged.node, next, current.frame, frameRate, signal, false);
+      signal.throwIfAborted();
+      recordWindowLatency(started, next);
+      current.state = { kind: 'ready', next: staged };
+      promoteLookahead(current);
+    } catch {
+      if (current !== lookahead) return;
+      clearLookahead();
+      failedLookahead = current.owner;
+      if (display === current.owner && video.ended && playing) {
+        target = { frame: current.frame, rate: frameRate };
+        update();
+      }
+    }
+  })();
 }
 
 function stopAtCurrentFrame() {
@@ -461,11 +609,10 @@ async function showPlayback(version: Version, signal: AbortSignal) {
       message = 'Buffering…';
       renderState();
     }
+    const started = performance.now();
     const media = await choosePlayback(version, frame, signal);
-    const video = stage(players.find((player) => player !== display?.node)!);
-    video.muted = true;
-    video.src = 'media/' + media.resource;
-    const next = { media, node: video };
+    const next = stagePlayback(media);
+    const video = next.node;
     let committed = false;
     let cleared = false;
     const clearStaging = () => {
@@ -476,6 +623,7 @@ async function showPlayback(version: Version, signal: AbortSignal) {
     signal.addEventListener('abort', clearStaging, { once: true });
     try {
       await buffer(video, media, frame, rate, signal);
+      recordWindowLatency(started, media);
       const latest = targetFrame(version);
       if (!contains(media, latest)) continue;
       // Freeze the old video and audio before the final positioning and swap.
@@ -484,20 +632,7 @@ async function showPlayback(version: Version, signal: AbortSignal) {
       signal.throwIfAborted();
       commit(version, latest, next);
       committed = true;
-      video.volume = Number(volume.value);
-      video.muted = video.volume === 0;
-      watchPlayback(video);
-      try {
-        await video.play();
-      } catch (cause) {
-        if (signal.aborted || display?.node !== video) return;
-        playing = false;
-        message =
-          cause instanceof DOMException && cause.name === 'NotAllowedError'
-            ? 'Press Play to resume.'
-            : 'Playback paused.';
-        renderState();
-      }
+      await startPlayback(video, signal);
       return;
     } finally {
       signal.removeEventListener('abort', clearStaging);
@@ -545,6 +680,7 @@ function watchPlayback(video: HTMLVideoElement) {
         sendPresence();
       }
     }
+    prepareNextWindow(video, mediaTime);
   };
   if (typeof video.requestVideoFrameCallback === 'function') {
     let callback: number;
@@ -591,6 +727,13 @@ function watchPlayback(video: HTMLVideoElement) {
       const { frameCount, frameRate: rate } = shown.timeline;
       actual = { frame: media.end - 1, rate };
       if (media.end < frameCount) {
+        if (lookahead?.owner === display) {
+          if (!promoteLookahead(lookahead)) {
+            message = 'Buffering…';
+            renderState();
+          }
+          return;
+        }
         target = { frame: media.end, rate };
         message = 'Buffering…';
       } else {

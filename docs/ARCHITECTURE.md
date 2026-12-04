@@ -163,7 +163,10 @@ When the service is busy, the browser retries visible waveforms with increasing
 delays up to one second. Preview playback and export use the shared renderer.
 
 Interactive frames and nearby playback windows can cancel background full
-playback rendering. Media outputs are immutable and identified by the resolved
+playback rendering. A playing tab can lease and buffer one next window.
+The browser promotes it at the exclusive end frame of the current window
+when it still belongs to the displayed revision. A seek or revision switch
+releases the abandoned staging resource. Media outputs are immutable and identified by the resolved
 render plan, source snapshots, profile, and frame range. A tab's lease or an
 active byte-range transfer protects a file from eviction. When protected files
 temporarily block a full playback result, the service discards that result and

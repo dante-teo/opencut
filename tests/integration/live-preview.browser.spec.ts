@@ -333,6 +333,238 @@ function gate() {
   return { promise, open };
 }
 
+test(
+  'window playback stages the next range and preserves frame and audio continuity',
+  { timeout: 65_000 },
+  async (t) => {
+    await mkdir(fixtureDirectory, { recursive: true });
+    const directory = await mkdtemp(
+      join(fixtureDirectory, 'live-window-playback-'),
+    );
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    await run('ffmpeg', [
+      '-v',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=frequency=480:sample_rate=48000:duration=25',
+      join(directory, 'tone.wav'),
+    ]);
+    const file = join(directory, 'window.video.ts');
+    await writeFile(
+      file,
+      'export default ' +
+        JSON.stringify({
+          canvas: {
+            width: 128,
+            height: 72,
+            frameRate: { numerator: 30_000, denominator: 1001 },
+            durationFrames: 740,
+          },
+          assets: { tone: { kind: 'audio', path: 'tone.wav' } },
+          tracks: [
+            {
+              type: 'audio',
+              clips: [{ asset: 'tone', at: 0, sourceOut: 740 }],
+            },
+          ],
+        }),
+    );
+    const child = spawn(process.execPath, [
+      cli,
+      'preview',
+      file,
+      '--watch',
+      '--ui',
+      '--no-open',
+      '--size',
+      '128',
+      '--json',
+    ]);
+    const exited = once(child, 'exit');
+    let diagnostics = '';
+    child.stderr.on('data', (chunk: Buffer) => {
+      diagnostics += chunk.toString();
+    });
+    t.after(async () => {
+      child.kill('SIGTERM');
+      await exited;
+    });
+    const { url } = await Promise.race([
+      new Promise<{ url: string }>((resolve) => {
+        let text = '';
+        child.stdout.on('data', (chunk: Buffer) => {
+          text += chunk.toString();
+          if (text.includes('\n')) resolve(JSON.parse(text.split('\n')[0]!));
+        });
+      }),
+      exited.then(() => {
+        throw new Error(diagnostics);
+      }),
+    ]);
+    const executablePath = process.env.OPENCUT_LIVE_BROWSER_PATH;
+    const browser = await chromium.launch(
+      executablePath ? { executablePath } : {},
+    );
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    await page.addInitScript(() => {
+      const subscribe = EventSource.prototype.addEventListener;
+      EventSource.prototype.addEventListener = function (
+        type,
+        listener,
+        options,
+      ) {
+        if (type !== 'message' || typeof listener !== 'function')
+          return subscribe.call(this, type, listener, options);
+        return subscribe.call(
+          this,
+          type,
+          (event: Event) => {
+            const snapshot = JSON.parse((event as MessageEvent<string>).data);
+            if (snapshot.candidate) snapshot.candidate.full = null;
+            if (snapshot.lastGood) snapshot.lastGood.full = null;
+            listener.call(
+              this,
+              new MessageEvent('message', { data: JSON.stringify(snapshot) }),
+            );
+          },
+          options,
+        );
+      };
+    });
+    const fourth = gate();
+    const requestedFourth = gate();
+    t.after(fourth.open);
+    const requests: number[] = [];
+    const beforeBoundary: number[] = [];
+    await page.route('**/preview', async (route) => {
+      const request = route.request().postDataJSON();
+      if (request.kind === 'window') {
+        requests.push(request.frame);
+        if (request.frame === 209 || request.frame === 418) {
+          const stillPlaying = await page.evaluate(() => {
+            const node = document.querySelector<HTMLVideoElement>(
+              'video[data-kind="window"]:not([data-staged])',
+            );
+            return Boolean(node && !node.ended && !node.paused);
+          });
+          if (stillPlaying) beforeBoundary.push(request.frame);
+        }
+        if (request.frame === 627) {
+          requestedFourth.open();
+          await fourth.promise;
+        }
+      }
+      await route.continue().catch(() => {});
+    });
+    await page.goto(url);
+    await page.locator(liveFrame).waitFor();
+    await page.evaluate(() => {
+      const audio = new AudioContext({ sampleRate: 48_000 });
+      const processor = audio.createScriptProcessor(512, 1, 1);
+      const plays = {
+        windows: [] as { frame: number; start: number; end: number }[],
+        audible: [] as boolean[],
+        scan() {
+          const picture = document.querySelector('#picture')!;
+          for (const node of picture.querySelectorAll('video')) {
+            if (!connected.has(node)) {
+              connected.add(node);
+              audio.createMediaElementSource(node).connect(processor);
+            }
+            if (
+              node.dataset.staged !== undefined ||
+              node.dataset.kind !== 'window'
+            )
+              continue;
+            const start = Number(node.dataset.start);
+            if (start === this.windows.at(-1)?.start) continue;
+            this.windows.push({
+              frame: Number(node.dataset.frame),
+              start,
+              end: Number(node.dataset.end),
+            });
+          }
+        },
+      };
+      const connected = new WeakSet<HTMLVideoElement>();
+      processor.onaudioprocess = (event) => {
+        const samples = event.inputBuffer.getChannelData(0);
+        const rms = Math.sqrt(
+          samples.reduce((sum, value) => sum + value * value, 0) /
+            samples.length,
+        );
+        plays.audible.push(rms > 0.025);
+        event.outputBuffer.getChannelData(0).set(samples);
+      };
+      processor.connect(audio.destination);
+      const observe = new MutationObserver(() => plays.scan());
+      observe.observe(document.querySelector('#picture')!, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['data-kind', 'data-staged', 'data-start'],
+      });
+      document
+        .getElementById('play')!
+        .addEventListener('click', () => void audio.resume(), { once: true });
+      Object.assign(window, { windowPlaybackEvidence: plays });
+    });
+    await page.getByRole('button', { name: 'Play', exact: true }).click();
+    await page.waitForFunction(
+      () => {
+        const playing = document.querySelector<HTMLElement>(
+          'video[data-kind="window"]:not([data-staged])',
+        );
+        return Number(playing?.dataset.frame) >= 442;
+      },
+      undefined,
+      { timeout: 35_000 },
+    );
+    const evidence = await page.evaluate(
+      () =>
+        (
+          window as Window & {
+            windowPlaybackEvidence: {
+              windows: { frame: number; start: number; end: number }[];
+              audible: boolean[];
+            };
+          }
+        ).windowPlaybackEvidence,
+    );
+    assert.deepEqual(evidence.windows, [
+      { frame: 0, start: 0, end: 209 },
+      { frame: 209, start: 180, end: 418 },
+      { frame: 418, start: 389, end: 627 },
+    ]);
+    assert.deepEqual(requests.slice(0, 3), [0, 209, 418]);
+    assert.deepEqual(beforeBoundary, [209, 418]);
+    const audible = evidence.audible.slice(
+      evidence.audible.indexOf(true),
+      evidence.audible.lastIndexOf(true) + 1,
+    );
+    assert.ok(audible.length > 1000, diagnostics);
+    let gapBlocks = 0;
+    let longest = 0;
+    for (const heard of audible) {
+      gapBlocks = heard ? 0 : gapBlocks + 1;
+      longest = Math.max(longest, gapBlocks);
+    }
+    t.diagnostic(
+      `Longest audio dropout across two window boundaries: ${((longest * 512) / 48).toFixed(1)} ms`,
+    );
+    assert.ok(longest <= 9, 'expected no audio stall longer than 96 ms');
+
+    await requestedFourth.promise;
+    await page.getByRole('button', { name: 'Next frame' }).click();
+    await page.locator(liveFrame).waitFor();
+    fourth.open();
+    assert.equal(await page.locator(liveVideo).count(), 0);
+  },
+);
+
 async function usage(pid: number, scratch: string) {
   const [processes, entries] = await Promise.all([
     run('/bin/ps', ['-axo', 'pid=,ppid=,rss=']),

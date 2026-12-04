@@ -1010,6 +1010,9 @@ Press Ctrl+C in the terminal to stop it.
 Click the timeline to seek, press Space to play or pause, and use the arrow
 keys to step one project frame. The timeline follows the authored track order
 and includes subtitles, transitions, and markers.
+When playback uses short windows, the player prepares the next window based
+on recent buffering time. Seeking or switching revisions cancels obsolete
+preparation.
 
 Video clips show frames sampled from their trimmed source range. Stills and
 freeze frames show a single source image. On audio tracks, waveforms show
