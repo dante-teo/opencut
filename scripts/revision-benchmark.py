@@ -38,6 +38,8 @@ def generated_project(directory, static_svg=False):
         execute(["ffmpeg", "-v", "error", "-nostdin", "-n", "-f", "lavfi", "-i", source, *options])
 
     ffmpeg("testsrc2=s=180x320:r=24:d=6", "-c:v", "libx264", "-threads", "2", directory / "plate.mp4")
+    ffmpeg("testsrc2=s=180x320:r=24:d=6", "-vf", "hue=h=80", "-c:v", "libx264",
+           "-threads", "2", directory / "replacement.mp4")
     for name, frequency in [("voice", 410), ("music-a", 190), ("music-b", 695)]:
         ffmpeg(f"sine=f={frequency}:sample_rate=48000:d=6", directory / (name + ".wav"))
     if static_svg:
@@ -95,6 +97,9 @@ export default function Graphic({ card }) {
     }
     baseline = directory / "baseline.video.ts"
     baseline.write_text("export default " + json.dumps(definition) + ";\n", encoding="utf-8")
+    replacement = directory / "replacement.video.ts"
+    definition["assets"]["plate"]["path"] = "replacement.mp4"
+    replacement.write_text("export default " + json.dumps(definition) + ";\n", encoding="utf-8")
     paths = []
     for name, operation in [
         ("caption", {"operation": "caption", "id": "opening", "text": "A bit more sparkle"}),
@@ -107,7 +112,7 @@ export default function Graphic({ card }) {
         paths.append(output)
     marks = directory / "marks.json"
     write_json(marks, [{"name": "opening", "start": 0, "end": 1.75}, {"name": "reveal", "start": 2.5, "end": 4}])
-    return baseline, *paths, baseline, marks, ["--music-candidate", "bed-b"]
+    return baseline, *paths, baseline, marks, ["--music-candidate", "bed-b"], replacement
 
 
 def measure(args, cache_state, output_kind):
@@ -137,14 +142,14 @@ def measure(args, cache_state, output_kind):
             key=lambda item: item["seconds"], reverse=True,
         )[:5],
         "pictureRanges": data.get("pictureRanges", []),
-        **{key: data[key] for key in ("width", "height", "frameRate", "frameCount", "encoder", "graphicSampling", "pictureReuse")
+        **{key: data[key] for key in ("width", "height", "frameRate", "frameCount", "encoder", "graphicSampling", "pictureReuse", "storage")
            if key in data},
     }
     return row, data
 
 
 def benchmark(directory, args, project):
-    baseline, caption, glitter, music, marks, selection = project
+    baseline, caption, glitter, music, marks, selection, replacement = project
 
     def processing(cache):
         return ["--recipe-workers", "1", "--recipe-cache", cache / "recipe", "--json"]
@@ -210,6 +215,21 @@ def benchmark(directory, args, project):
             "runs": rows,
             "medianSecondsToPlayable": {key: statistics.median(row["secondsToPlayable"] for row in samples)
                                         for key, samples in rows.items() if samples},
+        }
+    for name, source in (("unchanged", baseline), ("replacementSource", replacement)):
+        if source is None:
+            continue
+        rows = []
+        for i in range(args.runs):
+            cache = directory / f"{name}-{i}-cache"
+            shutil.copytree(seed, cache)
+            out = directory / f"{name}-{i}.mp4"
+            row, _ = render(source, out, cache, "warm")
+            rows.append(row)
+            shutil.rmtree(cache)
+        cases[name] = {
+            "runs": {"warm": rows},
+            "medianSecondsToPlayable": {"warm": statistics.median(row["secondsToPlayable"] for row in rows)},
         }
     return {"baseline": baseline_run, "cases": cases}
 
@@ -308,7 +328,9 @@ export default function Transition() {
 
 
 def main():
+    global CLI
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cli", type=Path, default=CLI[1])
     parser.add_argument("--runs", type=int, default=3)
     workload = parser.add_mutually_exclusive_group()
     workload.add_argument("--graphics-only", action="store_true")
@@ -321,6 +343,7 @@ def main():
     parser.add_argument("--music-candidate")
     parser.add_argument("--video-bitrate", type=int)
     args = parser.parse_args()
+    CLI = ["node", args.cli.resolve(strict=True)]
     if args.video_bitrate is not None and not 100 <= args.video_bitrate <= 100000:
         parser.error("--video-bitrate must be 100–100000 kb/s")
     if args.runs < 1:
@@ -341,7 +364,7 @@ def main():
         else:
             if args.baseline:
                 selection = ["--music-candidate", args.music_candidate] if args.music_candidate else []
-                project = (*[path.resolve() for path in custom], selection)
+                project = (*[path.resolve() for path in custom], selection, None)
             else:
                 project = generated_project(directory, args.static_svg)
                 fixture_sha256 = {
@@ -356,6 +379,7 @@ def main():
         processor = execute(["sysctl", "-n", "machdep.cpu.brand_string"])[0].stdout.strip()
     print(json.dumps({
         "openCut": json.loads(execute([*CLI, "--version", "--json"])[0].stdout)["version"],
+        "cli": str(CLI[1]),
         "hardware": {"processor": processor, "logicalCPUs": os.cpu_count(), "platform": platform.platform()},
         "node": execute(["node", "--version"])[0].stdout.strip(),
         "ffmpeg": execute(["ffmpeg", "-version"])[0].stdout.splitlines()[0],

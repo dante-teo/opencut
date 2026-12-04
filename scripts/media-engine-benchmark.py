@@ -40,6 +40,11 @@ def make_projects(cases):
             "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30000/1001:d=3",
             "-threads", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "plate.mp4",
         )
+    if "portrait-render" in cases:
+        ffmpeg(
+            "-f", "lavfi", "-i", "testsrc2=s=360x640:r=30000/1001:d=3",
+            "-threads", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "portrait.mp4",
+        )
     if "index" in cases:
         ffmpeg(
             "-f", "lavfi", "-i", "testsrc2=s=32x32:r=30:d=300",
@@ -78,7 +83,7 @@ def make_projects(cases):
             ]},
         ],
     })
-    write_definition(Path("media.video.ts"), {
+    ordinary_cuts = {
         "version": 3,
         "canvas": {"width": 640, "height": 360, "frameRate": 30, "durationFrames": 72},
         "assets": {"plate": {"kind": "video", "path": "plate.mp4"}},
@@ -86,7 +91,14 @@ def make_projects(cases):
             {"asset": "plate", "at": 0, "sourceIn": 6, "sourceOut": 42},
             {"asset": "plate", "at": 36, "sourceIn": 30, "sourceOut": 66},
         ]}],
-    })
+    }
+    write_definition(Path("media.video.ts"), ordinary_cuts)
+    if "portrait-render" in cases:
+        write_definition(Path("portrait.video.ts"), {
+            **ordinary_cuts,
+            "canvas": {**ordinary_cuts["canvas"], "width": 360, "height": 640},
+            "assets": {"plate": {"kind": "video", "path": "portrait.mp4"}},
+        })
     if "held-transform" in cases:
         write_definition(Path("held-transform.video.ts"), {
             "canvas": {"width": 1920, "height": 1080, "frameRate": 24, "durationFrames": 72},
@@ -478,6 +490,12 @@ def benchmark(entry, repeats, work, cases):
             run("held-transform", repeat, [
                 "render", "held-transform.video.ts", "--encoder", "software", "--quality", "fast",
             ], "mp4")
+        if "portrait-render" in cases:
+            for name, width, height in [("1080p", "1080", "1920"), ("4K", "2160", "3840")]:
+                run(name + "-portrait", repeat, [
+                    "render", "portrait.video.ts", "--encoder", "software", "--quality", "fast",
+                    "--width", width, "--height", height,
+                ], "mp4")
     if "authoring" in cases:
         rows["authoring"] = authoring_benchmark(work, repeats)
     if "planning" in cases:
@@ -494,6 +512,7 @@ def benchmark(entry, repeats, work, cases):
         rows["render-process-starts"] = render_process_starts(entry, work, repeats)
     fixtures = {}
     for name in ("tōne.wav", "plate.mp4", "long.mp4", "spectrum.video.ts", "media.video.ts", "held-transform.video.ts",
+                 "portrait.mp4", "portrait.video.ts",
                  "authoring.video.ts", "local.ts", "maximum.video.ts", "embedded.mp4"):
         file = work / name
         if file.is_file():
@@ -501,6 +520,7 @@ def benchmark(entry, repeats, work, cases):
                 fixtures[name] = hashlib.file_digest(source, "sha256").hexdigest()
     return {
         "sourceRevision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+        "cli": str(entry),
         "host": {"platform": platform.platform(), "logicalCPUs": len(os.sched_getaffinity(0))
                  if hasattr(os, "sched_getaffinity") else os.cpu_count()},
         "node": subprocess.check_output(["node", "--version"], text=True).strip(),
@@ -514,8 +534,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, default=ROOT / "apps/cli/dist/index.js")
     parser.add_argument("--runs", type=int, default=3)
-    parser.add_argument("--case", action="append", choices=(*CASES, "timeline-samples", "watch-idle", "render-process-starts", "held-transform"),
-                        help="Select a workload. Repeat to run several (default: all).")
+    parser.add_argument("--case", action="append", choices=(*CASES, "timeline-samples", "watch-idle", "render-process-starts", "held-transform", "portrait-render"),
+                        help="Select a workload. Repeat to run several (default: core workloads).")
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be positive")
