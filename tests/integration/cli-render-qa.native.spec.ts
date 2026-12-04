@@ -15,6 +15,7 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { delimiter, dirname, join, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
@@ -767,6 +768,281 @@ test('export verification publishes paired samples, checks boundary luma and com
       );
       assert.equal(delayedReport.audio.passed, true);
     },
+  );
+});
+
+test('30-to-60 interpolation exposes actual presentation times and cut and caption evidence', async (t) => {
+  const directory = await mkdtemp(
+    join(fixtureDirectory, 'interpolated-verification-'),
+  );
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = (name: string) => join(directory, name);
+  const cache = file('recipes');
+  const moving = file('moving.mp4');
+  const cut = file('cut.mp4');
+  const nativeInterpolation = await access(
+    resolve('packages/media/dist/video-interpolate'),
+  ).then(
+    () => true,
+    () => false,
+  );
+  const width = nativeInterpolation ? 360 : 96;
+  const height = nativeInterpolation ? 480 : 128;
+  ffmpeg([
+    '-f',
+    'lavfi',
+    '-i',
+    `testsrc2=s=${width}x${height}:r=30:d=0.7`,
+    '-c:v',
+    'libx264',
+    moving,
+  ]);
+  ffmpeg([
+    '-f',
+    'lavfi',
+    '-i',
+    `color=blue:s=${width}x${height}:r=30:d=0.7`,
+    '-c:v',
+    'libx264',
+    cut,
+  ]);
+  if (!nativeInterpolation) {
+    ffmpeg([
+      '-i',
+      moving,
+      '-vf',
+      'minterpolate=mi_mode=mci:fps=60',
+      '-c:v',
+      'libx264',
+      file('moving-interpolated.mp4'),
+    ]);
+  }
+  async function render(rate: 30 | 60, size: number, name: string) {
+    const definition = file(name + '.video.ts');
+    const output = file(name + '.mp4');
+    await writeFile(
+      definition,
+      'export default ' +
+        JSON.stringify({
+          canvas: {
+            width: width * size,
+            height: height * size,
+            frameRate: rate,
+            durationFrames: rate,
+          },
+          assets: {
+            moving: {
+              kind: 'video',
+              path:
+                rate === 60 && !nativeInterpolation
+                  ? 'moving-interpolated.mp4'
+                  : 'moving.mp4',
+              ...(rate === 60 &&
+                nativeInterpolation && {
+                  recipe: [
+                    {
+                      type: 'interpolateFrames',
+                      numerator: 60,
+                      quality: 'fast',
+                    },
+                  ],
+                }),
+            },
+            cut: { kind: 'video', path: 'cut.mp4' },
+          },
+          tracks: [
+            {
+              type: 'video',
+              clips: [
+                { id: 'motion', asset: 'moving', at: 0, sourceOut: rate / 2 },
+                {
+                  id: 'cut-shot',
+                  asset: 'cut',
+                  at: rate / 2,
+                  sourceOut: rate / 2,
+                },
+              ],
+            },
+          ],
+          subtitles: {
+            style: { fontSize: 12 * size },
+            cues: [
+              {
+                id: 'first',
+                start: { numerator: 1, denominator: 4 },
+                end: { numerator: 1, denominator: 2 },
+                text: 'First shot',
+              },
+              {
+                id: 'second',
+                start: { numerator: 1, denominator: 2 },
+                end: { numerator: 3, denominator: 4 },
+                text: 'Second shot',
+              },
+            ],
+          },
+        }),
+    );
+    return json(
+      'render',
+      definition,
+      '-o',
+      output,
+      '--recipe-cache',
+      cache,
+      '--quality',
+      'fast',
+      '--encoder',
+      'software',
+    ).data;
+  }
+  const preview = await render(30, 1, 'preview');
+  const delivered = await render(60, 2, 'master');
+  let renderReport = delivered.renderReport;
+  if (!nativeInterpolation) {
+    // The fixture was actually interpolated with FFmpeg. Supply the shot
+    // provenance normally recorded by the macOS recipe worker.
+    const shot = delivered.contactTimeline.clips.find(
+      ({ id }: { id: string }) => id === 'motion',
+    );
+    shot.interpolated = { sourceFrameRate: 30, recipeFrameRate: 60 };
+    renderReport = file('master-fixture.render.json');
+    await writeFile(renderReport, JSON.stringify(delivered));
+  }
+  const args = [
+    'verify',
+    'export',
+    delivered.path,
+    '--against',
+    preview.path,
+    '--frames',
+    '12,13,31',
+    '--luma-tolerance',
+    '0',
+  ];
+  const result = run(
+    ...args,
+    '--render-report',
+    renderReport,
+    '--output',
+    file('report'),
+  );
+  assert.equal(result.status, 1, result.stderr || result.stdout);
+  const report = JSON.parse(result.stdout);
+  type Sample = {
+    frame: number;
+    passed: boolean;
+    nearShotCut: boolean;
+    nearSubtitleChange: boolean;
+    presentation: {
+      relationship: string;
+      clipId?: string;
+      export: { presentationTimeSeconds: number };
+      preview: { frame: number; presentationTimeSeconds: number };
+      followingPreview: {
+        frame: number;
+        presentationTimeSeconds: number;
+        image: string;
+      };
+    };
+  };
+  const samples = new Map<number, Sample>(
+    report.samples.map((sample: Sample) => [sample.frame, sample]),
+  );
+  const shared = samples.get(12)!;
+  assert.equal(shared.presentation.relationship, 'shared-preview-time');
+  assert.equal(shared.presentation.preview.frame, 6);
+  assert.equal(shared.presentation.export.presentationTimeSeconds, 0.2);
+  assert.equal(shared.presentation.preview.presentationTimeSeconds, 0.2);
+  const between = samples.get(13)!;
+  assert.equal(
+    between.presentation.relationship,
+    'between-preview-frames-in-interpolated-shot',
+  );
+  assert.equal(between.presentation.clipId, 'motion');
+  assert.equal(between.presentation.export.presentationTimeSeconds, 13 / 60);
+  assert.equal(between.presentation.preview.frame, 6);
+  assert.equal(between.presentation.followingPreview.frame, 7);
+  assert.equal(
+    between.presentation.followingPreview.presentationTimeSeconds,
+    7 / 30,
+  );
+  assert.equal(between.passed, false);
+  await access(file('report/' + between.presentation.followingPreview.image));
+  assert.equal(samples.get(15)!.nearSubtitleChange, true);
+  assert.equal(samples.get(15)!.nearShotCut, false);
+  assert.equal(samples.get(29)!.presentation.relationship, 'unverified');
+  assert.equal(samples.get(30)!.nearSubtitleChange, true);
+  assert.equal(samples.get(30)!.nearShotCut, true);
+  assert.equal(samples.get(31)!.presentation.relationship, 'unverified');
+  const boundary = report.boundaries.find(
+    ({ frame }: { frame: number }) => frame === 30,
+  );
+  assert.deepEqual(
+    boundary.nearbyFrames.map(({ frame }: { frame: number }) => frame),
+    [29, 30],
+  );
+  for (const { image } of boundary.nearbyFrames)
+    await access(file('report/' + image));
+
+  const noEvidence = run(...args, '--output', file('without-evidence'));
+  assert.equal(noEvidence.status, 1);
+  assert.equal(
+    JSON.parse(noEvidence.stdout).samples[1].presentation.relationship,
+    'unverified',
+  );
+
+  const legacyReport = file('legacy.render.json');
+  const legacy = JSON.parse(await readFile(delivered.renderReport, 'utf8'));
+  delete legacy.contactTimeline.cuts;
+  for (const clip of legacy.contactTimeline.clips) {
+    delete clip.interpolated;
+    delete clip.shot;
+  }
+  await writeFile(legacyReport, JSON.stringify(legacy));
+  const recovered = run(
+    ...args,
+    '--render-report',
+    legacyReport,
+    '--definition',
+    file('master.video.ts'),
+    '--recipe-cache',
+    cache,
+    '--output',
+    file('recovered'),
+  );
+  assert.equal(recovered.status, 1, recovered.stderr || recovered.stdout);
+  const recoveredReport = JSON.parse(recovered.stdout);
+  assert.equal(recoveredReport.definitionEvidence.status, 'verified');
+  assert.equal(
+    recoveredReport.samples.find(({ frame }: { frame: number }) => frame === 30)
+      .nearShotCut,
+    true,
+  );
+  assert.equal(
+    recoveredReport.samples[1].presentation.relationship,
+    nativeInterpolation
+      ? 'between-preview-frames-in-interpolated-shot'
+      : 'unverified',
+  );
+
+  if (!nativeInterpolation) return;
+  const closeout = json(
+    'inspect',
+    'dependencies',
+    file('master.video.ts'),
+    '--recipe-cache',
+    cache,
+    '--render-report',
+    delivered.renderReport,
+    '--cleanup-plan',
+    '--closeout',
+  ).data.cleanupPlan;
+  assert.equal(closeout.eligible.length, 1, JSON.stringify(closeout));
+  assert.ok(
+    closeout.eligible[0].files.some(({ name }: { name: string }) =>
+      name.endsWith('.samples'),
+    ),
   );
 });
 
@@ -3034,6 +3310,136 @@ if (isMainThread) {
     ),
   );
   assert.deepEqual(rerendered.outputFingerprint, active.outputFingerprint);
+
+  const closeoutArgs = [
+    ...inspectArgs.slice(0, -1),
+    '--closeout',
+    '--render-report',
+    active.renderReport,
+  ];
+  const closeout = json(...closeoutArgs, '--cleanup-plan').data.cleanupPlan;
+  assert.equal(closeout.mode, 'project-closeout');
+  assert.equal(closeout.disposition, 'trash');
+  const owned = active.recipeProcessing.find(
+    ({ key }: { key: string }) => key !== shared,
+  );
+  const ownedPath = join(cache, owned.key);
+  assert.deepEqual(
+    closeout.eligible.map(({ path }: { path: string }) => path),
+    [ownedPath],
+  );
+  assert.ok(
+    closeout.keep.some(
+      ({ path }: { path: string }) => path === join(cache, shared),
+    ),
+  );
+  assert.ok(
+    closeout.uncertain.some(({ path }: { path: string }) => path === unknown),
+  );
+  const applyCloseout = [...closeoutArgs, '--apply-cleanup', closeout.planId];
+  const dryCloseout = json(...applyCloseout, '--dry-run').data;
+  assert.equal(dryCloseout.status, 'dry-run');
+  assert.equal(dryCloseout.wouldMove[0].path, ownedPath);
+  assert.equal(dryCloseout.movedBytes, 0);
+  assert.equal(dryCloseout.permanentlyReclaimedBytes, 0);
+  await rename(take, take + '.missing');
+  try {
+    const missing = json(...closeoutArgs, '--cleanup-plan').data.cleanupPlan;
+    assert.deepEqual(missing.eligible, []);
+    assert.ok(missing.missingInputs.includes(take));
+    const stale = run(...applyCloseout);
+    assert.equal(stale.status, 1, stale.stderr);
+    assert.equal(JSON.parse(stale.stdout).status, 'plan-changed');
+    await access(ownedPath);
+  } finally {
+    await rename(take + '.missing', take);
+  }
+  const wrongDelivery = run(
+    ...closeoutArgs.slice(0, -1),
+    other.renderReport,
+    '--cleanup-plan',
+  );
+  assert.equal(wrongDelivery.status, 1);
+  assert.match(wrongDelivery.stderr, /belongs to/);
+  const staleReport = join(directory, 'stale.render.json');
+  await writeFile(
+    staleReport,
+    JSON.stringify({
+      ...active,
+      outputFingerprint: {
+        ...active.outputFingerprint,
+        sha256: '0'.repeat(64),
+      },
+    }),
+  );
+  const rejected = json(
+    ...closeoutArgs.slice(0, -1),
+    staleReport,
+    '--cleanup-plan',
+  ).data.cleanupPlan;
+  assert.equal(rejected.blocked, 'no-verified-delivery-for-this-timeline');
+  assert.deepEqual(rejected.eligible, []);
+  const linux = process.platform === 'linux';
+  const macosTrash =
+    process.platform === 'darwin' &&
+    process.env.OPENCUT_TEST_MACOS_TRASH === '1';
+  if (linux || macosTrash) {
+    const trash = join(directory, 'test-trash');
+    const receipt = await readFile(join(ownedPath, 'result.json'));
+    const result = runCli(applyCloseout, { XDG_DATA_HOME: trash });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const applied = JSON.parse(result.stdout);
+    assert.equal(applied.status, 'applied');
+    assert.deepEqual(applied.moved, [
+      { path: ownedPath, bytes: closeout.eligibleBytes },
+    ]);
+    assert.equal(applied.movedBytes, closeout.eligibleBytes);
+    assert.equal(applied.permanentlyReclaimedBytes, 0);
+    const movedEntry = linux
+      ? join(trash, 'Trash', 'files', owned.key)
+      : join(homedir(), '.Trash', owned.key);
+    assert.deepEqual(await readFile(join(movedEntry, 'result.json')), receipt);
+    if (linux) {
+      const trashInfo = await readFile(
+        join(trash, 'Trash', 'info', owned.key + '.trashinfo'),
+        'utf8',
+      );
+      assert.ok(trashInfo.includes(owned.key));
+    }
+    const recoveredEntry = join(directory, 'recovered-entry');
+    await rename(movedEntry, recoveredEntry);
+    await access(join(recoveredEntry, `media.${owned.format}`));
+    await assert.rejects(access(ownedPath), { code: 'ENOENT' });
+    for (const kept of [
+      first,
+      second,
+      join(directory, 'patches.mov'),
+      take,
+      output,
+      active.renderReport,
+      other.path,
+      other.renderReport,
+      rerendered.path,
+      unknown,
+      join(cache, shared),
+    ])
+      await access(kept);
+    const rebuilt = json(
+      'render',
+      first,
+      '--recipe-cache',
+      cache,
+      '--output',
+      join(directory, 'rebuilt.mp4'),
+    ).data;
+    assert.ok(
+      rebuilt.recipeProcessing.some(
+        ({ key, status }: { key: string; status: string }) =>
+          key === owned.key && status === 'completed',
+      ),
+    );
+    assert.deepEqual(rebuilt.outputFingerprint, active.outputFingerprint);
+  }
 });
 
 test(

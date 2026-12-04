@@ -14,6 +14,13 @@ export function runDependencies(file: string, values: CommandOptions) {
     const params = await readParams(values.params, signal);
     const { cacheDirectory: recipeCache } = parseProcessingControls(values);
     const planId = values['apply-cleanup'];
+    if (
+      values.closeout &&
+      (!values['render-report'] || (!values['cleanup-plan'] && !planId))
+    )
+      throw new UsageError(
+        '--closeout requires --render-report and --cleanup-plan or --apply-cleanup.',
+      );
     if (values['dry-run'] && planId === undefined)
       throw new UsageError('--dry-run requires --apply-cleanup.');
     if (
@@ -29,6 +36,7 @@ export function runDependencies(file: string, values: CommandOptions) {
       recipeCache,
       artifactRoots: values['artifact-root'],
       renderReport: values['render-report'],
+      closeout: values.closeout,
     };
     if (planId !== undefined) {
       const result = await withDefinitionConsole(() =>

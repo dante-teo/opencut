@@ -93,6 +93,7 @@ export {
   compareExportFrames,
 } from './export-verification.js';
 export type { AudioPacketComparison } from './export-verification.js';
+export { renderReviewAudio } from './review-audio.js';
 export { rasterizeTextLayer, validateEmbeddedFont } from './text.js';
 export type { TextRaster } from './text.js';
 export { runRecipeProcess, recipeBackendVersion } from './recipe-process.js';

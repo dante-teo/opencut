@@ -1,12 +1,23 @@
 import { mkdir, mkdtemp, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
-import { compareTimes, frameAtOrAfter, frameTime } from '@opencut/core';
+import {
+  addTimes,
+  compareTimes,
+  frameAtOrAfter,
+  frameTime,
+} from '@opencut/core';
 import type { FrameRate, RationalTime } from '@opencut/core';
 import {
+  compileCachedVideo,
   contactTimelineSchema,
+  deliveryReportPath,
+  describeProjectContactTimeline,
   evenlySpacedFrames,
+  inspectVideoRevision,
   parseSubtitleTime,
+  revisionEvidenceSchema,
 } from '@opencut/core/video';
+import type { ContactTimeline } from '@opencut/core/video';
 import {
   compareAudioPackets,
   compareExportFrames,
@@ -24,6 +35,9 @@ import {
 import { withCommandCancellation } from './cancellation.js';
 import { UsageError } from './usage.js';
 import { parseFrameRateOption } from './render-options.js';
+import { parseProcessingControls } from './recipe-options.js';
+import { readParams } from './json-argument.js';
+import { withDefinitionConsole } from './video.js';
 
 const mp4 = (path: string) => extname(path).toLowerCase() === '.mp4';
 
@@ -40,11 +54,8 @@ function exportedBoundaries(
   length: number,
   at: (frame: number) => RationalTime,
   add: (frame: number, reason: string) => void,
+  timeline: ContactTimeline | undefined,
 ) {
-  const timeline =
-    report.contactTimeline === undefined
-      ? undefined
-      : contactTimelineSchema.parse(report.contactTimeline);
   const rate =
     report.pictureFrameRate ?? timeline?.frameRate ?? report.frameRate;
   if (
@@ -80,6 +91,7 @@ function exportedBoundaries(
     addTime(start, 'clip-start');
     addTime(end, 'clip-end');
   }
+  for (const cut of timeline?.cuts ?? []) addTime(cut, 'shot-cut');
   for (const { start, end } of timeline?.captions ?? []) {
     addTime(start, 'caption-start');
     addTime(end, 'caption-end');
@@ -96,6 +108,76 @@ function exportedBoundaries(
       throw new UsageError('Invalid render-report picture boundary.');
     addProjectFrame(range.startFrame, 'picture-range');
   }
+}
+
+async function recoverTimelineEvidence(
+  definition: string,
+  report: Record<string, unknown>,
+  options: CommandOptions,
+  output: string,
+  signal: AbortSignal,
+) {
+  const evidence = revisionEvidenceSchema.safeParse(
+    report.revisionEvidence,
+  ).data;
+  if (!evidence)
+    return { status: 'unverified', reason: 'missing-revision-evidence' };
+  try {
+    const params = await readParams(options.params, signal);
+    const video = await withDefinitionConsole(() =>
+      compileCachedVideo(definition, {
+        params,
+        processing: parseProcessingControls(options),
+        quality: evidence.settings.quality,
+        preview: !evidence.settings.burnSubtitles,
+        signal,
+      }),
+    );
+    const { timeline, checkInputs } = await inspectVideoRevision(
+      video,
+      join(dirname(output), 'verification-plan.mp4'),
+      evidence.settings,
+      signal,
+    );
+    if (
+      timeline.pictureKey !== evidence.timeline.pictureKey ||
+      timeline.pictureSettingsKey !== evidence.timeline.pictureSettingsKey
+    )
+      return {
+        status: 'unverified',
+        reason: 'definition-picture-does-not-match-report',
+      };
+    checkInputs();
+    return {
+      status: 'verified',
+      timeline: describeProjectContactTimeline(
+        video.project,
+        video.definition.assets,
+        video.recipes,
+      ),
+      checkInputs,
+    };
+  } catch (error) {
+    signal.throwIfAborted();
+    return {
+      status: 'unverified',
+      reason: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+function frameEvidence(media: Mp4FrameIndex, frame: number, image?: string) {
+  const pts = media.frameClock[frame]?.pts;
+  const time =
+    pts === undefined ? null : mp4PresentationTime(media, Math.abs(pts));
+  const presentationTime =
+    time && pts! < 0 ? { ...time, numerator: -time.numerator } : time;
+  return {
+    frame,
+    presentationTime,
+    presentationTimeSeconds: presentationTime && seconds(presentationTime),
+    ...(image && { image }),
+  };
 }
 
 function specifiedFrameRate(
@@ -312,11 +394,29 @@ export async function runExportVerification(
       readMp4FrameIndex(against, signal),
       readMp4FrameIndex(file, signal),
     ]);
+    const reportPath =
+      values['render-report'] ??
+      (values.definition ? deliveryReportPath(delivered.path) : undefined);
     const renderReport = await readContactRenderReport(
-      values['render-report'],
+      reportPath,
       delivered,
       signal,
     );
+    const reportedTimeline =
+      renderReport?.contactTimeline === undefined
+        ? undefined
+        : contactTimelineSchema.parse(renderReport.contactTimeline);
+    const recovered =
+      values.definition && renderReport
+        ? await recoverTimelineEvidence(
+            values.definition,
+            renderReport,
+            values,
+            output,
+            signal,
+          )
+        : undefined;
+    const timeline = recovered?.timeline ?? reportedTimeline;
     const rate = specifiedFrameRate(renderReport, values['expect-fps']);
     const deliveryClock = rate
       ? checkFrameClock(delivered, rate)
@@ -325,9 +425,13 @@ export async function runExportVerification(
       throw new UsageError(
         'The delivery frame rate is unavailable. Supply --expect-fps.',
       );
+    const previewClock = inferredFrameClock(preview);
+    const inferredPreviewRate = previewClock?.matches
+      ? previewClock.rate
+      : undefined;
     const { end: previewEnd, at: previewAt } = pictureClock(
       preview,
-      inferredFrameClock(preview),
+      previewClock,
     );
     const { end: deliveredEnd, at: deliveredAt } = pictureClock(
       delivered,
@@ -390,7 +494,13 @@ export async function runExportVerification(
     for (const time of manualTimes)
       addBoundary(sample(time, true), 'requested-timestamp');
     if (renderReport)
-      exportedBoundaries(renderReport, length, deliveredAt, addBoundary);
+      exportedBoundaries(
+        renderReport,
+        length,
+        deliveredAt,
+        addBoundary,
+        timeline,
+      );
     if ([...frames].some((frame) => frame >= length))
       throw new UsageError(`Choose shared frame indices below ${length}.`);
     const boundaries = [...boundaryReasons.keys()].sort((a, b) => a - b);
@@ -417,6 +527,74 @@ export async function runExportVerification(
       exportAspectRatio: aspect(delivered),
       passed: Math.abs(aspect(preview) / aspect(delivered) - 1) <= 0.01,
     };
+    const pictureStart = Number(
+      renderReport?.pictureStartFrame ?? renderReport?.startFrame ?? 0,
+    );
+    const compositionRate = timeline?.frameRate;
+    const trackClockMatches =
+      timing.startErrorSeconds <= timing.toleranceSeconds;
+    const projectClockMatches =
+      compositionRate &&
+      compareTimes(compositionRate, deliveryClock.rate) === 0 &&
+      deliveryClock.matches;
+    const toProject = (time: RationalTime) =>
+      addTimes(time, frameTime(pictureStart, compositionRate!));
+    const hasSampleTimestamps = (
+      frame: number,
+      before: number,
+      after?: number,
+    ) =>
+      trackClockMatches &&
+      delivered.frameClock[frame]?.pts !== undefined &&
+      preview.frameClock[before]?.pts !== undefined &&
+      (after === undefined || preview.frameClock[after]?.pts !== undefined);
+    const context = orderedFrames.map((frame, index) => {
+      const before = previewFrames[index]!;
+      const exportTime = deliveredAt(frame);
+      const relation = compareTimes(exportTime, previewAt(before));
+      const after =
+        relation !== 0 && before + 1 < preview.ticks.length
+          ? before + 1
+          : undefined;
+      const hasTimestamps = hasSampleTimestamps(frame, before, after);
+      const shot =
+        after !== undefined &&
+        hasTimestamps &&
+        projectClockMatches &&
+        timeline?.clips.filter(
+          ({ shot, start, end }) =>
+            shot &&
+            compareTimes(toProject(previewAt(before)), end) < 0 &&
+            compareTimes(toProject(previewAt(after)), start) >= 0,
+        );
+      const selectedShot = shot && shot.length === 1 ? shot[0] : undefined;
+      const interpolation =
+        selectedShot &&
+        after !== undefined &&
+        compareTimes(selectedShot.start, toProject(previewAt(before))) <= 0 &&
+        compareTimes(toProject(previewAt(after)), selectedShot.end) < 0
+          ? selectedShot.interpolated
+          : undefined;
+      const inInterpolatedShot =
+        interpolation &&
+        interpolation.recipeFrameRate >= seconds(deliveryClock.rate) &&
+        interpolation.sourceFrameRate < interpolation.recipeFrameRate &&
+        inferredPreviewRate &&
+        Math.abs(interpolation.sourceFrameRate - seconds(inferredPreviewRate)) <
+          0.001;
+      const relationship =
+        hasTimestamps && relation === 0
+          ? 'shared-preview-time'
+          : inInterpolatedShot
+            ? 'between-preview-frames-in-interpolated-shot'
+            : 'unverified';
+      return {
+        before,
+        after,
+        relationship,
+        ...(inInterpolatedShot && shot && { clipId: shot[0]!.id }),
+      };
+    });
     const scratch = await mkdtemp(join(dirname(output), '.opencut-verify-'));
     try {
       const picture = await compareExportFrames(
@@ -431,6 +609,9 @@ export async function runExportVerification(
           boundaryTolerance,
           signal,
           previewFrames,
+          followingPreviewFrames: context.flatMap(({ after }) =>
+            after === undefined ? [] : [after],
+          ),
         },
       );
       const audio =
@@ -442,35 +623,97 @@ export async function runExportVerification(
           { includeTiming: true },
         ));
       await Promise.all([preview.checkSource(), delivered.checkSource()]);
+      recovered?.checkInputs?.();
       const ok =
         timing.passed &&
         geometry.passed &&
         (audio ? audio.passed : true) &&
         picture.samples.every(({ passed }) => passed) &&
         picture.boundaries.every(({ passed }) => passed);
+      const { previewEvidence, ...checks } = picture;
+      const evidence = new Map(
+        picture.samples.map(({ frame, image }) => [
+          frame,
+          frameEvidence(delivered, frame, image),
+        ]),
+      );
       const report = {
         verificationVersion: 2,
         ok,
         path: join(output, 'report.json'),
         preview: preview.path,
         export: delivered.path,
-        ...(values['render-report'] && {
-          renderReport: resolve(values['render-report']),
+        ...(reportPath && { renderReport: resolve(reportPath) }),
+        ...(recovered && {
+          definitionEvidence: {
+            status: recovered.status,
+            reason: recovered.reason,
+          },
         }),
         columns: ['approved-preview', 'decoded-export'],
         timing,
         geometry,
-        ...picture,
+        ...checks,
         ...(audio && { audio }),
-        samples: picture.samples.map((sample) => {
-          const requestedTimesSeconds = sampleRequests.get(sample.frame);
-          return requestedTimesSeconds
-            ? { ...sample, requestedTimesSeconds }
-            : sample;
+        samples: picture.samples.map((sample, index) => {
+          const { frame } = sample;
+          const requestedTimesSeconds = sampleRequests.get(frame);
+          const { before, after, relationship, clipId } = context[index]!;
+          const nearbyBoundaries = [frame - 1, frame, frame + 1]
+            .filter((boundary) => boundaryReasons.has(boundary))
+            .map((boundary) => ({
+              frame: boundary,
+              reasons: [...boundaryReasons.get(boundary)!].sort(),
+            }));
+          const nearShotCut =
+            timeline?.cuts === undefined
+              ? null
+              : nearbyBoundaries.some(({ reasons }) =>
+                  reasons.includes('shot-cut'),
+                );
+          const nearSubtitleChange =
+            timeline === undefined
+              ? null
+              : nearbyBoundaries.some(
+                  ({ reasons }) =>
+                    reasons.includes('caption-start') ||
+                    reasons.includes('caption-end'),
+                );
+          return {
+            ...sample,
+            ...(requestedTimesSeconds && { requestedTimesSeconds }),
+            presentation: {
+              relationship,
+              ...(clipId && { clipId }),
+              export: evidence.get(frame),
+              preview: frameEvidence(preview, before),
+              ...(relationship === 'unverified' && {
+                reason: !hasSampleTimestamps(frame, before, after)
+                  ? 'presentation-clock-unverified'
+                  : after === undefined
+                    ? 'no-following-preview-frame'
+                    : 'interpolated-shot-unverified',
+              }),
+              ...(after !== undefined && {
+                followingPreview: frameEvidence(
+                  preview,
+                  after,
+                  previewEvidence.get(after),
+                ),
+              }),
+            },
+            nearShotCut,
+            nearSubtitleChange,
+            nearbyBoundaries,
+          };
         }),
         boundaries: picture.boundaries.map((check) => ({
           ...check,
           reasons: [...boundaryReasons.get(check.frame)!].sort(),
+          nearbyFrames: [
+            evidence.get(check.frame - 1),
+            evidence.get(check.frame),
+          ],
         })),
       };
       const json = JSON.stringify(report, null, 2) + '\n';

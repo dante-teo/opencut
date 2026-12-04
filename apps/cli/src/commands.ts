@@ -76,6 +76,7 @@ const optionTypes = {
   'audio-master': { type: 'string' },
   'artifact-root': { type: 'string', multiple: true },
   'cleanup-plan': { type: 'boolean' },
+  closeout: { type: 'boolean' },
   'apply-cleanup': { type: 'string' },
   compact: { type: 'boolean' },
   frame: { type: 'string' },
@@ -124,8 +125,17 @@ const renderOptions = [
 
 const commands = {
   'review export': {
-    args: '<export.mp4> --output <new-directory> [--marks <marks.json>]',
-    options: ['output', 'marks'],
+    args: `<export.mp4> --output <new-directory> [--marks <marks.json>] [--render-report <report.json>] [--definition <definition.video.ts> [--source-mapping <mapping.json>] ${params}]`,
+    options: [
+      'output',
+      'marks',
+      'render-report',
+      'definition',
+      'source-mapping',
+      'params',
+      ...mixOptions,
+      ...Object.keys(processingOptionTypes),
+    ],
   },
   'review notes': {
     args: '<export.mp4> --notes <notes.json> [--against <new.mp4> [--candidate-report <report.json>]]',
@@ -211,13 +221,14 @@ const commands = {
     options: ['params', ...Object.keys(processingOptionTypes)],
   },
   'inspect dependencies': {
-    args: `${definition} [--artifact-root <directory> ...] [--render-report <report.json>] [--recipe-cache <directory>] [--cleanup-plan | --apply-cleanup <plan-id> [--dry-run]] ${params}`,
+    args: `${definition} [--artifact-root <directory> ...] [--render-report <report.json>] [--recipe-cache <directory>] [--cleanup-plan | --apply-cleanup <plan-id> [--dry-run]] [--closeout] ${params}`,
     options: [
       'artifact-root',
       'render-report',
       'recipe-cache',
       'cleanup-plan',
       'apply-cleanup',
+      'closeout',
       'dry-run',
       'params',
     ],
@@ -341,7 +352,7 @@ const commands = {
     ],
   },
   'verify export': {
-    args: '<export.mp4> --against <approved-preview.mp4> --output <new-directory> [--frames <n,n>] [--timestamps <time,time>] [--boundaries <n,n>] [--boundary-timestamps <time,time>] [--expect-fps <n|n/d>] [--render-report <report.json>] [--audio-master <master.mp4>] [--luma-tolerance <n>] [--boundary-tolerance <n>] [--size <64..640>]',
+    args: `<export.mp4> --against <approved-preview.mp4> --output <new-directory> [--frames <n,n>] [--timestamps <time,time>] [--boundaries <n,n>] [--boundary-timestamps <time,time>] [--expect-fps <n|n/d>] [--render-report <report.json>] [--definition <definition.video.ts> [--recipe-cache <directory>] ${params}] [--audio-master <master.mp4>] [--luma-tolerance <n>] [--boundary-tolerance <n>] [--size <64..640>]`,
     options: [
       'against',
       'output',
@@ -351,6 +362,9 @@ const commands = {
       'boundary-timestamps',
       'expect-fps',
       'render-report',
+      'definition',
+      'recipe-cache',
+      'params',
       'audio-master',
       'luma-tolerance',
       'boundary-tolerance',

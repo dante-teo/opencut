@@ -76,6 +76,14 @@ type Job =
       includeTiming: boolean;
     }
   | { kind: 'dialogueProfile'; path: string }
+  | {
+      kind: 'renderReviewAudio';
+      inputs: string[];
+      filter: string;
+      path: string;
+      delaySamples: number;
+      samples: number;
+    }
   | { kind: 'frameIndex'; path: string; stream: number }
   | {
       kind: 'picturePackets';
@@ -602,6 +610,20 @@ export async function analyzeDialogueProfile(
     120_000,
   );
   return JSON.parse(result.toString()) as DialogueProfile;
+}
+
+export async function writeReviewAudio(
+  job: Omit<Extract<Job, { kind: 'renderReviewAudio' }>, 'kind'>,
+  signal?: AbortSignal,
+) {
+  await runMediaJob(
+    { kind: 'renderReviewAudio', ...job },
+    'rendering synchronized review audio',
+    128,
+    signal,
+    undefined,
+    600_000,
+  );
 }
 
 export async function compareEncodedAudio(

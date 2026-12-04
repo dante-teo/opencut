@@ -1,7 +1,13 @@
+import type { ExportDialogue } from './video-export-dialogue.js';
+
 export function exportReviewPlayer(manifest: {
   name: string;
   exportFingerprint: { sha256: string; bytes: number };
   file: string;
+  hasAudio: boolean;
+  timelineOffsetSeconds: number;
+  subtitles: readonly { start: number; end: number; text: string }[];
+  dialogue?: ExportDialogue;
   durationSeconds: number;
   checkpoints: readonly { name: string; start: number; end: number }[];
 }) {
@@ -22,6 +28,9 @@ export function exportReviewPlayer(manifest: {
   input, select, button, textarea { font: inherit; padding: 5px 8px; }
   input[type=number] { width: 8rem; }
   textarea { width: 100%; min-height: 5em; }
+  #subtitle { min-height: 1.5em; white-space: pre-line; font-size: 1.2rem; text-align: center; }
+  #source { overflow-wrap: anywhere; }
+  #audio-error { color: #ffb9a9; }
   details { margin-top: 12px; overflow-wrap: anywhere; }
 </style>
 <main>
@@ -32,6 +41,17 @@ export function exportReviewPlayer(manifest: {
     <button type="button" id="jump">Jump to start</button>
     <label class="loop"><input id="loop" type="checkbox"> Loop range</label>
   </div>
+  <div id="subtitle"></div>
+  <div class="controls">
+    <label>Audio<select id="audio-source"><option value="final">Final exported mix</option></select></label>
+    <output id="timeline-time"></output>
+    <span id="audio-error" role="status"></span>
+  </div>
+  <div id="source"></div>
+  <details><summary>Technical evidence</summary>
+    <div id="mapping"></div><code id="fingerprint"></code>
+  </details>
+  <h2>Review notes</h2>
   <form id="note-form">
     <div class="controls">
       <label>Start (seconds)<input id="start" type="number" min="0" step="any" required></label>
@@ -52,7 +72,6 @@ export function exportReviewPlayer(manifest: {
     </div>
   </form>
   <ol id="notes"></ol>
-  <details><summary>Export fingerprint</summary><code id="fingerprint"></code></details>
 </main>
 <script>
   const data = ${data};
@@ -64,6 +83,114 @@ export function exportReviewPlayer(manifest: {
   el('title').textContent = data.name;
   el('fingerprint').textContent = data.exportFingerprint.sha256;
   player.src = data.file;
+  const audioSelector = el('audio-source');
+  const alternatives = new Map();
+  for (const source of data.dialogue?.audition ?? []) {
+    const audio = document.createElement('audio');
+    audio.hidden = true;
+    audio.id = 'audio-' + source.id;
+    document.querySelector('main').append(audio);
+    audio.preload = 'auto';
+    audio.muted = true;
+    audio.src = source.file;
+    alternatives.set(source.id, audio);
+    audioSelector.add(new Option(source.label, source.id));
+  }
+  const dialogue = data.dialogue;
+  el('mapping').parentElement.open = Boolean(dialogue);
+  el('mapping').textContent = dialogue
+    ? 'Camera placement: ' + dialogue.sourceMapping +
+      '. Dialogue placement: ' + dialogue.dialogueTimeline +
+      '. Dialogue-to-camera correspondence: ' + dialogue.dialogueMapping + '.' +
+      (dialogue.evidenceError ? ' Render evidence unavailable: ' + dialogue.evidenceError : '')
+    : 'Source mapping unavailable. Supply the edit definition and its matching render report.';
+  if (!data.hasAudio) audioSelector.options[0].text += ' (silent export)';
+  const timecode = (time) => {
+    const milliseconds = Math.round(Math.max(0, time) * 1000);
+    const whole = Math.floor(milliseconds / 1000);
+    return [Math.floor(whole / 3600), Math.floor(whole / 60) % 60, whole % 60]
+      .map((value) => String(value).padStart(2, '0')).join(':') + '.' +
+      String(milliseconds % 1000).padStart(3, '0');
+  };
+  const writeText = (id, text) => {
+    if (el(id).textContent !== text) el(id).textContent = text;
+  };
+  const syncEvidence = () => {
+    const time = player.currentTime;
+    writeText('timeline-time', 'Timeline ' + timecode(time + data.timelineOffsetSeconds));
+    writeText('subtitle', data.subtitles.filter(({ start, end }) => time >= start && time < end)
+      .map(({ text }) => text).join('\\n'));
+    const active = dialogue?.spans.filter(({ start, end }) => time >= start && time < end) ?? [];
+    writeText('source', active.map(({ start, path, sourceStart, speed }) =>
+      path + ' · ' + timecode(sourceStart + (time - start) * speed)).join(' / '));
+  };
+  player.addEventListener('ratechange', () => {
+    if (player.playbackRate !== 1) player.playbackRate = 1;
+  });
+  let activeAudio;
+  let finalMuted = player.muted;
+  let selection = 0;
+  function syncAudio(force = false) {
+    const audio = activeAudio;
+    if (!audio || !audio.readyState) return;
+    if ((force || Math.abs(audio.currentTime - player.currentTime) > 0.045) &&
+        Math.abs(audio.currentTime - player.currentTime) > 0.003)
+      audio.currentTime = player.currentTime;
+  }
+  audioSelector.onchange = async () => {
+    const change = ++selection;
+    const audio = alternatives.get(audioSelector.value);
+    el('audio-error').textContent = '';
+    if (activeAudio) {
+      activeAudio.muted = true;
+      activeAudio.pause();
+    } else {
+      finalMuted = player.muted;
+    }
+    activeAudio = audio;
+    player.muted = audio ? true : finalMuted;
+    if (!audio) return;
+    try {
+      syncAudio(true);
+      if (!player.paused) await audio.play();
+      if (selection !== change) return;
+      syncAudio(true);
+      audio.volume = player.volume;
+      audio.muted = false;
+    } catch {
+      if (selection !== change) return;
+      audioSelector.value = 'final';
+      audioSelector.onchange();
+      el('audio-error').textContent = 'Alternate audio could not play.';
+    }
+  };
+  for (const audio of alternatives.values()) {
+    audio.addEventListener('loadedmetadata', () => {
+      if (audio === activeAudio) syncAudio(true);
+    });
+    audio.addEventListener('error', () => {
+      if (audio !== activeAudio) return;
+      audioSelector.value = 'final';
+      audioSelector.onchange();
+      el('audio-error').textContent = 'Alternate audio could not load.';
+    });
+  }
+  player.addEventListener('playing', () => {
+    syncAudio(true);
+    activeAudio?.play().catch(() => {});
+  });
+  for (const event of ['pause', 'seeking', 'waiting', 'ended'])
+    player.addEventListener(event, () => activeAudio?.pause());
+  player.addEventListener('seeked', () => {
+    syncAudio(true);
+    syncEvidence();
+    if (!player.paused) activeAudio?.play().catch(() => {});
+  });
+  player.addEventListener('volumechange', () => {
+    if (!activeAudio) return;
+    activeAudio.volume = player.volume;
+    if (!player.muted) player.muted = true;
+  });
   for (const [i, item] of checkpoints.entries()) selector.add(new Option(item.name, i));
   for (const id of ['start', 'end']) el(id).max = data.durationSeconds;
   function setCheckpoint() {
@@ -92,7 +219,18 @@ export function exportReviewPlayer(manifest: {
     if (range && (player.currentTime < range.start || player.currentTime >= range.end))
       player.currentTime = range.start;
   };
-  player.addEventListener('timeupdate', loopRange);
+  const syncPlayback = () => {
+    loopRange();
+    syncAudio();
+    syncEvidence();
+  };
+  player.addEventListener('timeupdate', syncPlayback);
+  function animate() {
+    if (!player.paused && !player.seeking) syncPlayback();
+    requestAnimationFrame(animate);
+  }
+  requestAnimationFrame(animate);
+  syncEvidence();
   el('loop').onchange = loopRange;
   player.addEventListener('ended', () => {
     if (!el('loop').checked) return;
@@ -110,9 +248,12 @@ export function exportReviewPlayer(manifest: {
     if (!text || notes.length === 1000) return;
     const mark = checkpoints[selector.value];
     const checkpoint = Number(selector.value) && mark.start === range.start && mark.end === range.end ? mark.name : undefined;
-    notes.push({ ...range, checkpoint, reviewed: el('reviewed').value, text });
+    const reviewed = el('reviewed').value;
+    const audioSource = reviewed === 'viewing' ? undefined : audioSelector.value;
+    notes.push({ ...range, checkpoint, reviewed, audioSource, text });
     const item = document.createElement('li');
-    item.textContent = range.start + '–' + range.end + 's: ' + text;
+    const selectionLabel = audioSource ? ' [' + audioSelector.selectedOptions[0].text + ']' : '';
+    item.textContent = range.start + '–' + range.end + 's' + selectionLabel + ': ' + text;
     el('notes').append(item);
     el('text').value = '';
     el('download').disabled = false;

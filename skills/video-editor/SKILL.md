@@ -200,7 +200,9 @@ file path relative to the authored definition. See the
 ## Revise an edit
 
 - Use `opencut review export` to prepare timecoded checkpoints on the exact
-  delivery. Download human viewing and listening notes from the page and
+  delivery. Supply the definition and matching report to audition location
+  audio, cleaned dialogue, and the final mix at the same timecode.
+  Download human viewing and listening notes from the page and
   check them against a revision with `opencut review notes`.
   [Exact export review](../../docs/CLI.md#review-an-exact-export)
 - Use `opencut review` to compare named moments or find changed ranges
@@ -235,7 +237,9 @@ file path relative to the authored definition. See the
   opening-only text.
 - Review `inspect dependencies --cleanup-plan --json` before deleting cache
   entries. Use `--apply-cleanup PLAN_ID --dry-run` to recheck the byte total
-  and remove `--dry-run` to apply the reviewed plan.
+  and remove `--dry-run` to apply the reviewed plan. For a delivered project,
+  add `--closeout --render-report FINAL.mp4.render.json` to planning and apply
+  to move verified project-owned recipe outputs to the OS Trash.
 - Use `preview clip --quick --size 960` to review short sections of a 4K edit.
   For an authored-size check, choose `preview clip --picture-cache` with the
   delivery quality. For long renders, check `pictureScheduling`

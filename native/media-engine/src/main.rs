@@ -53,6 +53,13 @@ enum Job {
     DialogueProfile {
         path: PathBuf,
     },
+    RenderReviewAudio {
+        inputs: Vec<PathBuf>,
+        filter: String,
+        path: PathBuf,
+        delay_samples: u64,
+        samples: u64,
+    },
     FrameIndex {
         path: PathBuf,
         stream: u32,
@@ -251,6 +258,37 @@ fn run() -> Result<()> {
                             "-ar", "12000", "-ac", "2", "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1",
                         ]);
                     process_output(command, |samples| dialogue::profile(samples, &mut output))?;
+                }
+                Job::RenderReviewAudio {
+                    inputs,
+                    filter,
+                    path,
+                    delay_samples,
+                    samples,
+                } => {
+                    let mut command = media_tool("ffmpeg", limit);
+                    command.args(["-nostdin", "-n", "-xerror", "-filter_complex_threads", "1"]);
+                    for input in inputs {
+                        command.arg("-i").arg(input);
+                    }
+                    let graph = format!(
+                        "{filter};[audio]adelay={delay_samples}S:all=1,apad,atrim=end_sample={samples}[review]"
+                    );
+                    command
+                        .args([
+                            "-filter_complex",
+                            &graph,
+                            "-map",
+                            "[review]",
+                            "-c:a",
+                            "pcm_s16le",
+                        ])
+                        .arg(path);
+                    process_output(command, |mut stdout| {
+                        io::copy(&mut stdout, &mut io::sink())
+                            .map(|_| ())
+                            .map_err(Into::into)
+                    })?;
                 }
                 Job::FrameIndex { path, stream } => {
                     let mut command = media_tool("ffprobe", limit);

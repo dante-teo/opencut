@@ -47,6 +47,7 @@ type Options = {
   recipeCache?: string | undefined;
   renderReport?: string | undefined;
   cleanupPlan?: boolean | undefined;
+  closeout?: boolean | undefined;
 };
 
 async function* artifacts(root: string, signal?: AbortSignal) {
@@ -254,12 +255,11 @@ export async function inspectVideoDependencies(
     if (artifact.cacheFingerprint)
       cacheFingerprints.set(artifact.path, artifact.cacheFingerprint);
   }
-  if (options.renderReport) {
-    const { reportPath, output, reason } = await readDeliveryReport(
-      options.renderReport,
-      path,
-      signal,
-    );
+  const delivery = options.renderReport
+    ? await readDeliveryReport(options.renderReport, path, signal)
+    : undefined;
+  if (delivery) {
+    const { reportPath, output, reason } = delivery;
     add(reportPath, 'render-report', 'render report', true);
     add(output, reason ? 'unverified-export' : 'export', reportPath, false);
     if (reason)
@@ -414,6 +414,17 @@ export async function inspectVideoDependencies(
       cacheFingerprints,
       options.params,
       signal,
+      options.closeout
+        ? {
+            delivery,
+            missingInputs: inventory
+              .filter(
+                ({ status, classification }) =>
+                  classification === 'dependency' && status !== 'present',
+              )
+              .map(({ resolvedPath }) => resolvedPath),
+          }
+        : undefined,
     ));
   return {
     inspectionVersion: 1,
@@ -443,7 +454,16 @@ async function planRecipeCleanup(
   cacheFingerprints: ReadonlyMap<string, MediaFingerprint>,
   params?: unknown,
   signal?: AbortSignal,
+  closeout?: {
+    delivery: Awaited<ReturnType<typeof readDeliveryReport>> | undefined;
+    missingInputs: string[];
+  },
 ) {
+  const delivery = closeout?.delivery;
+  const verifiedDelivery =
+    delivery?.definitionVerified && delivery.reason === undefined
+      ? delivery
+      : undefined;
   const root = (await ifPresent(realpath(cache))) ?? cache;
   const keyFor = (path: string) => {
     const [key] = relative(root, path).split(sep);
@@ -451,7 +471,7 @@ async function planRecipeCleanup(
   };
   const recorded = new Map<
     string,
-    { owners: Set<string>; formats: Set<string> }
+    { owners: Set<string>; formats: Set<string>; completed: boolean }
   >();
   const incompleteReceipts: string[] = [];
   const protectedKeys = new Set<string>();
@@ -464,6 +484,7 @@ async function planRecipeCleanup(
       await compileVideoInput(definition, {
         params,
         signal,
+        ...(delivery?.quality && { quality: delivery.quality }),
         processing: { cacheDirectory: root },
         recipePlan: { steps: currentSteps, pendingSources: new Map() },
       });
@@ -477,6 +498,11 @@ async function planRecipeCleanup(
   for (const { key, assetId, step } of currentSteps)
     if (key) currentKeys.add(key);
     else unknownSteps.add(JSON.stringify([assetId, step]));
+  const rebuildableKeys = new Set(
+    currentSteps.flatMap(({ key, status }) =>
+      key && status === 'reuse' ? [key] : [],
+    ),
+  );
   const recordedInputs = new Set<string>();
   for await (const { path, receipt } of readCompileReceipts(root, signal)) {
     if (!receipt || receipt.state === 'compiling')
@@ -492,7 +518,9 @@ async function planRecipeCleanup(
       const recipe = recorded.get(key) ?? {
         owners: new Set<string>(),
         formats: new Set<string>(),
+        completed: false,
       };
+      if (ours && receipt.state === 'compiled') recipe.completed = true;
       recipe.owners.add(receipt.definition);
       recipe.formats.add(format);
       recorded.set(key, recipe);
@@ -556,9 +584,9 @@ async function planRecipeCleanup(
       ? 'contains-project-input-or-delivery'
       : referencedBy.some((owner) => owner !== definition)
         ? 'referenced-by-another-timeline'
-        : deliveryKeys.has(key)
+        : !closeout && deliveryKeys.has(key)
           ? 'referenced-by-delivery-or-render-attempt'
-          : currentKeys.has(key)
+          : !closeout && currentKeys.has(key)
             ? 'referenced-by-current-timeline'
             : undefined;
     if (keepReason) {
@@ -572,6 +600,15 @@ async function planRecipeCleanup(
     if (!referencedBy.length) uncertainReason = 'no-build-ownership-record';
     else if (!ownershipComplete)
       uncertainReason = 'incomplete-dependency-or-build-records';
+    else if (closeout && !verifiedDelivery)
+      uncertainReason = 'no-verified-delivery-for-this-timeline';
+    else if (
+      closeout &&
+      (closeout.missingInputs.length ||
+        !rebuildableKeys.has(key) ||
+        !recipe?.completed)
+    )
+      uncertainReason = 'rebuild-inputs-or-recipe-not-verified';
     else if (await ifPresent(lstat(mediaStageDirectory(root, key))))
       uncertainReason = 'cache-staging-directory-present';
     else if (
@@ -593,7 +630,9 @@ async function planRecipeCleanup(
         ...item,
         files,
         bytes: files.reduce((sum, file) => sum + file.bytes, 0),
-        reason: 'verified-unused-cache-owned-by-this-timeline',
+        reason: closeout
+          ? 'rebuildable-cache-owned-by-delivered-timeline'
+          : 'verified-unused-cache-owned-by-this-timeline',
       });
   }
   const buildReceipts = buildReceiptsDirectory(root) + sep;
@@ -604,9 +643,26 @@ async function planRecipeCleanup(
       keep.push({ ...item, reason: 'project-file-delivery-or-build-record' });
     else uncertain.push({ ...item, reason: 'outside-recipe-ownership-scope' });
   }
+  const closeoutEvidence = closeout && {
+    mode: 'project-closeout' as const,
+    disposition: 'trash' as const,
+    delivery: verifiedDelivery ?? null,
+    blocked: !verifiedDelivery
+      ? 'no-verified-delivery-for-this-timeline'
+      : closeout.missingInputs.length || currentBuildError
+        ? 'rebuild-inputs-or-recipe-not-verified'
+        : null,
+    missingInputs: closeout.missingInputs,
+  };
   return {
     planVersion: 1,
-    planId: hashJson([definition, root, eligible]),
+    planId: hashJson([
+      definition,
+      root,
+      eligible,
+      ...(closeoutEvidence ? [closeoutEvidence] : []),
+    ]),
+    ...closeoutEvidence,
     recipeCache: root,
     incompleteReceipts,
     unreadableBuildInputs,
@@ -658,6 +714,46 @@ export async function applyVideoCleanup(
       currentPlanId: plan.planId,
       eligibleBytes: plan.eligibleBytes,
     };
+    if (options.closeout) {
+      const closeout = {
+        ...base,
+        disposition: 'trash',
+        moved: [],
+        movedBytes: 0,
+        permanentlyReclaimedBytes: 0,
+      };
+      if (plan.planId !== planId)
+        return { ...closeout, status: 'plan-changed' };
+      if (plan.blocked)
+        return {
+          ...closeout,
+          status: 'closeout-blocked',
+          reason: plan.blocked,
+        };
+      if (
+        plan.delivery &&
+        videoInputIdentity(plan.delivery.output) !==
+          plan.delivery.observedIdentity
+      )
+        return { ...closeout, status: 'plan-changed' };
+      if (dryRun)
+        return { ...closeout, status: 'dry-run', wouldMove: plan.eligible };
+      const moved: { path: string; bytes: number }[] = [];
+      const skipped: { path: string; reason: string }[] = [];
+      for (const { path, files, bytes } of plan.eligible) {
+        signal?.throwIfAborted();
+        const error = nativeKernels().trashReviewedCacheEntry(path, files);
+        if (error) skipped.push({ path, reason: error });
+        else moved.push({ path, bytes });
+      }
+      return {
+        ...closeout,
+        status: skipped.length ? 'partial' : 'applied',
+        moved,
+        movedBytes: moved.reduce((total, { bytes }) => total + bytes, 0),
+        skipped,
+      };
+    }
     if (plan.planId !== planId)
       return {
         ...base,
@@ -727,7 +823,9 @@ export async function applyVideoCleanup(
       status: 'cache-in-use',
       definitionPath: initial.definitionPath,
       planId,
-      removedBytes: 0,
+      ...(options.closeout
+        ? { disposition: 'trash', movedBytes: 0, permanentlyReclaimedBytes: 0 }
+        : { removedBytes: 0 }),
     };
   try {
     return await result(await inspect());

@@ -1,4 +1,4 @@
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { compareEncodedAudio } from './media-engine.js';
 import { nativeKernels } from './native-kernels.js';
@@ -99,12 +99,14 @@ export async function compareExportFrames(
     boundaryTolerance = 4,
     signal,
     previewFrames = frames,
+    followingPreviewFrames = [],
   }: {
     size?: number;
     lumaTolerance?: number;
     boundaryTolerance?: number;
     signal?: AbortSignal | undefined;
     previewFrames?: number[];
+    followingPreviewFrames?: number[];
   },
 ) {
   if (
@@ -139,7 +141,9 @@ export async function compareExportFrames(
   const samples: ExportFrameSample[] = [];
   const checks: ExportBoundaryCheck[] = [];
   try {
-    const referenceIndices = [...new Set(previewFrames)].sort((a, b) => a - b);
+    const referenceIndices = [
+      ...new Set([...previewFrames, ...followingPreviewFrames]),
+    ].sort((a, b) => a - b);
     const expected = await decodeMp4Tiles(
       preview,
       referenceIndices,
@@ -163,6 +167,14 @@ export async function compareExportFrames(
     const references = new Map(
       referenceIndices.map((frame, i) => [frame, expected.paths[i]!]),
     );
+    const previewEvidence = new Map<number, string>();
+    for (const frame of new Set(followingPreviewFrames)) {
+      checkRenderSignal(signal);
+      const image = `preview-${String(frame).padStart(6, '0')}.png`;
+      await rename(references.get(frame)!, join(directory, image));
+      references.set(frame, join(directory, image));
+      previewEvidence.set(frame, image);
+    }
     const timeSeconds = (frame: number) =>
       (delivered.ticks[frame]! * delivered.timeBase.numerator) /
       delivered.timeBase.denominator;
@@ -239,6 +251,7 @@ export async function compareExportFrames(
       lumaTolerance,
       boundaryTolerance,
       samples,
+      previewEvidence,
       boundaries: checks,
     };
   } finally {

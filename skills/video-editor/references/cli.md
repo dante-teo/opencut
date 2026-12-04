@@ -122,6 +122,8 @@ After export, use `opencut verify export final.mp4 --against approved.mp4
 samples, full frame-clock results and luma checks. Use `--timestamps` to
 compare the preview and export at the same presentation times, including
 when their frame rates differ. Set `--expect-fps` for the delivery rate.
+Read the sample's `presentation` relationship and the neighboring frames
+when a luma warning falls between preview frames or near a boundary.
 Add `--audio-master master.mp4` when delivery requires exact audio packet
 content and timing. The audio check ignores stream tags such as MP4 audio
 handler names. See the
@@ -131,8 +133,11 @@ handler names. See the
 
 Use `opencut review export final.mp4 --marks marks.json --output export-review`
 and open its `index.html`. The page plays the exact MP4 and can jump to or
-loop named start and end times. Record what was watched or listened to and
-download the notes. Use `opencut review notes final.mp4 --notes review-notes.json
+loop named start and end times. Add `--definition edit.video.ts` and use
+the matching render report to switch between location audio, cleaned
+dialogue, and the delivery mix on the same playback clock. Check the
+subtitle, source time, and mapping status at the selected moment. Record
+what was watched or listened to and download the notes. Use `opencut review notes final.mp4 --notes review-notes.json
 --against revised.mp4 --json` to verify the notes and flag ranges for another
 check. Matching MP4 fingerprints keep notes current. For different exports,
 an unavailable candidate report still allows the audio check.
