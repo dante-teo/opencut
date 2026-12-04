@@ -69,6 +69,7 @@ import {
   accountRenderBytes,
   accountRenderFile,
   checkRenderBudget,
+  hasRenderWriteLimit,
 } from './render-budget.js';
 import {
   renderCodecs,
@@ -994,10 +995,11 @@ async function prepareTimeline(
     throw new MediaError(
       'Use a picture cache and request 1–4 picture workers.',
     );
-  const pictureWorkers = Math.min(
-    options.pictureWorkers ?? 1,
-    rangeBudget?.workers ?? 1,
-  );
+  // Lossless range sizes are unknown until encoding. Only one range can
+  // borrow the remaining scratch allowance until its writes are charged.
+  const pictureWorkers = hasRenderWriteLimit()
+    ? 1
+    : Math.min(options.pictureWorkers ?? 1, rangeBudget?.workers ?? 1);
   const pictureVersion = mode === 'mp4' ? options.pictureVersion : undefined;
   const encodedCache = options.pictureCache?.encoded;
   if (external && pictureVersion)

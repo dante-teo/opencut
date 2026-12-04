@@ -239,6 +239,10 @@ export function renderFileLimit() {
   return limit === undefined ? undefined : Math.floor(limit / 1024) * 1024;
 }
 
+export function hasRenderWriteLimit() {
+  return storage.getStore()?.configuredTemporaryBytes !== undefined;
+}
+
 /** Bound individual writes at the OS level before charging the finished file. */
 export function renderToolCommand(
   tool: string,

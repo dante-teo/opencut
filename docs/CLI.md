@@ -260,6 +260,8 @@ MP4. It includes completed writes even after their temporary files are
 removed. Filesystem metadata, browser profiles, and build receipts are
 outside the meter. An export that reaches the limit stops with
 `SCRATCH_BUDGET_EXCEEDED` and leaves a previous delivery in place.
+With a scratch budget, OpenCut writes lossless picture ranges one at a time.
+Each writer uses the remaining allowance until its writes can be measured.
 Successful render reports include `storage.observed.accountedWriteBytes`
 and `deliveryBytes` as separate measurements.
 
