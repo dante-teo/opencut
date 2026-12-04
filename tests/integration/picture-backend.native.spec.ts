@@ -279,6 +279,122 @@ test('bounded quick preview applies the same clip transforms as a single frame',
   }
 });
 
+test('bounded readback preserves rotated video pixels and timestamps at canvas edges', async (t) => {
+  await mkdir(fixtureDirectory, { recursive: true });
+  const directory = await mkdtemp(join(fixtureDirectory, 'rotate-readback-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = (name: string) => join(directory, name);
+  ffmpeg([
+    '-f',
+    'lavfi',
+    '-i',
+    'testsrc2=s=128x72:r=24:d=1',
+    '-c:v',
+    'libx264',
+    '-threads',
+    '1',
+    '-pix_fmt',
+    'yuv420p',
+    path('moving.mp4'),
+  ]);
+  const frameRate = { numerator: 24, denominator: 1 };
+  const project = path('edit.video.ts');
+  const definition: VideoDefinition = {
+    canvas: {
+      width: 384,
+      height: 216,
+      frameRate,
+      durationFrames: 22,
+      backgroundColor: '#203750',
+    },
+    assets: { moving: { kind: 'video', path: 'moving.mp4' } },
+    tracks: [
+      {
+        type: 'video',
+        clips: [
+          {
+            id: 'left',
+            asset: 'moving',
+            at: 2,
+            sourceIn: 2,
+            sourceOut: 18,
+            visual: {
+              x: -152,
+              y: 58,
+              scale: 0.42,
+              rotation: 29,
+              opacity: 0.61,
+              crop: { left: 0.03, top: 0.08, right: 0.1, bottom: 0 },
+            },
+          },
+        ],
+      },
+      {
+        type: 'video',
+        clips: [
+          {
+            id: 'right',
+            asset: 'moving',
+            at: 7,
+            sourceIn: 1,
+            sourceOut: 12,
+            visual: {
+              x: 146,
+              y: -72,
+              scale: 0.46,
+              rotation: -18,
+              opacity: 0.78,
+            },
+          },
+        ],
+      },
+    ],
+  };
+  await writeFile(project, 'export default ' + JSON.stringify(definition));
+  const hash = (file: string) =>
+    ffmpeg([
+      '-i',
+      file,
+      '-map',
+      '0:v:0',
+      '-pix_fmt',
+      'rgb24',
+      '-f',
+      'hash',
+      'pipe:1',
+    ]).toString();
+  const controls = [
+    project,
+    '--encoder',
+    'software',
+    '--quality',
+    'fast',
+    '--json',
+  ];
+  const legacy = path('reference.mp4');
+  await run(process.execPath, [cli, 'render', ...controls, '-o', legacy], {
+    env: { ...process.env, OPENCUT_PICTURE_BACKEND: 'legacy' },
+  });
+  const expected = hash(legacy);
+  for (const [name, useCache] of [
+    ['direct', false],
+    ['cached', true],
+    ['warm', true],
+  ] as const) {
+    const output = path(name + '.mp4');
+    await run(process.execPath, [
+      cli,
+      'render',
+      ...controls,
+      ...(useCache ? ['--picture-cache', path('cache')] : []),
+      '-o',
+      output,
+    ]);
+    assert.equal(hash(output), expected, name);
+    verifyVideoTimestamps(output, frameRate, 22);
+  }
+});
+
 test('a held transformed title preserves the reference pixels through preview and export', async (t) => {
   await mkdir(fixtureDirectory, { recursive: true });
   const directory = await mkdtemp(join(fixtureDirectory, 'held-title-'));

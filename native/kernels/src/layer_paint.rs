@@ -60,6 +60,54 @@ pub struct LayerPaint {
     pub transition: Option<TransitionPaint>,
 }
 
+#[napi(object)]
+pub struct LayerReadback {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[napi]
+pub fn layer_readback_bounds(width: u32, height: u32, layer: MediaPaint) -> Option<LayerReadback> {
+    if !layer.visible
+        || ![
+            layer.angle,
+            layer.center_x,
+            layer.center_y,
+            layer.layer_width,
+            layer.layer_height,
+        ]
+        .into_iter()
+        .all(f64::is_finite)
+    {
+        return None;
+    }
+    let (sin, cos) = layer.angle.sin_cos();
+    let radius_x = (layer.layer_width * cos.abs() + layer.layer_height * sin.abs()) / 2.;
+    let radius_y = (layer.layer_width * sin.abs() + layer.layer_height * cos.abs()) / 2.;
+    // Enclose the entire rotated clip, including antialiased edges. Round
+    // outward to even pixels and intersect with the original canvas.
+    let edges = |center: f64, radius: f64, extent: u32| {
+        let start = ((center - radius - 2.) / 2.).floor() * 2.;
+        let end = ((center + radius + 2.) / 2.).ceil() * 2.;
+        (
+            start.clamp(0., f64::from(extent)) as u32,
+            end.clamp(0., f64::from(extent)) as u32,
+        )
+    };
+    let (x, right) = edges(layer.center_x, radius_x, width);
+    let (y, bottom) = edges(layer.center_y, radius_y, height);
+    (x < right && y < bottom && (x != 0 || y != 0 || right != width || bottom != height)).then(
+        || LayerReadback {
+            x,
+            y,
+            width: right - x,
+            height: bottom - y,
+        },
+    )
+}
+
 // Keep drawing on the same Skia canvas as the compatibility backend so
 // edge coverage, alpha quantization and sampling use the same operators.
 struct Canvas {

@@ -125,6 +125,8 @@ For an ordinary footage edit, follow the media workflow below.
    For oversized sources, review tight reframing at delivery size. A fixed
    one-to-one crop can preserve source detail before scaling, and `sourceWindow`
    selects an explicit source-pixel region.
+   A fixed transformed inset can use a smaller lossless intermediate while
+   preserving its position and edge coverage on the project canvas.
    Keep the MP4 and its adjacent `final.mp4.render.json`. If the report has
    `revisionEvidenceUnavailable`, use a full render for later picture changes.
    See [delivery reports](../../docs/CLI.md#delivery-reports).

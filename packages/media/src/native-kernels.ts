@@ -143,6 +143,11 @@ interface Kernels {
     width: number,
     height: number,
   ): Omit<VisualGroup, 'id' | 'tracks'>;
+  layerReadbackBounds(
+    width: number,
+    height: number,
+    layer: ReturnType<typeof visualGeometry>,
+  ): { x: number; y: number; width: number; height: number } | null;
   paintPictureLayer(
     context: object,
     image: object | undefined,

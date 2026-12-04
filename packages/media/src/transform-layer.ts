@@ -53,6 +53,7 @@ export interface TransformLayerOptions {
   ramp?: TransitionRamp;
   grade?: ColorGrade;
   source: TransformSource;
+  readback?: { x: number; y: number; width: number; height: number };
   signal?: AbortSignal | undefined;
   onIntermediateProgress?: (chunk: Buffer) => void;
 }
@@ -271,6 +272,7 @@ async function writeTransformLayer(
     visual,
     animation,
   } = options;
+  const readback = options.readback ?? { x: 0, y: 0, width, height };
   const grade = options.grade;
   const applyGrade = grade
     ? (pixels: Uint8ClampedArray) =>
@@ -313,7 +315,7 @@ async function writeTransformLayer(
           '-pixel_format',
           'rgba',
           '-video_size',
-          `${width}x${height}`,
+          `${readback.width}x${readback.height}`,
           '-framerate',
           `${rate.numerator}/${rate.denominator}`,
           '-i',
@@ -478,7 +480,12 @@ async function writeTransformLayer(
         yield await output.encode('png');
         continue;
       }
-      const pixels = ctx.getImageData(0, 0, width, height).data;
+      const pixels = ctx.getImageData(
+        readback.x,
+        readback.y,
+        readback.width,
+        readback.height,
+      ).data;
       const frame = Buffer.from(
         pixels.buffer,
         pixels.byteOffset,

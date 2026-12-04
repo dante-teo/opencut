@@ -94,8 +94,12 @@ Skia canvas. The worker runs FFmpeg for decoding, blending, color conversion
 and encoding. It owns both sides of transformed-layer codec pipes and
 supervises the codec processes as a group. The renderer stages held transformed
 titles, still images, freezes, and static graphics directly as lossless PNGs.
-Animated transforms and bounded overlapping stacks
-use lossless video intermediates.
+For moving footage with a fixed transform, Rust bounds the visible rectangle
+and its antialiased edges. Skia draws using project coordinates, and the
+encoder reads only that rectangle. Composition places it back at the same
+integer origin. Animated transforms and transitions keep the full-canvas
+lossless path when their coverage can vary. Bounded overlapping stacks use
+lossless canvas intermediates to preserve blending.
 
 Picture cache entries are materialized in timeline order through the shared
 media cache transaction. Rust verifies the packet count of new ranges and

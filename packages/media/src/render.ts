@@ -1151,8 +1151,21 @@ async function prepareTimeline(
         (source.kind === 'text' ||
           (source.kind === 'media' && !source.sampling) ||
           (source.kind === 'graphic' && source.still));
-      const stillPng = hold && useRustPicture();
+      const nativePicture = useRustPicture();
+      const stillPng = hold && nativePicture;
       if (!stillPng) encoders.add('ffv1');
+      const readback =
+        nativePicture &&
+        !ramp &&
+        !clip.animation &&
+        source.kind === 'media' &&
+        source.sampling
+          ? nativeKernels().layerReadbackBounds(
+              width,
+              height,
+              visualGeometry(width, height, source.aspect, 1, clip),
+            )
+          : undefined;
       const layerInput = registerInput(
         `${scratchName}.${stillPng ? 'png' : 'nut'}`,
         async (destination) => {
@@ -1208,6 +1221,7 @@ async function prepareTimeline(
               visual: clip,
               ...(clip.grade && { grade: clip.grade }),
               source: input,
+              ...(readback && { readback }),
               ...(intermediateProgress && {
                 onIntermediateProgress: intermediateProgress.chunk,
               }),
@@ -1225,7 +1239,7 @@ async function prepareTimeline(
       filters.push(
         `[${layerInput}:v]format=rgba,settb=1/${numerator},setpts=(N+${layerStart})*${denominator}[${label}]`,
       );
-      return { x: 0, y: 0, hold };
+      return { x: readback?.x ?? 0, y: readback?.y ?? 0, hold };
     };
     if (clip.text) {
       checkRenderSignal(options.signal);
