@@ -147,6 +147,13 @@ interface Kernels {
     width: number,
     height: number,
     layer: ReturnType<typeof visualGeometry>,
+    motion?: {
+      minX: number;
+      maxX: number;
+      minY: number;
+      maxY: number;
+      changingRotation: boolean;
+    },
   ): { x: number; y: number; width: number; height: number } | null;
   paintPictureLayer(
     context: object,

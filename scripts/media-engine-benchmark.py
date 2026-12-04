@@ -52,7 +52,8 @@ def make_projects(cases):
     frames = 30 * 480
     if "spectrum" in cases:
         ffmpeg("-f", "lavfi", "-i", "sine=f=221:sample_rate=48000:d=480", "tōne.wav")
-    if {"render", "render-process-starts", "render-cancellation", "codec-waits", "rotated-video"}.intersection(cases):
+    if {"render", "render-process-starts", "render-cancellation", "codec-waits",
+        "rotated-video", "animated-video"}.intersection(cases):
         ffmpeg(
             "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30000/1001:d=3",
             "-threads", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "plate.mp4",
@@ -148,18 +149,34 @@ def make_projects(cases):
             "canvas": {**ordinary_cuts["canvas"], "width": 360, "height": 640},
             "assets": {"plate": {"kind": "video", "path": "portrait.mp4"}},
         })
-    if "rotated-video" in cases:
+    for variant in ("rotated-video", "animated-video"):
+        if variant not in cases:
+            continue
         for width, height in ((1920, 1080), (3840, 2160)):
-            write_definition(Path(f"rotated-video-{height}.video.ts"), {
+            inset = {
+                "id": "inset", "asset": "plate", "at": 0, "sourceOut": 48,
+                "visual": {"x": -width / 4, "y": height / 6, "scale": 0.31,
+                           "rotation": 17, "opacity": 0.76,
+                           "crop": {"left": 0.07, "top": 0.09, "right": 0.12, "bottom": 0.11}},
+            }
+            if variant == "animated-video":
+                inset["keyframes"] = {
+                    channel: [
+                        {"time": {"numerator": 0, "denominator": 1}, "value": first,
+                         "easing": "ease-in-out"},
+                        {"time": {"numerator": 3, "denominator": 2}, "value": last,
+                         "easing": "linear"},
+                    ]
+                    for channel, (first, last) in {
+                        "x": (-width / 3, -width / 4), "y": (height / 6, height / 4),
+                        "scale": (0.25, 0.32), "rotation": (17, -21),
+                    }.items()
+                }
+            write_definition(Path(f"{variant}-{height}.video.ts"), {
                 "canvas": {"width": width, "height": height, "frameRate": 24, "durationFrames": 48,
                            "backgroundColor": "#203750"},
                 "assets": ordinary_cuts["assets"],
-                "tracks": [{"id": "picture", "type": "video", "clips": [{
-                    "id": "inset", "asset": "plate", "at": 0, "sourceOut": 48,
-                    "visual": {"x": -width / 4, "y": height / 6, "scale": 0.31,
-                               "rotation": 17, "opacity": 0.76,
-                               "crop": {"left": 0.07, "top": 0.09, "right": 0.12, "bottom": 0.11}},
-                }]}],
+                "tracks": [{"id": "picture", "type": "video", "clips": [inset]}],
             })
     if "held-transform" in cases:
         write_definition(Path("held-transform.video.ts"), {
@@ -876,9 +893,11 @@ def benchmark(entry, repeats, work, cases):
                 run(held, repeat, [
                     "render", held + ".video.ts", "--encoder", "software", "--quality", "fast",
                 ], "mp4")
-        if "rotated-video" in cases:
+        for variant in ("rotated-video", "animated-video"):
+            if variant not in cases:
+                continue
             for height in (1080, 2160):
-                name = f"rotated-video-{height}"
+                name = f"{variant}-{height}"
                 run(name, repeat, [
                     "render", name + ".video.ts", "--encoder", "software", "--quality", "fast",
                 ], "mp4")
@@ -926,6 +945,7 @@ def benchmark(entry, repeats, work, cases):
                  "portrait.mp4", "portrait.video.ts", "cancellation.video.ts", "codec-waits.video.ts",
                  "held-overlay.video.ts", "overlay.png", "overlay.svg",
                  "rotated-video-1080.video.ts", "rotated-video-2160.video.ts",
+                 "animated-video-1080.video.ts", "animated-video-2160.video.ts",
                  "watch-decodes.video.ts", "watch-source-queue.video.ts", "preview-4k.mp4", "preview-tone.wav",
                  "recipe-passthrough.py", "recipe-pipe.mjs",
                  "asset-probes.video.ts", "source-00.mp4",
@@ -951,7 +971,7 @@ def main():
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--case", action="append", choices=(*CASES, "timeline-samples", "live-timeline", "watch-idle", "watch-decodes", "watch-source-queue",
                         "render-process-starts", "render-cancellation", "held-transform", "held-overlay",
-                        "portrait-render", "codec-waits", "asset-probes", "rotated-video", "recipe-pipe"),
+                        "portrait-render", "codec-waits", "asset-probes", "rotated-video", "animated-video", "recipe-pipe"),
                         help="Select a workload. Repeat to run several (default: core workloads).")
     args = parser.parse_args()
     if args.runs < 1:

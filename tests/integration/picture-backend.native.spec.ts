@@ -298,6 +298,18 @@ test('bounded readback preserves rotated video pixels and timestamps at canvas e
     path('moving.mp4'),
   ]);
   const frameRate = { numerator: 24, denominator: 1 };
+  const motion = (initial: number, final: number) => [
+    {
+      time: { numerator: 0, denominator: 1 },
+      value: initial,
+      easing: 'ease-in-out' as const,
+    },
+    {
+      time: { numerator: 11, denominator: 24 },
+      value: final,
+      easing: 'linear' as const,
+    },
+  ];
   const project = path('edit.video.ts');
   const definition: VideoDefinition = {
     canvas: {
@@ -344,6 +356,29 @@ test('bounded readback preserves rotated video pixels and timestamps at canvas e
               scale: 0.46,
               rotation: -18,
               opacity: 0.78,
+            },
+          },
+        ],
+      },
+      {
+        type: 'video',
+        clips: [
+          {
+            id: 'animated',
+            asset: 'moving',
+            at: 4,
+            sourceOut: 16,
+            visual: {
+              fit: 'cover',
+              y: -79.5,
+              crop: { left: 0.08, top: 0.07, right: 0, bottom: 0.09 },
+            },
+            keyframes: {
+              x: motion(-244.25, -87.75),
+              y: motion(-94.5, -53.75),
+              scale: motion(0.18, 0.42),
+              rotation: motion(4, -61),
+              opacity: motion(0, 0.87),
             },
           },
         ],

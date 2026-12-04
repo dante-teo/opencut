@@ -6,11 +6,13 @@ import { spawn } from 'node:child_process';
 import { pipeline } from 'node:stream/promises';
 import type { Canvas, Image, SKRSContext2D } from '@napi-rs/canvas';
 import {
+  clampVisualValue,
   drawMediaLayer,
   transformTextLayer,
   transitionLayerGeometry,
   transitionProgress,
   visualGeometry,
+  visualDefaults,
 } from '@opencut/shared';
 import type {
   KeyframeTime,
@@ -56,6 +58,64 @@ export interface TransformLayerOptions {
   readback?: { x: number; y: number; width: number; height: number };
   signal?: AbortSignal | undefined;
   onIntermediateProgress?: (chunk: Buffer) => void;
+}
+
+export function transformedMediaReadback(
+  width: number,
+  height: number,
+  aspect: number,
+  visual: VisualTransform,
+  animation: VisualAnimation | undefined,
+) {
+  const bounds = nativeKernels().layerReadbackBounds;
+  if (!animation)
+    return bounds(
+      width,
+      height,
+      visualGeometry(width, height, aspect, 1, visual),
+    );
+  const { keyframes } = animation;
+  const range = (property: 'x' | 'y' | 'scale') => {
+    const keys = keyframes[property];
+    const fallback = visual[property] ?? visualDefaults[property];
+    if (!keys?.length) return [fallback, fallback] as const;
+    let min = Infinity;
+    let max = -Infinity;
+    for (const key of keys) {
+      if (typeof key.easing !== 'string') return;
+      const value = clampVisualValue(property, key.curveValue ?? key.value);
+      min = Math.min(min, value);
+      max = Math.max(max, value);
+    }
+    return [min, max] as const;
+  };
+  const x = range('x');
+  const y = range('y');
+  const scale = range('scale');
+  // Springs and custom Beziers can overshoot positions or scale. Keep the
+  // full canvas unless those channels are bounded by their endpoints.
+  if (!x || !y || !scale) return;
+  const geometry = visualGeometry(
+    width,
+    height,
+    aspect,
+    1,
+    {
+      ...visual,
+      x: 0,
+      y: 0,
+      scale: scale[1],
+      opacity: 1,
+    },
+    'subpixel',
+  );
+  return bounds(width, height, geometry, {
+    minX: x[0],
+    maxX: x[1],
+    minY: y[0],
+    maxY: y[1],
+    changingRotation: !!keyframes.rotation?.length,
+  });
 }
 
 function ffmpeg(

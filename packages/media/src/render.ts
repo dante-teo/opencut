@@ -104,7 +104,10 @@ import {
 } from './source-window.js';
 import { fitVisual, indexedSeekArgs } from './video-filter.js';
 import { pictureSeekCheck } from './picture-seek.js';
-import { stageTransformLayer } from './transform-layer.js';
+import {
+  stageTransformLayer,
+  transformedMediaReadback,
+} from './transform-layer.js';
 import type { GraphicLayer } from './graphics.js';
 import {
   inspectPicturePackets,
@@ -1155,15 +1158,13 @@ async function prepareTimeline(
       const stillPng = hold && nativePicture;
       if (!stillPng) encoders.add('ffv1');
       const readback =
-        nativePicture &&
-        !ramp &&
-        !clip.animation &&
-        source.kind === 'media' &&
-        source.sampling
-          ? nativeKernels().layerReadbackBounds(
+        nativePicture && !ramp && source.kind === 'media' && source.sampling
+          ? transformedMediaReadback(
               width,
               height,
-              visualGeometry(width, height, source.aspect, 1, clip),
+              source.aspect,
+              clip,
+              clip.animation,
             )
           : undefined;
       const layerInput = registerInput(

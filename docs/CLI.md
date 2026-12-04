@@ -1509,6 +1509,8 @@ needs separate platform validation.
 layers at 1080p, including wall time, process-tree RSS, and decoded hashes.
 `--case rotated-video` measures a moving, cropped and rotated inset on 1080p
 and 4K canvases. It records wall time, process-tree RSS, and decoded hashes.
+`--case animated-video` uses the same canvas sizes with animated position,
+scale and rotation to measure the cost of staging a changing inset.
 `--case watch-decodes` requests six thumbnails and two waveforms while Live
 Preview prepares playback for a project with 4K sources. It records response
 times, retries, checksums, and the service's process-tree RSS.
