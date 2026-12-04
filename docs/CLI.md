@@ -1469,10 +1469,15 @@ a different checkout or an unpacked release with `--cli`.
 python3 scripts/media-engine-benchmark.py --runs 3
 python3 scripts/media-engine-benchmark.py --runs 3 --cli /path/to/other/dist/index.js
 python3 scripts/media-engine-benchmark.py --case watch-idle --runs 3
+python3 scripts/media-engine-benchmark.py --case render-cancellation --runs 3
 ```
 
 The idle watch case uses Linux and strace to count source stat calls while
 a synthetic project with local imports sits ready in Live Preview.
+The cancellation case interrupts a software 4K export after two seconds
+and measures the time until the CLI returns. It checks the cancellation
+exit code, the process-tree sample after exit, and that there is no
+published MP4.
 
 The benchmark checks cold and warm previews with eight minutes of
 audio analysis, three sampled frames from a 9,000-frame source, and

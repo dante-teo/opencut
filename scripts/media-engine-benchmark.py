@@ -35,7 +35,7 @@ def make_projects(cases):
     frames = 30 * 480
     if "spectrum" in cases:
         ffmpeg("-f", "lavfi", "-i", "sine=f=221:sample_rate=48000:d=480", "tōne.wav")
-    if "render" in cases or "render-process-starts" in cases:
+    if {"render", "render-process-starts", "render-cancellation"}.intersection(cases):
         ffmpeg(
             "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30000/1001:d=3",
             "-threads", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "plate.mp4",
@@ -93,6 +93,15 @@ def make_projects(cases):
         ]}],
     }
     write_definition(Path("media.video.ts"), ordinary_cuts)
+    if "render-cancellation" in cases:
+        clip = ordinary_cuts["tracks"][0]["clips"][0]
+        write_definition(Path("cancellation.video.ts"), {
+            **ordinary_cuts,
+            "canvas": {**ordinary_cuts["canvas"], "durationFrames": 720},
+            "tracks": [{"id": "picture", "type": "video", "clips": [
+                {**clip, "at": index * 36} for index in range(20)
+            ]}],
+        })
     if "portrait-render" in cases:
         write_definition(Path("portrait.video.ts"), {
             **ordinary_cuts,
@@ -496,6 +505,18 @@ def benchmark(entry, repeats, work, cases):
                     "render", "portrait.video.ts", "--encoder", "software", "--quality", "fast",
                     "--width", width, "--height", height,
                 ], "mp4")
+        if "render-cancellation" in cases:
+            name = f"{repeat}-render-cancellation"
+            output = scratch / f"{name}.mp4"
+            result = measure([
+                "node", str(entry), "render", "cancellation.video.ts", "--encoder",
+                "software", "--quality", "fast", "--width", "3840", "--height", "2160",
+                "--output", str(output), "--json",
+            ], work, scratch, name, 8 * 2**30, 10 * 2**30, stop_after=2)
+            if (result["cancelReason"] != "requested" or result["exitCode"] != 130
+                    or result["ownedRssAfterExit"] or output.exists()):
+                raise RuntimeError(f"Render cancellation did not stop cleanly: {result}")
+            rows.setdefault("render-cancellation", []).append(result)
     if "authoring" in cases:
         rows["authoring"] = authoring_benchmark(work, repeats)
     if "planning" in cases:
@@ -512,7 +533,7 @@ def benchmark(entry, repeats, work, cases):
         rows["render-process-starts"] = render_process_starts(entry, work, repeats)
     fixtures = {}
     for name in ("tōne.wav", "plate.mp4", "long.mp4", "spectrum.video.ts", "media.video.ts", "held-transform.video.ts",
-                 "portrait.mp4", "portrait.video.ts",
+                 "portrait.mp4", "portrait.video.ts", "cancellation.video.ts",
                  "authoring.video.ts", "local.ts", "maximum.video.ts", "embedded.mp4"):
         file = work / name
         if file.is_file():
@@ -534,7 +555,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, default=ROOT / "apps/cli/dist/index.js")
     parser.add_argument("--runs", type=int, default=3)
-    parser.add_argument("--case", action="append", choices=(*CASES, "timeline-samples", "watch-idle", "render-process-starts", "held-transform", "portrait-render"),
+    parser.add_argument("--case", action="append", choices=(*CASES, "timeline-samples", "watch-idle",
+                        "render-process-starts", "render-cancellation", "held-transform", "portrait-render"),
                         help="Select a workload. Repeat to run several (default: core workloads).")
     args = parser.parse_args()
     if args.runs < 1:
