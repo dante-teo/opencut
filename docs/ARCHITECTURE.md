@@ -24,6 +24,11 @@ again before publishing the verified delivery.
 - `@opencut/sdk` exposes the definition workflow. The CLI uses the same core
   functions and coordinates the workers for each foreground render.
 
+Source inspection uses a bounded queue for snapshot and probe work before
+recipe execution. Results retain asset order. A failed probe stops new
+admissions and the compiler drains active probes before returning the first
+error in that order.
+
 ## Native execution
 
 New engine, media, and CLI logic belongs in Rust. TypeScript is the authoring

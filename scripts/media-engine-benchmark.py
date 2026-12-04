@@ -51,6 +51,20 @@ def make_projects(cases):
             "-f", "lavfi", "-i", "testsrc2=s=32x32:r=30:d=300",
             "-threads", "2", "-c:v", "libx264", "long.mp4",
         )
+    if "asset-probes" in cases:
+        assets = [f"source-{index:02}" for index in range(24)]
+        ffmpeg("-f", "lavfi", "-i", "testsrc2=s=96x64:r=24:d=1",
+               "-threads", "1", "-c:v", "libx264", f"{assets[0]}.mp4")
+        for asset in assets[1:]:
+            shutil.copyfile(f"{assets[0]}.mp4", f"{asset}.mp4")
+        write_definition(Path("asset-probes.video.ts"), {
+            "canvas": {"width": 192, "height": 108, "frameRate": 24,
+                       "durationFrames": len(assets)},
+            "assets": {asset: {"kind": "video", "path": f"{asset}.mp4"} for asset in assets},
+            "tracks": [{"type": "video", "clips": [
+                {"asset": asset, "at": i, "sourceOut": 1} for i, asset in enumerate(assets)
+            ]}],
+        })
     write_definition(Path("spectrum.video.ts"), {
         "version": 3,
         "canvas": {
@@ -566,6 +580,14 @@ def benchmark(entry, repeats, work, cases):
         rows.setdefault(case, []).append(result)
 
     for repeat in range(repeats):
+        if "asset-probes" in cases:
+            name = f"{repeat}-asset-probes"
+            result = measure([
+                "node", str(entry), "validate", "asset-probes.video.ts", "--json",
+            ], work, scratch, name, 8 * 2**30, 10 * 2**30)
+            if result["exitCode"]:
+                raise RuntimeError((work / (name + ".stderr")).read_text())
+            rows.setdefault("asset-probes", []).append(result)
         if "spectrum" in cases:
             for mode in ("cold", "warm"):
                 run(f"spectrum-{mode}", repeat, [
@@ -625,6 +647,7 @@ def benchmark(entry, repeats, work, cases):
     for name in ("tōne.wav", "plate.mp4", "long.mp4", "spectrum.video.ts", "media.video.ts", "held-transform.video.ts",
                  "portrait.mp4", "portrait.video.ts", "cancellation.video.ts", "codec-waits.video.ts",
                  "held-overlay.video.ts", "overlay.png", "overlay.svg",
+                 "asset-probes.video.ts", "source-00.mp4",
                  "authoring.video.ts", "local.ts", "maximum.video.ts", "embedded.mp4"):
         file = work / name
         if file.is_file():
@@ -648,7 +671,7 @@ def main():
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--case", action="append", choices=(*CASES, "timeline-samples", "watch-idle",
                         "render-process-starts", "render-cancellation", "held-transform", "held-overlay",
-                        "portrait-render", "codec-waits"),
+                        "portrait-render", "codec-waits", "asset-probes"),
                         help="Select a workload. Repeat to run several (default: core workloads).")
     args = parser.parse_args()
     if args.runs < 1:
