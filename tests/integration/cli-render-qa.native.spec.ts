@@ -532,7 +532,7 @@ exec "$OPENCUT_TEST_REAL_FFMPEG" "$@"
     { mode: 0o755 },
   );
   const definition = join(directory, 'encoders.video.ts');
-  const write = (rotation: number) =>
+  const write = (rotation: number, animated = false) =>
     writeFile(
       definition,
       'export default ' +
@@ -547,6 +547,22 @@ exec "$OPENCUT_TEST_REAL_FFMPEG" "$@"
                   duration: 3,
                   visual: { rotation },
                   text: { content: 'OpenCut' },
+                  ...(animated && {
+                    keyframes: {
+                      x: [
+                        {
+                          time: { numerator: 0, denominator: 1 },
+                          value: 0,
+                          easing: 'linear',
+                        },
+                        {
+                          time: { numerator: 1, denominator: 24 },
+                          value: 5,
+                          easing: 'linear',
+                        },
+                      ],
+                    },
+                  }),
                 },
               ],
             },
@@ -601,6 +617,9 @@ exec "$OPENCUT_TEST_REAL_FFMPEG" "$@"
   assert.equal(warm.status, 0, warm.stderr);
   assert.equal(JSON.parse(warm.stdout).pictureRanges[0].status, 'reuse');
   await write(12);
+  const held = plan('ffv1');
+  assert.equal(held.status, 0, held.stderr);
+  await write(12, true);
   missing('ffv1');
 });
 
