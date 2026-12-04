@@ -116,7 +116,8 @@ For an ordinary footage edit, follow the media workflow below.
    Run `opencut render plan DEFINITION --output final.mp4 --json` with the
    same options to check the exact output frame count and dimensions, each shot's cadence,
    cache reuse, and storage stages first. Use `--scratch-budget-bytes`
-   to limit cumulative metered writes on an export. Use the SDK's
+   to limit cumulative metered writes on an export. With this limit in place,
+   OpenCut writes lossless picture ranges one at a time. Use the SDK's
    [`create4K60Delivery`](../../docs/SDK.md#4k60-delivery-variants) for a native
    4K60 composition with interpolation on selected shots.
    Check `render plan` for unsupported HDR or wide-gamut picture tags.
@@ -163,8 +164,9 @@ Chromium Headless Shell. Static SVG uses the same composition commands
 without a browser and supports text with bundled or declared local fonts.
 For direct built-in templates, `validate` and `package` check asset defaults
 and placement props. Direct templates reuse their placement props between
-frame captures and still sample the requested source time. React errors carry mapped source locations when
-available. Keep animation source-local and use matching preview/export quality.
+frame captures and still sample the requested source time. React errors carry
+mapped source locations when available. Keep animation source-local and use
+matching preview/export quality.
 See [React and SVG graphics](../../docs/GRAPHICS.md).
 
 For targeted face, body or skin work, use the
