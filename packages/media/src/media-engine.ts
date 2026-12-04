@@ -20,7 +20,7 @@ import {
   trackRenderProcess,
 } from './render-budget.js';
 
-const protocol = 7;
+const protocol = 8;
 const executable = new URL('../dist/opencut-media-engine', import.meta.url);
 const reinstall = 'Reinstall OpenCut or rebuild @opencut/media with Cargo.';
 const maxAudioBytes = 64 * 1024 * 1024;
@@ -82,7 +82,7 @@ type Job =
       timeoutMs: number;
     }
   | { kind: 'embeddedFrames'; request: EmbeddedFrameRequest }
-  | { kind: 'renderPicture'; plan: string }
+  | { kind: 'renderPicture' }
   | { kind: 'verifyPictureRange'; path: string; start: number; end: number }
   | { kind: 'countVideo'; path: string };
 
@@ -310,7 +310,9 @@ async function runMediaJob(
   signal?: AbortSignal,
   destination?: Buffer,
   timeoutMs = 600_000,
-  controls?: Pick<MediaToolControl, 'onStdout' | 'videoToolboxEncoder'>,
+  controls?: Pick<MediaToolControl, 'onStdout' | 'videoToolboxEncoder'> & {
+    picturePlan?: Buffer;
+  },
 ): Promise<Buffer> {
   checkRenderSignal(signal);
   const child = spawn(fileURLToPath(executable), jobArguments(job), {
@@ -319,6 +321,12 @@ async function runMediaJob(
     windowsHide: true,
   });
   const worker = superviseNativeJob(child, child.stdin, signal, 8192);
+  if (controls?.picturePlan && !worker.stopping) {
+    const length = Buffer.allocUnsafe(4);
+    length.writeUInt32LE(controls.picturePlan.length);
+    child.stdin.write(length);
+    child.stdin.write(controls.picturePlan);
+  }
   const timeout = setTimeout(
     () =>
       worker.stop(
@@ -605,17 +613,21 @@ export async function compareEncodedAudio(
 }
 
 export async function runPictureRender(
-  plan: string,
+  args: string[],
   control: MediaToolControl,
 ) {
+  checkRenderSignal(control.signal);
+  const serialized = JSON.stringify({ args, maxFileBytes: renderFileLimit() });
+  if (Buffer.byteLength(serialized) > 4 * 1024 * 1024)
+    throw new MediaError('Picture render plan exceeds 4 MiB.');
   await runMediaJob(
-    { kind: 'renderPicture', plan },
+    { kind: 'renderPicture' },
     control.stage ?? 'rendering picture',
     4 * 1024 * 1024,
     control.signal,
     undefined,
     600_000,
-    control,
+    { ...control, picturePlan: Buffer.from(serialized) },
   );
 }
 

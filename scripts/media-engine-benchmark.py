@@ -7,6 +7,7 @@ import json
 import os
 import platform
 from pathlib import Path
+import re
 import resource
 import runpy
 import select
@@ -420,7 +421,7 @@ def render_process_starts(entry, work, runs):
         trace = work / f"render-execs-{i}.trace"
         output = work / f"render-execs-{i}.mp4"
         result = subprocess.run([
-            "strace", "-f", "-qq", "-e", "trace=execve", "-o", str(trace),
+            "strace", "-f", "-qq", "-y", "-e", "trace=execve,openat,write", "-o", str(trace),
             "node", str(entry), "render", "media.video.ts", "--encoder", "software",
             "--quality", "fast", "--width", "1920", "--height", "1080",
             "--output", str(output), "--json",
@@ -429,10 +430,22 @@ def render_process_starts(entry, work, runs):
             if "ptrace" in result.stderr and "Operation not permitted" in result.stderr:
                 return {"skipped": "The execution environment denied ptrace."}
             raise RuntimeError(result.stderr)
-        execs = [line for line in trace.read_text().splitlines() if "execve(\"" in line]
+        lines = trace.read_text().splitlines()
+        execs = [line for line in lines if "execve(\"" in line]
+        plan_opens = [
+            line for line in lines
+            if re.search(r'openat\(.*\.opencut-picture-[\da-f-]+\.json"', line)
+        ]
+        plan_writes = [
+            int(match[1]) for line in lines
+            if (match := re.search(r'write\(\d+<[^>]*\.opencut-picture-[\da-f-]+\.json>.* = (\d+)$', line))
+        ]
         rows.append({
             "execveCalls": len(execs),
             "rssSamplerStarts": sum('execve("/bin/ps",' in line for line in execs),
+            "picturePlanCreates": sum("O_CREAT" in line for line in plan_opens),
+            "picturePlanReads": sum("O_RDONLY" in line for line in plan_opens),
+            "picturePlanBytesWritten": sum(plan_writes),
             "picture": ffmpeg("-i", str(output), "-map", "0:v:0", "-f", "hash", "-").decode().strip(),
         })
     return rows

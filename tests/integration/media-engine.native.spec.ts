@@ -158,6 +158,66 @@ test('native media jobs reject an incompatible protocol before opening inputs', 
   assert.match(stderr, /Incompatible OpenCut media engine/);
 });
 
+test('picture render consumes one plan while its owner pipe stays open', async (t) => {
+  await mkdir(fixtureDirectory, { recursive: true });
+  const directory = await mkdtemp(join(fixtureDirectory, 'picture-plan-pipe-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'picture.mp4');
+  const [release, protocol] = execFileSync(engine, ['--protocol'], {
+    encoding: 'utf8',
+  })
+    .trim()
+    .split(' ');
+  const request = {
+    release,
+    protocol: Number(protocol),
+    job: { kind: 'renderPicture' },
+  };
+  const child = spawn(engine, ['--job', JSON.stringify(request)], {
+    detached: true,
+    stdio: ['pipe', 'ignore', 'pipe'],
+  });
+  const signal = AbortSignal.timeout(10_000);
+  const finished = once(child, 'close', { signal });
+  let diagnostic = '';
+  child.stderr
+    .setEncoding('utf8')
+    .on('data', (line: string) => (diagnostic += line));
+  try {
+    const plan = Buffer.from(
+      JSON.stringify({
+        args: [
+          '-v',
+          'error',
+          '-f',
+          'lavfi',
+          '-i',
+          'testsrc2=s=96x64:r=30',
+          '-frames:v',
+          '3',
+          '-threads',
+          '1',
+          '-c:v',
+          'libx264',
+          path,
+        ],
+      }),
+    );
+    const header = Buffer.alloc(4);
+    header.writeUInt32LE(plan.length);
+    child.stdin.write(header.subarray(0, 2));
+    child.stdin.write(header.subarray(2));
+    child.stdin.write(plan);
+    const [code] = await finished;
+    assert.equal(code, 0, diagnostic);
+    assert.equal((await probeMedia(path)).video?.frameCount, 3);
+  } finally {
+    if (child.pid && child.exitCode === null && child.signalCode === null)
+      child.kill('SIGKILL');
+    child.stdin.destroy();
+  }
+});
+
 test('packet inspection retains legacy delivery hashes and safe access frames', async (t) => {
   await mkdir(fixtureDirectory, { recursive: true });
   const directory = await mkdtemp(join(fixtureDirectory, 'engine-packets-'));

@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-const PROTOCOL: u32 = 7;
+const PROTOCOL: u32 = 8;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 #[derive(Deserialize)]
@@ -76,9 +76,7 @@ enum Job {
     EmbeddedFrames {
         request: embedded_frames::SampleRequest,
     },
-    RenderPicture {
-        plan: PathBuf,
-    },
+    RenderPicture,
     VerifyPictureRange {
         path: PathBuf,
         start: u32,
@@ -155,6 +153,13 @@ fn run() -> Result<()> {
                 )
                 .into());
             }
+            // Read exactly one bounded plan. The same pipe remains open so
+            // its EOF can cancel the running job.
+            let picture_plan = if matches!(request.job, Job::RenderPicture) {
+                Some(picture_render::read_plan(io::stdin().lock())?)
+            } else {
+                None
+            };
             owned_codec::watch_owner(matches!(
                 &request.job,
                 Job::PictureCodec { .. } | Job::SoftwareRecipe { .. }
@@ -301,8 +306,12 @@ fn run() -> Result<()> {
                 Job::EmbeddedFrames { request } => {
                     embedded_frames::sample(request, limit, &mut output)?;
                 }
-                Job::RenderPicture { plan } => {
-                    picture_render::render(&plan, limit, &mut output)?;
+                Job::RenderPicture => {
+                    picture_render::render(
+                        picture_plan.expect("the picture plan was read before launch"),
+                        limit,
+                        &mut output,
+                    )?;
                 }
                 Job::VerifyPictureRange { path, start, end } => {
                     let mut command = media_tool("ffprobe", limit);

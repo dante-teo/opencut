@@ -88,7 +88,9 @@ materialization flow and produces compatible cache entries and delivery
 reports.
 
 The Rust media engine executable accepts a typed request with the OpenCut release,
-protocol version, optional FFmpeg allocation limit, and job. Graphics audio jobs
+protocol version, optional FFmpeg allocation limit, and job. A picture render
+reads its length-prefixed plan from the owner pipe with a 4 MiB limit. The
+pipe stays open until the job ends or is cancelled. Graphics audio jobs
 stream mono 48 kHz float PCM through a reusable ring buffer and FFT plan. The
 frame index streams decoded timestamps in the demuxer time base, and frame
 verification counts decoded frames before TypeScript verifies the final stream
