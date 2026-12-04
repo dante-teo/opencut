@@ -2,9 +2,12 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import {
+  copyFile,
+  link,
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   rm,
   stat,
   truncate,
@@ -232,6 +235,67 @@ exec "$OPENCUT_TEST_FFPROBE" "$@"
       }),
     );
     assert.equal(await readFile(probes, 'utf8'), 'probe\n');
+  },
+);
+
+test(
+  'Live Preview shares a snapshot for hard-linked aliases and pins distinct files separately',
+  {
+    timeout: 30_000,
+  },
+  async (t) => {
+    await mkdir(fixtureDirectory, { recursive: true });
+    const directory = await mkdtemp(
+      join(fixtureDirectory, 'live-source-alias-'),
+    );
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const path = (name: string) => join(directory, name);
+    ffmpeg([
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc2=s=128x72:r=24:d=1',
+      '-c:v',
+      'libx264',
+      '-threads',
+      '1',
+      path('plate.mp4'),
+    ]);
+    await link(path('plate.mp4'), path('alias.mp4'));
+    await copyFile(path('plate.mp4'), path('other.mp4'));
+    const file = path('edit.video.ts');
+    await writeFile(
+      file,
+      `export default {
+    canvas: {width: 128, height: 72, frameRate: 24, durationFrames: 24},
+    assets: {
+      plate: {kind: 'video', path: 'plate.mp4'},
+      alias: {kind: 'video', path: 'alias.mp4'},
+      other: {kind: 'video', path: 'other.mp4'}
+    },
+    tracks: [{type: 'video', clips: [
+      {id: 'first', asset: 'plate', at: 0, sourceOut: 8},
+      {id: 'linked', asset: 'alias', at: 8, sourceOut: 8},
+      {id: 'distinct', asset: 'other', at: 16, sourceOut: 8}
+    ]}]
+  };`,
+    );
+    const url = await thumbnailService(t, file, 'clip:linked', {
+      ...process.env,
+      TMPDIR: directory,
+    });
+    const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+    assert.equal(response.status, 200);
+    const jpeg = Buffer.from(await response.arrayBuffer());
+    assert.deepEqual([...jpeg.subarray(0, 2)], [0xff, 0xd8]);
+    const sessions = (await readdir(directory)).filter((name) =>
+      name.startsWith('opencut-live-'),
+    );
+    assert.equal(sessions.length, 1);
+    const snapshots = await readdir(
+      join(directory, sessions[0]!, 'adapter', 'sources'),
+    );
+    assert.equal(snapshots.filter((name) => name.endsWith('.mp4')).length, 2);
   },
 );
 

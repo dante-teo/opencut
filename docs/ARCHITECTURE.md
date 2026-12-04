@@ -5,8 +5,9 @@ A compile reads the definition and probes the referenced media, validates the
 result against the timeline model, and binds a render plan. The in-memory
 snapshot is immutable. Before decoding media, preview and render verify its
 identity and stage a private copy for the duration of the operation.
-Within an export, paths with the same verified file identity and suffix can
-share a copy. The exporter checks each staged source and its authored path
+Within an export or Live Preview session, paths with the same verified file
+identity and suffix can share a copy. Before publishing, OpenCut checks each
+staged source and its authored path
 again before publishing the verified delivery.
 
 - `@opencut/shared` holds platform-neutral time, color, compositing, transition,

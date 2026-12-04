@@ -5,6 +5,7 @@ import { createInterface } from 'node:readline';
 import {
   audioSourceSeek,
   isStillImage,
+  SourceChangedError,
   withDefaultRenderBudget,
 } from '@opencut/media';
 import { videoRecipeCacheDirectory } from '@opencut/core/video';
@@ -66,7 +67,12 @@ type Handle = {
 };
 
 const handles = new Map<number, Handle>();
-type SourceSnapshot = { path: string; bytes: number; refs: number };
+type SourceSnapshot = {
+  path: string;
+  original: string;
+  bytes: number;
+  refs: number;
+};
 const snapshots = new Map<string, Promise<SourceSnapshot>>();
 const probes: VideoSourceProbes = new Map();
 let running:
@@ -115,11 +121,12 @@ async function release(generation: number) {
 }
 
 function prepareSnapshot(path: string, identity: string, signal: AbortSignal) {
-  const key = JSON.stringify([path, identity]);
+  const suffix = extname(path);
+  const key = JSON.stringify([identity, suffix]);
   let pending = snapshots.get(key);
   if (!pending) {
     pending = (async () => {
-      const destination = join(sources, randomUUID() + extname(path));
+      const destination = join(sources, randomUUID() + suffix);
       const { size: bytes } = await stat(path);
       if (sourceBytes + bytes > sourceLimit)
         throw new Error(
@@ -129,7 +136,7 @@ function prepareSnapshot(path: string, identity: string, signal: AbortSignal) {
       try {
         await mkdir(dirname(destination), { recursive: true });
         await copyVideoInput(path, identity, destination, signal);
-        return { path: destination, bytes, refs: 0 };
+        return { path: destination, original: path, bytes, refs: 0 };
       } catch (error) {
         await rm(destination, { force: true });
         sourceBytes -= bytes;
@@ -193,6 +200,16 @@ async function evaluate(command: Command, signal: AbortSignal) {
         if (!handle.snapshots.has(key)) {
           handle.snapshots.add(key);
           snapshot.refs++;
+        }
+        if (snapshot.original !== canonical) {
+          const observed = videoInputIdentity(canonical);
+          if (observed !== input.identity)
+            throw new SourceChangedError(
+              canonical,
+              'Live Preview source snapshot',
+              input.identity,
+              observed,
+            );
         }
         return snapshot.path;
       },
