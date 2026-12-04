@@ -1500,6 +1500,13 @@ are outside those syscall byte counts.
 synthetic rotated footage with the same lossless intermediate path as a render.
 `--case held-overlay` measures overlapping static SVG and transparent image
 layers at 1080p, including wall time, process-tree RSS, and decoded hashes.
+`--case rotated-video` measures a moving, cropped and rotated inset on 1080p
+and 4K canvases. It records wall time, process-tree RSS, and decoded hashes.
+`--case watch-decodes` requests six thumbnails and two waveforms while Live
+Preview prepares playback for a project with 4K sources. It records response
+times, retries, checksums, and the service's process-tree RSS.
+`--case watch-source-queue` adds a delayed presentation probe and measures
+how soon another source can decode while clips share the pending index.
 `--case asset-probes` measures validation of a project with 24 independently
 stored sources, including wall time and peak process-tree RSS.
 The cancellation case interrupts a software 4K export after two seconds

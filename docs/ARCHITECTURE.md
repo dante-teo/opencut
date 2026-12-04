@@ -214,7 +214,9 @@ Each window ends at its last verified tick, which serves as the exclusive
 guard. Requests outside that coverage trigger a new probe. The waveform
 decoder reads stereo audio at 48 kHz over the trimmed source range and keeps
 the largest sample magnitude across both channels in each display bin.
-Thumbnail and waveform requests have separate concurrency limits and timeouts.
+Thumbnail and waveform codecs have separate concurrency limits and timeouts.
+A request waiting for a shared presentation index holds its source lease
+until it finishes. Codec admission starts when the request can launch a process.
 Each admitted decode owns its process group. On cancellation or timeout, it
 reaps the child before releasing the source lease and concurrency slot. Session
 shutdown drains these jobs before releasing the private source directory.

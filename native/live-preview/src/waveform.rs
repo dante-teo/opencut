@@ -9,7 +9,7 @@ const SAMPLE_RATE: usize = 48_000;
 const BINS: usize = 768;
 
 pub async fn decode(
-    job: &mut DecodeJob,
+    job: &mut DecodeJob<'_>,
     source: &WaveformSource,
     seek: f64,
     duration: f64,

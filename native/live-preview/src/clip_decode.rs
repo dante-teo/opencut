@@ -6,12 +6,12 @@ use std::{future::Future, io, process::Stdio, sync::Arc, time::Duration};
 use tokio::{
     io::AsyncReadExt,
     process::{ChildStdout, Command},
-    sync::{Semaphore, watch},
-    time::{Instant, sleep_until, timeout},
+    sync::{RwLock, Semaphore, watch},
+    time::{Instant, sleep_until},
 };
 
-const THUMBNAILS: u32 = 6;
-const WAVEFORMS: u32 = 2;
+const THUMBNAILS: usize = 6;
+const WAVEFORMS: usize = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Failure {
@@ -26,6 +26,7 @@ pub type Reply = Result<Option<Vec<u8>>, Failure>;
 pub struct ClipDecodes {
     thumbnails: Arc<Semaphore>,
     waveforms: Arc<Semaphore>,
+    jobs: Arc<RwLock<()>>,
     thumbnail_indexes: Arc<thumbnail::ThumbnailIndexes>,
     stopping: watch::Sender<bool>,
 }
@@ -33,8 +34,9 @@ pub struct ClipDecodes {
 impl Default for ClipDecodes {
     fn default() -> Self {
         Self {
-            thumbnails: Arc::new(Semaphore::new(THUMBNAILS as usize)),
-            waveforms: Arc::new(Semaphore::new(WAVEFORMS as usize)),
+            thumbnails: Arc::new(Semaphore::new(THUMBNAILS)),
+            waveforms: Arc::new(Semaphore::new(WAVEFORMS)),
+            jobs: Arc::default(),
             thumbnail_indexes: Arc::default(),
             stopping: watch::channel(false).0,
         }
@@ -42,22 +44,21 @@ impl Default for ClipDecodes {
 }
 
 impl ClipDecodes {
-    pub async fn decode(&self, lease: ClipPreview, mut cancelled: watch::Receiver<bool>) -> Reply {
-        let (slots, queue, deadline) = match &lease.source {
+    pub async fn decode(&self, lease: ClipPreview, cancelled: watch::Receiver<bool>) -> Reply {
+        let (slots, queue, decode) = match &lease.source {
             ClipPreviewSource::Thumbnail(..) => (&self.thumbnails, 12, 8),
             ClipPreviewSource::Waveform(..) => (&self.waveforms, 5, 5),
         };
-        let mut shutdown = self.stopping.subscribe();
-        let slot = tokio::select! {
-            biased;
-            _ = cancelled.wait_for(|&cancelled| cancelled) => return Err(Failure::Cancelled),
-            _ = shutdown.wait_for(|&stopping| stopping) => return Err(Failure::Cancelled),
-            permit = timeout(Duration::from_secs(queue), slots.clone().acquire_owned()) => {
-                permit.map_err(|_| Failure::Deadline)?.map_err(|_| Failure::Cancelled)?
-            }
-        };
+        // Include index waiters in shutdown even when no process is running.
+        let admitted = self.jobs.try_read().map_err(|_| Failure::Cancelled)?;
+        let shutdown = self.stopping.subscribe();
+        if *shutdown.borrow() || *cancelled.borrow() {
+            return Err(Failure::Cancelled);
+        }
         let mut job = DecodeJob {
-            deadline: Instant::now() + Duration::from_secs(deadline),
+            slots,
+            deadline: Instant::now() + Duration::from_secs(queue),
+            decode_timeout: Some(Duration::from_secs(decode)),
             shutdown,
             cancelled,
         };
@@ -75,26 +76,25 @@ impl ClipDecodes {
             eprintln!("Live Preview clip decode ended with {result:?}");
         }
         drop(lease);
-        drop(slot);
+        drop(admitted);
         result
     }
 
     pub async fn stop(&self) {
         self.stopping.send_replace(true);
-        let _drained = tokio::join!(
-            self.thumbnails.acquire_many(THUMBNAILS),
-            self.waveforms.acquire_many(WAVEFORMS),
-        );
+        let _drained = self.jobs.write().await;
     }
 }
 
-pub struct DecodeJob {
+pub struct DecodeJob<'a> {
+    slots: &'a Semaphore,
     deadline: Instant,
+    decode_timeout: Option<Duration>,
     shutdown: watch::Receiver<bool>,
     cancelled: watch::Receiver<bool>,
 }
 
-impl DecodeJob {
+impl DecodeJob<'_> {
     pub async fn until<T>(&mut self, work: impl Future<Output = T>) -> Result<T, Failure> {
         tokio::select! {
             biased;
@@ -125,11 +125,14 @@ impl DecodeJob {
     where
         Read: Future<Output = io::Result<T>>,
     {
-        if *self.cancelled.borrow() || *self.shutdown.borrow() {
-            return Err(Failure::Cancelled);
-        }
-        if Instant::now() >= self.deadline {
-            return Err(Failure::Deadline);
+        // Waiters on a shared presentation index are not codec jobs yet.
+        let slots = self.slots;
+        let _slot = self
+            .until(slots.acquire())
+            .await?
+            .map_err(|_| Failure::Cancelled)?;
+        if let Some(timeout) = self.decode_timeout.take() {
+            self.deadline = Instant::now() + timeout;
         }
         #[cfg(target_os = "linux")]
         {
@@ -183,6 +186,36 @@ mod tests {
     use super::*;
     use tokio::io::{AsyncBufReadExt, BufReader};
     use tokio::sync::oneshot;
+    use tokio::time::timeout;
+
+    #[tokio::test]
+    async fn a_waiting_index_does_not_hold_the_only_codec_slot() {
+        let slots = Semaphore::new(1);
+        let (_owner, shutdown) = watch::channel(false);
+        let (_caller, cancelled) = watch::channel(false);
+        let make_job = || DecodeJob {
+            slots: &slots,
+            deadline: Instant::now() + Duration::from_secs(2),
+            decode_timeout: Some(Duration::from_secs(2)),
+            shutdown: shutdown.clone(),
+            cancelled: cancelled.clone(),
+        };
+        let index = tokio::sync::Mutex::new(());
+        let _busy = index.lock().await;
+        let mut waiting = make_job();
+        let waiting = waiting.until(index.lock());
+        tokio::pin!(waiting);
+        tokio::select! {
+            biased;
+            _ = &mut waiting => panic!("the index is still held"),
+            _ = std::future::ready(()) => {}
+        }
+
+        let mut codec = Command::new("/bin/sh");
+        codec.args(["-c", "printf jpeg"]);
+        assert_eq!(make_job().capture(codec, 4).await.unwrap(), b"jpeg");
+        assert_eq!(slots.available_permits(), 1);
+    }
 
     #[tokio::test]
     async fn cancellation_reaps_the_active_codec() {
@@ -190,12 +223,15 @@ mod tests {
             let (stopping, shutdown) = watch::channel(false);
             let (cancel, cancelled) = watch::channel(false);
             let (running, started) = oneshot::channel();
-            let mut job = DecodeJob {
-                deadline: Instant::now() + Duration::from_secs(5),
-                shutdown,
-                cancelled,
-            };
             let codec = tokio::spawn(async move {
+                let slots = Semaphore::new(1);
+                let mut job = DecodeJob {
+                    slots: &slots,
+                    deadline: Instant::now() + Duration::from_secs(5),
+                    decode_timeout: None,
+                    shutdown,
+                    cancelled,
+                };
                 let mut command = Command::new("/bin/sh");
                 command.args(["-c", "printf '%s\\n' \"$$\"; exec sleep 20"]);
                 job.read(command, |stdout| async move {

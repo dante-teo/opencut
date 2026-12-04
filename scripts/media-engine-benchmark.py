@@ -2,6 +2,7 @@
 """Measure the audio-dependent preview, MP4 index and software export workflows."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -17,6 +18,8 @@ import statistics
 import subprocess
 import time
 import tempfile
+from urllib.error import HTTPError
+from urllib.parse import quote
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,7 +52,7 @@ def make_projects(cases):
     frames = 30 * 480
     if "spectrum" in cases:
         ffmpeg("-f", "lavfi", "-i", "sine=f=221:sample_rate=48000:d=480", "tōne.wav")
-    if {"render", "render-process-starts", "render-cancellation", "codec-waits"}.intersection(cases):
+    if {"render", "render-process-starts", "render-cancellation", "codec-waits", "rotated-video"}.intersection(cases):
         ffmpeg(
             "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30000/1001:d=3",
             "-threads", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "plate.mp4",
@@ -145,6 +148,19 @@ def make_projects(cases):
             "canvas": {**ordinary_cuts["canvas"], "width": 360, "height": 640},
             "assets": {"plate": {"kind": "video", "path": "portrait.mp4"}},
         })
+    if "rotated-video" in cases:
+        for width, height in ((1920, 1080), (3840, 2160)):
+            write_definition(Path(f"rotated-video-{height}.video.ts"), {
+                "canvas": {"width": width, "height": height, "frameRate": 24, "durationFrames": 48,
+                           "backgroundColor": "#203750"},
+                "assets": ordinary_cuts["assets"],
+                "tracks": [{"id": "picture", "type": "video", "clips": [{
+                    "id": "inset", "asset": "plate", "at": 0, "sourceOut": 48,
+                    "visual": {"x": -width / 4, "y": height / 6, "scale": 0.31,
+                               "rotation": 17, "opacity": 0.76,
+                               "crop": {"left": 0.07, "top": 0.09, "right": 0.12, "bottom": 0.11}},
+                }]}],
+            })
     if "held-transform" in cases:
         write_definition(Path("held-transform.video.ts"), {
             "canvas": {"width": 1920, "height": 1080, "frameRate": 24, "durationFrames": 72},
@@ -522,6 +538,145 @@ def watch_idle_benchmark(entry, work, runs):
     return rows
 
 
+def watch_decodes_benchmark(entry, work, runs, helpers, shared_source=False):
+    """Keep the first playback render busy while a timeline requests clip media."""
+    if not Path("preview-4k.mp4").exists():
+        ffmpeg("-f", "lavfi", "-i", "testsrc2=s=3840x2160:r=24:d=1.5",
+               "-c:v", "libx264", "-preset", "ultrafast", "-threads", "2", "preview-4k.mp4")
+        ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:d=3", "preview-tone.wav")
+    count = 7 if shared_source else 6
+    footage = [f"view-{index}" for index in range(count)]
+    for name in footage:
+        shutil.copyfile("preview-4k.mp4", name + ".mp4")
+    label = "watch-source-queue" if shared_source else "watch-decodes"
+    definition = work / (label + ".video.ts")
+    offsets = [at * 2 if shared_source and at < 6 else 0 for at in range(count)]
+    if shared_source:
+        tools = work / "slow-preview-probe"
+        tools.mkdir()
+        probe = tools / "ffprobe"
+        probe.write_text('''#!/bin/sh
+case " $* " in
+  *" -show_entries frame=best_effort_timestamp "*)
+    if mkdir "$OPENCUT_BENCH_PROBE_STARTED" 2>/dev/null; then sleep 2; fi
+    ;;
+esac
+exec "$OPENCUT_BENCH_FFPROBE" "$@"
+''', encoding="utf-8")
+        probe.chmod(0o755)
+    write_definition(definition, {
+        "canvas": {"width": 3840, "height": 2160, "frameRate": 24, "durationFrames": count * 24},
+        "assets": {**{name: {"kind": "video", "path": name + ".mp4"} for name in footage},
+                   "tone": {"kind": "audio", "path": "preview-tone.wav"}},
+        "tracks": [
+            {"type": "video", "clips": [{"id": "clip-" + name,
+                                           "asset": footage[0] if shared_source and at < 6 else name,
+                                           "at": at * 24, "sourceIn": offsets[at], "sourceOut": offsets[at] + 24,
+                                           "visual": {"scale": 0.7, "rotation": 7 - at * 2}}
+                                          for at, name in enumerate(footage)]},
+            {"type": "audio", "clips": [{"id": "sound-a", "asset": "tone", "at": 0, "sourceOut": 36},
+                                        {"id": "sound-b", "asset": "tone", "at": 36, "sourceIn": 36, "sourceOut": 72}]},
+        ],
+    })
+
+    def get(url):
+        with urllib.request.urlopen(url, timeout=4) as response:
+            return json.load(response)
+
+    def decode(url):
+        started = time.monotonic()
+        for retry in range(7):
+            try:
+                with urllib.request.urlopen(url, timeout=18) as response:
+                    data = response.read()
+                    if response.status != 200 or not data:
+                        raise RuntimeError(f"Invalid clip preview at {url}")
+                    return {"ms": (time.monotonic() - started) * 1000,
+                            "retries": retry, "sha256": hashlib.sha256(data).hexdigest()}
+            except HTTPError as error:
+                if error.code != 503 or retry == 6:
+                    raise
+                time.sleep(min(0.1 * (2 ** retry), 1))
+
+    rows = []
+    for run in range(runs):
+        scratch = work / f"{label}-{run}"
+        scratch.mkdir()
+        env = {**os.environ, "TMPDIR": str(scratch)}
+        if shared_source:
+            marker = scratch / "probe-started"
+            env.update(PATH=str(tools) + os.pathsep + env["PATH"],
+                       OPENCUT_BENCH_PROBE_STARTED=str(marker),
+                       OPENCUT_BENCH_FFPROBE=shutil.which("ffprobe"))
+        observed = set()
+        peak_rss = 0
+        with (work / f"{label}-{run}.stderr").open("w+") as diagnostics:
+            child = subprocess.Popen([
+                "node", str(entry), "preview", str(definition), "--watch", "--ui", "--no-open",
+                "--quality", "fast", "--size", "1920", "--json", "--recipe-cache", str(scratch / "recipes"),
+            ], stdout=subprocess.PIPE, stderr=diagnostics, start_new_session=True,
+                env=env)
+            try:
+                if not select.select([child.stdout], [], [], 15)[0]:
+                    raise RuntimeError("Timed out waiting for the clip decode benchmark URL.")
+                line = child.stdout.readline()
+                if not line:
+                    diagnostics.seek(0)
+                    raise RuntimeError(diagnostics.read())
+                url = json.loads(line)["url"]
+                deadline = time.monotonic() + 40
+                while True:
+                    snapshot = get(url + "snapshot")
+                    version = snapshot.get("candidate") or snapshot.get("lastGood")
+                    if version and version.get("revision"):
+                        break
+                    if snapshot.get("error") or time.monotonic() > deadline:
+                        raise RuntimeError(f"Clip decode benchmark did not resolve: {snapshot}")
+                    time.sleep(0.05)
+                endpoints = {}
+                for track in version["timeline"]["tracks"]:
+                    for item in track["items"]:
+                        path = f"/{version['generation']}/{quote(item['id'], safe='')}"
+                        for kind in ("thumbnail", "waveform"):
+                            available = "hasThumbnails" if kind == "thumbnail" else "hasWaveform"
+                            if item.get(available):
+                                suffix = "/1" if kind == "thumbnail" else ""
+                                endpoints[item["id"]] = url + kind + path + suffix
+                if len(endpoints) != count + 2:
+                    raise RuntimeError(f"Unexpected clip previews: {list(endpoints)}")
+                started = time.monotonic()
+                with ThreadPoolExecutor(max_workers=len(endpoints)) as pool:
+                    if shared_source:
+                        first = "clip:clip-view-0"
+                        decoding = pool.submit(decode, endpoints.pop(first))
+                        deadline = time.monotonic() + 10
+                        while not marker.exists():
+                            if decoding.done() or time.monotonic() > deadline:
+                                raise RuntimeError("Expected a slow thumbnail index.")
+                            time.sleep(0.02)
+                        independent = endpoints.pop("clip:clip-view-6")
+                    futures = {name: pool.submit(decode, address) for name, address in endpoints.items()}
+                    if shared_source:
+                        time.sleep(0.15)  # Let the same-source requests join the in-flight probe.
+                        futures[first] = decoding
+                        futures["clip:clip-view-6"] = pool.submit(decode, independent)
+                    while not all(task.done() for task in futures.values()):
+                        peak_rss = max(peak_rss, helpers["rss"](child.pid, observed))
+                        time.sleep(0.05)
+                    decoded = {name: future.result() for name, future in futures.items()}
+                rows.append({"elapsedSeconds": time.monotonic() - started,
+                             "treePeakRssBytes": peak_rss, "clipMedia": decoded})
+            finally:
+                child.send_signal(signal.SIGINT)
+                try:
+                    child.wait(timeout=12)
+                except subprocess.TimeoutExpired:
+                    os.killpg(child.pid, signal.SIGKILL)
+                    child.wait()
+                    raise
+    return rows
+
+
 def render_process_starts(entry, work, runs, project="media"):
     if platform.system() != "Linux" or not shutil.which("strace"):
         return {"skipped": "Render process counts require Linux and strace."}
@@ -600,7 +755,8 @@ def trace_file_bytes(lines, work):
 
 
 def benchmark(entry, repeats, work, cases):
-    measure = runpy.run_path(str(ROOT / "tests/reference-motion/measure.py"))["run"]
+    helpers = runpy.run_path(str(ROOT / "tests/reference-motion/measure.py"))
+    measure = helpers["run"]
     scratch = work / "scratch"
     scratch.mkdir()
     make_projects(cases)
@@ -669,6 +825,12 @@ def benchmark(entry, repeats, work, cases):
                 run(held, repeat, [
                     "render", held + ".video.ts", "--encoder", "software", "--quality", "fast",
                 ], "mp4")
+        if "rotated-video" in cases:
+            for height in (1080, 2160):
+                name = f"rotated-video-{height}"
+                run(name, repeat, [
+                    "render", name + ".video.ts", "--encoder", "software", "--quality", "fast",
+                ], "mp4")
         if "portrait-render" in cases:
             for name, width, height in [("1080p", "1080", "1920"), ("4K", "2160", "3840")]:
                 run(name + "-portrait", repeat, [
@@ -698,6 +860,10 @@ def benchmark(entry, repeats, work, cases):
                 rows[case] = {"skipped": str(error)}
     if "watch-idle" in cases:
         rows["watch-idle"] = watch_idle_benchmark(entry, work, repeats)
+    if "watch-decodes" in cases:
+        rows["watch-decodes"] = watch_decodes_benchmark(entry, work, repeats, helpers)
+    if "watch-source-queue" in cases:
+        rows["watch-source-queue"] = watch_decodes_benchmark(entry, work, repeats, helpers, shared_source=True)
     if "render-process-starts" in cases:
         rows["render-process-starts"] = render_process_starts(entry, work, repeats)
     if "codec-waits" in cases:
@@ -706,6 +872,8 @@ def benchmark(entry, repeats, work, cases):
     for name in ("tōne.wav", "plate.mp4", "long.mp4", "spectrum.video.ts", "media.video.ts", "held-transform.video.ts",
                  "portrait.mp4", "portrait.video.ts", "cancellation.video.ts", "codec-waits.video.ts",
                  "held-overlay.video.ts", "overlay.png", "overlay.svg",
+                 "rotated-video-1080.video.ts", "rotated-video-2160.video.ts",
+                 "watch-decodes.video.ts", "watch-source-queue.video.ts", "preview-4k.mp4", "preview-tone.wav",
                  "asset-probes.video.ts", "source-00.mp4",
                  "authoring.video.ts", "local.ts", "maximum.video.ts", "embedded.mp4"):
         file = work / name
@@ -727,9 +895,9 @@ def main():
     parser.add_argument("--cli", type=Path, default=ROOT / "apps/cli/dist/index.js")
     parser.add_argument("--source-revision", help="Git commit of a CLI built from a source archive.")
     parser.add_argument("--runs", type=int, default=3)
-    parser.add_argument("--case", action="append", choices=(*CASES, "timeline-samples", "live-timeline", "watch-idle",
+    parser.add_argument("--case", action="append", choices=(*CASES, "timeline-samples", "live-timeline", "watch-idle", "watch-decodes", "watch-source-queue",
                         "render-process-starts", "render-cancellation", "held-transform", "held-overlay",
-                        "portrait-render", "codec-waits", "asset-probes"),
+                        "portrait-render", "codec-waits", "asset-probes", "rotated-video"),
                         help="Select a workload. Repeat to run several (default: core workloads).")
     args = parser.parse_args()
     if args.runs < 1:

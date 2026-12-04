@@ -65,7 +65,7 @@ fn origin_micros(seconds: f64) -> Option<i64> {
 }
 
 pub async fn decode(
-    job: &mut DecodeJob,
+    job: &mut DecodeJob<'_>,
     indexes: &ThumbnailIndexes,
     source: &ThumbnailSource,
     time: ThumbnailTime,
@@ -103,7 +103,7 @@ pub async fn decode(
 }
 
 async fn covering_frame(
-    job: &mut DecodeJob,
+    job: &mut DecodeJob<'_>,
     indexes: &ThumbnailIndexes,
     source: &ThumbnailSource,
     clock: PresentationClock,
@@ -185,7 +185,7 @@ fn observed_frames(output: &str, target: i64) -> ObservedFrames {
 }
 
 async fn probe_covering(
-    job: &mut DecodeJob,
+    job: &mut DecodeJob<'_>,
     source: &ThumbnailSource,
     start: Option<i64>,
     end: i64,
@@ -223,7 +223,7 @@ async fn probe_covering(
 }
 
 async fn decode_jpeg(
-    job: &mut DecodeJob,
+    job: &mut DecodeJob<'_>,
     source: &ThumbnailSource,
     seek: i64,
     tick: Option<i64>,
