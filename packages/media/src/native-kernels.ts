@@ -37,8 +37,37 @@ type RevisionRanges = {
 
 type PictureClock = Time & { start: number; end: number };
 type PicturePlacement = { x: number; y: number; hold: boolean };
+type RenderCanvas = {
+  width: number;
+  height: number;
+  frameCount: number;
+  frameRate: Time;
+};
 
 interface Kernels {
+  validRenderCanvas(canvas: RenderCanvas): boolean;
+  planDeliveryGeometry(options: {
+    canvas: RenderCanvas;
+    resolution: string;
+    codec: string;
+    singleFrame: boolean;
+    outputSize?: Pick<RenderCanvas, 'width' | 'height'> | undefined;
+    maxDimension?: number | undefined;
+    range?: FrameRange | undefined;
+    outputFrameRate?: Time | undefined;
+    keyframeInterval?: number | undefined;
+    videoBitrateKbps?: number | undefined;
+    audioBitrateKbps: number;
+    audioSampleRate: number;
+    audioChannels: number;
+  }): {
+    outputWidth: number;
+    outputHeight: number;
+    startFrame: number;
+    endFrame: number;
+    outputFrameCount: number;
+    durationSeconds: number;
+  };
   pictureColorIssue(
     hasHdrMetadata: boolean,
     transfer?: string | null,

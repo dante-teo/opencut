@@ -1,5 +1,6 @@
 pub mod cleanup;
 pub mod compositor;
+pub mod delivery;
 pub mod dialogue;
 pub mod grade;
 pub mod layer_paint;

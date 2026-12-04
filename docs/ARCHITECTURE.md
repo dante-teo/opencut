@@ -31,7 +31,10 @@ and assets. Each authored evaluation gets a fresh worker, which owns the local
 module graph and terminates before compilation returns. Cancellation or a
 ten-minute evaluation deadline stops a pending or CPU-bound script.
 TypeScript validates the project and assembles the render plan,
-including layer ordering, mix routing, and output profiles. Compilation
+including layer ordering and mix routing. Rust validates delivery dimensions
+and resolves the output frame grid from the exact composition rate and
+half-open project range. Preflight, preview, and export use this calculation
+before preparing media. Compilation
 keeps one immutable, source-bound plan for execution and preflight. Public
 SDK render queries return detached copies. Preparing audio-dependent
 graphics derives their cache keys for each request and leaves the compiled

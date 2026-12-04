@@ -113,7 +113,7 @@ For an ordinary footage edit, follow the media workflow below.
    available.
 5. Deliver a new MP4 with `opencut render DEFINITION --output final.mp4`.
    Run `opencut render plan DEFINITION --output final.mp4 --json` with the
-   same options to check composition and delivery specs, each shot's cadence,
+   same options to check the exact output frame count and dimensions, each shot's cadence,
    cache reuse, and storage stages first. Use `--scratch-budget-bytes`
    to limit cumulative metered writes on an export. Use the SDK's
    [`create4K60Delivery`](../../docs/SDK.md#4k60-delivery-variants) for a native

@@ -171,7 +171,6 @@ interface VisualTransition {
   layers: TransitionLayer[];
 }
 
-const maxDeliveryPixels = 2880 * 3840;
 const pictureColor = {
   colorRange: 'tv',
   colorSpace: 'bt709',
@@ -338,21 +337,7 @@ function validateOptions(options: VideoTimelineOptions): void {
   } = options;
   const segments = options.segments ?? [];
   if (
-    ![width, height, numerator, denominator, frameCount].every(
-      (n) => Number.isSafeInteger(n) && n > 0,
-    ) ||
-    width < 2 ||
-    height < 2 ||
-    width > 3840 ||
-    height > 3840 ||
-    width * height > 3840 * 2160 ||
-    width % 2 ||
-    height % 2 ||
-    numerator > 2147483647 ||
-    denominator > 2147483647 ||
-    numerator < denominator ||
-    numerator > 120 * denominator ||
-    BigInt(frameCount) * BigInt(denominator) > 600n * BigInt(numerator) ||
+    !nativeKernels().validRenderCanvas(options) ||
     (options.backgroundColor !== undefined &&
       !canvasColorPattern.test(options.backgroundColor)) ||
     (options.visualClips !== undefined && options.segments !== undefined) ||
@@ -710,102 +695,45 @@ async function prepareTimeline(
   const audioBitrateKbps = options.audioBitrateKbps ?? 192;
   const audioSampleRate = options.audioSampleRate ?? 48000;
   const audioChannels = options.audioChannels ?? 2;
-  if (
-    outputSize &&
-    (options.maxDimension !== undefined ||
-      resolution !== 'project' ||
-      ![outputSize.width, outputSize.height].every(
-        (side) =>
-          Number.isInteger(side) && side >= 2 && side <= 3840 && side % 2 === 0,
-      ) ||
-      outputSize.width * outputSize.height > maxDeliveryPixels)
-  )
-    throw new MediaError(
-      'Custom dimensions must be even, 2–3840 per side, within 2880×3840 total pixels, and use project resolution mode.',
-    );
-  if (
-    keyframeInterval !== undefined &&
-    (!Number.isSafeInteger(keyframeInterval) ||
-      keyframeInterval < 1 ||
-      keyframeInterval > 10000)
-  )
-    throw new MediaError('Keyframe interval must be 1–10000 frames.');
-  if (
-    videoBitrateKbps !== undefined &&
-    (!Number.isInteger(videoBitrateKbps) ||
-      videoBitrateKbps < 100 ||
-      videoBitrateKbps > 100000)
-  )
-    throw new MediaError('Video bitrate must be 100–100000 kb/s.');
-  if (
-    !Number.isInteger(audioBitrateKbps) ||
-    audioBitrateKbps < 32 ||
-    audioBitrateKbps > 320 ||
-    ![44100, 48000].includes(audioSampleRate) ||
-    ![1, 2].includes(audioChannels)
-  )
-    throw new MediaError(
-      'AAC requires 32–320 kb/s, 44.1 or 48 kHz, and mono or stereo.',
-    );
-  // Scale the finished canvas, preserving project-space transforms and layout.
-  const longSide = resolution === '720p' ? 1280 : 1920;
-  const shortSide = resolution === '720p' ? 720 : 1080;
-  const maxWidth = projectWidth < projectHeight ? shortSide : longSide;
-  const maxHeight = projectWidth < projectHeight ? longSide : shortSide;
-  // Keep the scale as an integer ratio until the final division, so exact even
-  // dimensions cannot lose two pixels through floating-point multiplication.
-  let [scaleNumerator, scaleDenominator]: [number, number] =
-    resolution === 'project'
-      ? [1, 1]
-      : maxWidth * projectHeight <= maxHeight * projectWidth
-        ? [maxWidth, projectWidth]
-        : [maxHeight, projectHeight];
-  if (options.maxDimension !== undefined) {
-    const size = options.maxDimension;
-    if (!Number.isSafeInteger(size) || size < 64 || size > 1920)
+  const outputRate = options.outputFrameRate ?? frameRate;
+  const geometry = (() => {
+    try {
+      return nativeKernels().planDeliveryGeometry({
+        canvas: options,
+        resolution,
+        codec,
+        singleFrame: png,
+        outputSize,
+        maxDimension: options.maxDimension,
+        range: options.range,
+        outputFrameRate: options.outputFrameRate,
+        keyframeInterval,
+        videoBitrateKbps,
+        audioBitrateKbps,
+        audioSampleRate,
+        audioChannels,
+      });
+    } catch (cause) {
       throw new MediaError(
-        'Preview size must be an integer between 64 and 1920.',
+        cause instanceof Error ? cause.message : String(cause),
+        { cause },
       );
-    const longest = Math.max(projectWidth, projectHeight);
-    scaleNumerator = Math.min(size, longest);
-    scaleDenominator = longest;
-  }
-  const outputWidth =
-    outputSize?.width ??
-    Math.max(
-      2,
-      Math.floor((projectWidth * scaleNumerator) / (2 * scaleDenominator)) * 2,
-    );
-  const outputHeight =
-    outputSize?.height ??
-    Math.max(
-      2,
-      Math.floor((projectHeight * scaleNumerator) / (2 * scaleDenominator)) * 2,
-    );
+    }
+  })();
+  const {
+    outputWidth,
+    outputHeight,
+    startFrame,
+    endFrame,
+    outputFrameCount,
+    durationSeconds,
+  } = geometry;
+  const rangeFrameCount = endFrame - startFrame;
   const width = options.previewAtSize ? outputWidth : projectWidth;
   const height = options.previewAtSize ? outputHeight : projectHeight;
   const previewScale = options.previewAtSize
     ? Math.min(width / projectWidth, height / projectHeight)
     : 1;
-  const startFrame = options.range?.startFrame ?? 0;
-  const endFrame = options.range?.endFrame ?? frameCount;
-  if (
-    ![startFrame, endFrame].every(Number.isSafeInteger) ||
-    startFrame < 0 ||
-    endFrame <= startFrame ||
-    endFrame > frameCount ||
-    (options.range && options.outputFrameRate)
-  )
-    throw new MediaError(
-      'Preview range must satisfy 0 <= start < end <= timeline frame count; range and outputFrameRate cannot be combined.',
-    );
-  const rangeFrameCount = endFrame - startFrame;
-  if (png && rangeFrameCount !== 1)
-    throw new MediaError('PNG rendering requires exactly one project frame.');
-  if (codec === 'hevc' && (outputWidth < 16 || outputHeight < 16))
-    throw new MediaError(
-      'HEVC requires output dimensions of at least 16 × 16 pixels.',
-    );
   let cursor = 0;
   const authoredVisuals: VisualTimelineClip[] =
     options.visualClips ??
@@ -820,24 +748,6 @@ async function prepareTimeline(
       : authoredVisuals.map((clip) => scalePreviewLayer(clip, previewScale));
   const { numerator, denominator } = frameRate;
   const rate = `${numerator}/${denominator}`;
-  const outputRate = options.outputFrameRate ?? frameRate;
-  if (
-    ![outputRate.numerator, outputRate.denominator].every(
-      (value) =>
-        Number.isSafeInteger(value) && value > 0 && value <= 2147483647,
-    ) ||
-    outputRate.numerator < outputRate.denominator ||
-    outputRate.numerator > 120 * outputRate.denominator
-  )
-    throw new MediaError('Output frame rate must be between 1 and 120 fps.');
-  const ticks =
-    BigInt(rangeFrameCount) *
-    BigInt(denominator) *
-    BigInt(outputRate.numerator);
-  const divisor = BigInt(numerator) * BigInt(outputRate.denominator);
-  const outputFrameCount = Number((ticks + divisor - 1n) / divisor);
-  const durationSeconds =
-    (outputFrameCount * outputRate.denominator) / outputRate.numerator;
   const path = resolve(options.output);
   if (extname(path).toLowerCase() !== (png ? '.png' : '.mp4'))
     throw new MediaError(

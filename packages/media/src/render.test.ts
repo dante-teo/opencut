@@ -897,6 +897,36 @@ it('preflights exact preview range length and downscales the finished canvas', a
 });
 
 it.each([
+  [7, 24, 1, 30_000, 1001],
+  [599, 60_000, 1001, 24_000, 1001],
+  [600, 2_147_483_645, 2_147_483_643, 2_147_483_640, 17_895_697],
+])(
+  'preflights %i composition frames using exact cross-clock rounding',
+  async (frameCount, inputN, inputD, outputN, outputD) => {
+    vi.mocked(runMediaTool).mockResolvedValue(
+      Buffer.from(' V..... libx264 H.264\n A..... aac AAC'),
+    );
+    const ticks = BigInt(frameCount) * BigInt(inputD) * BigInt(outputN);
+    const divisor = BigInt(inputN) * BigInt(outputD);
+    const expected = Number((ticks + divisor - 1n) / divisor);
+    const outputFrameRate = { numerator: outputN, denominator: outputD };
+    const summary = await validateVideoTimeline({
+      ...options,
+      visualClips: [],
+      segments: undefined,
+      frameCount,
+      frameRate: { numerator: inputN, denominator: inputD },
+      outputFrameRate,
+    });
+    expect(summary).toMatchObject({
+      frameRate: outputFrameRate,
+      frameCount: expected,
+      durationSeconds: (expected * outputD) / outputN,
+    });
+  },
+);
+
+it.each([
   { startFrame: -1, endFrame: 2 },
   { startFrame: 2, endFrame: 2 },
   { startFrame: 0, endFrame: 13 },
