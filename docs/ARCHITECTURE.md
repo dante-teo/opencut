@@ -41,6 +41,9 @@ module graph and terminates before compilation returns. Cancellation or a
 ten-minute evaluation deadline stops a pending or CPU-bound script.
 Plain definitions can load without starting the parameter-schema library in
 the worker. Authored parameter builders still use the same schema validation.
+Source identity checks use the same file and error contracts in the authoring
+worker and the renderer. The authoring worker loads those checks without
+loading media-process accounting.
 TypeScript validates the project and assembles the render plan,
 including layer ordering and mix routing. Rust validates delivery dimensions
 and resolves the output frame grid from the exact composition rate and
