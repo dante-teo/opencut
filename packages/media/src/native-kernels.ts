@@ -172,10 +172,21 @@ interface Kernels {
     matrix: string;
     window?:
       { x: number; y: number; width: number; height: number } | undefined;
+    windowBeforeRgb?: boolean | undefined;
     filter?: string | undefined;
     seek: string[];
     frames: number;
   }): { args: string[]; width: number; height: number };
+  visibleSourceRegion(input: {
+    sourceWidth: number;
+    sourceHeight: number;
+    canvasWidth: number;
+    canvasHeight: number;
+    pixelFormat: string;
+    sourceRotation: number;
+    sampleAspectRatio: number;
+    placement: ReturnType<typeof visualGeometry>;
+  }): { x: number; y: number; width: number; height: number } | null;
   PictureInputIndex: new (
     clips: (FrameRange & { id: string })[],
     transitions: (FrameRange & { members: string[] })[],

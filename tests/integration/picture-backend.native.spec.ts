@@ -279,6 +279,140 @@ test('bounded quick preview applies the same clip transforms as a single frame',
   }
 });
 
+test('a fixed crop and zoom preserves visible detail from an oversized source', async (t) => {
+  await mkdir(fixtureDirectory, { recursive: true });
+  const directory = await mkdtemp(join(fixtureDirectory, 'zoom-detail-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = (name: string) => join(directory, name);
+  const width = 1280;
+  const height = 720;
+  ffmpeg([
+    '-f',
+    'lavfi',
+    '-i',
+    "nullsrc=s=5120x2880:r=1,geq=lum='if(mod(X,2),235,16)':" +
+      "cb='if(lt(Y,600),176,if(gt(Y,820),72,128))':" +
+      "cr='if(lt(Y,600),204,if(gt(Y,820),48,128))'",
+    '-frames:v',
+    '1',
+    '-c:v',
+    'ffv1',
+    '-threads',
+    '1',
+    '-pix_fmt',
+    'yuv420p',
+    '-colorspace',
+    'bt709',
+    '-color_primaries',
+    'bt709',
+    '-color_trc',
+    'bt709',
+    '-color_range',
+    'tv',
+    path('detail.mkv'),
+  ]);
+  const contrast = async (
+    name: string,
+    visual: {
+      scale?: number;
+      fit?: 'stretch';
+      crop?: { left: number; right: number; top: number; bottom: number };
+      sourceWindow?: { x: number; y: number; width: number; height: number };
+    },
+  ) => {
+    const definition: VideoDefinition = {
+      canvas: { width, height, frameRate: 24, durationFrames: 1 },
+      assets: { detail: { kind: 'video', path: 'detail.mkv' } },
+      tracks: [
+        {
+          type: 'video',
+          clips: [{ asset: 'detail', at: 0, sourceOut: 1, visual }],
+        },
+      ],
+    };
+    const project = path(name + '.video.ts');
+    const output = path(name + '.png');
+    await writeFile(project, 'export default ' + JSON.stringify(definition));
+    const video = await compileVideo(project, {
+      preview: true,
+      quality: 'fast',
+    });
+    await previewVideo(video).frame(0, output);
+    const rgb = ffmpeg([
+      '-i',
+      output,
+      '-frames:v',
+      '1',
+      '-pix_fmt',
+      'rgb24',
+      '-f',
+      'rawvideo',
+      'pipe:1',
+    ]);
+    const row = (height / 2) * width + width / 2;
+    return {
+      contrast:
+        Array.from({ length: 32 }, (_, x) =>
+          Math.abs(rgb[(row + x) * 3]! - rgb[(row + x + 1) * 3]!),
+        ).reduce((sum, delta) => sum + delta, 0) / 32,
+      patches: [16, height - 16].flatMap((y) => [
+        ...rgb.subarray((y * width + 16) * 3, (y * width + 18) * 3),
+      ]),
+    };
+  };
+  const reference = await contrast('source-region', {
+    fit: 'stretch',
+    sourceWindow: { x: 1920, y: 1080, width, height },
+  });
+  const zoomed = await contrast('visual-zoom', {
+    scale: 4,
+    crop: { left: 0, right: 0, top: 0, bottom: 0.01 },
+  });
+  t.diagnostic(
+    `Visible 1-pixel stripe contrast, reference ${reference.contrast}, zoom ${zoomed.contrast}`,
+  );
+  assert.ok(reference.contrast >= 240);
+  assert.ok(zoomed.contrast >= reference.contrast * 0.95);
+  assert.ok(
+    zoomed.patches.every(
+      (value, i) => Math.abs(value - reference.patches[i]!) <= 2,
+    ),
+  );
+
+  const controls = [
+    path('visual-zoom.video.ts'),
+    '--encoder',
+    'software',
+    '--quality',
+    'fast',
+    '--picture-cache',
+    path('cache'),
+    '--json',
+  ];
+  await run(
+    process.execPath,
+    [cli, 'render', ...controls, '-o', path('legacy.mp4')],
+    {
+      env: { ...process.env, OPENCUT_PICTURE_BACKEND: 'legacy' },
+    },
+  );
+  const check = async (mode: string, output: string) =>
+    JSON.parse(
+      (
+        await run(process.execPath, [
+          cli,
+          ...mode.split(' '),
+          ...controls,
+          '-o',
+          path(output),
+        ])
+      ).stdout,
+    ).pictureRanges.map(({ status }: { status: string }) => status);
+  assert.deepEqual(await check('render plan', 'fresh.mp4'), ['rebuild']);
+  assert.deepEqual(await check('render', 'fresh.mp4'), ['rendered']);
+  assert.deepEqual(await check('render plan', 'warm.mp4'), ['reuse']);
+});
+
 test(
   'Rust and legacy picture backends match previews, exports and reused cache ranges',
   { timeout: 120_000 },

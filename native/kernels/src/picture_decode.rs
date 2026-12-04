@@ -1,6 +1,7 @@
 use napi_derive::napi;
 
 use crate::compositor::{PictureClock, PixelRect};
+use crate::layer_paint::MediaPaint;
 use crate::picture::FrameRange;
 use crate::timeline::Time;
 
@@ -256,6 +257,7 @@ pub struct DecodeInput {
     pub height: u32,
     pub matrix: String,
     pub window: Option<PixelRect>,
+    pub window_before_rgb: Option<bool>,
     pub filter: Option<String>,
     pub seek: Vec<String>,
     pub frames: u32,
@@ -277,6 +279,7 @@ pub fn raw_picture_decoder(input: DecodeInput) -> RawDecoder {
         height,
         matrix,
         window,
+        window_before_rgb,
         filter,
         seek,
         frames,
@@ -303,9 +306,12 @@ pub fn raw_picture_decoder(input: DecodeInput) -> RawDecoder {
         height,
     }) = window
     {
-        filters.push(format!(
-            "scale=in_color_matrix={matrix},format=rgba,crop={width}:{height}:{x}:{y}:exact=1"
-        ));
+        let crop = format!("crop={width}:{height}:{x}:{y}:exact=1");
+        if window_before_rgb == Some(true) {
+            filters.push(crop);
+        } else {
+            filters.push(format!("scale=in_color_matrix={matrix},format=rgba,{crop}"));
+        }
     }
     filters.extend([
         format!("scale={width}:{height}:in_color_matrix={matrix}"),
@@ -339,4 +345,101 @@ pub fn raw_picture_decoder(input: DecodeInput) -> RawDecoder {
         height,
         args,
     }
+}
+
+#[napi(object)]
+pub struct SourceRegionInput {
+    pub source_width: u32,
+    pub source_height: u32,
+    pub canvas_width: u32,
+    pub canvas_height: u32,
+    pub pixel_format: String,
+    pub source_rotation: f64,
+    pub sample_aspect_ratio: f64,
+    pub placement: MediaPaint,
+}
+
+#[napi]
+pub fn visible_source_region(input: SourceRegionInput) -> Option<PixelRect> {
+    let SourceRegionInput {
+        source_width,
+        source_height,
+        canvas_width,
+        canvas_height,
+        pixel_format,
+        source_rotation,
+        sample_aspect_ratio,
+        placement,
+    } = input;
+    let MediaPaint {
+        x,
+        y,
+        crop,
+        crop_x,
+        crop_y,
+        scaled_width,
+        scaled_height,
+        layer_width,
+        layer_height,
+        angle,
+        visible,
+        ..
+    } = placement;
+    let pixels = u64::from(source_width) * u64::from(source_height);
+    // Qualify the one-to-one path first. Even source coordinates and a guard
+    // keep 4:2:0 chroma placement and the visible RGB boundary intact.
+    if pixels <= 3840 * 2160
+        || pixels > 8192 * 4320
+        || source_width % 2 != 0
+        || source_height % 2 != 0
+        || pixel_format != "yuv420p"
+        || source_rotation != 0.0
+        || sample_aspect_ratio != 1.0
+        || angle != 0.0
+        || !visible
+        || scaled_width != f64::from(source_width)
+        || scaled_height != f64::from(source_height)
+    {
+        return None;
+    }
+    let crop = crop?;
+    let axis =
+        |position: f64, trim: f64, layer: f64, near: f64, far: f64, extent: u32, canvas: u32| {
+            let origin = position - trim;
+            let start = (trim + near * layer).max(-origin).max(0.0);
+            let end = (trim + (1.0 - far) * layer)
+                .min(f64::from(canvas) - origin)
+                .min(f64::from(extent));
+            if !start.is_finite() || !end.is_finite() || start >= end {
+                return None;
+            }
+            let start = (start.floor() as u32).saturating_sub(4) & !1;
+            let end = ((end.ceil() as u32 + 5) & !1).min(extent);
+            Some((start, end - start))
+        };
+    let (x, width) = axis(
+        x,
+        crop_x,
+        layer_width,
+        crop.left,
+        crop.right,
+        source_width,
+        canvas_width,
+    )?;
+    let (y, height) = axis(
+        y,
+        crop_y,
+        layer_height,
+        crop.top,
+        crop.bottom,
+        source_height,
+        canvas_height,
+    )?;
+    (u64::from(width) * u64::from(height) <= 3840 * 2160 && width <= 8192 && height <= 8192)
+        .then_some(PixelRect {
+            x: i64::from(x),
+            y: i64::from(y),
+            width: i64::from(width),
+            height: i64::from(height),
+        })
 }

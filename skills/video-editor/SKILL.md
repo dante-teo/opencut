@@ -120,6 +120,9 @@ For an ordinary footage edit, follow the media workflow below.
    4K60 composition with interpolation on selected shots.
    Check `render plan` for unsupported HDR or wide-gamut picture tags.
    Convert those inputs to BT.709 SDR before rendering.
+   For oversized sources, review tight reframing at delivery size. A fixed
+   one-to-one crop can preserve source detail before scaling, and `sourceWindow`
+   selects an explicit source-pixel region.
    Keep the MP4 and its adjacent `final.mp4.render.json`. If the report has
    `revisionEvidenceUnavailable`, use a full render for later picture changes.
    See [delivery reports](../../docs/CLI.md#delivery-reports).

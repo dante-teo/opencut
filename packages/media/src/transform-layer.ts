@@ -386,7 +386,7 @@ async function writeTransformLayer(
       const text = raster && source.kind === 'text' ? source : undefined;
       const input = text ? raster : (media?.canvas ?? graphic);
       const aspect = source.kind === 'graphic' ? source.aspect : media?.aspect;
-      const geometry =
+      const placement =
         input && aspect !== undefined
           ? visualGeometry(
               width,
@@ -397,6 +397,17 @@ async function writeTransformLayer(
               animation ? 'subpixel' : 'even',
             )
           : undefined;
+      const region = source.kind === 'media' ? source.visibleRegion : undefined;
+      const geometry =
+        placement && region
+          ? {
+              ...placement,
+              cropX: placement.cropX - region.x,
+              cropY: placement.cropY - region.y,
+              scaledWidth: region.width,
+              scaledHeight: region.height,
+            }
+          : placement;
       const ramp = options.ramp;
       if (paint) {
         const progress = ramp ? transitionProgress(frameIndex, ramp) : 0;

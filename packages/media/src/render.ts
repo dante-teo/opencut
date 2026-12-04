@@ -1,4 +1,7 @@
-import { schedulePictureDecode } from './picture-decode.js';
+import {
+  schedulePictureDecode,
+  visiblePictureRegion,
+} from './picture-decode.js';
 import { openPictureCompositor, runPictureCommand } from './picture-backend.js';
 import { compareAudioPackets } from './export-verification.js';
 import { countDecodedVideo } from './media-engine.js';
@@ -1418,15 +1421,19 @@ async function prepareTimeline(
         )));
     const sampling = useIndexedSeek ? indexed : sequential;
     if (transformed) {
+      const visibleRegion = ramp
+        ? undefined
+        : visiblePictureRegion(video, clip, width, height);
       return transform({
         kind: 'media',
         path: inputPath,
         stream,
-        width: region.width,
-        height: region.height,
+        width: visibleRegion?.width ?? region.width,
+        height: visibleRegion?.height ?? region.height,
         aspect: displayWidth / displayHeight,
         matrix,
         ...(clip.sourceWindow && { window: clip.sourceWindow }),
+        ...(visibleRegion && { visibleRegion }),
         ...(!still && {
           sampling: {
             filter: sampling,

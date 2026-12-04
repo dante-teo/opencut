@@ -1,6 +1,7 @@
 import { verifyPictureRange } from './media-engine.js';
 import { useRustPicture } from './picture-backend.js';
 import { nativeKernels } from './native-kernels.js';
+import { visiblePictureRegion } from './picture-decode.js';
 import { createHash } from 'node:crypto';
 import { opaqueCanvasColor } from '@opencut/shared';
 import type { TextLayer } from '@opencut/shared';
@@ -143,7 +144,21 @@ export async function planPictureRanges({
         }
         const { freezeFrame } = clip;
         still = !!freezeFrame || isStillImage(metadata);
-        sourceKey = [clip.path, identity, freezeFrame];
+        const region =
+          'ramp' in clip
+            ? undefined
+            : visiblePictureRegion(
+                metadata.video,
+                clip,
+                options.previewAtSize ? outputWidth : width,
+                options.previewAtSize ? outputHeight : height,
+              );
+        sourceKey = [
+          clip.path,
+          identity,
+          freezeFrame,
+          ...(region ? ['visible-source-region-v1', region] : []),
+        ];
       }
       layer = {
         still,
