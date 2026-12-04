@@ -44,6 +44,9 @@ jobs:
       - name: Test source video and Live Preview
         run: |
           mkdir -p tests/fixtures/generated
+          fixtures_parent=$(mktemp -d tests/fixtures/generated/linux-fixtures.XXXXXX)
+          export OPENCUT_TEST_FIXTURES="$PWD/$fixtures_parent/media"
+          pnpm fixtures:generate
           node --import tsx --test --test-concurrency=1 \
             tests/integration/compositing.native.spec.ts \
             tests/integration/live-adapter.native.spec.ts \
