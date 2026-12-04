@@ -144,7 +144,10 @@ snapshot and shares prepared probes for retained, identity-checked sources.
 
 Rust compares the old and new timelines using item IDs, placements, and source
 ranges. The browser uses that comparison to animate the timeline when it
-switches revisions. Visible timeline clips request thumbnails and waveforms
+switches revisions. It indexes clip ranges once per timeline and mounts the
+rows and clips near the viewport. Visible nodes persist through scrolling
+and zooming, and playhead changes update active clip membership.
+Visible timeline clips request thumbnails and waveforms
 from the revision they display. The session resolves those requests against
 retained revisions, so one tab can keep browsing an earlier timeline after
 another tab switches. An admitted decode holds its own lease until it finishes.

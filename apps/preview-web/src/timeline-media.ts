@@ -44,6 +44,10 @@ type RevisionMedia = {
   thumbnails: Map<string, Preview<string>>;
   waveforms: Map<string, Preview<Uint8Array>>;
 };
+type Decoration = {
+  element: HTMLElement;
+  refresh(): void;
+};
 
 function retryWait(delay: number, signal: AbortSignal) {
   return new Promise<void>((resolve) => {
@@ -60,6 +64,10 @@ function retryWait(delay: number, signal: AbortSignal) {
 
 export class TimelineMedia {
   private readonly revisions = new Map<number, RevisionMedia>();
+  private readonly decorations = new WeakMap<
+    HTMLElement,
+    Decoration & { key: string }
+  >();
   private draw = 0;
 
   retain(shown: number | undefined, candidate: number | undefined) {
@@ -130,30 +138,51 @@ export class TimelineMedia {
 
   decorate(node: HTMLElement, item: Item, generation: number, width: number) {
     if (!item.hasThumbnails && !item.hasWaveform) return;
-    const preview = item.hasThumbnails
-      ? this.filmstrip(generation, item, width)
-      : this.waveform(generation, item.id);
-    preview.setAttribute('aria-hidden', 'true');
-    node.prepend(preview);
-    node.classList.add('has-preview');
+    const fullStrip = item.kind !== 'image' && width >= fullFilmstripWidth;
+    const key = JSON.stringify([
+      generation,
+      item.id,
+      item.hasThumbnails ? (fullStrip ? 'filmstrip' : 'thumbnail') : 'waveform',
+    ]);
+    let decoration = this.decorations.get(node);
+    if (decoration?.key !== key) {
+      decoration?.element.remove();
+      const preview = item.hasThumbnails
+        ? this.filmstrip(generation, item.id, fullStrip)
+        : this.waveform(generation, item.id);
+      preview.element.setAttribute('aria-hidden', 'true');
+      node.prepend(preview.element);
+      node.classList.add('has-preview');
+      decoration = { ...preview, key };
+      this.decorations.set(node, decoration);
+    }
+    decoration.refresh();
   }
 
-  private filmstrip(generation: number, item: Item, width: number) {
+  private filmstrip(
+    generation: number,
+    id: string,
+    fullStrip: boolean,
+  ): Decoration {
     const strip = document.createElement('div');
     strip.className = 'clip-filmstrip';
-    const slots =
-      item.kind !== 'image' && width >= fullFilmstripWidth
-        ? thumbnailSlots
-        : [1];
-    for (const slot of slots) {
+    const samples = (fullStrip ? thumbnailSlots : [1]).map((slot) => {
       const tile = document.createElement('div');
       tile.className = 'clip-thumbnail';
-      this.thumbnail(generation, item.id, slot, (url) => {
-        tile.style.backgroundImage = 'url("' + url + '")';
-      });
       strip.append(tile);
-    }
-    return strip;
+      const paint = (url: string) => {
+        const image = 'url("' + url + '")';
+        if (tile.style.backgroundImage !== image)
+          tile.style.backgroundImage = image;
+      };
+      return () => this.thumbnail(generation, id, slot, paint);
+    });
+    return {
+      element: strip,
+      refresh: () => {
+        for (const refresh of samples) refresh();
+      },
+    };
   }
 
   private thumbnail(
@@ -175,18 +204,23 @@ export class TimelineMedia {
     );
   }
 
-  private waveform(generation: number, id: string) {
+  private waveform(generation: number, id: string): Decoration {
     const canvas = document.createElement('canvas');
     canvas.className = 'clip-waveform';
-    this.sample(
-      this.revision(generation).waveforms,
-      'waveform/' + generation + '/' + encodeURIComponent(id),
-      async (response) => new Uint8Array(await response.arrayBuffer()),
-      (peaks) => {
-        if (peaks.length) paintWaveform(canvas, peaks);
-      },
-    );
-    return canvas;
+    const paint = (peaks: Uint8Array) => {
+      if (peaks.length && canvas.dataset.ready === undefined)
+        paintWaveform(canvas, peaks);
+    };
+    return {
+      element: canvas,
+      refresh: () =>
+        this.sample(
+          this.revision(generation).waveforms,
+          'waveform/' + generation + '/' + encodeURIComponent(id),
+          async (response) => new Uint8Array(await response.arrayBuffer()),
+          paint,
+        ),
+    };
   }
 
   private sample<T>(

@@ -178,10 +178,152 @@ test(
       edited.latestBuildGeneration,
     );
     assert.equal(displayed(failed).generation, edited.latestBuildGeneration);
+    const layout = await checkTimelineViewport(page);
+    t.diagnostic('Dense timeline viewport ' + JSON.stringify(layout));
+    assert.ok(layout.rows < 12, JSON.stringify(layout));
+    assert.ok(layout.initialClips < 400, JSON.stringify(layout));
+    assert.ok(
+      layout.reusedNode && layout.changedActive && layout.lastRowMounted,
+    );
+    assert.equal(layout.initialRowRetainedOffscreen, false);
     await page.close();
     await waitForStatus((state) => !state.viewerConnected);
   },
 );
+
+async function checkTimelineViewport(page: Page) {
+  return page.evaluate(async () => {
+    const { TimelineView } = (await import(
+      new URL('static/timeline.js', location.href).href
+    )) as typeof import('../../apps/preview-web/src/timeline.js');
+    const viewport = document.createElement('div');
+    viewport.className = 'timeline';
+    Object.assign(viewport.style, {
+      position: 'fixed',
+      left: '-2000px',
+      top: '0',
+      width: '650px',
+      height: '200px',
+    });
+    const sheet = document.createElement('div');
+    sheet.className = 'sheet';
+    viewport.append(sheet);
+    document.body.append(viewport);
+    const view = new TimelineView(viewport, sheet, () => {});
+    const rate = { numerator: 100, denominator: 1 };
+    const version: Version = {
+      generation: 1,
+      revision: 'dense',
+      baseGeneration: null,
+      full: null,
+      diff: {
+        items: [],
+        tracks: [],
+        splits: [],
+        joins: [],
+        ripples: [],
+        settings: false,
+        markers: false,
+      },
+      timeline: {
+        name: 'Dense timeline',
+        frameRate: rate,
+        frameCount: 60_000,
+        width: 640,
+        height: 360,
+        markers: [],
+        tracks: [
+          {
+            id: 'captions',
+            name: 'Captions',
+            kind: 'subtitle',
+            stable: true,
+            items: Array.from({ length: 20_000 }, (_, i) => ({
+              id: 'caption-' + i,
+              label: 'Caption ' + i,
+              kind: 'subtitle',
+              stable: true,
+              start: i * 3,
+              end: (i + 1) * 3,
+            })),
+          },
+          ...Array.from({ length: 120 }, (_, i) => ({
+            id: 'row-' + i,
+            name: 'Track ' + i,
+            kind: 'text',
+            stable: true,
+            items: [
+              {
+                id: 'item-' + i,
+                label: 'Item ' + i,
+                kind: 'text',
+                stable: true,
+                start: i * 500,
+                end: (i + 1) * 500,
+              },
+            ],
+          })),
+        ],
+      },
+    };
+    const rendering = {
+      painted() {
+        return new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        );
+      },
+    };
+    const layoutStarted = performance.now();
+    view.show(version, null);
+    const layoutMs = performance.now() - layoutStarted;
+    await rendering.painted();
+    const rows = sheet.querySelectorAll('.track').length;
+    const initialClips = sheet.querySelectorAll('.clip').length;
+    const first = sheet.querySelector('[data-item="caption-0"]');
+    view.move({ frame: 0, rate }, null);
+    const initiallyActive = first?.getAttribute('data-active') === 'true';
+    view.move({ frame: 3, rate }, null);
+    const changedActive =
+      initiallyActive &&
+      first?.getAttribute('data-active') === 'false' &&
+      sheet
+        .querySelector('[data-item="caption-1"]')
+        ?.getAttribute('data-active') === 'true';
+
+    viewport.scrollLeft = 28;
+    await rendering.painted();
+    const reusedNode = Boolean(
+      first && first === sheet.querySelector('[data-item="caption-0"]'),
+    );
+    const draws: number[] = [];
+    for (let sample = 0; sample < 12; sample++) {
+      const started = performance.now();
+      view.zoom(sample % 2 ? 2 : 3);
+      draws.push(performance.now() - started);
+    }
+    viewport.scrollTop = viewport.scrollHeight;
+    await rendering.painted();
+    const lastRowMounted = Boolean(
+      sheet.querySelector('[data-track="row-119"]'),
+    );
+    const initialRowRetainedOffscreen = Boolean(
+      sheet.querySelector('[data-track="captions"]'),
+    );
+    viewport.remove();
+    return {
+      rows,
+      initialClips,
+      reusedNode,
+      changedActive,
+      lastRowMounted,
+      initialRowRetainedOffscreen,
+      layoutMs,
+      zoomP95Ms: draws.sort((a, b) => a - b)[
+        Math.ceil(draws.length * 0.95) - 1
+      ]!,
+    };
+  });
+}
 
 function gate() {
   let open!: () => void;

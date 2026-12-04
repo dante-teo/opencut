@@ -72,6 +72,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         ("app.js", "text/javascript; charset=utf-8"),
         ("protocol.js", "text/javascript; charset=utf-8"),
         ("timeline.js", "text/javascript; charset=utf-8"),
+        ("timeline-layout.js", "text/javascript; charset=utf-8"),
         ("timeline-media.js", "text/javascript; charset=utf-8"),
         ("timeline-motion.js", "text/javascript; charset=utf-8"),
         ("timeline-effects.js", "text/javascript; charset=utf-8"),
