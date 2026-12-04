@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import {
   appendFile,
@@ -14,6 +15,7 @@ import {
   rm,
   writeFile,
 } from 'node:fs/promises';
+import { availableParallelism, cpus, release } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -572,7 +574,7 @@ test(
   },
 );
 
-async function usage(pid: number, scratch: string) {
+async function usage(roots: number[], scratch: string) {
   const [processes, entries] = await Promise.all([
     run('/bin/ps', ['-axo', 'pid=,ppid=,rss=']),
     readdir(scratch, { recursive: true, withFileTypes: true }),
@@ -582,7 +584,7 @@ async function usage(pid: number, scratch: string) {
     .split('\n')
     .map((entry) => entry.trim().split(/\s+/).map(Number));
   const visited = new Set<number>();
-  const pending = [pid];
+  const pending = [...roots];
   let rss = 0;
   while (pending.length) {
     const parent = pending.pop()!;
@@ -613,6 +615,123 @@ async function presented(page: Page, generation: number, kind = liveFrame) {
   const item = page.locator(kind + '[data-generation="' + generation + '"]');
   await item.waitFor({ timeout: 30_000 });
   return item;
+}
+
+async function measureWarmPreview(
+  one: Page,
+  caption: string,
+  until: (predicate: (snapshot: Snapshot) => boolean) => Promise<Snapshot>,
+) {
+  const metrics = {
+    structure: [] as number[],
+    picture: [] as number[],
+    window: [] as number[],
+  };
+  let generation = 0;
+  for (let sample = -1; sample < 20; sample++) {
+    const label = 'Benchmark caption ' + sample;
+    const started = performance.now();
+    await writeFile(caption, label);
+    await one.waitForFunction(
+      (line) =>
+        [...document.querySelectorAll('[data-item="subtitle:intro"]')].some(
+          (element) => element.textContent === line,
+        ),
+      label,
+    );
+    if (sample >= 0) metrics.structure.push(performance.now() - started);
+    const current = (
+      await until(
+        (value) =>
+          Boolean(value.candidate?.revision) &&
+          value.candidate?.timeline.tracks.some((track) =>
+            track.items.some(
+              (item) => item.id === 'subtitle:intro' && item.label === label,
+            ),
+          ) === true,
+      )
+    ).candidate!;
+    generation = current.generation;
+    await presented(one, generation);
+    if (sample >= 0) metrics.picture.push(performance.now() - started);
+    await one.evaluate(async (generation) => {
+      const clientId = crypto.randomUUID();
+      const response = await fetch('preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          protocol: 1,
+          clientId,
+          requestId: 1,
+          generation,
+          kind: 'window',
+          frame: 1,
+        }),
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!response.ok) throw new Error(await response.text());
+      const media = (await response.json()) as { resource: string };
+      const element = document.createElement('video');
+      element.muted = true;
+      element.preload = 'auto';
+      try {
+        const decoded = new Promise<void>((resolve, reject) => {
+          element.oncanplay = () => resolve();
+          element.onerror = () =>
+            reject(new Error('Could not decode the measured preview window.'));
+          AbortSignal.timeout(20_000).addEventListener(
+            'abort',
+            () => reject(new Error('Measured preview window did not buffer.')),
+            { once: true },
+          );
+        });
+        element.src = 'media/' + media.resource;
+        await decoded;
+      } finally {
+        element.removeAttribute('src');
+        element.load();
+        await fetch('lease', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ protocol: 1, clientId, close: true }),
+        });
+      }
+    }, current.generation);
+    if (sample >= 0) metrics.window.push(performance.now() - started);
+  }
+  const seek: number[] = [];
+  const picture = one.locator(
+    liveFrame + '[data-generation="' + generation + '"]',
+  );
+  for (let i = 0; i < 12; i++) {
+    const next = Number(await picture.getAttribute('data-frame')) + 1;
+    const started = performance.now();
+    await one.getByRole('button', { name: 'Next frame' }).click();
+    await one
+      .locator(
+        liveFrame +
+          '[data-generation="' +
+          generation +
+          '"][data-frame="' +
+          next +
+          '"]',
+      )
+      .waitFor();
+    seek.push(performance.now() - started);
+  }
+  const samplesMs = { ...metrics, seek };
+  const summarize = (quantile: number) =>
+    Object.fromEntries(
+      Object.entries(samplesMs).map(([key, values]) => [
+        key,
+        Math.round(
+          values.toSorted((a, b) => a - b)[
+            Math.ceil(values.length * quantile) - 1
+          ]!,
+        ),
+      ]),
+    );
+  return { p50Ms: summarize(0.5), p95Ms: summarize(0.95), samplesMs };
 }
 
 type TimelineEffect = {
@@ -831,6 +950,26 @@ test(
       'export default { ...definition, name };',
     ].join('\n');
     await writeFile(file, script);
+    const benchmark = process.env.OPENCUT_LIVE_BENCHMARK === '1';
+    const fixtureSha256 = benchmark
+      ? Object.fromEntries(
+          await Promise.all(
+            [
+              'edit.video.ts',
+              'title.ts',
+              'caption.txt',
+              'source.mp4',
+              'tone.wav',
+              'mark.svg',
+            ].map(async (name) => [
+              name,
+              createHash('sha256')
+                .update(await readFile(join(directory, name)))
+                .digest('hex'),
+            ]),
+          ),
+        )
+      : undefined;
     const scratch = join(directory, 'temporary');
     await mkdir(scratch);
     const scratchAlias = join(directory, 'temporary-link');
@@ -843,6 +982,7 @@ test(
       `#!/bin/sh
 export PATH="$OPENCUT_TEST_ORIGINAL_PATH"
 for argument do
+  if [ "$OPENCUT_LIVE_BENCHMARK" = 1 ]; then break; fi
   if [ "$argument" = aresample=48000:async=1:first_pts=0 ]; then
     if mkdir "$OPENCUT_TEST_WAVEFORM_TIMEOUT" 2>/dev/null; then
       printf '%s\n' "$$" > "$OPENCUT_TEST_WAVEFORM_TIMEOUT/pid"
@@ -890,13 +1030,14 @@ exec "$OPENCUT_TEST_FFMPEG" "$@"
       await exited;
     });
     const peak = { rss: 0, scratch: 0 };
+    let viewerPid: number | undefined;
     let sampling = false;
-    if (process.env.OPENCUT_LIVE_BENCHMARK === '1' && child.pid) {
+    if (benchmark && child.pid) {
       const pid = child.pid;
       const interval = setInterval(() => {
         if (sampling) return;
         sampling = true;
-        void usage(pid, scratch)
+        void usage(viewerPid === undefined ? [pid] : [pid, viewerPid], scratch)
           .then((sample) => {
             peak.rss = Math.max(peak.rss, sample.rss);
             peak.scratch = Math.max(peak.scratch, sample.scratch);
@@ -956,15 +1097,69 @@ exec "$OPENCUT_TEST_FFMPEG" "$@"
     );
     const chosen = process.env.OPENCUT_LIVE_BROWSER ?? 'chromium';
     const executablePath = process.env.OPENCUT_LIVE_BROWSER_PATH;
-    const browser = await (chosen === 'webkit' ? webkit : chromium).launch(
-      executablePath ? { executablePath } : {},
-    );
-    t.after(() => browser.close());
+    const browserType = chosen === 'webkit' ? webkit : chromium;
+    const launch = executablePath ? { executablePath } : {};
+    const server = benchmark
+      ? await browserType.launchServer({ ...launch, host: '127.0.0.1' })
+      : undefined;
+    if (server) {
+      t.after(() => server.close());
+      viewerPid = server.process().pid;
+      assert.ok(viewerPid, 'expected a viewer process to account for');
+    }
+    const browser = server
+      ? await browserType.connect(server.wsEndpoint())
+      : await browserType.launch(launch);
+    if (!server) t.after(() => browser.close());
     const one = await browser.newPage({
       viewport: { width: 1100, height: 800 },
     });
     const faults: string[] = [];
     one.on('pageerror', (error) => faults.push(error.message));
+    async function stopPreview() {
+      child.kill('SIGINT');
+      const [code] = await exited;
+      assert.equal(code, 130);
+      await assert.rejects(fetch(base + 'snapshot'));
+      assert.deepEqual(await readdir(scratch), []);
+    }
+    if (benchmark) {
+      await one.goto(base);
+      const initial = (
+        await until((value) => Boolean(value.candidate?.revision))
+      ).candidate!;
+      await presented(one, initial.generation);
+      const times = await measureWarmPreview(one, caption, until);
+      assert.ok(peak.rss > 0, 'expected samples from the service and viewer');
+      t.diagnostic(
+        'Live Preview benchmark ' +
+          JSON.stringify({
+            ...times,
+            peakServiceAndViewerMiB: Math.round(peak.rss / 1024 ** 2),
+            peakServiceScratchMiB: Math.round(peak.scratch / 1024 ** 2),
+            cli,
+            fixtureSha256,
+            preview: {
+              size: 640,
+              cache: 'warm after one unmeasured save',
+              frameRate: rate,
+            },
+            host: {
+              platform: process.platform,
+              arch: process.arch,
+              release: release(),
+              cpu: cpus()[0]?.model,
+              parallelism: availableParallelism(),
+            },
+            browser: browser.version(),
+            node: process.version,
+            ffmpeg: (await run(ffmpeg, ['-version'])).stdout.split('\n')[0],
+          }),
+      );
+      assert.deepEqual(faults, []);
+      await stopPreview();
+      return;
+    }
     const thumbnailResponses = new Map<string, BrowserResponse>();
     one.on('response', (response) => {
       if (response.url().startsWith(base + 'thumbnail/'))
@@ -1619,109 +1814,9 @@ exec "$OPENCUT_TEST_FFMPEG" "$@"
         value.generation > secondMotion.generation &&
         Boolean(value.candidate?.revision),
     );
-    if (process.env.OPENCUT_LIVE_BENCHMARK === '1') {
-      await second.close();
-      const metrics = {
-        structure: [] as number[],
-        picture: [] as number[],
-        window: [] as number[],
-      };
-      for (let sample = 0; sample < 20; sample++) {
-        const label = 'Benchmark caption ' + sample;
-        const started = performance.now();
-        await writeFile(caption, label);
-        await one.waitForFunction(
-          (line) =>
-            [...document.querySelectorAll('[data-item="subtitle:intro"]')].some(
-              (element) => element.textContent === line,
-            ),
-          label,
-        );
-        metrics.structure.push(performance.now() - started);
-        const current = (
-          await until(
-            (value) =>
-              Boolean(value.candidate?.revision) &&
-              value.candidate?.timeline.tracks.some((track) =>
-                track.items.some(
-                  (item) =>
-                    item.id === 'subtitle:intro' && item.label === label,
-                ),
-              ) === true,
-          )
-        ).candidate!;
-        await presented(one, current.generation);
-        metrics.picture.push(performance.now() - started);
-        await one.evaluate(async (generation) => {
-          const clientId = crypto.randomUUID();
-          const response = await fetch('preview', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              protocol: 1,
-              clientId,
-              requestId: 1,
-              generation,
-              kind: 'window',
-              frame: 1,
-            }),
-            signal: AbortSignal.timeout(20_000),
-          });
-          if (!response.ok) throw new Error(await response.text());
-          const media = (await response.json()) as { resource: string };
-          const element = document.createElement('video');
-          element.muted = true;
-          element.preload = 'auto';
-          try {
-            const decoded = new Promise<void>((resolve, reject) => {
-              element.oncanplay = () => resolve();
-              element.onerror = () =>
-                reject(
-                  new Error('Could not decode the measured preview window.'),
-                );
-              AbortSignal.timeout(20_000).addEventListener(
-                'abort',
-                () =>
-                  reject(new Error('Measured preview window did not buffer.')),
-                { once: true },
-              );
-            });
-            element.src = 'media/' + media.resource;
-            await decoded;
-          } finally {
-            element.removeAttribute('src');
-            element.load();
-            await fetch('lease', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ protocol: 1, clientId, close: true }),
-            });
-          }
-        }, current.generation);
-        metrics.window.push(performance.now() - started);
-      }
-      const p95 = (values: number[]) =>
-        Math.round(
-          values.sort((a, b) => a - b)[Math.ceil(values.length * 0.95) - 1]!,
-        );
-      t.diagnostic(
-        '20 warm saves p95 (ms) ' +
-          JSON.stringify({
-            structure: p95(metrics.structure),
-            visibleFrame: p95(metrics.picture),
-            playableWindow: p95(metrics.window),
-            peakProcessTreeMiB: Math.round(peak.rss / 1024 ** 2),
-            peakTemporaryMiB: Math.round(peak.scratch / 1024 ** 2),
-          }),
-      );
-    }
     assert.deepEqual(faults, []);
     t.diagnostic(diagnostics.trim());
 
-    child.kill('SIGINT');
-    const [code] = await exited;
-    assert.equal(code, 130);
-    await assert.rejects(fetch(base + 'snapshot'));
-    assert.deepEqual(await readdir(scratch), []);
+    await stopPreview();
   },
 );

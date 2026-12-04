@@ -1514,8 +1514,20 @@ standalone planning on a 128-clip, 20,000-cue preview timeline near the
 600-second limit. It records the plan hash and exercises the caption limit
 without trying to burn all cues into one export. `--case embedded` compares
 repeated exact samples on a synthetic VFR source with a one-shot decode
-for every request. The SDK and embedded cases use the checkout's build. Use the same Node, FFmpeg, power settings and
+for every request. Use the same Node, FFmpeg, power settings and
 machine for both runs.
+
+Use the existing browser benchmark mode to measure warm Live Preview edits
+and seeks. Set `OPENCUT_LIVE_CLI` to compare with another built checkout.
+
+```sh
+OPENCUT_LIVE_BENCHMARK=1 node --import tsx --test \
+  --test-name-pattern='packaged Live Preview' tests/integration/live-preview.browser.spec.ts
+```
+
+The report includes individual times and p50/p95 for 20 caption saves and
+12 frame steps. It samples peak resident memory across the preview service
+and the browser process trees, plus temporary disk occupancy for the service.
 
 On an M1 Max with macOS 27.0.1, Node 24.12.0 and FFmpeg 9.1, the median of
 three cold audio-dependent previews dropped from 5.07 to 3.09 seconds
