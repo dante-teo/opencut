@@ -9,10 +9,14 @@ import platform
 from pathlib import Path
 import resource
 import runpy
+import select
+import shutil
+import signal
 import statistics
 import subprocess
 import time
 import tempfile
+import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 GENERATED = ROOT / "tests/fixtures/generated"
@@ -265,6 +269,78 @@ console.log(JSON.stringify(rows));
     return json.loads(subprocess.check_output(["node", str(script), str(runs)]))
 
 
+def watch_idle_benchmark(entry, work, runs):
+    if platform.system() != "Linux" or not shutil.which("strace"):
+        return {"skipped": "Idle stat counts require Linux and strace."}
+    inputs = work / "watch-inputs"
+    inputs.mkdir()
+    imports = []
+    for i in range(96):
+        name = f"source-{i}.ts"
+        (inputs / name).write_text(f"export const value = {i};\n", encoding="utf-8")
+        imports.append(f"import {{ value as source{i} }} from './{name}';")
+    fixture = inputs / "watch.video.ts"
+    fixture.write_text("\n".join(imports) + "\nexport default " + json.dumps({
+        "canvas": {"width": 96, "height": 64, "frameRate": 24, "durationFrames": 1},
+        "tracks": [],
+    }) + ";\n", encoding="utf-8")
+    rows = []
+    for i in range(runs):
+        trace = work / f"watch-{i}.trace"
+        with (work / f"watch-{i}.stderr").open("w+") as diagnostics:
+            process = subprocess.Popen([
+                "strace", "-f", "-qq", "-ttt", "-e", "trace=statx,newfstatat,stat,lstat",
+                "-o", str(trace), "node", str(entry), "preview", str(fixture),
+                "--watch", "--ui", "--no-open", "--json",
+            ], stdout=subprocess.PIPE, stderr=diagnostics, start_new_session=True)
+            try:
+                if not select.select([process.stdout], [], [], 15)[0]:
+                    raise RuntimeError("Timed out waiting for the watch URL.")
+                session = process.stdout.readline()
+                if not session:
+                    diagnostics.seek(0)
+                    reason = diagnostics.read()
+                    if "ptrace" in reason and "Operation not permitted" in reason:
+                        return {"skipped": "The execution environment denied ptrace."}
+                    raise RuntimeError(reason)
+                status_url = json.loads(session)["statusUrl"]
+                deadline = time.monotonic() + 15
+                while True:
+                    with urllib.request.urlopen(status_url, timeout=2) as response:
+                        status = json.load(response)
+                    if status["buildStatus"] == "succeeded":
+                        break
+                    if status["buildStatus"] == "failed" or time.monotonic() >= deadline:
+                        raise RuntimeError(f"Watch benchmark did not build its fixture: {status}")
+                    time.sleep(0.05)
+                time.sleep(1)
+                started = time.time()
+                time.sleep(4)
+                finished = time.time()
+            finally:
+                if process.poll() is None:
+                    children = Path(f"/proc/{process.pid}/task/{process.pid}/children")
+                    pids = children.read_text().split() if children.exists() else []
+                    for pid in pids:
+                        try:
+                            os.kill(int(pid), signal.SIGTERM)
+                        except ProcessLookupError:
+                            pass
+                    try:
+                        process.wait(timeout=8)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(process.pid, signal.SIGKILL)
+                        process.wait()
+        timestamps = (
+            line.split(maxsplit=2)[1]
+            for line in trace.read_text().splitlines()
+            if str(inputs) in line and len(line.split(maxsplit=2)) == 3
+        )
+        stats = sum(started <= float(stamp) < finished for stamp in timestamps)
+        rows.append({"seconds": finished - started, "sourceStatCalls": stats})
+    return rows
+
+
 def benchmark(entry, repeats, work, cases):
     measure = runpy.run_path(str(ROOT / "tests/reference-motion/measure.py"))["run"]
     scratch = work / "scratch"
@@ -325,6 +401,8 @@ def benchmark(entry, repeats, work, cases):
         rows["embedded"] = embedded_benchmark(work, repeats)
     if "picture-selection" in cases:
         rows["picture-selection"] = picture_selection_benchmark(work, repeats)
+    if "watch-idle" in cases:
+        rows["watch-idle"] = watch_idle_benchmark(entry, work, repeats)
     fixtures = {}
     for name in ("tōne.wav", "plate.mp4", "long.mp4", "spectrum.video.ts", "media.video.ts",
                  "authoring.video.ts", "local.ts", "maximum.video.ts", "embedded.mp4"):
@@ -347,7 +425,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, default=ROOT / "apps/cli/dist/index.js")
     parser.add_argument("--runs", type=int, default=3)
-    parser.add_argument("--case", action="append", choices=CASES,
+    parser.add_argument("--case", action="append", choices=(*CASES, "watch-idle"),
                         help="Select a workload. Repeat to run several (default: all).")
     args = parser.parse_args()
     if args.runs < 1:

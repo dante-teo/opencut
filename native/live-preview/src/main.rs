@@ -5,7 +5,6 @@ mod model;
 mod revision_diff;
 mod session;
 mod thumbnail;
-mod watch;
 mod waveform;
 
 use adapter::Launch;

@@ -530,6 +530,7 @@ dependencies = [
  "napi-build",
  "napi-derive",
  "num-bigint",
+ "opencut-source-watch",
 ]
 
 [[package]]
@@ -540,7 +541,7 @@ dependencies = [
  "futures-util",
  "getrandom",
  "libc",
- "notify",
+ "opencut-source-watch",
  "serde",
  "serde_json",
  "tempfile",
@@ -558,6 +559,23 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "opencut-skills"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "opencut-source-watch"
+version = "0.1.0"
+dependencies = [
+ "notify",
+ "tempfile",
 ]
 
 [[package]]
@@ -655,15 +673,6 @@ dependencies = [
  "primal-check",
  "strength_reduce",
  "transpose",
-]
-
-[[package]]
-name = "opencut-skills"
-version = "0.1.0"
-dependencies = [
- "rustix",
- "serde_json",
- "tempfile",
 ]
 
 [[package]]

@@ -1,5 +1,5 @@
 [workspace]
-members = ["native/kernels", "native/media-engine", "native/live-preview", "native/skills"]
+members = ["native/kernels", "native/media-engine", "native/live-preview", "native/source-watch", "native/skills"]
 resolver = "3"
 
 [workspace.package]

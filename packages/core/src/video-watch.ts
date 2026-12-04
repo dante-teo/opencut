@@ -5,6 +5,7 @@ import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join, resolve } from 'node:path';
 import { renderVideoTimeline } from '@opencut/media';
+import { nativeKernels } from '@opencut/media/native-kernels';
 import { withRenderSources } from './render-sources.js';
 import type { RenderQuality, VideoTimelineResult } from '@opencut/media';
 import { compileVideoInput } from './video-files.js';
@@ -68,15 +69,16 @@ export async function watchVideo(file: string, options: VideoWatchOptions) {
     throw new VideoDefinitionError('Expected a .video.ts file.');
   options.signal?.throwIfAborted();
 
+  const params = structuredClone(options.params);
   const directory = await mkdtemp(join(tmpdir(), 'opencut-video-'));
-  const watched = new Map([[path, videoInputIdentity(path)]]);
+  const observed = videoInputIdentity(path);
+  const watched = new Map([[path, observed]]);
   const snapshots = new Map<string, string>();
   const probes: VideoSourceProbes = new Map();
   const settings = {
     maxDimension: options.maxDimension ?? 640,
     quality: options.quality ?? 'fast',
   };
-  const params = structuredClone(options.params);
   let audioMixEdit = options.audioMixEdit;
   let audioComparison = options.audioComparison;
   let interactiveMusicSelection: MusicSelection | undefined;
@@ -87,6 +89,26 @@ export async function watchVideo(file: string, options: VideoWatchOptions) {
   let work = Promise.resolve();
   let debounce: ReturnType<typeof setTimeout> | undefined;
   let closing: Promise<void> | undefined;
+  let watcher: InstanceType<
+    ReturnType<typeof nativeKernels>['SourceFileWatch']
+  >;
+  try {
+    watcher = new (nativeKernels().SourceFileWatch)(
+      path,
+      () => {
+        if (closing) return;
+        try {
+          if (refreshInputs(watcher.takeChanges())) schedule();
+        } catch (error) {
+          emit('error', generation, error);
+        }
+      },
+      observed ?? undefined,
+    );
+  } catch (error) {
+    await rm(directory, { recursive: true, force: true });
+    throw error;
+  }
 
   function emit(
     status: VideoWatchStatus['status'],
@@ -135,9 +157,11 @@ export async function watchVideo(file: string, options: VideoWatchOptions) {
     emit('compiling', next);
   }
 
-  function refreshInputs() {
+  function refreshInputs(files: Iterable<string> = watched.keys()) {
     let changed = false;
-    for (const [file, previous] of watched) {
+    for (const file of files) {
+      if (!watched.has(file)) continue;
+      const previous = watched.get(file);
       const identity = videoInputIdentity(file);
       if (identity === previous) continue;
       watched.set(file, identity);
@@ -171,7 +195,10 @@ export async function watchVideo(file: string, options: VideoWatchOptions) {
     let resolvedOverride = override;
     const record = (input: VideoInput) => {
       if (!inputs.has(input.path)) inputs.set(input.path, input);
-      if (!watched.has(input.path)) watched.set(input.path, input.identity);
+      if (!watched.has(input.path)) {
+        watched.set(input.path, input.identity);
+        watcher.record(input.path, input.identity ?? undefined);
+      }
     };
     try {
       const video = await compileVideoInput(path, {
@@ -359,6 +386,7 @@ export async function watchVideo(file: string, options: VideoWatchOptions) {
           )
             watched.delete(file);
         }
+        watcher.retain([...watched.keys()]);
       }
       if (published?.revision.playback.path !== output)
         await rm(output, { force: true });
@@ -385,16 +413,11 @@ export async function watchVideo(file: string, options: VideoWatchOptions) {
     );
   }
 
-  // Poll exact paths, including missing imports. No directory enumeration is needed.
-  const poll = setInterval(() => {
-    if (refreshInputs()) schedule();
-  }, 100);
-
   function close(): Promise<void> {
     if (closing) return closing;
     options.signal?.removeEventListener('abort', abort);
     clearTimeout(debounce);
-    clearInterval(poll);
+    watcher.close();
     active?.abort();
     closing = work.finally(async () => {
       await Promise.allSettled(renders.keys());

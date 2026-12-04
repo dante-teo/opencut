@@ -2,8 +2,8 @@ use crate::{
     adapter::{self, Adapter, Event, Launch, Op, Output, Reply, Request},
     model::{self, Failure, Kind, Media, PROTOCOL, Snapshot, Version},
     revision_diff,
-    watch::{self, FileWatch, Inputs},
 };
+use opencut_source_watch::{self as watch, FileWatch, Inputs};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -255,9 +255,8 @@ pub struct Service {
 
 impl Session {
     pub fn start(launch: Launch, paths: Vec<PathBuf>, session_id: String) -> io::Result<Service> {
-        let adapter = Adapter::start(&launch)?;
-        let (mut session, changes) = Self::new(launch, paths, session_id);
-        session.adapter = Some(adapter);
+        let (mut session, changes) = Self::new(launch, paths, session_id)?;
+        session.adapter = Some(Adapter::start(&session.launch)?);
         let updates = session.updates.subscribe();
         let resources = session.resources.clone();
         let (controls, control_rx) = mpsc::channel(64);
@@ -272,7 +271,11 @@ impl Session {
         })
     }
 
-    fn new(launch: Launch, paths: Vec<PathBuf>, session_id: String) -> (Self, mpsc::Receiver<()>) {
+    fn new(
+        launch: Launch,
+        paths: Vec<PathBuf>,
+        session_id: String,
+    ) -> io::Result<(Self, mpsc::Receiver<()>)> {
         let snapshot = Snapshot {
             protocol: PROTOCOL,
             session_id,
@@ -283,6 +286,13 @@ impl Session {
         };
         let (updates, _) = channel::channel(Arc::new(snapshot.clone()));
         let (notify, changes) = mpsc::channel(1);
+        let stamps = paths
+            .into_iter()
+            .map(|path| {
+                let stamp = watch::identity(&path);
+                (path, stamp)
+            })
+            .collect();
         let session = Self {
             adapter: None,
             launch,
@@ -299,7 +309,9 @@ impl Session {
             source_revision: 1,
             build_source_revision: 0,
             successful_build: None,
-            watcher: FileWatch::new(paths, notify),
+            watcher: FileWatch::new(stamps, move || {
+                let _ = notify.try_send(());
+            })?,
             inputs: Inputs::new(),
             last_inputs: Inputs::new(),
             dirty: Some(Instant::now()),
@@ -308,7 +320,7 @@ impl Session {
             restarted: false,
             timings: std::env::var_os("OPENCUT_LIVE_TIMINGS").is_some(),
         };
-        (session, changes)
+        Ok((session, changes))
     }
 
     async fn run(
@@ -335,7 +347,7 @@ impl Session {
                     Some(control) => self.control(control).await,
                     None => break,
                 },
-                Some(()) = changes.recv() => self.scan().await,
+                Some(()) = changes.recv() => self.notice_source_changes().await,
                 _ = tick.tick() => self.maintain().await,
                 _ = wait_deadline(deadline) => Ok(()),
             };
@@ -347,6 +359,8 @@ impl Session {
             adapter.stop().await;
         }
         self.resources.lock().unwrap().clear();
+        let mut watcher = self.watcher;
+        let _ = tokio::task::spawn_blocking(move || watcher.close()).await;
     }
 
     fn publish(&self) {
@@ -363,11 +377,25 @@ impl Session {
         self.publish();
     }
 
-    async fn scan(&mut self) -> io::Result<()> {
-        if self.watcher.scan() {
-            self.source_changed().await?;
+    async fn notice_source_changes(&mut self) -> io::Result<()> {
+        if !self.watcher.take_changes().is_empty() {
+            if self.dirty.is_some() && self.active.is_none() {
+                self.dirty = Some(Instant::now() + DEBOUNCE);
+            } else {
+                self.source_changed().await?;
+            }
         }
         Ok(())
+    }
+
+    fn retain_source_watches(&self) {
+        self.watcher.retain(
+            self.inputs
+                .keys()
+                .chain(self.last_inputs.keys())
+                .cloned()
+                .collect(),
+        );
     }
 
     async fn source_changed(&mut self) -> io::Result<()> {
@@ -440,7 +468,7 @@ impl Session {
         {
             self.cancel().await?;
         }
-        self.scan().await
+        Ok(())
     }
 
     fn trim_revisions(&mut self) {
@@ -608,7 +636,7 @@ impl Session {
         }
         if let Event::Input { path, identity } = reply.event {
             if active.cancelled.is_none() && active.generation == self.snapshot.generation {
-                self.watcher.record(path.clone());
+                self.watcher.record(path.clone(), identity.clone());
                 self.inputs.entry(path).or_insert(identity);
             }
             return Ok(());
@@ -644,12 +672,17 @@ impl Session {
         if active.generation == self.snapshot.generation
             && !matches!(active.job, Job::Release)
             && self.dirty.is_none()
-            && !watch::unchanged(&self.inputs)
         {
-            self.discard(&active);
-            self.watcher.scan();
-            self.source_changed().await?;
-            return Ok(());
+            let inputs = self.inputs.clone();
+            let unchanged = tokio::task::spawn_blocking(move || watch::unchanged(&inputs))
+                .await
+                .map_err(io::Error::other)?;
+            if !unchanged {
+                self.discard(&active);
+                self.watcher.take_changes();
+                self.source_changed().await?;
+                return Ok(());
+            }
         }
         match (active.job, reply.event) {
             (
@@ -694,7 +727,7 @@ impl Session {
                 );
                 self.snapshot.candidate = Some(version.clone());
                 self.successful_build = Some(generation);
-                self.watcher.retain(&self.inputs, &self.last_inputs);
+                self.retain_source_watches();
                 if version.timeline.frame_count == 0 {
                     self.presentable(generation);
                 }
@@ -712,7 +745,7 @@ impl Session {
                     Job::Evaluate | Job::Resolve => {
                         self.release.push(generation);
                         self.snapshot.candidate = None;
-                        self.watcher.retain(&self.inputs, &self.last_inputs);
+                        self.retain_source_watches();
                     }
                     Job::Render(render) => {
                         self.remove_output(active.id, render.key().kind);
@@ -770,7 +803,7 @@ impl Session {
             }
             self.snapshot.last_good = Some(resolved.version.clone());
             self.last_inputs = resolved.inputs.clone();
-            self.watcher.retain(&self.inputs, &self.last_inputs);
+            self.retain_source_watches();
             if self
                 .snapshot
                 .error
@@ -1388,7 +1421,7 @@ mod tests {
             settings: String::new(),
             directory: temp.path().into(),
         };
-        let (mut session, _) = Session::new(launch, vec![source.clone()], "test".into());
+        let (mut session, _) = Session::new(launch, vec![source.clone()], "test".into()).unwrap();
         session.snapshot.generation = 1;
         session.dirty = None;
         session
@@ -1414,7 +1447,7 @@ mod tests {
             .unwrap();
         assert_eq!(session.status()["sourceRevision"], 2);
         assert_eq!(session.status()["buildStatus"], "queued");
-        session.scan().await.unwrap();
+        session.notice_source_changes().await.unwrap();
         assert_eq!(session.status()["sourceRevision"], 2);
     }
 
@@ -1427,7 +1460,7 @@ mod tests {
             settings: String::new(),
             directory: temp.path().into(),
         };
-        let (mut session, _) = Session::new(launch, vec![], "test".into());
+        let (mut session, _) = Session::new(launch, vec![], "test".into()).unwrap();
         resolve_revision(&mut session, 1);
         let old = session.revisions.get_mut(&1).unwrap();
         old.version.timeline.tracks.push(model::Track {
@@ -1487,7 +1520,7 @@ mod tests {
             settings: String::new(),
             directory: temp.path().into(),
         };
-        let (mut session, _) = Session::new(launch, vec![], "test".into());
+        let (mut session, _) = Session::new(launch, vec![], "test".into()).unwrap();
 
         resolve_revision(&mut session, 1);
         let (Job::Render(first), 1) = session.next_full_render().unwrap() else {

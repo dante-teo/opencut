@@ -134,8 +134,11 @@ Each session uses an unguessable URL and checks the request host and origin.
 
 The isolated authoring worker evaluates the definition once per generation.
 The adapter sends a declared timeline before resolving graphics or media, then
-compiles the same definition into a renderable snapshot. Native source stamps
-are checked before publication. Still frames, short windows, and full playback
+compiles the same definition into a renderable snapshot. Live Preview and SDK
+watch share a scoped Rust filesystem watcher. Events check affected paths
+and directory subscriptions are reference-counted. A background scan
+recovers from missed events and missing paths. Publication checks the
+candidate's source stamps again. Still frames, short windows, and full playback
 reuse the same pinned source files for each revision. The browser can keep a
 previous generation in view while a candidate resolves. Each tab switches its
 media, timeline, and playback position together once the matching still or

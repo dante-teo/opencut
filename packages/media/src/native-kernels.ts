@@ -45,6 +45,16 @@ type RenderCanvas = {
 };
 
 interface Kernels {
+  SourceFileWatch: new (
+    path: string,
+    changed: () => void,
+    observed?: string,
+  ) => {
+    record(path: string, observed?: string): void;
+    retain(paths: string[]): void;
+    takeChanges(): string[];
+    close(): void;
+  };
   validRenderCanvas(canvas: RenderCanvas): boolean;
   planDeliveryGeometry(options: {
     canvas: RenderCanvas;

@@ -9,3 +9,4 @@ pub mod picture;
 pub mod picture_cache;
 pub mod picture_decode;
 pub mod timeline;
+pub mod watch;
