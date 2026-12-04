@@ -27,8 +27,17 @@ interface for `.video.ts` declarations, React and SVG widgets, and animation,
 with runtime adapters connecting Node and the graphics renderers to Rust.
 
 Node loads executable TypeScript definitions and resolves their imports, parameters,
-and assets. TypeScript validates the project and assembles the render plan,
-including layer ordering, mix routing, and output profiles. React components
+and assets. Each authored evaluation gets a fresh worker, which owns the local
+module graph and terminates before compilation returns. Cancellation or a
+ten-minute evaluation deadline stops a pending or CPU-bound script.
+TypeScript validates the project and assembles the render plan,
+including layer ordering, mix routing, and output profiles. Compilation
+keeps one immutable, source-bound plan for execution and preflight. Public
+SDK render queries return detached copies. Preparing audio-dependent
+graphics derives their cache keys for each request and leaves the compiled
+revision intact. Rust groups overlapping subtitle cues and assigns display
+lanes using exact boundaries before TypeScript applies authored typography.
+React components
 render in Chromium, including inline SVG. Standalone SVG uses its browser-free
 rasterizer. The renderer passes completed surfaces to the media pipeline.
 

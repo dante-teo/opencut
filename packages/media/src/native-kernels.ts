@@ -284,6 +284,9 @@ interface Kernels {
       start: Time,
     ): { right: number; progress?: ExactPosition };
   };
+  placeSubtitleCues(
+    cues: Interval<Time>[],
+  ): { cue: number; group: number; lane: number }[];
   TimelineTrack: new (
     clips: Interval<Time>[],
     transitions: Interval<number>[],

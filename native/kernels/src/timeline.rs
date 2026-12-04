@@ -1,6 +1,8 @@
 use napi::bindgen_prelude::{BigInt as JsBigInt, Error, Result, Status};
 use napi_derive::napi;
 use num_bigint::{BigInt, Sign};
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 
 const MAX_SAFE: i128 = (1 << 53) - 1;
 
@@ -136,6 +138,76 @@ pub fn map_timeline_position(time: Time, from: Time, to: Time, rate: Time) -> So
 pub struct ClipInterval {
     pub start: Time,
     pub end: Time,
+}
+
+#[napi(object)]
+pub struct SubtitlePlacement {
+    pub cue: u32,
+    pub group: u32,
+    pub lane: u32,
+}
+
+#[napi]
+pub fn place_subtitle_cues(cues: Vec<ClipInterval>) -> Result<Vec<SubtitlePlacement>> {
+    let valid = |time: Time| {
+        time.numerator >= 0
+            && i128::from(time.numerator) <= MAX_SAFE
+            && time.denominator > 0
+            && i128::from(time.denominator) <= MAX_SAFE
+    };
+    let mut events = Vec::with_capacity(cues.len() * 2);
+    for (cue, interval) in cues.into_iter().enumerate() {
+        if !valid(interval.start)
+            || !valid(interval.end)
+            || !interval.start.compare(interval.end).is_lt()
+        {
+            return Err(Error::new(
+                Status::InvalidArg,
+                "Subtitle intervals require nonnegative, increasing rational times.",
+            ));
+        }
+        events.push((interval.start, true, cue));
+        events.push((interval.end, false, cue));
+    }
+    // Release an ending cue before placing a touching one. Stable authored
+    // order decides how simultaneous starts stack.
+    events.sort_unstable_by(|(time, start, cue), (other, other_start, other_cue)| {
+        time.compare(*other)
+            .then(start.cmp(other_start))
+            .then(cue.cmp(other_cue))
+    });
+    let count = events.len() / 2;
+    let mut placements = Vec::with_capacity(count);
+    let mut lanes = vec![0; count];
+    let mut free = BinaryHeap::new();
+    let mut next_lane = 0;
+    let mut active = 0;
+    let mut group = 0;
+    for (_, start, cue) in events {
+        if start {
+            if active == 0 && !placements.is_empty() {
+                group += 1;
+                free.clear();
+                next_lane = 0;
+            }
+            let lane = free.pop().map(|Reverse(lane)| lane).unwrap_or_else(|| {
+                let lane = next_lane;
+                next_lane += 1;
+                lane
+            });
+            lanes[cue] = lane;
+            placements.push(SubtitlePlacement {
+                cue: cue as u32,
+                group,
+                lane,
+            });
+            active += 1;
+        } else {
+            free.push(Reverse(lanes[cue]));
+            active -= 1;
+        }
+    }
+    Ok(placements)
 }
 
 #[napi(object)]

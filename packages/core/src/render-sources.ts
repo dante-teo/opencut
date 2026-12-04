@@ -23,6 +23,7 @@ import {
 } from './graphic-sampling.js';
 import { compareTimes, frameTime } from './time.js';
 import type { AudioRenderClip, ProjectRenderPlan } from './render-plan.js';
+import { compiledExecutionPlan } from './video-compiler.js';
 import type { CompiledVideo } from './video-compiler.js';
 import { diagnoseCompiledSourceChange } from './video-build.js';
 import { copyVideoInput, videoInputIdentity } from './video-input.js';
@@ -62,7 +63,7 @@ export async function withRenderSources<T>(
   }: RenderSourceOptions = {},
 ) {
   const plan = {
-    ...(pinnedPlan ?? (await video.resolveRender())),
+    ...(pinnedPlan ?? (await compiledExecutionPlan(video))),
     boundSourceIdentity: video.sourceIdentity,
   };
   return withDefaultRenderBudget(signal, async () => {
@@ -141,26 +142,29 @@ export async function withRenderSources<T>(
       }
       return resources;
     };
-    const graphics = plan.visualClips.some(({ graphic }) => graphic)
+    const audio = plan.visualClips.some(({ graphic }) => graphic)
+      ? bindGraphicAudio(
+          video,
+          plan,
+          open,
+          sourceSnapshot,
+          audioControls,
+          signal,
+        )
+      : undefined;
+    const graphics = audio
       ? bindGraphicFrames(
           video,
           plan.frameRate,
           pictureCacheDirectory,
-          bindGraphicAudio(
-            video,
-            plan,
-            open,
-            sourceSnapshot,
-            audioControls,
-            signal,
-          ),
+          audio.sample,
           decodeMedia,
           graphicSampling,
         )
       : undefined;
     try {
       return await render({
-        ...plan,
+        ...(audio?.plan ?? plan),
         snapshotSource: sourceSnapshot,
         ...(graphics && { renderGraphic: graphics.frame }),
       });
@@ -181,7 +185,7 @@ function bindGraphicFrames(
   video: CompiledVideo,
   frameRate: BoundPlan['frameRate'],
   pictureCacheDirectory: string | undefined,
-  audioAt: ReturnType<typeof bindGraphicAudio>,
+  audioAt: ReturnType<typeof bindGraphicAudio>['sample'],
   mediaAt: (
     graphic: GraphicLayer,
     sample: number | import('./time.js').RationalTime,

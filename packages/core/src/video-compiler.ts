@@ -22,7 +22,7 @@ import type { CompiledVideoAsset, VideoAssetOptions } from './video-assets.js';
 import { validateDeclaredProject, validateProject } from './project.js';
 import type { MediaAsset, Project, TimelineClip } from './project.js';
 import { bindRenderSources } from './render-sources.js';
-import { planProjectRender } from './render-plan.js';
+import { planValidatedProjectRender } from './render-plan.js';
 import { clipTimelineEnd } from './clip-timing.js';
 import { frameTime, rationalTime } from './time.js';
 import type { FrameRate, RationalTime } from './time.js';
@@ -70,6 +70,17 @@ function freeze<T>(value: T): T {
 }
 
 type BoundRenderPlan = ReturnType<typeof bindRenderSources>;
+type ExecutionPlan = BoundRenderPlan & {
+  sourceMetadata: ReadonlyMap<string, MediaMetadata>;
+};
+const executionPlans = new WeakMap<CompiledVideo, ExecutionPlan>();
+
+/** Borrow the compiled revision's plan inside OpenCut. Public callers get their own copy. */
+export async function compiledExecutionPlan(
+  video: CompiledVideo,
+): Promise<ExecutionPlan> {
+  return executionPlans.get(video) ?? video.resolveRender();
+}
 type AuthoredTrack = VideoDefinition['tracks'][number];
 type AuthoredClip = AuthoredTrack['clips'][number];
 type AuthoredTime = AuthoredClip['at'];
@@ -109,9 +120,7 @@ export interface CompiledVideo {
   readonly graphicInputs: readonly VideoInput[];
   graphicSource(key: string): GraphicBundle | undefined;
   graphicScene(key: string): import('@opencut/shared').GraphicScene | undefined;
-  resolveRender(): Promise<
-    BoundRenderPlan & { sourceMetadata: ReadonlyMap<string, MediaMetadata> }
-  >;
+  resolveRender(): Promise<ExecutionPlan>;
 }
 
 export interface DefinitionSources {
@@ -205,7 +214,7 @@ export async function compileDefinition(
   }
   let renderPlan: BoundRenderPlan;
   try {
-    const plan = planProjectRender(project);
+    const plan = planValidatedProjectRender(project);
     for (const clip of plan.visualClips) {
       if (!clip.sourceWindow || !clip.assetId) continue;
       const source = assets.get(clip.assetId)?.media?.metadata.video;
@@ -266,6 +275,7 @@ export async function compileDefinition(
       scene ? [[bundle.key, freeze(scene)] as const] : [],
     ),
   );
+  const executionPlan = freeze({ ...renderPlan, sourceMetadata });
   const compiled: CompiledVideo = Object.freeze({
     graphicScene: (key: string) => scenes.get(key),
     graphicInputs: freeze(
@@ -331,12 +341,10 @@ export async function compileDefinition(
         return { path: source.metadata.path, identity: source.identity };
     },
     async resolveRender() {
-      return {
-        ...structuredClone(renderPlan),
-        sourceMetadata: new Map(sourceMetadata),
-      };
+      return structuredClone(executionPlan);
     },
   });
+  executionPlans.set(compiled, executionPlan);
   return compiled;
 }
 

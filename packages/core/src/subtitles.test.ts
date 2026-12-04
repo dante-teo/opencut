@@ -232,6 +232,39 @@ describe('subtitle evaluation', () => {
     });
   });
 
+  it('assigns the earliest free subtitle lane across exact ties and disjoint groups', () => {
+    const compare = (
+      left: ReturnType<typeof ms>,
+      right: ReturnType<typeof ms>,
+    ) =>
+      BigInt(left.numerator) * BigInt(right.denominator) -
+      BigInt(right.numerator) * BigInt(left.denominator);
+    for (let seed = 0; seed < 32; seed++) {
+      const cues = Array.from({ length: 24 }, (_, index) => {
+        const offset = (index * 13 + seed * 17) % 30;
+        const start = offset * 37 + (index % 2 ? 2000 : 0);
+        const end = start + (((seed + index) % 4) + 1) * 37;
+        const scale = (index % 3) + 1;
+        return {
+          id: String(index),
+          text: 'Cue ' + index,
+          start: { numerator: start * scale, denominator: 1000 * scale },
+          end: ms(end),
+        };
+      });
+      const expected: (typeof cues)[] = [];
+      for (const cue of [...cues].sort((a, b) =>
+        Number(compare(a.start, b.start)),
+      )) {
+        const free = expected.findIndex(
+          (lane) => compare(lane.at(-1)!.end, cue.start) <= 0n,
+        );
+        (expected[free === -1 ? expected.length : free] ??= []).push(cue);
+      }
+      expect(subtitleLanes(cues)).toEqual(expected);
+    }
+  });
+
   it('resolves overlapping cue layers on half-open boundaries and samples only at render time', () => {
     const project = createProject({ name: 'Overlap' });
     project.subtitles = {

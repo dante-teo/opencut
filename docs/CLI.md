@@ -1473,9 +1473,12 @@ The JSON includes elapsed time, sampled process-tree RSS, scratch size,
 fixture hashes and hashes of decoded video or PNG output. The repeated SDK
 case reports compilation latency and post-GC memory across 160 evaluations.
 Use `--case index --case render --case authoring` to measure the workflows
-that can run without Chromium. The SDK case always uses the checkout's
-built SDK. Use the same Node, FFmpeg, power settings and machine for both
-runs.
+that can run without Chromium. `--case planning` measures compilation and
+standalone planning on a 128-clip, 20,000-cue preview timeline near the
+600-second limit. It records the plan hash and exercises the caption limit
+without trying to burn all cues into one export. The SDK cases always use
+the checkout's built SDK. Use the same Node, FFmpeg, power settings and
+machine for both runs.
 
 On an M1 Max with macOS 27.0.1, Node 24.12.0 and FFmpeg 9.1, the median of
 three cold audio-dependent previews dropped from 5.07 to 3.09 seconds

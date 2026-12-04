@@ -13,8 +13,9 @@ import {
   clipSourceTime,
   clipSpeed,
 } from './clip-timing.js';
+import { validateProject } from './project.js';
 import type { Project, TimelineClip } from './project.js';
-import { continuesMediaRun, resolveTimeline } from './evaluation.js';
+import { continuesMediaRun, resolveValidatedTimeline } from './evaluation.js';
 import { stillAsset } from './transitions.js';
 import type { ResolvedMediaClip } from './evaluation.js';
 import { resolveAudioFade } from './audio.js';
@@ -109,10 +110,19 @@ function sourceOriginNanoseconds(
 /** Pure compilation from saved-model semantics to ordered, integer-frame segments. */
 export function planProjectRender(
   project: Project,
+  options?: { burnSubtitles?: boolean | undefined },
+): ProjectRenderPlan {
+  const result = validateProject(project);
+  if (!result.success) throw result.error;
+  return planValidatedProjectRender(result.project, options);
+}
+
+export function planValidatedProjectRender(
+  project: Project,
   { burnSubtitles = true }: { burnSubtitles?: boolean | undefined } = {},
 ): ProjectRenderPlan {
   checkVisualGroups(project);
-  const timeline = resolveTimeline(project);
+  const timeline = resolveValidatedTimeline(project);
   const groupedTracks = new Set(
     project.visualGroups?.flatMap(({ tracks }) => tracks),
   );

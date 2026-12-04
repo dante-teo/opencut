@@ -47,9 +47,11 @@ export type GraphicAudioControls = Pick<
 >;
 
 /** The dependency edges run from graphic -> analysis -> resolved audio inputs. */
-export function bindGraphicAudio(
+export function bindGraphicAudio<
+  T extends Plan & Pick<VideoTimelineOptions, 'boundSourceIdentity'>,
+>(
   video: CompiledVideo,
-  plan: Plan & Pick<VideoTimelineOptions, 'boundSourceIdentity'>,
+  plan: T,
   scratch: () => Promise<string>,
   snapshotSource: VideoTimelineOptions['snapshotSource'],
   controls: GraphicAudioControls,
@@ -63,21 +65,21 @@ export function bindGraphicAudio(
       key: string;
     }
   >();
-  const tracks = new Map(
-    video.project.clips.map(({ id, trackId }) => [id, trackId]),
-  );
-  const withAnalysis = [
-    ...plan.visualClips,
-    ...(plan.visualTransitions ?? []).flatMap(({ layers }) => layers),
-  ];
-  for (const clip of withAnalysis) {
+  let tracks: ReadonlyMap<string, string> | undefined;
+  const bind = <Layer extends Plan['visualClips'][number]>(
+    clip: Layer,
+  ): Layer => {
     const graphic = clip.graphic;
     const settings = graphic?.audioAnalysis;
-    if (!settings) continue;
+    if (!settings) return clip;
     const { source } = settings;
+    if (source !== 'mix')
+      tracks ??= new Map(
+        video.project.clips.map(({ id, trackId }) => [id, trackId]),
+      );
     const mixed = source === 'mix';
     const audioClips = plan.audioClips.filter(
-      ({ clipId }) => source === 'mix' || tracks.get(clipId) === source.track,
+      ({ clipId }) => source === 'mix' || tracks?.get(clipId) === source.track,
     );
     const options: VideoTimelineOptions = {
       ...plan,
@@ -122,11 +124,20 @@ export function bindGraphicAudio(
     ]);
     // Beat markers affect pixels and leave the slower FFT reusable.
     const pictureKey = hashJson([graphic.key, key, settings.beats]);
-    clip.graphic = { ...graphic, key: pictureKey };
     recipes.set(pictureKey, { settings, options, key });
-  }
+    return { ...clip, graphic: { ...graphic, key: pictureKey } };
+  };
+  const visualClips = plan.visualClips.map(bind);
+  const visualTransitions = plan.visualTransitions?.map((transition) => ({
+    ...transition,
+    layers: transition.layers.map(bind),
+  }));
   const pending = new Map<string, Promise<Analysis>>();
-  return async (graphic: GraphicLayer, frame: number, clipId: string) => {
+  const sample = async (
+    graphic: GraphicLayer,
+    frame: number,
+    clipId: string,
+  ) => {
     if (!graphic.audioAnalysis) return;
     const recipe = recipes.get(graphic.key);
     if (!recipe)
@@ -163,5 +174,15 @@ export function bindGraphicAudio(
         to.numerator / to.denominator,
       ),
     };
+  };
+  return {
+    plan: recipes.size
+      ? {
+          ...plan,
+          visualClips,
+          ...(visualTransitions && { visualTransitions }),
+        }
+      : plan,
+    sample,
   };
 }

@@ -16,7 +16,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 GENERATED = ROOT / "tests/fixtures/generated"
-CASES = ("spectrum", "index", "render", "authoring")
+CASES = ("spectrum", "index", "render", "authoring", "planning")
 
 
 def ffmpeg(*options):
@@ -129,6 +129,54 @@ console.log(JSON.stringify({ retained, compileMs }));
     return rows
 
 
+def planning_benchmark(work, runs):
+    def at(frame):
+        return {"numerator": frame * 1001, "denominator": 60_000}
+
+    write_definition(work / "maximum.video.ts", {
+        "canvas": {"width": 1080, "height": 1920,
+                   "frameRate": {"numerator": 60_000, "denominator": 1001},
+                   "durationFrames": 35_964},
+        "tracks": [{"type": "text", "clips": [{
+            "id": f"title-{index}", "at": index * 120, "duration": 120,
+            "text": {"content": f"Title {index}"},
+        }]} for index in range(128)],
+        "subtitles": {
+            "style": {"fontSize": 32},
+            "cues": [{"id": f"caption-{index}", "text": f"Caption {index}",
+                      "start": at(index), "end": at(index + 1)} for index in range(20_000)],
+        },
+    })
+    script = work / "planning.mjs"
+    script.write_text("""
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { compileVideo } from '@opencut/sdk';
+import { planProjectRender } from '@opencut/core';
+
+const rows = [];
+for (let i = 0; i < 6; i++) {
+  const before = performance.now();
+  const video = await compileVideo('maximum.video.ts', {
+    preview: true,
+    processing: { cacheDirectory: 'planning-cache' },
+  });
+  const compiled = performance.now();
+  const plan = planProjectRender(video.project);
+  const planned = performance.now();
+  assert.equal(plan.frameCount, 35964);
+  assert.equal(plan.visualClips.length, 20128);
+  rows.push({
+    compileMs: compiled - before,
+    planMs: planned - compiled,
+    planSha256: createHash('sha256').update(JSON.stringify(plan)).digest('hex'),
+  });
+}
+console.log(JSON.stringify(rows));
+""", encoding="utf-8")
+    return [json.loads(subprocess.check_output(["node", str(script)])) for _ in range(runs)]
+
+
 def benchmark(entry, repeats, work, cases):
     measure = runpy.run_path(str(ROOT / "tests/reference-motion/measure.py"))["run"]
     scratch = work / "scratch"
@@ -183,9 +231,11 @@ def benchmark(entry, repeats, work, cases):
                 ], "mp4")
     if "authoring" in cases:
         rows["authoring"] = authoring_benchmark(work, repeats)
+    if "planning" in cases:
+        rows["planning"] = planning_benchmark(work, repeats)
     fixtures = {}
     for name in ("tōne.wav", "plate.mp4", "long.mp4", "spectrum.video.ts", "media.video.ts",
-                 "authoring.video.ts", "local.ts"):
+                 "authoring.video.ts", "local.ts", "maximum.video.ts"):
         file = work / name
         if file.is_file():
             with file.open("rb") as source:

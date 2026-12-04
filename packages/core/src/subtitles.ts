@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { nativeKernels } from '@opencut/media/native-kernels';
 import { textLayerSchema } from './text-style.js';
 import type { Project } from './project.js';
 import { compareTimes, addTimes, subtractTimes, timeSchema } from './time.js';
@@ -109,70 +110,30 @@ export function effectiveSubtitleStyle(
   };
 }
 
+function validateCueTimes(cues: readonly SubtitleCue[]) {
+  for (const { start, end } of cues) {
+    timeSchema.parse(start);
+    timeSchema.parse(end);
+  }
+}
+
 /** Partition overlaps into display lanes. A release at the start time frees its lane. */
 export function subtitleLanes(cues: readonly SubtitleCue[]): SubtitleCue[][] {
+  validateCueTimes(cues);
   const lanes: SubtitleCue[][] = [];
-  const occupied = new Map<SubtitleCue, number>();
-  const available: number[] = [];
-  // A min-heap keeps lone cues on the lowest free lane without scanning overlaps.
-  function release(lane: number) {
-    let i = available.length;
-    available.push(lane);
-    while (i > 0) {
-      const parent = (i - 1) >>> 1;
-      if (available[parent]! <= lane) break;
-      available[i] = available[parent]!;
-      i = parent;
-    }
-    available[i] = lane;
-  }
-  function nextLane() {
-    const first = available[0] ?? lanes.length;
-    const last = available.pop();
-    if (last === undefined || available.length === 0) return first;
-    let i = 0;
-    while (i * 2 + 1 < available.length) {
-      const left = i * 2 + 1;
-      const right = left + 1;
-      const child =
-        right < available.length && available[right]! < available[left]!
-          ? right
-          : left;
-      if (available[child]! >= last) break;
-      available[i] = available[child]!;
-      i = child;
-    }
-    available[i] = last;
-    return first;
-  }
-  const events = cues
-    .flatMap((cue) => [
-      { cue, time: cue.start, start: true },
-      { cue, time: cue.end, start: false },
-    ])
-    .sort(
-      (a, b) =>
-        compareTimes(a.time, b.time) || Number(a.start) - Number(b.start),
-    );
-  for (const { cue, start } of events) {
-    if (start) {
-      const lane = nextLane();
-      (lanes[lane] ??= []).push(cue);
-      occupied.set(cue, lane);
-    } else {
-      release(occupied.get(cue)!);
-      occupied.delete(cue);
-    }
-  }
+  for (const { cue, lane } of nativeKernels().placeSubtitleCues(
+    cues.map(({ start, end }) => ({ start, end })),
+  ))
+    (lanes[lane] ??= []).push(cues[cue]!);
   return lanes;
 }
 
 function subtitleGroupTextLayers(
-  cues: readonly SubtitleCue[],
+  lanes: readonly SubtitleCue[][],
   project: Pick<Project, 'settings' | 'subtitles'>,
 ) {
   let offset = 0;
-  return subtitleLanes(cues).map((lane) => {
+  return lanes.map((lane) => {
     let height = 0;
     let spacing = 0;
     const layers = lane.map((cue) => {
@@ -239,24 +200,37 @@ type SubtitleTextSegment = ReturnType<
 export function subtitleTextLayers(
   project: Pick<Project, 'settings' | 'subtitles'>,
 ): SubtitleTextSegment[][] {
-  const cues = sortSubtitleCues(
-    project.subtitles?.cues.filter((cue) => cue.text !== '') ?? [],
+  validateCueTimes(project.subtitles?.cues ?? []);
+  return compileSubtitleTextLayers(project);
+}
+
+/** Group and place positive, validated cues before applying authored typography. */
+export function compileSubtitleTextLayers(
+  project: Pick<Project, 'settings' | 'subtitles'>,
+): SubtitleTextSegment[][] {
+  const cues = project.subtitles?.cues.filter((cue) => cue.text !== '') ?? [];
+  const placements = nativeKernels().placeSubtitleCues(
+    cues.map(({ start, end }) => ({ start, end })),
   );
   const lanes: ReturnType<typeof subtitleGroupTextLayers> = [];
-  // Keep a stack stable while any cues overlap. A gap or a touching boundary
-  // starts a new stack with its own lane heights.
-  for (let first = 0; first < cues.length;) {
-    let last = first + 1;
-    let end = cues[first]!.end;
-    while (last < cues.length && compareTimes(cues[last]!.start, end) < 0) {
-      const cue = cues[last++]!;
-      if (compareTimes(cue.end, end) > 0) end = cue.end;
-    }
-    const group = subtitleGroupTextLayers(cues.slice(first, last), project);
-    for (const [lane, layers] of group.entries())
+  let group: SubtitleCue[][] = [];
+  let groupIndex = 0;
+  const appendGroup = () => {
+    for (const [lane, layers] of subtitleGroupTextLayers(
+      group,
+      project,
+    ).entries())
       (lanes[lane] ??= []).push(...layers);
-    first = last;
+  };
+  for (const placement of placements) {
+    if (placement.group !== groupIndex) {
+      appendGroup();
+      group = [];
+      groupIndex = placement.group;
+    }
+    (group[placement.lane] ??= []).push(cues[placement.cue]!);
   }
+  appendGroup();
   return lanes.map((lane) =>
     lane.flatMap((layer) => {
       const { cue } = layer;

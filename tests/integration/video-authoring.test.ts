@@ -41,7 +41,10 @@ setInterval(() => {}, 60_000);
 export default defineVideo({
   name: title,
   canvas: { width: 192, height: 108, frameRate: 30, durationFrames: 1 },
-  tracks: [],
+  tracks: [{
+    type: 'text',
+    clips: [{ id: 'title', at: 0, duration: 1, text: { content: title } }],
+  }],
 });
 `,
       ),
@@ -77,6 +80,10 @@ await assert.rejects(compileVideo('crash.video.ts'), {
 const options = { processing: { cacheDirectory: 'recipe-cache' } };
 const first = await compileVideo('edit.video.ts', options);
 assert.equal(first.project.metadata.name, 'first');
+const detached = await first.resolveRender();
+detached.visualClips[0].text.content = 'Changed by caller';
+detached.visualClips.pop();
+assert.equal((await first.resolveRender()).visualClips[0].text.content, 'first');
 await writeFile('local.ts', 'export const title = "second";');
 const next = await compileVideo('edit.video.ts', options);
 assert.equal(next.project.metadata.name, 'second');
