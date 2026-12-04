@@ -222,11 +222,12 @@ export function renderAllocationLimit() {
   return budget && Math.min(budget.maxNativeBytes, 2_147_483_647);
 }
 
-export function nativeRenderBudgetBytes() {
-  return (
-    storage.getStore()?.maxNativeBytes ??
-    hostRenderResources().nativeBudgetBytes
-  );
+export function renderNativeResources() {
+  const { parallelism, nativeBudgetBytes } = hostRenderResources();
+  return {
+    parallelism,
+    nativeBudgetBytes: storage.getStore()?.maxNativeBytes ?? nativeBudgetBytes,
+  };
 }
 
 export function renderFileLimit() {

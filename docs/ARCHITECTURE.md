@@ -131,6 +131,9 @@ subsequent media operations and holds back the staged output.
 Software recipe jobs use this owner and enforce their deadline and process
 RSS limit in Rust. The codec receives the per-file byte limit directly.
 The renderer still meters cumulative scratch writes at the job level.
+Rust derives the default worker and memory limits from host capacity. On
+Linux it caps them at the CPU availability and the smallest visible cgroup
+v2 memory limit. The system report still shows installed memory separately.
 Embedded video samples can share short native PNG windows within one render
 of a pinned source. The worker selects covering frames using integer PTS and
 uses the next observed PTS as the exclusive cache boundary. The renderer

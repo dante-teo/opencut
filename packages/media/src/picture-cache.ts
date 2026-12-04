@@ -10,8 +10,7 @@ import { isStillImage, probeMedia } from './probe.js';
 import type { MediaMetadata } from './probe.js';
 import type { TextRaster } from './text.js';
 import type { VideoTimelineOptions, VisualTimelineClip } from './render.js';
-import { accountRenderFile, nativeRenderBudgetBytes } from './render-budget.js';
-import { availableParallelism } from 'node:os';
+import { accountRenderFile, renderNativeResources } from './render-budget.js';
 
 export interface PictureRange {
   startFrame: number;
@@ -65,16 +64,17 @@ export function pictureRangeBudget({
   height,
   frameRate,
 }: Pick<VideoTimelineOptions, 'width' | 'height' | 'frameRate'>) {
+  const { parallelism, nativeBudgetBytes } = renderNativeResources();
   const limit = nativeKernels().pictureRangeBudget(
     width,
     height,
     frameRate.numerator,
     frameRate.denominator,
-    nativeRenderBudgetBytes(),
+    nativeBudgetBytes,
   );
   return {
     maxFrames: limit.maxFrames,
-    workers: Math.min(availableParallelism(), limit.workers),
+    workers: Math.min(parallelism, limit.workers),
   };
 }
 

@@ -49,6 +49,17 @@ interface Kernels {
     pids: readonly number[],
     groups: readonly number[],
   ): Promise<number>;
+  hostRenderResources(
+    installedBytes: number,
+    parallelism: number,
+    appleSilicon: boolean,
+  ): {
+    installedBytes: number;
+    parallelism: number;
+    nativeBudgetBytes: number;
+    recipeWorkers: number;
+    batchWorkers: number;
+  };
   SourceFileWatch: new (
     path: string,
     changed: () => void,

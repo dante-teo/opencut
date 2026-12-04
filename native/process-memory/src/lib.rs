@@ -1,5 +1,8 @@
 use std::io;
 
+mod capacity;
+pub use capacity::{RenderResources, host_render_resources};
+
 #[cfg(target_os = "linux")]
 fn exited_process(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
