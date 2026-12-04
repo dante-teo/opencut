@@ -37,7 +37,6 @@ import type {
 } from '@opencut/shared';
 import {
   access,
-  copyFile,
   link,
   lstat,
   mkdtemp,
@@ -64,6 +63,7 @@ import {
 } from './picture-color.js';
 import { checkRenderSignal, MediaError, runMediaTool } from './process.js';
 import {
+  copyVerifiedSource,
   findSourceChange,
   sourceIdentity,
   SourceChangedError,
@@ -524,6 +524,28 @@ function checkExternalSource(
     throw new SourceChangedError(path, stage, identity, current);
 }
 
+async function pinReusedSource(
+  source: { path: string; identity: string },
+  snapshot: string,
+  stage: 'audio reuse' | 'picture reuse',
+  signal: AbortSignal | undefined,
+) {
+  checkExternalSource(source, stage);
+  try {
+    await accountRenderFile(source.path);
+  } catch (error) {
+    checkExternalSource(source, stage);
+    throw error;
+  }
+  await copyVerifiedSource(
+    source.path,
+    source.identity,
+    snapshot,
+    signal,
+    stage,
+  );
+}
+
 async function protectSourceFiles(
   options: VideoTimelineOptions,
   destination: Stats | null,
@@ -805,7 +827,8 @@ async function prepareTimeline(
     sourcePicture: undefined as
       | (NonNullable<VideoTimelineResult['pictureVersion']> & { path: string })
       | undefined,
-    externalPicturePath: undefined as string | undefined,
+    externalPicture: undefined as { path: string; input: number } | undefined,
+    externalAudioPath: undefined as string | undefined,
     savePicture: undefined as
       { key: string; cache: NonNullable<PictureCache['encoded']> } | undefined,
     audioMix: undefined as AudioMixReport | undefined,
@@ -1605,16 +1628,9 @@ async function prepareTimeline(
   let videoMap = '[video]';
   if (external && scratch) {
     await protectSourceFiles(options, existing, external.path);
-    checkExternalSource(external, 'picture reuse');
     const snapshot = join(await scratch.open(), 'external-picture.mp4');
-    await copyFile(
-      external.path,
-      snapshot,
-      constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL,
-    );
-    checkExternalSource(external, 'picture reuse');
-    await accountRenderFile(snapshot);
-    prepared.externalPicturePath = snapshot;
+    await pinReusedSource(external, snapshot, 'picture reuse', options.signal);
+    prepared.externalPicture = { path: snapshot, input: input++ };
     prepared.sourcePicture = {
       id: external.packetHash,
       path: external.path,
@@ -1622,7 +1638,7 @@ async function prepareTimeline(
     };
     prepared.pictureRanges = [{ startFrame, endFrame, status: 'reused' }];
     args.push('-i', snapshot);
-    videoMap = `${input++}:v:0`;
+    videoMap = `${prepared.externalPicture.input}:v:0`;
   }
   if (pictureCache) {
     const planned = temporaryPictureCache
@@ -1843,8 +1859,27 @@ async function prepareTimeline(
     if (reusedAudio) {
       await protectSourceFiles(options, existing, reusedAudio.path);
       checkExternalSource(reusedAudio, 'audio reuse');
-      args.push('-i', reusedAudio.path);
-      audioMap = `${input++}:a:0`;
+      const suffix = extname(reusedAudio.path);
+      if (
+        prepared.externalPicture &&
+        external &&
+        external.identity === reusedAudio.identity &&
+        extname(external.path) === suffix
+      ) {
+        prepared.externalAudioPath = prepared.externalPicture.path;
+        audioMap = `${prepared.externalPicture.input}:a:0`;
+      } else {
+        const snapshot = join(await scratch.open(), 'external-audio' + suffix);
+        await pinReusedSource(
+          reusedAudio,
+          snapshot,
+          'audio reuse',
+          options.signal,
+        );
+        prepared.externalAudioPath = snapshot;
+        args.push('-i', snapshot);
+        audioMap = `${input++}:a:0`;
+      }
     } else {
       analysis?.start();
       const music = await prepareMusicComparison(
@@ -2280,9 +2315,9 @@ async function executeVideoTimeline(
         timingChanged ||
         actual.packetHash !== options.pictureFrom.packetHash
       ) {
-        if (timingChanged && prepared.externalPicturePath) {
+        if (timingChanged && prepared.externalPicture) {
           const expected = await inspectPicturePackets(
-            prepared.externalPicturePath,
+            prepared.externalPicture.path,
             options.signal,
           );
           if (expected.timingHash === options.pictureFrom.timingHash)
@@ -2311,18 +2346,22 @@ async function executeVideoTimeline(
         status: 'saved',
       };
     }
-    const audioReuse =
-      options.audioFrom &&
-      (await compareAudioPackets(
-        options.audioFrom.path,
+    let audioReuse: Awaited<ReturnType<typeof compareAudioPackets>> | undefined;
+    if (options.audioFrom) {
+      if (!prepared.externalAudioPath)
+        throw new MediaError('The approved audio snapshot is missing.');
+      audioReuse = await compareAudioPackets(
+        prepared.externalAudioPath,
         rendered,
         options.signal,
         { includeTiming: true },
-      ));
-    if (audioReuse && !audioReuse.passed)
-      throw new MediaError(
-        'The approved audio packets did not survive the mux.',
       );
+      if (!audioReuse.passed)
+        throw new MediaError(
+          'The approved audio packets did not survive the mux.',
+        );
+      audioReuse.approvedMaster = options.audioFrom.path;
+    }
     await options.onVerifiedOutput?.(
       rendered,
       encodedPicture,

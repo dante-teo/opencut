@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { constants, statSync } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { copyFile, open } from 'node:fs/promises';
 import type { PictureRange } from './picture-cache.js';
 import { fileIdentity, MediaError } from './process.js';
 
@@ -9,6 +9,32 @@ export function sourceIdentity(path: string) {
     return fileIdentity(statSync(path, { bigint: true }));
   } catch {
     return null;
+  }
+}
+
+/** Keep the caller's private copy stable across edits of the source path. */
+export async function copyVerifiedSource(
+  path: string,
+  identity: string,
+  output: string,
+  signal?: AbortSignal,
+  stage = 'source snapshot',
+) {
+  const check = () => {
+    signal?.throwIfAborted();
+    const observed = sourceIdentity(path);
+    if (observed !== identity)
+      throw new SourceChangedError(path, stage, identity, observed);
+  };
+  check();
+  try {
+    await copyFile(
+      path,
+      output,
+      constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL,
+    );
+  } finally {
+    check();
   }
 }
 

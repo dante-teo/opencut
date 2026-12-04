@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { readdirSync, writeFileSync } from 'node:fs';
 import {
   mkdir,
   mkdtemp,
@@ -12,7 +13,12 @@ import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Script } from 'node:vm';
-import { compareAudioPackets } from '../../packages/media/dist/index.js';
+import {
+  compareAudioPackets,
+  inspectEncodedPicture,
+  renderVideoTimeline,
+} from '../../packages/media/dist/index.js';
+import { sourceIdentity } from '../../packages/media/dist/source-integrity.js';
 import { maxRenderedSubtitleCues } from '../../packages/shared/dist/index.js';
 import { fixtureDirectory } from '../fixture-paths.js';
 import { runTool } from '../../scripts/fixture-lib.js';
@@ -135,6 +141,97 @@ exec "$OPENCUT_TEST_REAL_${tool.toUpperCase()}" "$@"
         'ffprobe version',
       ]);
     }
+  }));
+
+test('approved picture and audio use private inputs and reject a changed source before publication', () =>
+  fixture(async (dir) => {
+    const definition = join(dir, 'edit.video.ts');
+    const approved = join(dir, 'approved.mp4');
+    const output = join(dir, 'delivery.mp4');
+    runTool('ffmpeg', [
+      '-v',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=frequency=337:sample_rate=48000:d=1',
+      '-c:a',
+      'pcm_s16le',
+      join(dir, 'tone.wav'),
+    ]);
+    await draft(definition, {
+      canvas: { width: 96, height: 64, frameRate: 24, durationFrames: 24 },
+      assets: { tone: { kind: 'audio', path: 'tone.wav' } },
+      tracks: [
+        {
+          type: 'text',
+          clips: [{ at: 0, duration: 24, text: { content: 'Approved' } }],
+        },
+        { type: 'audio', clips: [{ asset: 'tone', at: 0, sourceOut: 24 }] },
+      ],
+    });
+    command([
+      'render',
+      definition,
+      '--encoder',
+      'software',
+      '--quality',
+      'fast',
+      '-o',
+      approved,
+    ]);
+    const { packetHash, timingHash } = await inspectEncodedPicture(approved);
+    const identity = sourceIdentity(approved);
+    assert.ok(identity);
+    const source = { path: approved, identity };
+    const options = {
+      width: 96,
+      height: 64,
+      frameRate: { numerator: 24, denominator: 1 },
+      frameCount: 24,
+      segments: [{ kind: 'gap' as const, frameCount: 24 }],
+      output,
+      audioFrom: source,
+      quality: 'fast' as const,
+      encoder: 'software' as const,
+    };
+    const stagedExternalFiles = () =>
+      readdirSync(dir)
+        .filter((name) => name.startsWith('.opencut-render-'))
+        .flatMap((name) => readdirSync(join(dir, name)))
+        .filter((name) => name.startsWith('external-'));
+    let shared: string[] | undefined;
+    const delivery = await renderVideoTimeline({
+      ...options,
+      pictureFrom: { ...source, packetHash, timingHash },
+      onProgress(event) {
+        if (event.stage === 'muxing') shared ??= stagedExternalFiles();
+      },
+    });
+    assert.deepEqual(shared, ['external-picture.mp4']);
+    assert.equal(delivery.audioReuse?.approvedMaster, approved);
+    assert.equal(delivery.audioReuse?.passed, true);
+    const previous = await readFile(output);
+
+    let edited = false;
+    await assert.rejects(
+      renderVideoTimeline({
+        ...options,
+        overwrite: true,
+        onProgress(event) {
+          if (event.stage !== 'encoding' || edited) return;
+          assert.deepEqual(stagedExternalFiles(), ['external-audio.mp4']);
+          writeFileSync(
+            approved,
+            'edited while the private snapshot was in use',
+          );
+          edited = true;
+        },
+      }),
+      { code: 'SOURCE_CHANGED' },
+    );
+    assert.equal(edited, true);
+    assert.deepEqual(await readFile(output), previous);
   }));
 
 test('render plan distinguishes holds from fresh samples on a slower delivery grid', () =>
