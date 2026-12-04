@@ -121,27 +121,40 @@ async function discardMediaDirectory(
   const directory = await ifPresent(lstat(path, { bigint: true }));
   if (!directory) return true;
   if (!directory.isDirectory()) return false;
-  const files = new Map<string, string>();
+  const files = new Map<string, BigIntStats>();
   for (const name of await readdir(path)) {
     if (!owned.has(name) && !(attempt && manifestTemporary.test(name)))
       return false;
-    const artifact = await ifPresent(lstat(join(path, name), { bigint: true }));
-    if (!artifact || artifact.nlink !== 1n) return false;
-    const identity = fileIdentity(artifact);
-    if (!identity) return false;
-    files.set(name, identity);
+    const file = join(path, name);
+    const artifact = await ifPresent(lstat(file, { bigint: true }));
+    if (!artifact) return false;
+    const regular = artifact.isFile() && artifact.nlink === 1n;
+    const emptyManifest =
+      name === 'result.json' &&
+      artifact.isDirectory() &&
+      (await readdir(file)).length === 0;
+    if (!regular && !emptyManifest) return false;
+    files.set(name, artifact);
   }
-  for (const [name, identity] of files) {
+  for (const [name, artifact] of files) {
     if (
       !sameDirectory(directory, await ifPresent(lstat(path, { bigint: true })))
     )
       return false;
     const file = join(path, name);
     const observed = await ifPresent(lstat(file, { bigint: true }));
+    if (artifact.isDirectory()) {
+      if (
+        !sameDirectory(artifact, observed) ||
+        !(await removeEmptyDirectory(file))
+      )
+        return false;
+      continue;
+    }
     if (
       !observed ||
       observed.nlink !== 1n ||
-      fileIdentity(observed) !== identity
+      fileIdentity(observed) !== fileIdentity(artifact)
     )
       return false;
     await unlink(file);
