@@ -5,10 +5,52 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { nativeKernels } from '../../packages/media/src/native-kernels.js';
+import { runMediaTool } from '../../packages/media/src/process.js';
+import { withRenderBudget } from '../../packages/media/src/render-budget.js';
 
 const exec = promisify(execFile);
 const helper = fileURLToPath(
   new URL('../../packages/media/dist/process-memory', import.meta.url),
+);
+
+test(
+  'a render memory failure reaps its worker and closes the job to further work',
+  {
+    skip: !['linux', 'darwin'].includes(process.platform),
+  },
+  async () => {
+    await withRenderBudget({ maxNativeBytes: 64 * 1024 ** 2 }, async () => {
+      let pid: number | undefined;
+      const worker = runMediaTool(
+        process.execPath,
+        [
+          '-e',
+          'console.log(process.pid); const bytes = Buffer.alloc(96 * 1024 ** 2, 1); setInterval(() => console.log(bytes[0]), 1000);',
+        ],
+        1024,
+        5_000,
+        {
+          onStdout(chunk) {
+            pid ??= Number(chunk.toString().trim());
+          },
+        },
+      );
+      let failure: unknown;
+      await assert.rejects(worker, (error: unknown) => {
+        failure = error;
+        return (
+          error instanceof Error &&
+          error.message === 'Render exceeded its native memory budget.'
+        );
+      });
+      assert.ok(pid && Number.isSafeInteger(pid));
+      assert.throws(() => process.kill(pid!, 0), { code: 'ESRCH' });
+      await assert.rejects(
+        runMediaTool(process.execPath, ['-v']),
+        (error: unknown) => error === failure,
+      );
+    });
+  },
 );
 
 test(

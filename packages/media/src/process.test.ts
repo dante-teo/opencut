@@ -115,14 +115,14 @@ describe('media subprocesses', () => {
 });
 
 describe('render subprocess lifecycle', () => {
-  function pending() {
+  function pending(pid = 123) {
     const stdout = new PassThrough();
     const kill = vi.fn();
     let finish!: (error: Error | null, stdout: Buffer, stderr: Buffer) => void;
     vi.mocked(execFile).mockImplementationOnce((...args: unknown[]) => {
       finish = args[3] as typeof finish;
       return {
-        pid: 123,
+        pid,
         stdin: { end },
         stdout,
         kill,
@@ -198,6 +198,59 @@ describe('render subprocess lifecycle', () => {
   });
 
   const limits = { maxTemporaryBytes: 4096, maxNativeBytes: 1024 };
+
+  it('drains later siblings and prevents reuse of an exhausted memory budget', async () => {
+    vi.useFakeTimers();
+    try {
+      let completeSample!: () => void;
+      if (process.platform === 'linux')
+        sampleProcessMemory.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              completeSample = () => resolve(2048);
+            }),
+        );
+      const outcome = withRenderBudget(limits, async () => {
+        const first = pending(111);
+        const result = runMediaTool('ffmpeg', []).catch(
+          (error: unknown) => error,
+        );
+        if (process.platform !== 'linux')
+          vi.mocked(execFile).mockImplementationOnce((...args: unknown[]) => {
+            const callback = args[3] as (
+              error: null,
+              bytes: string,
+              stderr: string,
+            ) => void;
+            completeSample = () => callback(null, '2048', '');
+            return {} as ChildProcess;
+          });
+        await vi.advanceTimersByTimeAsync(50);
+        const sibling = pending(222);
+        const second = runMediaTool('ffprobe', []).catch(
+          (error: unknown) => error,
+        );
+        completeSample();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(first.kill).toHaveBeenCalledOnce();
+        expect(sibling.kill).toHaveBeenCalledOnce();
+        first.close(new Error('terminated'));
+        sibling.close(new Error('terminated'));
+        const failure = await result;
+        expect(failure).toMatchObject({
+          message: 'Render exceeded its native memory budget.',
+        });
+        expect(await second).toBe(failure);
+        const starts = vi.mocked(execFile).mock.calls.length;
+        await expect(runMediaTool('ffmpeg', [])).rejects.toBe(failure);
+        expect(execFile).toHaveBeenCalledTimes(starts);
+      });
+      await outcome;
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it.each(['EPERM', 'ENOENT'])(
     'stops and waits for the media subprocess when RSS sampling fails with %s',

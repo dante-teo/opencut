@@ -68,7 +68,11 @@ import {
   sourceIdentity,
   SourceChangedError,
 } from './source-integrity.js';
-import { accountRenderBytes, accountRenderFile } from './render-budget.js';
+import {
+  accountRenderBytes,
+  accountRenderFile,
+  checkRenderBudget,
+} from './render-budget.js';
 import {
   renderCodecs,
   renderQualities,
@@ -2404,6 +2408,7 @@ async function executeVideoTimeline(
     };
     const publish = async () => {
       checkRenderSignal(options.signal);
+      checkRenderBudget();
       if (options.audioFrom)
         checkExternalSource(options.audioFrom, 'audio reuse');
       try {
@@ -2415,6 +2420,7 @@ async function executeVideoTimeline(
             );
           await protectSourceFiles(options, destination, picture?.path);
           checkRenderSignal(options.signal);
+          checkRenderBudget();
           // Same-filesystem rename replaces a complete file atomically.
           await rename(rendered, path);
         } else await link(rendered, path);
@@ -2503,6 +2509,7 @@ export async function renderTimelineFrame(options: VideoTimelineOptions) {
         'Frame verification failed: unexpected PNG dimensions or codec.',
       );
     checkRenderSignal(options.signal);
+    checkRenderBudget();
     await link(rendered, prepared.path).catch((cause: unknown) => {
       throw new MediaError(
         `Cannot publish frame '${prepared.path}'; use a new path in a writable directory.`,

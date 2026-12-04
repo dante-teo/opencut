@@ -12,7 +12,7 @@ interface RenderBudget {
   diskFailure?: RenderDiskBudgetError;
   maxNativeBytes: number;
   children: Map<number, { stop(error: Error): void; group: boolean }>;
-  samplerFailure?: MediaError;
+  nativeFailure?: MediaError;
 }
 
 const storage = new AsyncLocalStorage<RenderBudget>();
@@ -36,8 +36,15 @@ export async function withRenderBudget<T>(
     children,
   };
   let sampling = false;
+  let finished = false;
   const monitor = setInterval(() => {
-    if (sampling || budget.samplerFailure || !children.size) return;
+    if (
+      sampling ||
+      budget.nativeFailure ||
+      budget.diskFailure ||
+      !children.size
+    )
+      return;
     sampling = true;
     const active = [...children];
     const pids = active.filter(([, child]) => !child.group).map(([pid]) => pid);
@@ -62,25 +69,26 @@ export async function withRenderBudget<T>(
       ),
     ).then((results) => {
       sampling = false;
+      if (
+        finished ||
+        budget.diskFailure ||
+        !active.some(([pid, child]) => children.get(pid) === child)
+      )
+        return;
       const error = results.find(({ error }) => error)?.error;
-      if (error) {
-        budget.samplerFailure = error;
-        for (const { stop } of children.values()) stop(error);
-      } else if (
-        results.reduce((total, { bytes }) => total + bytes, 0) >
-        limits.maxNativeBytes
-      ) {
-        const failure = new MediaError(
-          'Render exceeded its native memory budget.',
-        );
-        for (const [pid, child] of active)
-          if (children.get(pid) === child) child.stop(failure);
-      }
+      const measured = results.reduce((total, { bytes }) => total + bytes, 0);
+      if (!error && measured <= limits.maxNativeBytes) return;
+      budget.nativeFailure =
+        error ?? new MediaError('Render exceeded its native memory budget.');
+      // A sampling result applies to the render, including siblings admitted
+      // while the sample was in progress.
+      for (const { stop } of children.values()) stop(budget.nativeFailure);
     });
   }, 50);
   try {
     return await storage.run(budget, render);
   } finally {
+    finished = true;
     clearInterval(monitor);
   }
 }
@@ -191,15 +199,26 @@ export function trackRenderProcess(
   stop: (error: Error) => void,
   group = false,
 ) {
-  const children = storage.getStore()?.children;
-  if (pid === undefined || !children) return () => {};
-  children.set(pid, { stop, group });
-  return () => children.delete(pid);
+  const budget = storage.getStore();
+  if (pid === undefined || !budget) return () => {};
+  const child = { stop, group };
+  budget.children.set(pid, child);
+  const failure = budget.diskFailure ?? budget.nativeFailure;
+  if (failure) stop(failure);
+  return () => {
+    if (budget.children.get(pid) === child) budget.children.delete(pid);
+  };
+}
+
+export function checkRenderBudget() {
+  const budget = storage.getStore();
+  const failure = budget?.diskFailure ?? budget?.nativeFailure;
+  if (failure) throw failure;
 }
 
 export function renderAllocationLimit() {
+  checkRenderBudget();
   const budget = storage.getStore();
-  if (budget?.samplerFailure) throw budget.samplerFailure;
   return budget && Math.min(budget.maxNativeBytes, 2_147_483_647);
 }
 
@@ -211,8 +230,8 @@ export function nativeRenderBudgetBytes() {
 }
 
 export function renderFileLimit() {
+  checkRenderBudget();
   const budget = storage.getStore();
-  if (budget?.diskFailure) throw budget.diskFailure;
   const limit = budget?.remainingBytes;
   if (limit !== undefined && limit < 1024)
     throw renderDiskBudgetError('starting a disk-writing process', 1024);
