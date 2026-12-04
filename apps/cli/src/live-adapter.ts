@@ -18,7 +18,11 @@ import {
   previewPinnedVideo,
   videoInputIdentity,
 } from '@opencut/core/video-live';
-import type { ClipPreviewSource, VideoInput } from '@opencut/core/video-live';
+import type {
+  ClipPreviewSource,
+  VideoInput,
+  VideoSourceProbes,
+} from '@opencut/core/video-live';
 import { readParams } from './json-argument.js';
 import { readMixControls } from './mix-options.js';
 import type { LiveOptions } from './live-preview.js';
@@ -62,10 +66,9 @@ type Handle = {
 };
 
 const handles = new Map<number, Handle>();
-const snapshots = new Map<
-  string,
-  { path: string; bytes: number; refs: number }
->();
+type SourceSnapshot = { path: string; bytes: number; refs: number };
+const snapshots = new Map<string, Promise<SourceSnapshot>>();
+const probes: VideoSourceProbes = new Map();
 let running:
   { command: Command; abort: AbortController; task: Promise<void> } | undefined;
 let closing = false;
@@ -101,13 +104,44 @@ async function release(generation: number) {
   if (!handle) return;
   handles.delete(generation);
   for (const key of handle.snapshots) {
-    const snapshot = snapshots.get(key)!;
+    const snapshot = await snapshots.get(key)!;
     if (--snapshot.refs === 0) {
-      await rm(snapshot.path, { force: true });
       snapshots.delete(key);
+      probes.delete(snapshot.path);
+      await rm(snapshot.path, { force: true });
       sourceBytes -= snapshot.bytes;
     }
   }
+}
+
+function prepareSnapshot(path: string, identity: string, signal: AbortSignal) {
+  const key = JSON.stringify([path, identity]);
+  let pending = snapshots.get(key);
+  if (!pending) {
+    pending = (async () => {
+      const destination = join(sources, randomUUID() + extname(path));
+      const { size: bytes } = await stat(path);
+      if (sourceBytes + bytes > sourceLimit)
+        throw new Error(
+          'Live Preview source snapshots exceed the 3 GiB session limit.',
+        );
+      sourceBytes += bytes;
+      try {
+        await mkdir(dirname(destination), { recursive: true });
+        await copyVideoInput(path, identity, destination, signal);
+        return { path: destination, bytes, refs: 0 };
+      } catch (error) {
+        await rm(destination, { force: true });
+        sourceBytes -= bytes;
+        throw error;
+      }
+    })().catch((error: unknown) => {
+      snapshots.delete(key);
+      throw error;
+    });
+    snapshots.set(key, pending);
+  }
+  return { key, pending };
 }
 
 async function evaluate(command: Command, signal: AbortSignal) {
@@ -141,6 +175,7 @@ async function evaluate(command: Command, signal: AbortSignal) {
     preview: true,
     quality: config.quality,
     processing: config.processing,
+    probes,
     inputs: {
       record,
       async snapshotMedia(file, kind = 'media') {
@@ -149,31 +184,12 @@ async function evaluate(command: Command, signal: AbortSignal) {
         if (!contains(derived, canonical)) record(input);
         if (input.identity === null)
           throw new Error('Cannot read ' + kind + ' file: ' + file);
-        const key = JSON.stringify([canonical, input.identity]);
-        let snapshot = snapshots.get(key);
-        if (!snapshot) {
-          const path = join(sources, randomUUID() + extname(canonical));
-          const { size: bytes } = await stat(canonical);
-          if (sourceBytes + bytes > sourceLimit)
-            throw new Error(
-              'Live Preview source snapshots exceed the 3 GiB session limit.',
-            );
-          await mkdir(dirname(path), { recursive: true });
-          try {
-            await copyVideoInput(
-              canonical,
-              input.identity,
-              path,
-              handle.signal,
-            );
-          } catch (error) {
-            await rm(path, { force: true });
-            throw error;
-          }
-          snapshot = { path, bytes, refs: 0 };
-          snapshots.set(key, snapshot);
-          sourceBytes += bytes;
-        }
+        const { key, pending } = prepareSnapshot(
+          canonical,
+          input.identity,
+          handle.signal,
+        );
+        const snapshot = await pending;
         if (!handle.snapshots.has(key)) {
           handle.snapshots.add(key);
           snapshot.refs++;

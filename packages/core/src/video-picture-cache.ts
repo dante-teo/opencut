@@ -55,12 +55,12 @@ export async function openPictureCache(
         );
       return identity;
     },
-    async materialize(key, encode) {
+    async materialize(key, encode, active = signal) {
       const { entry, reused } = await materializeMediaEntry(
         cache,
         key,
         'mkv',
-        signal,
+        active,
         async (path) => {
           const metadata = await encode(path);
           await accountRenderFile(path);

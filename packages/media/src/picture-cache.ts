@@ -24,6 +24,7 @@ export interface PictureCache {
   materialize(
     key: string,
     encode: (path: string) => Promise<MediaMetadata>,
+    signal?: AbortSignal,
   ): Promise<{ path: string; reused: boolean }>;
   encoded?: {
     find(key: string): Promise<string | undefined>;
@@ -362,60 +363,57 @@ export async function cachePicture(
     startFrame: number,
     endFrame: number,
     destination: string,
+    signal: AbortSignal,
   ) => Promise<void>,
   onRange?: (range: PictureRange) => void,
   workers = 1,
 ) {
-  const cursor = useRustPicture()
-    ? new (nativeKernels().PictureCacheExecution)(planned, frameRate)
-    : undefined;
-  const verifyRange = cursor ? verifyPictureRange : verifyLegacyRange;
-  let concat = '';
-  const ranges: PictureRange[] = [];
-  const materialize = async ({
-    key,
-    startFrame,
-    endFrame,
-  }: (typeof planned)[number]) => {
-    checkRenderSignal(signal);
-    const { path, reused } = await cache.materialize(
-      key,
-      async (destination) => {
-        await encode(startFrame, endFrame, destination);
-        await verifyRange(destination, startFrame, endFrame, signal);
-        return probeMedia(destination, signal);
-      },
-    );
-    const range: PictureRange = {
-      startFrame,
-      endFrame,
-      status: reused ? 'reused' : 'rendered',
-    };
-    onRange?.(range);
-    return { path, reused, range };
-  };
-  for (let index = 0; index < planned.length; index += workers) {
-    const outcomes = await Promise.allSettled(
-      planned.slice(index, index + workers).map(materialize),
-    );
-    for (const outcome of outcomes) {
-      if (outcome.status === 'rejected') throw outcome.reason;
-      const { path, reused, range } = outcome.value;
-      if (cursor) cursor.commit(path, reused);
-      else {
-        if (/[\r\n]/.test(path))
-          throw new MediaError(
-            'Picture cache paths cannot contain line breaks.',
-          );
-        const duration =
-          ((range.endFrame - range.startFrame) * frameRate.denominator) /
-          frameRate.numerator;
-        concat += `file '${path.replaceAll("'", "'\\''")}'\nduration ${duration.toFixed(6)}\n`;
+  const cursor = new (nativeKernels().PictureCacheExecution)(
+    planned,
+    frameRate,
+  );
+  const verifyRange = useRustPicture() ? verifyPictureRange : verifyLegacyRange;
+  const cancellation = new AbortController();
+  const active = signal
+    ? AbortSignal.any([signal, cancellation.signal])
+    : cancellation.signal;
+  let failure: { reason: unknown } | undefined;
+  async function work() {
+    while (!active.aborted) {
+      const index = cursor.nextRange();
+      if (index == null) return;
+      const { key, startFrame, endFrame } = planned[index]!;
+      try {
+        const { path, reused } = await cache.materialize(
+          key,
+          async (destination) => {
+            checkRenderSignal(active);
+            await encode(startFrame, endFrame, destination, active);
+            await verifyRange(destination, startFrame, endFrame, active);
+            return probeMedia(destination, active);
+          },
+          active,
+        );
+        cursor.complete(index, path, reused);
+        onRange?.({
+          startFrame,
+          endFrame,
+          status: reused ? 'reused' : 'rendered',
+        });
+      } catch (reason) {
+        if (!failure) {
+          failure = { reason };
+          cancellation.abort(reason);
+        }
       }
-      ranges.push(range);
     }
   }
-  return { concat: cursor ? cursor.finish() : concat, ranges };
+  await Promise.all(
+    Array.from({ length: Math.min(workers, planned.length) }, work),
+  );
+  if (failure) throw failure.reason;
+  checkRenderSignal(signal);
+  return cursor.finish();
 }
 
 async function verifyLegacyRange(

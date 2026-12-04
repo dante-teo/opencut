@@ -409,7 +409,7 @@ def main():
         result = test.run("doctor", "doctor")
         assert result["media"]["ready"], result["media"]
         engine = result["media"]["engine"]
-        assert engine["status"] == "available" and engine["protocol"] == 4, engine
+        assert engine["status"] == "available" and engine["protocol"] == 5, engine
         return result["system"]
 
     def optional(name, verify, reason):

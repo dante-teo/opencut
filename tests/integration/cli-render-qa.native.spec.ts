@@ -3048,7 +3048,7 @@ test(
     );
     child.stdin?.end();
     await assert.rejects(closed, (error: Error) => error.cause === cause);
-    assert.throws(() => process.kill(child.pid!, 0), { code: 'ESRCH' });
+    assert.throws(() => process.kill(-child.pid!, 0), { code: 'ESRCH' });
   },
 );
 

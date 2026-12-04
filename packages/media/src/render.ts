@@ -1739,14 +1739,14 @@ async function prepareTimeline(
         delete segmentOptions.maxDimension;
         delete segmentOptions.reusePreviewPicture;
       }
-      const checkSeek = pictureSeekCheck(options.signal);
+      let checkSeek: ReturnType<typeof pictureSeekCheck> | undefined;
       const persisted: PictureRange[] = [];
       const { concat, ranges } = await cachePicture(
         planned,
         pictureCache,
         frameRate,
         options.signal,
-        async (startFrame, endFrame, destination) => {
+        async (startFrame, endFrame, destination, signal) => {
           const staging = renderScratch(
             options.output,
             '.opencut-picture-',
@@ -1756,6 +1756,7 @@ async function prepareTimeline(
             const segment = await prepareTimeline(
               {
                 ...segmentOptions,
+                signal,
                 ...selectPictureInputs(visualClips, transitions, {
                   startFrame,
                   endFrame,
@@ -1765,9 +1766,9 @@ async function prepareTimeline(
               },
               'picture',
               staging,
-              { checkPictureSeek: checkSeek },
+              { checkPictureSeek: (checkSeek ??= pictureSeekCheck(signal)) },
             );
-            await staging.stage(segment, options.signal);
+            await staging.stage(segment, signal);
             const count = endFrame - startFrame;
             const rangeProgress =
               onCompositionRange &&
@@ -1776,7 +1777,7 @@ async function prepareTimeline(
               );
             rangeProgress?.start();
             await runPictureCommand([...segment.args, destination], {
-              signal: options.signal,
+              signal,
               ...(rangeProgress && { onStdout: rangeProgress.chunk }),
               writesFile: true,
               stage: `compositing picture range [${startFrame}, ${endFrame})`,
@@ -1798,7 +1799,9 @@ async function prepareTimeline(
       ).catch((error: unknown) => {
         const change = findSourceChange(error);
         if (change && persisted.length)
-          change.change.completedPictureRanges = persisted;
+          change.change.completedPictureRanges = persisted.sort(
+            (a, b) => a.startFrame - b.startFrame,
+          );
         throw error;
       });
       prepared.pictureRanges = ranges;

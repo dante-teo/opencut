@@ -20,7 +20,7 @@ import {
   trackRenderProcess,
 } from './render-budget.js';
 
-const protocol = 4;
+const protocol = 5;
 const executable = new URL('../dist/opencut-media-engine', import.meta.url);
 const reinstall = 'Reinstall OpenCut or rebuild @opencut/media with Cargo.';
 const maxAudioBytes = 64 * 1024 * 1024;
@@ -96,10 +96,9 @@ function superviseNativeJob(
   let failure: Error | undefined;
   let spawnError: Error | undefined;
   let diagnostics = '';
-  function stop(error?: Error) {
-    failure ??= error;
-    if (closed || child.pid === undefined || stopping) return;
-    stopping = true;
+  let watchdog: ReturnType<typeof setTimeout> | undefined;
+  function killGroup() {
+    if (closed || child.pid === undefined) return;
     try {
       process.kill(-child.pid, 'SIGKILL');
     } catch (cause) {
@@ -111,6 +110,15 @@ function superviseNativeJob(
       }
     }
   }
+  function stop(error?: Error) {
+    failure ??= error;
+    if (closed || child.pid === undefined || stopping) return;
+    stopping = true;
+    // Let the Rust owner reap its codec before taking the group down.
+    owner.destroy();
+    watchdog = setTimeout(killGroup, 1000);
+    watchdog.unref();
+  }
   const cancel = () => stop();
   const untrack = trackRenderProcess(child.pid, stop, true);
   child.on('error', (error) => {
@@ -118,8 +126,9 @@ function superviseNativeJob(
   });
   child.once('exit', (code) => {
     if (code !== 0 && child.pid !== undefined) {
-      // Even if the worker exited, a codec may still hold the job's pipes.
-      stop();
+      // A crashing worker can leave a codec holding its pipes.
+      stopping = true;
+      killGroup();
     }
   });
   child.stderr!.setEncoding('utf8').on('data', (chunk: string) => {
@@ -137,6 +146,7 @@ function superviseNativeJob(
   }>((resolve) => {
     child.once('close', (code, killedBy) => {
       closed = true;
+      clearTimeout(watchdog);
       untrack();
       owner.destroy();
       signal?.removeEventListener('abort', cancel);

@@ -41,12 +41,16 @@ export async function withRenderBudget<T>(
     sampling = true;
     const active = [...children];
     const pids = active.filter(([, child]) => !child.group).map(([pid]) => pid);
-    const selections = [
-      ...(pids.length ? [{ pids }] : []),
-      ...active.flatMap(([pid, child]) =>
-        child.group ? [{ group: pid }] : [],
-      ),
-    ];
+    const groups = active
+      .filter(([, child]) => child.group)
+      .map(([pid]) => pid);
+    const selections =
+      process.platform === 'linux'
+        ? [{ pids, groups }]
+        : [
+            ...(pids.length ? [{ pids }] : []),
+            ...groups.map((group) => ({ group })),
+          ];
     void Promise.all(
       selections.map(
         (selection) =>
@@ -69,8 +73,8 @@ export async function withRenderBudget<T>(
         const failure = new MediaError(
           'Render exceeded its native memory budget.',
         );
-        for (const [pid, { stop }] of active)
-          if (children.has(pid)) stop(failure);
+        for (const [pid, child] of active)
+          if (children.get(pid) === child) child.stop(failure);
       }
     });
   }, 50);

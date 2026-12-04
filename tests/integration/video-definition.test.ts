@@ -232,31 +232,26 @@ export default ${JSON.stringify(definition())};`,
   it('loads trusted TypeScript once per compilation and retains an immutable snapshot across edits', async () => {
     const path = join(directory, 'title.video.ts');
     const input = definition();
+    const loads = join(directory, 'loads.txt');
     const script = (value: VideoDefinition) =>
-      `globalThis.videoDefinitionLoads = (globalThis.videoDefinitionLoads ?? 0) + 1;
+      `import { appendFileSync } from 'node:fs';
+       appendFileSync(${JSON.stringify(loads)}, 'loaded\\n');
        export default ${JSON.stringify(value)};\n`;
-    const state = globalThis as typeof globalThis & {
-      videoDefinitionLoads?: number;
-    };
-    try {
-      await writeFile(path, script(input));
-      const first = await compileVideo(path);
-      expect(Object.isFrozen(first.project.clips[0]?.text)).toBe(true);
-      expect(Object.isFrozen(first.project.tracks)).toBe(true);
-      input.canvas.durationFrames = 720;
-      await writeFile(path, script(input));
-      const plan = await first.resolveRender();
-      expect(plan.frameCount).toBe(600);
-      plan.visualClips[0]!.x = 500;
-      expect((await first.resolveRender()).visualClips[0]?.x).toBe(0);
-      expect(state.videoDefinitionLoads).toBe(1);
-      const second = await compileVideo(path);
-      expect((await second.resolveRender()).frameCount).toBe(720);
-      expect(state.videoDefinitionLoads).toBe(2);
-      expect(await readFile(path, 'utf8')).toBe(script(input));
-    } finally {
-      delete state.videoDefinitionLoads;
-    }
+    await writeFile(path, script(input));
+    const first = await compileVideo(path);
+    expect(Object.isFrozen(first.project.clips[0]?.text)).toBe(true);
+    expect(Object.isFrozen(first.project.tracks)).toBe(true);
+    input.canvas.durationFrames = 720;
+    await writeFile(path, script(input));
+    const plan = await first.resolveRender();
+    expect(plan.frameCount).toBe(600);
+    plan.visualClips[0]!.x = 500;
+    expect((await first.resolveRender()).visualClips[0]?.x).toBe(0);
+    expect(await readFile(loads, 'utf8')).toBe('loaded\n');
+    const second = await compileVideo(path);
+    expect((await second.resolveRender()).frameCount).toBe(720);
+    expect(await readFile(loads, 'utf8')).toBe('loaded\nloaded\n');
+    expect(await readFile(path, 'utf8')).toBe(script(input));
   });
 
   it('refreshes transitive local ESM imports for each SDK build', async () => {
@@ -453,7 +448,7 @@ export default ${JSON.stringify(definition())};`,
   );
 
   it.skipIf(process.platform === 'win32')(
-    'lets a second signal terminate a stalled TypeScript definition',
+    'cancels a stalled TypeScript definition and lets the CLI exit on the first signal',
     async () => {
       const path = join(directory, 'stalled.video.ts');
       const waitForSignal = 'definition is ready';
@@ -461,9 +456,6 @@ export default ${JSON.stringify(definition())};`,
         path,
         `
         setInterval(() => {}, 1000);
-        process.prependOnceListener('SIGTERM', () => {
-          setImmediate(() => console.log('first signal handled'));
-        });
         console.log(${JSON.stringify(waitForSignal)});
         await new Promise(() => {});
       `,
@@ -475,21 +467,19 @@ export default ${JSON.stringify(definition())};`,
       const closed = once(child, 'close');
       const watchdog = setTimeout(() => child.kill('SIGKILL'), 5000);
       let stderr = '';
-      let signals = 0;
+      let cancelled = false;
       child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
         stderr += chunk;
-        if (
-          (signals === 0 && stderr.includes(waitForSignal)) ||
-          (signals === 1 && stderr.includes('first signal handled'))
-        ) {
-          signals++;
+        if (!cancelled && stderr.includes(waitForSignal)) {
+          cancelled = true;
           child.kill('SIGTERM');
         }
       });
       try {
         const [code, signal] = await closed;
-        expect(signal === 'SIGTERM' || code === 143, stderr).toBe(true);
-        expect(signals).toBe(2);
+        expect(signal, stderr).toBeNull();
+        expect(code, stderr).toBe(143);
+        expect(cancelled).toBe(true);
       } finally {
         clearTimeout(watchdog);
         if (child.exitCode === null && child.signalCode === null)

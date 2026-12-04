@@ -17,6 +17,8 @@ import { hashJson } from './video-integrity.js';
 import { clipSpeed } from './clip-timing.js';
 import type { RationalTime } from './time.js';
 
+export type { VideoSourceProbes } from './video-assets.js';
+
 type ThumbnailSource = {
   path: string;
   stream: number;

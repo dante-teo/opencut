@@ -145,11 +145,12 @@ interface Kernels {
     planned: FrameRange[],
     rate: Time,
   ) => {
-    commit(
-      path: string,
-      reused: boolean,
-    ): FrameRange & { status: 'reused' | 'rendered' };
-    finish(): string;
+    nextRange(): number | null;
+    complete(index: number, path: string, reused: boolean): void;
+    finish(): {
+      concat: string;
+      ranges: (FrameRange & { status: 'reused' | 'rendered' })[];
+    };
   };
   PictureCompositor: new (
     width: number,

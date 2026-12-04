@@ -28,6 +28,7 @@ import type {
   VideoProcessingOptions,
 } from './video-processing.js';
 
+const maxStoredProbes = 256;
 export type VideoSourceProbes = Map<
   string,
   {
@@ -275,9 +276,12 @@ async function probeAsset(
     record?.(identifyVideoInput(canonical, 'media'));
     const probe = recipe ? probeRecipeMedia : probeMedia;
     let entry = probes?.get(canonical);
-    if (identity && entry?.identity !== identity) {
-      entry = { identity };
-      probes?.set(canonical, entry);
+    if (identity && probes) {
+      if (entry?.identity !== identity) entry = { identity };
+      probes.delete(canonical);
+      probes.set(canonical, entry);
+      if (probes.size > maxStoredProbes)
+        probes.delete(probes.keys().next().value!);
     }
     const mode = recipe ? 'recipe' : 'standard';
     const pending = entry?.[mode] ?? probe(canonical, signal);

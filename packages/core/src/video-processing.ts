@@ -182,6 +182,32 @@ export async function processVideoRecipes(
     if (plan && missing(error)) return directory;
     throw error;
   });
+  const fingerprints = new Map<
+    string,
+    Promise<Awaited<ReturnType<typeof fingerprintFile>>>
+  >();
+  async function sourceDigest(input: IdentifiedMedia) {
+    assertCurrent(input);
+    const saved = recovery?.sources.get(input.metadata.path);
+    let pending = fingerprints.get(input.identity);
+    if (!pending) {
+      pending =
+        saved?.identity === input.identity
+          ? Promise.resolve(saved)
+          : fingerprintFile(input.metadata.path, processingSignal);
+      fingerprints.set(input.identity, pending);
+    }
+    const digest = await pending;
+    assertCurrent(input);
+    if (digest.identity !== input.identity)
+      throw new SourceChangedError(
+        input.metadata.path,
+        'recipe fingerprinting',
+        input.identity,
+        digest.identity,
+      );
+    return digest.sha256;
+  }
   const jobs = pending.values();
   await Promise.all(
     Array.from({ length: Math.min(concurrency, pending.length) }, async () => {
@@ -195,6 +221,7 @@ export async function processVideoRecipes(
             limits,
             admit,
             processingSignal,
+            sourceDigest,
             options.onProgress,
             recovery,
             plan,
@@ -223,6 +250,7 @@ async function processRecipe(
   limits: ProcessingLimits,
   admit: ReturnType<typeof recipeAdmission>,
   signal: AbortSignal,
+  sourceDigest: (input: IdentifiedMedia) => Promise<string>,
   onProgress?: VideoProcessingOptions['onProgress'],
   recovery?: RecipeRecovery,
   plan?: RecipeCachePlan,
@@ -232,13 +260,7 @@ async function processRecipe(
   // A partial final packet affects ffprobe's average, but not the cadence of
   // an interpolation result or subsequent steps that preserve its frame rate.
   let declaredCadence: number | null = null;
-  const saved = recovery?.sources.get(input.metadata.path);
-  let dependency = (
-    saved?.identity === input.identity
-      ? saved
-      : await fingerprintFile(input.metadata.path, signal)
-  ).sha256;
-  assertCurrent(input);
+  let dependency = await sourceDigest(input);
   for (const [index, { parameters }] of steps.entries()) {
     if (parameters.type === 'beauty' && !isActiveBeautyStep(parameters))
       continue;

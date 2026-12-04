@@ -1,19 +1,20 @@
 mod audio;
 mod audio_packets;
 mod dialogue;
+mod owned_codec;
 mod packets;
 mod picture_render;
 mod probe_records;
 mod video;
 
 use std::error::Error;
-use std::io::{self, BufWriter, Read, Write};
+use std::io::{self, BufWriter, Write};
 use std::path::PathBuf;
 use std::process::{self, ChildStdout, Command, Stdio};
 
 use serde::Deserialize;
 
-const PROTOCOL: u32 = 4;
+const PROTOCOL: u32 = 5;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 #[derive(Deserialize)]
@@ -95,18 +96,18 @@ fn process_output<T>(
     consume: impl FnOnce(ChildStdout) -> Result<T>,
 ) -> Result<T> {
     let tool = command.get_program().to_string_lossy().into_owned();
-    let mut child = command.spawn().map_err(|err| {
+    let output = owned_codec::start(&mut command).map_err(|err| {
         if err.kind() == io::ErrorKind::NotFound {
             format!("Required executable '{tool}' was not found on PATH. Install FFmpeg/ffprobe manually to use media commands.")
         } else {
             format!("Cannot start {tool}: {err}")
         }
     })?;
-    let result = consume(child.stdout.take().expect("piped stdout"));
+    let result = consume(output.expect("piped stdout"));
     if result.is_err() {
-        let _ = child.kill();
+        owned_codec::stop();
     }
-    let status = child.wait()?;
+    let status = owned_codec::wait()?;
     let value = result?;
     if !status.success() {
         return Err(format!("{tool} failed ({status}).").into());
@@ -121,45 +122,6 @@ fn application_version() -> Result<String> {
     }
     let manifest: Manifest = serde_json::from_str(include_str!("../../../package.json"))?;
     Ok(manifest.version)
-}
-
-#[cfg(unix)]
-fn watch_owner_input(mut owner: impl Read + Send + 'static) -> Result<()> {
-    // Node starts a fresh session. Reject a shared group before starting the
-    // guard, so a direct invocation cannot signal the caller's other jobs.
-    let pid = process::id() as libc::pid_t;
-    if unsafe { libc::getpgrp() } != pid {
-        return Err("OpenCut media jobs require a private process group.".into());
-    }
-    std::thread::Builder::new()
-        .name("opencut-owner".into())
-        .spawn(move || {
-            // Codec streams use a separate owner pipe so normal raw stdin
-            // EOF can still flush the encoder.
-            let _ = owner.read(&mut [0]);
-            unsafe { libc::killpg(pid, libc::SIGKILL) };
-        })?;
-    Ok(())
-}
-
-#[cfg(unix)]
-fn watch_owner(raw_codec: bool) -> Result<()> {
-    if raw_codec {
-        use std::os::fd::FromRawFd;
-        const OWNER_FD: libc::c_int = 3;
-        if unsafe { libc::fcntl(OWNER_FD, libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
-            return Err(std::io::Error::last_os_error().into());
-        }
-        // Node reserves descriptor three for this worker's owner pipe.
-        watch_owner_input(unsafe { std::fs::File::from_raw_fd(OWNER_FD) })
-    } else {
-        watch_owner_input(io::stdin())
-    }
-}
-
-#[cfg(not(unix))]
-fn watch_owner(_: bool) -> Result<()> {
-    Err("The OpenCut native media engine requires a Unix process group.".into())
 }
 
 fn run() -> Result<()> {
@@ -182,7 +144,7 @@ fn run() -> Result<()> {
                 )
                 .into());
             }
-            watch_owner(matches!(&request.job, Job::PictureCodec { .. }))?;
+            owned_codec::watch_owner(matches!(&request.job, Job::PictureCodec { .. }))?;
             let limit = request.max_allocation_bytes;
             let mut output = BufWriter::with_capacity(64 * 1024, io::stdout().lock());
             match request.job {

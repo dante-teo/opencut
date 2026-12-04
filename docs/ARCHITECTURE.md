@@ -63,7 +63,10 @@ intermediates for transformed layers and bounded overlapping stacks.
 
 Picture cache entries are materialized in timeline order through the shared
 media cache transaction. Rust verifies the packet count of new ranges and
-builds the lossless playlist. The legacy reference uses the same
+builds the lossless playlist in timeline order. A range worker takes the next
+pending range as soon as its current range is verified, even when an earlier
+range is still rendering. A failed range stops admission and cancels active
+siblings before cleanup. The legacy reference uses the same
 materialization flow and produces compatible cache entries and delivery
 reports.
 
@@ -94,9 +97,11 @@ The frame index carries integer PTS, duration, and relative presentation ticks
 with a 32 MiB limit. Node owns each completed response and retains it for the
 caller or existing cache. The Rust worker and its codec share a private process
 group. Node enforces cancellation and timeouts, can sample that group's memory
-under the render budget, and keeps an owner pipe open. If the parent exits, EOF
-stops the group. If the worker fails, Node stops its codec subprocess. Tool
-diagnostics remain on stderr.
+under the render budget, and keeps an owner pipe open. Linux measures the
+active process groups and standalone workers in one process-table sample.
+On cancellation or parent exit, owner-pipe EOF makes the Rust worker stop
+and reap its codec. A watchdog terminates the private process group if
+work fails to stop. Tool diagnostics remain on stderr.
 
 A short-lived executable fits these jobs because each consumes one
 prepared source and produces a bounded result. It links against the
@@ -121,7 +126,8 @@ are checked before publication. Still frames, short windows, and full playback
 reuse the same pinned source files for each revision. The browser can keep a
 previous generation in view while a candidate resolves. Each tab switches its
 media, timeline, and playback position together once the matching still or
-audio/video window is ready.
+audio/video window is ready. The adapter reserves storage before copying a
+snapshot and shares prepared probes for retained, identity-checked sources.
 
 Rust compares the old and new timelines using item IDs, placements, and source
 ranges. The browser uses that comparison to animate the timeline when it

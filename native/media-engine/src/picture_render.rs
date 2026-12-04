@@ -44,7 +44,7 @@ pub fn codec(
     max_file_bytes: Option<u64>,
 ) -> Result<()> {
     let mut command = ffmpeg(allocation, max_file_bytes)?;
-    let status = command
+    command
         .args(args)
         .stdin(if input {
             Stdio::inherit()
@@ -52,8 +52,9 @@ pub fn codec(
             Stdio::null()
         })
         .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .status()?;
+        .stderr(Stdio::inherit());
+    crate::owned_codec::start(&mut command)?;
+    let status = crate::owned_codec::wait()?;
     if !status.success() {
         return Err(format!("FFmpeg picture codec failed ({status}).").into());
     }
