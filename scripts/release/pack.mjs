@@ -162,13 +162,33 @@ function stageRustLicenses(path) {
     ]),
   );
   const output = join(path, 'licenses', 'rust');
-  // These crates omit the repository's MIT license from their crates.io archives.
-  const napiWithoutLicense = new Set([
-    'napi@2.16.17',
-    'napi-build@2.1.3',
-    'napi-derive@2.16.13',
-    'napi-derive-backend@1.0.75',
-    'napi-sys@2.4.0',
+  // Upstream MIT licenses for pinned crates with no license in the crates.io archive.
+  const missingCrateLicenses = new Map([
+    [
+      'https://github.com/napi-rs/napi-rs',
+      {
+        file: 'napi-rs.txt',
+        crates: new Set([
+          'napi@2.16.17',
+          'napi-build@2.1.3',
+          'napi-derive@2.16.13',
+          'napi-derive-backend@1.0.75',
+          'napi-sys@2.4.0',
+        ]),
+      },
+    ],
+    [
+      'https://github.com/madsmtm/objc2',
+      {
+        // All three published commits have the same upstream LICENSE.md blob.
+        file: 'objc2.txt',
+        crates: new Set([
+          'objc2@0.6.5',
+          'objc2-encode@4.1.0',
+          'objc2-foundation@0.3.2',
+        ]),
+      },
+    ],
   ]);
   mkdirSync(output, { recursive: true });
   for (const dependency of packages.filter(({ source }) => source !== null)) {
@@ -186,14 +206,14 @@ function stageRustLicenses(path) {
     );
     if (dependency.license_file) licenses.add(dependency.license_file);
     if (!licenses.size) {
+      const fallback = missingCrateLicenses.get(dependency.repository);
       if (
-        dependency.repository !== 'https://github.com/napi-rs/napi-rs' ||
         dependency.license !== 'MIT' ||
-        !napiWithoutLicense.has(`${dependency.name}@${dependency.version}`)
+        !fallback?.crates.has(`${dependency.name}@${dependency.version}`)
       )
         throw new Error('Missing Rust license files for ' + dependency.name);
       copyFileSync(
-        join(import.meta.dirname, 'licenses/napi-rs.txt'),
+        join(import.meta.dirname, 'licenses', fallback.file),
         join(target, 'LICENSE'),
       );
     }
