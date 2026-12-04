@@ -65,6 +65,9 @@ and finds keyframe segments. Render planning and source review share the exact
 source mapping before converting to FFmpeg's integer nanosecond clock.
 The media adapter validates retimed ranges and audio fades in Rust against
 the same rational render clock used by preflight and execution.
+During execution, the Rust kernel plans each audio clip's timeline and source
+sample windows, fade edges, and gain keyframes in one batch. Dialogue analysis,
+the wet mix and the comparison mix read those same 48 kHz positions.
 TypeScript shares the interpolation and easing
 functions with the authoring and graphics code. The addon applies color grades
 directly to the renderer's RGBA buffer and preserves the alpha channel. It also

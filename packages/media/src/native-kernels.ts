@@ -45,6 +45,16 @@ type RenderCanvas = {
   frameRate: Time;
 };
 
+export interface AudioSampleWindow {
+  timelineStart: number;
+  timelineEnd: number;
+  sourceStart: number;
+  sourceEnd: number;
+  attack: number;
+  release: number;
+  gainSamples: readonly number[];
+}
+
 interface Kernels {
   sampleProcessMemory(
     pids: readonly number[],
@@ -69,6 +79,19 @@ interface Kernels {
     >[],
     rate: Time,
   ): boolean;
+  planAudioSampleWindows(
+    clips: readonly Pick<
+      AudioRenderClip,
+      | 'timelineStartFrame'
+      | 'sourceStartFrame'
+      | 'frameCount'
+      | 'retiming'
+      | 'fadeIn'
+      | 'fadeOut'
+      | 'gainKeys'
+    >[],
+    rate: Time,
+  ): AudioSampleWindow[];
   SourceFileWatch: new (
     path: string,
     changed: () => void,

@@ -149,6 +149,93 @@ describe('Rust render kernels', () => {
       expect(validRenderClocks([{ ...retiming, speed }], [], rate)).toBe(false);
     }
   });
+
+  it('plans audio clip boundaries, fades and keyframes on one exact sample grid', () => {
+    const { planAudioSampleWindows } = nativeKernels();
+    const time = (numerator: number, denominator = 1) => ({
+      numerator,
+      denominator,
+    });
+    const offset = time(1, 96000);
+    const nearFrame = time(
+      Number.MAX_SAFE_INTEGER - 1,
+      Number.MAX_SAFE_INTEGER,
+    );
+    const sample = (a: ReturnType<typeof time>, b = time(0), sign = 1n) => {
+      const denominator = BigInt(a.denominator) * BigInt(b.denominator);
+      const numerator =
+        BigInt(a.numerator) * BigInt(b.denominator) +
+        sign * BigInt(b.numerator) * BigInt(a.denominator);
+      return Number((96000n * numerator + denominator) / (2n * denominator));
+    };
+    for (const rate of [time(24), time(30000, 1001), time(60000, 1001)]) {
+      const clips = Array.from({ length: 128 }, (_, index) => {
+        const frame = index * 7;
+        const retiming =
+          index % 2
+            ? {
+                timelineStart: time(frame + 1, 96000),
+                timelineEnd: time(frame + 96001, 96000),
+                sourceIn: nearFrame,
+                sourceOut: time(3, 2),
+                speed: time(1, 2),
+              }
+            : undefined;
+        return {
+          frameCount: 35,
+          timelineStartFrame: frame,
+          sourceStartFrame: frame + 19,
+          ...(retiming && { retiming }),
+          fadeIn: { duration: offset, from: 0, to: 1 },
+          fadeOut: { duration: nearFrame, from: 1, to: 0 },
+          gainKeys: [
+            { time: offset, value: 0.3 },
+            { time: time(1, 7), value: 1 },
+          ],
+        };
+      });
+      const planned = planAudioSampleWindows(clips, rate);
+      const frameTime = (frame: number) =>
+        time(frame * rate.denominator, rate.numerator);
+      for (const [index, clip] of clips.entries()) {
+        const start =
+          clip.retiming?.timelineStart ?? frameTime(clip.timelineStartFrame);
+        const end =
+          clip.retiming?.timelineEnd ??
+          frameTime(clip.timelineStartFrame + clip.frameCount);
+        const timelineStart = sample(start);
+        const timelineEnd = sample(end);
+        const sourceStart = sample(
+          clip.retiming?.sourceIn ?? frameTime(clip.sourceStartFrame),
+        );
+        expect(planned[index]).toEqual({
+          timelineStart,
+          timelineEnd,
+          sourceStart,
+          sourceEnd: clip.retiming
+            ? sample(clip.retiming.sourceOut)
+            : sourceStart + timelineEnd - timelineStart,
+          attack: sample(start, offset) - timelineStart,
+          release: sample(end, nearFrame, -1n) - timelineStart,
+          gainSamples: clip.gainKeys.map(
+            ({ time }) => sample(start, time) - timelineStart,
+          ),
+        });
+      }
+    }
+    expect(() =>
+      planAudioSampleWindows(
+        [
+          {
+            timelineStartFrame: 0,
+            sourceStartFrame: Number.MAX_SAFE_INTEGER,
+            frameCount: 1,
+          },
+        ],
+        time(24),
+      ),
+    ).toThrow(/exact 48 kHz sample grid/);
+  });
 });
 
 describe('Rust export and revision kernels', () => {

@@ -16,6 +16,7 @@ import {
   audioSampleAtFrame,
   buildAudioGraph,
   centeredChannelWarnings,
+  planAudioSamples,
 } from './audio-graph.js';
 import type { AudioRenderClip } from './audio-graph.js';
 import { decodeStillFrame } from './frame.js';
@@ -1897,9 +1898,14 @@ async function prepareTimeline(
         args.push('-i', result.path);
         audioMap = `${input++}:a:0`;
       } else {
+        const windows = planAudioSamples(music.options);
         if (scratch)
           warnings.push(
-            ...(await centeredChannelWarnings(music.options, readSource)),
+            ...(await centeredChannelWarnings(
+              music.options,
+              readSource,
+              windows,
+            )),
           );
         analysis?.update(outputFrameCount);
         audioStage = 'audio source snapshot';
@@ -1908,6 +1914,7 @@ async function prepareTimeline(
           {
             filters,
             readSource,
+            windows,
             inputPathFor: snapshotAudio ?? inputPathFor,
             openInput: (clip, path) => {
               const existing = inputs.get(clip.clipId);

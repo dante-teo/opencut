@@ -214,8 +214,9 @@ file path relative to the authored definition. See the
   frame ranges, packet reuse and soundtrack decision before rendering to a
   new output. After a ripple, `sourceStartFrame` in a copy range identifies
   its baseline position. An eligible revision reads a private baseline copy
-  and verifies timestamps on the actual segments and delivery. Use `--fallback` when a full picture render is
-  acceptable. Keep the new MP4 and its adjacent report for the next baseline.
+  and verifies timestamps on the actual segments and delivery. Use `--fallback`
+  when a full picture render is acceptable. Keep the new MP4 and its adjacent
+  report for the next baseline.
   Use a successful revision report to sample splice joins with
   `preview contact-sheet --around picture`.
   [Local picture revisions](../../docs/CLI.md#local-picture-revisions)

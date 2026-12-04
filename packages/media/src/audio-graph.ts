@@ -8,6 +8,8 @@ import { audioSourceDuration, audioSourceSeek } from './probe.js';
 import type { MediaMetadata } from './probe.js';
 import { MediaError, runMediaTool } from './process.js';
 import type { VideoTimelineOptions } from './render.js';
+import { nativeKernels } from './native-kernels.js';
+import type { AudioSampleWindow } from './native-kernels.js';
 
 type Rational = RenderTimeMapping['sourceIn'];
 
@@ -46,15 +48,31 @@ export interface AudioRenderClip {
   padAudio?: true;
 }
 
+export type AudioSampleLookup = (clip: AudioRenderClip) => AudioSampleWindow;
+
+export function planAudioSamples({
+  audioClips = [],
+  frameRate,
+}: Pick<VideoTimelineOptions, 'audioClips' | 'frameRate'>): AudioSampleLookup {
+  const windows = audioClips.length
+    ? nativeKernels().planAudioSampleWindows(audioClips, frameRate)
+    : [];
+  const byClip = new Map(
+    audioClips.map((clip, index) => [clip, windows[index]!]),
+  );
+  return (clip) => byClip.get(clip)!;
+}
+
 const centeredMono = 'pan=stereo|c0=0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1';
 
 /** Check a bounded source excerpt for sustained loss when summing two channels. */
 export async function centeredChannelWarnings(
   options: Pick<
     VideoTimelineOptions,
-    'audioClips' | 'frameRate' | 'signal' | 'snapshotSource'
+    'audioClips' | 'signal' | 'snapshotSource'
   >,
   readSource: (clip: AudioRenderClip) => Promise<MediaMetadata>,
+  samples: AudioSampleLookup,
 ) {
   const warnings: string[] = [];
   for (const clip of options.audioClips ?? []) {
@@ -63,10 +81,10 @@ export async function centeredChannelWarnings(
     const source = await readSource(clip);
     if (source.audio?.channels !== 2) continue;
     const path = await (options.snapshotSource?.(source.path) ?? source.path);
-    const { start, end } = audioSourceSamples(clip, options.frameRate);
-    const duration = Math.min(6, (end - start) / 48000);
+    const { sourceStart, sourceEnd } = samples(clip);
+    const duration = Math.min(6, (sourceEnd - sourceStart) / 48000);
     if (duration <= 0) continue;
-    const seek = audioSourceSeek(source, start / 48000);
+    const seek = audioSourceSeek(source, sourceStart / 48000);
     let levels: number[] = [];
     await runMediaTool(
       'ffmpeg',
@@ -153,41 +171,10 @@ function gainExpression(keys: { sample: number; value: number }[]) {
 export function audioSampleAtFrame(
   frame: number,
   rate: VideoTimelineOptions['frameRate'],
-  offset?: Rational,
-  sign = 1n,
 ) {
-  const scale = BigInt(offset?.denominator ?? 1);
-  const divisor = BigInt(rate.numerator) * scale;
-  const n =
-    (BigInt(frame) * BigInt(rate.denominator) * scale +
-      sign * BigInt(offset?.numerator ?? 0) * BigInt(rate.numerator)) *
-    48000n;
+  const divisor = BigInt(rate.numerator);
+  const n = BigInt(frame) * BigInt(rate.denominator) * 48000n;
   return Number((2n * n + divisor) / (2n * divisor));
-}
-const sampleTime = (time: Rational, offset?: Rational, sign = 1n) =>
-  audioSampleAtFrame(
-    time.numerator,
-    { numerator: time.denominator, denominator: 1 },
-    offset,
-    sign,
-  );
-export function audioClipSample(
-  frameRate: VideoTimelineOptions['frameRate'],
-  clip: AudioRenderClip,
-  edge: 'start' | 'end',
-  fade?: Rational,
-) {
-  const sign = edge === 'start' ? 1n : -1n;
-  if (clip.retiming) {
-    const time =
-      edge === 'start'
-        ? clip.retiming.timelineStart
-        : clip.retiming.timelineEnd;
-    return sampleTime(time, fade, sign);
-  }
-  const frame =
-    clip.timelineStartFrame + (edge === 'start' ? 0 : clip.frameCount);
-  return audioSampleAtFrame(frame, frameRate, fade, sign);
 }
 
 export interface StagedDialogue {
@@ -197,21 +184,6 @@ export interface StagedDialogue {
   fadeOut: { offset: number; length: number } | undefined;
   toneDb: number;
   gain: MixGainPoint[];
-}
-
-export function audioSourceSamples(
-  clip: AudioRenderClip,
-  frameRate: VideoTimelineOptions['frameRate'],
-) {
-  const start = clip.retiming
-    ? sampleTime(clip.retiming.sourceIn)
-    : audioSampleAtFrame(clip.sourceStartFrame, frameRate);
-  const end = clip.retiming
-    ? sampleTime(clip.retiming.sourceOut)
-    : start +
-      audioClipSample(frameRate, clip, 'end') -
-      audioClipSample(frameRate, clip, 'start');
-  return { start, end };
 }
 
 function mixCurve(keys: MixGainPoint[], offset = 0) {
@@ -267,11 +239,13 @@ export async function buildAudioGraph(
     readSource,
     inputPathFor,
     openInput,
+    windows = planAudioSamples(options),
   }: {
     filters: string[];
     readSource: (clip: AudioRenderClip) => Promise<MediaMetadata>;
     inputPathFor: (path: string) => string | Promise<string>;
     openInput: (clip: AudioRenderClip, path: string) => number;
+    windows?: AudioSampleLookup;
   },
   {
     total: totalSamples,
@@ -294,11 +268,6 @@ export async function buildAudioGraph(
     ? mix?.bypassChannelMode
     : options.audioComparison === 'before';
   const musicKeys = mix?.music;
-  const timelineSample = (
-    clip: AudioRenderClip,
-    edge: 'start' | 'end',
-    fade?: Rational,
-  ) => audioClipSample(frameRate, clip, edge, fade);
   const audioLabels = ['[silence]'];
   const musicLabels: string[] = [];
   if (!isolate)
@@ -340,32 +309,23 @@ export async function buildAudioGraph(
     }
     return filters.length ? filters.join(',') + ',' : '';
   };
-  const envelope = (
-    clip: AudioRenderClip,
-    start: number,
-    end: number,
-    pre = 0,
-  ) => {
+  const envelope = (clip: AudioRenderClip, pre = 0) => {
+    const { timelineStart, timelineEnd, attack, release, gainSamples } =
+      windows(clip);
+    const length = timelineEnd - timelineStart;
     const filters: string[] = [];
-    if (clip.fadeIn) {
-      const length =
-        timelineSample(clip, 'start', clip.fadeIn.duration) - start;
-      if (length > 0)
-        filters.push(
-          `afade=t=in:ss=${pre}:ns=${length}:c=tri:silence=${clip.fadeIn.from}:unity=${clip.fadeIn.to}`,
-        );
-    }
-    if (clip.fadeOut) {
-      const release = timelineSample(clip, 'end', clip.fadeOut.duration);
-      if (end > release)
-        filters.push(
-          `afade=t=out:ss=${release - start + pre}:ns=${end - release}:c=tri:silence=${clip.fadeOut.to}:unity=${clip.fadeOut.from}`,
-        );
-    }
+    if (clip.fadeIn && attack > 0)
+      filters.push(
+        `afade=t=in:ss=${pre}:ns=${attack}:c=tri:silence=${clip.fadeIn.from}:unity=${clip.fadeIn.to}`,
+      );
+    if (clip.fadeOut && length > release)
+      filters.push(
+        `afade=t=out:ss=${release + pre}:ns=${length - release}:c=tri:silence=${clip.fadeOut.to}:unity=${clip.fadeOut.from}`,
+      );
     filters.push(`volume=${clip.muted ? 0 : clip.volume}`);
     if (clip.gainKeys?.length) {
-      const keys = clip.gainKeys.map(({ time, value }) => ({
-        sample: timelineSample(clip, 'start', time) - start + pre,
+      const keys = clip.gainKeys.map(({ value }, index) => ({
+        sample: gainSamples[index]! + pre,
         value,
       }));
       const expression = gainExpression(keys);
@@ -389,13 +349,12 @@ export async function buildAudioGraph(
     const center = first.channelMode === 'mono-center' && !bypassChannelMode;
     const staged = mix?.dialogue?.get(first.clipId);
     if (staged) {
-      const start = timelineSample(first, 'start');
-      const end = timelineSample(first, 'end');
+      const { timelineStart } = windows(first);
       const input = openInput(first, staged.path);
       const chain = [
         ...(center ? [centeredMono] : []),
         ...toneMatchFilters(staged.toneDb),
-        envelope(first, start, end, staged.pre),
+        envelope(first, staged.pre),
       ];
       if (staged.gain.length) chain.push(mixCurve(staged.gain, staged.pre));
       for (const [edge, fade] of [
@@ -406,7 +365,7 @@ export async function buildAudioGraph(
           chain.push(
             `afade=t=${edge}:ss=${fade.offset}:ns=${fade.length}:c=qsin`,
           );
-      chain.push(`adelay=${start - staged.pre}S:all=1`);
+      chain.push(`adelay=${timelineStart - staged.pre}S:all=1`);
       filters.push(`[${input}:a:0]${chain.join(',')}[a${index}]`);
       audioLabels.push(`[a${index}]`);
       continue;
@@ -441,21 +400,18 @@ export async function buildAudioGraph(
         `Clip '${last.clipId}' source out exceeds the current audio duration or its duration is unknown. Re-import the media and trim to a known audio range.`,
       );
     const pieces = run
-      .map((clip) => ({
-        clip,
-        start: timelineSample(clip, 'start'),
-        end: timelineSample(clip, 'end'),
-      }))
+      .map((clip) => {
+        const { timelineStart: start, timelineEnd: end } = windows(clip);
+        return { clip, start, end };
+      })
       .filter(({ start, end }) => end > start);
     if (!pieces.some(({ clip }) => !clip.muted && clip.volume > 0)) continue;
 
     const start = pieces[0]!.start;
     const count =
       pieces.at(-1)!.end - start + (isolate?.pre ?? 0) + (isolate?.post ?? 0);
-    const sourceStart =
-      audioSourceSamples(first, frameRate).start - (isolate?.pre ?? 0);
-    const sourceEnd =
-      audioSourceSamples(last, frameRate).end + (isolate?.post ?? 0);
+    const sourceStart = windows(first).sourceStart - (isolate?.pre ?? 0);
+    const sourceEnd = windows(last).sourceEnd + (isolate?.post ?? 0);
     if (sourceEnd <= sourceStart) continue;
     const audioInput = openInput(first, await inputPathFor(source.path));
     const speed = first.retiming ? seconds(first.retiming.speed) : 1;
@@ -490,12 +446,7 @@ export async function buildAudioGraph(
     const delay = `adelay=${start}S:all=1[a${index}]`;
     if (pieces.length === 1) {
       const piece = pieces[0]!;
-      filters.push(
-        inputFilter +
-          envelope(piece.clip, piece.start, piece.end) +
-          ',' +
-          delay,
-      );
+      filters.push(inputFilter + envelope(piece.clip) + ',' + delay);
     } else {
       // Route each sample to its piece once, apply that piece's envelope, then
       // join on the sample clock before mixing with other tracks.
@@ -511,7 +462,7 @@ export async function buildAudioGraph(
         filters.push(
           labels[i]! +
             'asettb=1/48000,asetpts=N,' +
-            envelope(piece.clip, piece.start, piece.end) +
+            envelope(piece.clip) +
             label,
         );
         return label;
