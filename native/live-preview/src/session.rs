@@ -229,7 +229,7 @@ enum Registration {
 }
 
 enum AdapterState {
-    Running(Adapter),
+    Running(Box<Adapter>),
     Draining {
         restart: bool,
     },
@@ -278,7 +278,7 @@ pub struct Service {
 impl Session {
     pub fn start(launch: Launch, paths: Vec<PathBuf>, session_id: String) -> io::Result<Service> {
         let (mut session, changes) = Self::new(launch, paths, session_id)?;
-        session.adapter = AdapterState::Running(Adapter::start(&session.launch)?);
+        session.adapter = AdapterState::Running(Box::new(Adapter::start(&session.launch)?));
         let updates = session.updates.subscribe();
         let resources = session.resources.clone();
         let (controls, control_rx) = mpsc::channel(64);
@@ -1023,7 +1023,7 @@ impl Session {
                 return;
             }
             AdapterState::Offline => match Adapter::start(&self.launch) {
-                Ok(adapter) => self.adapter = AdapterState::Running(adapter),
+                Ok(adapter) => self.adapter = AdapterState::Running(Box::new(adapter)),
                 Err(error) => {
                     self.report(self.snapshot.generation, error.to_string(), true);
                     return;
@@ -1556,7 +1556,7 @@ mod tests {
             directory: temp.path().into(),
         };
         let (mut session, _) = Session::new(launch, vec![], "test".into()).unwrap();
-        session.adapter = AdapterState::Running(Adapter::start(&session.launch).unwrap());
+        session.adapter = AdapterState::Running(Box::new(Adapter::start(&session.launch).unwrap()));
         resolve_revision(&mut session, 1);
         let lease = session.revisions[&1].clip_leases.clone();
         let source = temp.path().join("adapter/source.mp4");
