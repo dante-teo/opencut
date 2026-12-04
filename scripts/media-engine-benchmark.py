@@ -132,6 +132,32 @@ def make_projects(cases):
                 for track in range(4)
             ],
         })
+    if "held-overlay" in cases:
+        Path("overlay.svg").write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180">'
+            '<rect x="12" y="10" width="288" height="152" rx="10" fill="#ec38ab" opacity=".57"/>'
+            '<circle cx="88" cy="60" r="34" fill="#feda29" opacity=".34"/></svg>',
+            encoding="utf-8",
+        )
+        ffmpeg("-f", "lavfi", "-i", "color=0x81beed@0.43:s=160x96,format=rgba",
+               "-frames:v", "1", "-threads", "1", "overlay.png")
+        write_definition(Path("held-overlay.video.ts"), {
+            "canvas": {"width": 1920, "height": 1080, "frameRate": 24, "durationFrames": 72},
+            "assets": {
+                "panel": {"kind": "graphic", "renderer": "svg", "path": "overlay.svg"},
+                "image": {"kind": "image", "path": "overlay.png"},
+            },
+            "tracks": [
+                {"id": f"overlay-{track}", "type": "video", "clips": [
+                    {"asset": ("panel", "image")[track % 2], "at": index * 24,
+                     "duration": 24,
+                     "visual": {"x": track * 185 - 300, "y": track * 77 - 106,
+                                "scale": 0.55, "rotation": 3 + track * 7}}
+                    for index in range(3)
+                ]}
+                for track in range(4)
+            ],
+        })
 
 
 def authoring_benchmark(work, runs):
@@ -525,10 +551,11 @@ def benchmark(entry, repeats, work, cases):
                     "render", "media.video.ts", "--encoder", "software",
                     "--quality", "fast", "--width", width, "--height", height,
                 ], "mp4")
-        if "held-transform" in cases:
-            run("held-transform", repeat, [
-                "render", "held-transform.video.ts", "--encoder", "software", "--quality", "fast",
-            ], "mp4")
+        for held in ("held-transform", "held-overlay"):
+            if held in cases:
+                run(held, repeat, [
+                    "render", held + ".video.ts", "--encoder", "software", "--quality", "fast",
+                ], "mp4")
         if "portrait-render" in cases:
             for name, width, height in [("1080p", "1080", "1920"), ("4K", "2160", "3840")]:
                 run(name + "-portrait", repeat, [
@@ -566,6 +593,7 @@ def benchmark(entry, repeats, work, cases):
     fixtures = {}
     for name in ("tōne.wav", "plate.mp4", "long.mp4", "spectrum.video.ts", "media.video.ts", "held-transform.video.ts",
                  "portrait.mp4", "portrait.video.ts", "cancellation.video.ts", "codec-waits.video.ts",
+                 "held-overlay.video.ts", "overlay.png", "overlay.svg",
                  "authoring.video.ts", "local.ts", "maximum.video.ts", "embedded.mp4"):
         file = work / name
         if file.is_file():
@@ -588,7 +616,8 @@ def main():
     parser.add_argument("--cli", type=Path, default=ROOT / "apps/cli/dist/index.js")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--case", action="append", choices=(*CASES, "timeline-samples", "watch-idle",
-                        "render-process-starts", "render-cancellation", "held-transform", "portrait-render", "codec-waits"),
+                        "render-process-starts", "render-cancellation", "held-transform", "held-overlay",
+                        "portrait-render", "codec-waits"),
                         help="Select a workload. Repeat to run several (default: core workloads).")
     args = parser.parse_args()
     if args.runs < 1:

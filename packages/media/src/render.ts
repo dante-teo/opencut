@@ -1061,8 +1061,13 @@ async function prepareTimeline(
   const transformsLayer = (clip: VisualTimelineClip) =>
     !!(clip.grade || clip.crop) ||
     usesLayerTransform(clip.rotation, !!clip.animation);
-  const heldTextPng = (clip: VisualTimelineClip) =>
-    useRustPicture() && !!clip.text && !clip.animation;
+  const heldLayerPng = (clip: VisualTimelineClip) => {
+    if (!useRustPicture() || clip.animation) return false;
+    if (clip.text || clip.freezeFrame) return true;
+    if (clip.graphic) return clip.graphic.durationFrames === undefined;
+    const source = sources.get(clip.path);
+    return source !== undefined && isStillImage(source);
+  };
   const rasterize = (
     clip: VisualTimelineClip & { text: TextLayer },
     transformed = transformsLayer(clip),
@@ -1132,11 +1137,11 @@ async function prepareTimeline(
       for (const clip of visibleClips) {
         if (requiresFfv1) break;
         if (!overlapsRange(clip)) continue;
+        if (heldLayerPng(clip)) continue;
         requiresFfv1 =
           !!clip.graphic ||
           (transformsLayer(clip) &&
-            (!clip.text ||
-              (!heldTextPng(clip) && !!(await rasterize(clip)).png)));
+            (!clip.text || !!(await rasterize(clip)).png));
       }
     }
     prepared.timelinePlan = {
@@ -1177,14 +1182,14 @@ async function prepareTimeline(
     const layerFrames = inRange ? last - first : clip.frameCount;
     const transform = (source: TransformLayerOptions['source']) => {
       if (!inRange) return;
-      const stillPng = source.kind === 'text' && !ramp && heldTextPng(clip);
-      if (!stillPng) encoders.add('ffv1');
       const hold =
         !ramp &&
         !clip.animation &&
         (source.kind === 'text' ||
           (source.kind === 'media' && !source.sampling) ||
           (source.kind === 'graphic' && source.still));
+      const stillPng = hold && useRustPicture();
+      if (!stillPng) encoders.add('ffv1');
       const layerInput = registerInput(
         `${scratchName}.${stillPng ? 'png' : 'nut'}`,
         async (destination) => {
@@ -1250,7 +1255,8 @@ async function prepareTimeline(
             destination,
             stillPng,
           );
-          if (!stillPng) await accountRenderFile(destination);
+          if (stillPng) intermediateProgress?.update(captureFrames);
+          else await accountRenderFile(destination);
         },
       );
       filters.push(

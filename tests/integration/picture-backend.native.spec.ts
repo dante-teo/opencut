@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -373,6 +373,146 @@ test('a held transformed title preserves the reference pixels through preview an
     const rendered = bytes(output);
     if (deliveryReference) assert.equal(rendered, deliveryReference);
     else deliveryReference = rendered;
+  }
+});
+
+test('held still overlays preserve translucent pixels without intermediate video encoding', async (t) => {
+  await mkdir(fixtureDirectory, { recursive: true });
+  const directory = await mkdtemp(join(fixtureDirectory, 'held-overlay-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = (name: string) => join(directory, name);
+  const project = path('edit.video.ts');
+  await writeFile(
+    path('Panel.svg'),
+    `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="96">
+    <defs><linearGradient id="fade"><stop stop-color="#27db68" stop-opacity=".23"/><stop offset="1" stop-color="#ec2dab" stop-opacity=".81"/></linearGradient></defs>
+    <rect x="6" y="4" width="148" height="84" rx="7" fill="url(#fade)"/>
+    <circle cx="66" cy="32" r="27" fill="#ffc334" opacity=".36"/>
+  </svg>`,
+  );
+  ffmpeg([
+    '-f',
+    'lavfi',
+    '-i',
+    'color=0x81beed@0.43:s=96x64,format=rgba',
+    '-frames:v',
+    '1',
+    '-threads',
+    '1',
+    path('overlay.png'),
+  ]);
+  const definition: VideoDefinition = {
+    canvas: {
+      width: 320,
+      height: 180,
+      frameRate: rate,
+      durationFrames: 16,
+      backgroundColor: '#385b75',
+    },
+    assets: {
+      panel: { kind: 'graphic', renderer: 'svg', path: 'Panel.svg' },
+      image: { kind: 'image', path: 'overlay.png' },
+    },
+    tracks: [
+      {
+        type: 'video',
+        clips: [
+          {
+            asset: 'panel',
+            at: 1,
+            duration: 13,
+            visual: { x: -14.75, scale: 0.79, rotation: 7, opacity: 0.83 },
+          },
+        ],
+      },
+      {
+        type: 'video',
+        clips: [
+          {
+            asset: 'image',
+            at: 6,
+            duration: 10,
+            visual: { x: 35.25, y: 11.75, scale: 0.62, rotation: -12 },
+          },
+        ],
+      },
+    ],
+  };
+  await writeFile(project, 'export default ' + JSON.stringify(definition));
+  const trace = path('encoders');
+  const real = (await run('which', ['ffmpeg'])).stdout.trim();
+  await writeFile(trace, '');
+  await writeFile(
+    path('ffmpeg'),
+    `#!/bin/sh
+for arg do
+  if [ "$arg" = -encoders ]; then
+    "$OPENCUT_TEST_FFMPEG" "$@" | awk '$2 != "ffv1"'
+    exit
+  fi
+  if [ "$arg" = ffv1 ]; then printf 'ffv1\\n' >> "$OPENCUT_TEST_ENCODERS"; fi
+done
+exec "$OPENCUT_TEST_FFMPEG" "$@"
+`,
+    { mode: 0o755 },
+  );
+  const hashes = (file: string) =>
+    ffmpeg([
+      '-i',
+      file,
+      '-map',
+      '0:v:0',
+      '-pix_fmt',
+      'rgb24',
+      '-f',
+      'hash',
+      'pipe:1',
+    ])
+      .toString()
+      .trim();
+  for (const backend of ['legacy', 'rust']) {
+    const env = {
+      ...process.env,
+      OPENCUT_PICTURE_BACKEND: backend,
+      OPENCUT_TEST_ENCODERS: trace,
+      OPENCUT_TEST_FFMPEG: real,
+      PATH: [directory, process.env.PATH ?? ''].join(delimiter),
+    };
+    const frame = path(`${backend}.png`);
+    const output = path(`${backend}.mp4`);
+    await writeFile(trace, '');
+    await run(
+      process.execPath,
+      [cli, 'preview', 'frame', project, '--frame', '9', '-o', frame],
+      { env },
+    );
+    await run(
+      process.execPath,
+      [
+        cli,
+        'render',
+        project,
+        '--quality',
+        'fast',
+        '--encoder',
+        'software',
+        '-o',
+        output,
+      ],
+      { env },
+    );
+    if (backend === 'legacy') {
+      assert.ok((await readFile(trace, 'utf8')).includes('ffv1'));
+    } else {
+      assert.equal(hashes(frame), hashes(path('legacy.png')));
+      assert.equal(hashes(output), hashes(path('legacy.mp4')));
+      assert.equal(await readFile(trace, 'utf8'), '');
+      await run(
+        process.execPath,
+        [cli, 'render', 'plan', project, '-o', path('planned.mp4'), '--json'],
+        { env },
+      );
+    }
   }
 });
 
