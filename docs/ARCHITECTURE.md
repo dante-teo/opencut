@@ -122,6 +122,8 @@ process. The sampling work runs off the Node event loop.
 On cancellation or parent exit, owner-pipe EOF makes the Rust worker stop
 and reap its codec. A watchdog terminates the private process group if
 work fails to stop. Tool diagnostics remain on stderr.
+Ordinary codec jobs block until the child exits. The owner can still signal
+the child while waiting and keeps the PID reserved until reaping completes.
 A native memory budget failure stops all processes owned by that render,
 including work that started during the sample. The failed render rejects
 subsequent media operations and holds back the staged output.

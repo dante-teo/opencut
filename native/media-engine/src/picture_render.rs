@@ -58,7 +58,10 @@ pub fn codec(
     } else {
         "picture codec"
     };
-    let status = crate::owned_codec::wait_with_limits(limits)?;
+    let status = match limits {
+        Some(limits) => crate::owned_codec::wait_with_limits(limits),
+        None => crate::owned_codec::wait(),
+    }?;
     if !status.success() {
         return Err(format!("FFmpeg {kind} failed ({status}).").into());
     }

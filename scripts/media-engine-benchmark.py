@@ -36,7 +36,7 @@ def make_projects(cases):
     frames = 30 * 480
     if "spectrum" in cases:
         ffmpeg("-f", "lavfi", "-i", "sine=f=221:sample_rate=48000:d=480", "tōne.wav")
-    if {"render", "render-process-starts", "render-cancellation"}.intersection(cases):
+    if {"render", "render-process-starts", "render-cancellation", "codec-waits"}.intersection(cases):
         ffmpeg(
             "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30000/1001:d=3",
             "-threads", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "plate.mp4",
@@ -94,6 +94,15 @@ def make_projects(cases):
         ]}],
     }
     write_definition(Path("media.video.ts"), ordinary_cuts)
+    if "codec-waits" in cases:
+        clips = ordinary_cuts["tracks"][0]["clips"]
+        write_definition(Path("codec-waits.video.ts"), {
+            **ordinary_cuts,
+            "tracks": [{"id": "picture", "type": "video", "clips": [
+                {**clip, "visual": {"rotation": 7, "opacity": 0.8}}
+                for clip in clips
+            ]}],
+        })
     if "render-cancellation" in cases:
         clip = ordinary_cuts["tracks"][0]["clips"][0]
         write_definition(Path("cancellation.video.ts"), {
@@ -413,16 +422,16 @@ def watch_idle_benchmark(entry, work, runs):
     return rows
 
 
-def render_process_starts(entry, work, runs):
+def render_process_starts(entry, work, runs, project="media"):
     if platform.system() != "Linux" or not shutil.which("strace"):
         return {"skipped": "Render process counts require Linux and strace."}
     rows = []
     for i in range(runs):
-        trace = work / f"render-execs-{i}.trace"
-        output = work / f"render-execs-{i}.mp4"
+        trace = work / f"render-execs-{project}-{i}.trace"
+        output = work / f"render-execs-{project}-{i}.mp4"
         result = subprocess.run([
-            "strace", "-f", "-qq", "-y", "-e", "trace=execve,openat,write", "-o", str(trace),
-            "node", str(entry), "render", "media.video.ts", "--encoder", "software",
+            "strace", "-f", "-qq", "-y", "-e", "trace=execve,openat,write,wait4,waitid", "-o", str(trace),
+            "node", str(entry), "render", project + ".video.ts", "--encoder", "software",
             "--quality", "fast", "--width", "1920", "--height", "1080",
             "--output", str(output), "--json",
         ], capture_output=True, text=True, timeout=60)
@@ -440,12 +449,20 @@ def render_process_starts(entry, work, runs):
             int(match[1]) for line in lines
             if (match := re.search(r'write\(\d+<[^>]*\.opencut-picture-[\da-f-]+\.json>.* = (\d+)$', line))
         ]
+        engine_pids = {
+            line.split(maxsplit=1)[0] for line in execs
+            if re.search(r'execve\("[^"]*/opencut-media-engine"', line)
+        }
         rows.append({
             "execveCalls": len(execs),
             "rssSamplerStarts": sum('execve("/bin/ps",' in line for line in execs),
             "picturePlanCreates": sum("O_CREAT" in line for line in plan_opens),
             "picturePlanReads": sum("O_RDONLY" in line for line in plan_opens),
             "picturePlanBytesWritten": sum(plan_writes),
+            "codecNonblockingWaits": sum(
+                "wait4(" in line and "WNOHANG" in line and line.split(maxsplit=1)[0] in engine_pids
+                for line in lines
+            ),
             "picture": ffmpeg("-i", str(output), "-map", "0:v:0", "-f", "hash", "-").decode().strip(),
         })
     return rows
@@ -544,9 +561,11 @@ def benchmark(entry, repeats, work, cases):
         rows["watch-idle"] = watch_idle_benchmark(entry, work, repeats)
     if "render-process-starts" in cases:
         rows["render-process-starts"] = render_process_starts(entry, work, repeats)
+    if "codec-waits" in cases:
+        rows["codec-waits"] = render_process_starts(entry, work, repeats, "codec-waits")
     fixtures = {}
     for name in ("tōne.wav", "plate.mp4", "long.mp4", "spectrum.video.ts", "media.video.ts", "held-transform.video.ts",
-                 "portrait.mp4", "portrait.video.ts", "cancellation.video.ts",
+                 "portrait.mp4", "portrait.video.ts", "cancellation.video.ts", "codec-waits.video.ts",
                  "authoring.video.ts", "local.ts", "maximum.video.ts", "embedded.mp4"):
         file = work / name
         if file.is_file():
@@ -569,7 +588,7 @@ def main():
     parser.add_argument("--cli", type=Path, default=ROOT / "apps/cli/dist/index.js")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--case", action="append", choices=(*CASES, "timeline-samples", "watch-idle",
-                        "render-process-starts", "render-cancellation", "held-transform", "portrait-render"),
+                        "render-process-starts", "render-cancellation", "held-transform", "portrait-render", "codec-waits"),
                         help="Select a workload. Repeat to run several (default: core workloads).")
     args = parser.parse_args()
     if args.runs < 1:

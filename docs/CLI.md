@@ -1478,6 +1478,8 @@ The idle watch case uses Linux and strace to count source stat calls while
 a synthetic project with local imports sits ready in Live Preview.
 The `render-process-starts` case uses strace to count tool starts and
 temporary picture-plan file traffic independently of the timed runs.
+`--case codec-waits` counts media-engine child polls while exporting
+synthetic rotated footage with the same lossless intermediate path as a render.
 The cancellation case interrupts a software 4K export after two seconds
 and measures the time until the CLI returns. It checks the cancellation
 exit code, the process-tree sample after exit, and that there is no

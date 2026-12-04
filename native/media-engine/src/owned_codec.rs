@@ -77,11 +77,60 @@ impl fmt::Display for LimitError {
 
 impl std::error::Error for LimitError {}
 
-pub fn wait() -> Result<ExitStatus> {
-    wait_with_limits(None)
+#[cfg(unix)]
+fn wait_for_exit(pid: u32) -> io::Result<()> {
+    let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::uninit();
+    loop {
+        // Leave the PID unreaped until we can take the owner lock. Its
+        // cancellation thread can still signal this child while we wait.
+        let status = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                pid as libc::id_t,
+                info.as_mut_ptr(),
+                libc::WEXITED | libc::WNOWAIT,
+            )
+        };
+        if status == 0 {
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
 }
 
-pub fn wait_with_limits(limits: Option<Limits>) -> Result<ExitStatus> {
+#[cfg(unix)]
+pub fn wait() -> Result<ExitStatus> {
+    let pid = JOB
+        .lock()
+        .unwrap()
+        .child
+        .as_ref()
+        .expect("an admitted media codec")
+        .id();
+    let ready = wait_for_exit(pid);
+    if ready.is_err() {
+        stop();
+    }
+    let mut job = JOB.lock().unwrap();
+    let status = job
+        .child
+        .as_mut()
+        .expect("an admitted media codec")
+        .wait()?;
+    job.child = None;
+    ready?;
+    Ok(status)
+}
+
+#[cfg(not(unix))]
+pub fn wait() -> Result<ExitStatus> {
+    Err("The OpenCut native media engine requires Unix child waits.".into())
+}
+
+pub fn wait_with_limits(limits: Limits) -> Result<ExitStatus> {
     let start = Instant::now();
     let mut next_sample = start;
     let mut failure = None;
@@ -93,21 +142,19 @@ pub fn wait_with_limits(limits: Option<Limits>) -> Result<ExitStatus> {
                 job.child = None;
                 return failure.map_or(Ok(status), |error: LimitError| Err(error.into()));
             }
-            if let Some(limits) = &limits {
-                let now = Instant::now();
-                if failure.is_none() && now.duration_since(start) >= limits.timeout {
-                    failure = Some(LimitError::Deadline);
+            let now = Instant::now();
+            if failure.is_none() && now.duration_since(start) >= limits.timeout {
+                failure = Some(LimitError::Deadline);
+                let _ = child.kill();
+            } else if failure.is_none() && now >= next_sample {
+                next_sample = now + Duration::from_millis(50);
+                failure = match resident_bytes(child.id()) {
+                    Ok(bytes) if bytes > limits.resident_bytes => Some(LimitError::Memory),
+                    Ok(_) => None,
+                    Err(error) => Some(LimitError::Sample(error)),
+                };
+                if failure.is_some() {
                     let _ = child.kill();
-                } else if failure.is_none() && now >= next_sample {
-                    next_sample = now + Duration::from_millis(50);
-                    failure = match resident_bytes(child.id()) {
-                        Ok(bytes) if bytes > limits.resident_bytes => Some(LimitError::Memory),
-                        Ok(_) => None,
-                        Err(error) => Some(LimitError::Sample(error)),
-                    };
-                    if failure.is_some() {
-                        let _ = child.kill();
-                    }
                 }
             }
         }
