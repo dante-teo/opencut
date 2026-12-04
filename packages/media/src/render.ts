@@ -2,7 +2,11 @@ import {
   schedulePictureDecode,
   visiblePictureRegion,
 } from './picture-decode.js';
-import { openPictureCompositor, runPictureCommand } from './picture-backend.js';
+import {
+  openPictureCompositor,
+  runPictureCommand,
+  useRustPicture,
+} from './picture-backend.js';
 import { compareAudioPackets } from './export-verification.js';
 import { countDecodedVideo } from './media-engine.js';
 import { prepareProfessionalMix } from './professional-mix.js';
@@ -1044,6 +1048,8 @@ async function prepareTimeline(
   const transformsLayer = (clip: VisualTimelineClip) =>
     !!(clip.grade || clip.crop) ||
     usesLayerTransform(clip.rotation, !!clip.animation);
+  const heldTextPng = (clip: VisualTimelineClip) =>
+    useRustPicture() && !!clip.text && !clip.animation;
   const rasterize = (
     clip: VisualTimelineClip & { text: TextLayer },
     transformed = transformsLayer(clip),
@@ -1116,7 +1122,8 @@ async function prepareTimeline(
         requiresFfv1 =
           !!clip.graphic ||
           (transformsLayer(clip) &&
-            (!clip.text || !!(await rasterize(clip)).png));
+            (!clip.text ||
+              (!heldTextPng(clip) && !!(await rasterize(clip)).png)));
       }
     }
     prepared.timelinePlan = {
@@ -1157,7 +1164,8 @@ async function prepareTimeline(
     const layerFrames = inRange ? last - first : clip.frameCount;
     const transform = (source: TransformLayerOptions['source']) => {
       if (!inRange) return;
-      encoders.add('ffv1');
+      const stillPng = source.kind === 'text' && !ramp && heldTextPng(clip);
+      if (!stillPng) encoders.add('ffv1');
       const hold =
         !ramp &&
         !clip.animation &&
@@ -1165,7 +1173,7 @@ async function prepareTimeline(
           (source.kind === 'media' && !source.sampling) ||
           (source.kind === 'graphic' && source.still));
       const layerInput = registerInput(
-        `${scratchName}.nut`,
+        `${scratchName}.${stillPng ? 'png' : 'nut'}`,
         async (destination) => {
           const captureFrames = hold ? 1 : layerFrames;
           let cacheHits = 0;
@@ -1227,8 +1235,9 @@ async function prepareTimeline(
               signal: options.signal,
             },
             destination,
+            stillPng,
           );
-          await accountRenderFile(destination);
+          if (!stillPng) await accountRenderFile(destination);
         },
       );
       filters.push(

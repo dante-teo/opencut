@@ -279,6 +279,103 @@ test('bounded quick preview applies the same clip transforms as a single frame',
   }
 });
 
+test('a held transformed title preserves the reference pixels through preview and export', async (t) => {
+  await mkdir(fixtureDirectory, { recursive: true });
+  const directory = await mkdtemp(join(fixtureDirectory, 'held-title-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = (name: string) => join(directory, name);
+  const project = path('edit.video.ts');
+  const definition: VideoDefinition = {
+    canvas: {
+      width: 320,
+      height: 180,
+      frameRate: rate,
+      durationFrames: 12,
+      backgroundColor: '#17604c',
+    },
+    tracks: [
+      {
+        type: 'text',
+        clips: [
+          {
+            at: 2,
+            duration: 7,
+            text: {
+              content: 'Translucent title',
+              fontSize: 27,
+              color: '#c369ee',
+            },
+            visual: {
+              x: 0.25,
+              y: -3.5,
+              opacity: 0.61,
+              rotation: -12,
+              scale: 1.06,
+            },
+          },
+        ],
+      },
+      {
+        type: 'text',
+        clips: [
+          {
+            at: 5,
+            duration: 7,
+            text: { content: 'Overlap', fontSize: 22, color: '#ffc44d' },
+            visual: { x: 4.5, y: 18.25, opacity: 0.73, rotation: 17 },
+          },
+        ],
+      },
+    ],
+  };
+  await writeFile(project, 'export default ' + JSON.stringify(definition));
+  const bytes = (file: string) =>
+    ffmpeg([
+      '-i',
+      file,
+      '-map',
+      '0:v:0',
+      '-pix_fmt',
+      'rgb24',
+      '-f',
+      'hash',
+      'pipe:1',
+    ]).toString();
+  let frameReference: string | undefined;
+  let deliveryReference: string | undefined;
+  for (const backend of ['legacy', 'rust'] as const) {
+    const env = { ...process.env, OPENCUT_PICTURE_BACKEND: backend };
+    const frame = path(`${backend}.png`);
+    await run(
+      process.execPath,
+      [cli, 'preview', 'frame', project, '--frame', '6', '-o', frame],
+      { env },
+    );
+    const result = bytes(frame);
+    if (frameReference) assert.equal(result, frameReference);
+    else frameReference = result;
+    const output = path(`${backend}.mp4`);
+    await run(
+      process.execPath,
+      [
+        cli,
+        'render',
+        project,
+        '--quality',
+        'fast',
+        '--encoder',
+        'software',
+        '-o',
+        output,
+      ],
+      { env },
+    );
+    const rendered = bytes(output);
+    if (deliveryReference) assert.equal(rendered, deliveryReference);
+    else deliveryReference = rendered;
+  }
+});
+
 test('a fixed crop and zoom preserves visible detail from an oversized source', async (t) => {
   await mkdir(fixtureDirectory, { recursive: true });
   const directory = await mkdtemp(join(fixtureDirectory, 'zoom-detail-'));

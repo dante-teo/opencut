@@ -68,8 +68,9 @@ widget, SVG and text raster surfaces. The addon schedules decoders on the
 project grid, assembles the layer stack, and drives transforms on the existing
 Skia canvas. The worker runs FFmpeg for decoding, blending, color conversion
 and encoding. It owns both sides of transformed-layer codec pipes and
-supervises the codec processes as a group. The current path retains lossless
-intermediates for transformed layers and bounded overlapping stacks.
+supervises the codec processes as a group. A held transformed title is staged
+directly as a lossless PNG. Animated transforms and bounded overlapping stacks
+use lossless video intermediates.
 
 Picture cache entries are materialized in timeline order through the shared
 media cache transaction. Rust verifies the packet count of new ranges and

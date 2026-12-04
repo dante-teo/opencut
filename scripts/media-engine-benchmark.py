@@ -87,6 +87,20 @@ def make_projects(cases):
             {"asset": "plate", "at": 36, "sourceIn": 30, "sourceOut": 66},
         ]}],
     })
+    if "held-transform" in cases:
+        write_definition(Path("held-transform.video.ts"), {
+            "canvas": {"width": 1920, "height": 1080, "frameRate": 24, "durationFrames": 72},
+            "tracks": [
+                {"id": f"track-{track}", "type": "text", "clips": [
+                    {"id": f"title-{track}-{index}", "at": index * 24, "duration": 24,
+                     "visual": {"x": track * 76 - 115, "y": track * 100 - 150,
+                                "rotation": 7 - track * 3, "opacity": 0.65},
+                     "text": {"content": f"Title {track} / {index}", "fontSize": 90}}
+                    for index in range(3)
+                ]}
+                for track in range(4)
+            ],
+        })
 
 
 def authoring_benchmark(work, runs):
@@ -412,10 +426,12 @@ def benchmark(entry, repeats, work, cases):
 
     def run(case, repeat, command, extension):
         name = f"{repeat}-{case}"
-        output = f"{name}.{extension}"
+        delivery = scratch / name
+        delivery.mkdir()
+        output = delivery / f"{name}.{extension}"
         before = resource.getrusage(resource.RUSAGE_CHILDREN)
         result = measure(
-            ["node", str(entry), *command, "--output", output, "--json"],
+            ["node", str(entry), *command, "--output", str(output), "--json"],
             work, scratch, name, 8 * 2**30, 10 * 2**30,
         )
         after = resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -425,11 +441,14 @@ def benchmark(entry, repeats, work, cases):
         if result["exitCode"]:
             raise RuntimeError((work / (name + ".stderr")).read_text())
         if extension == "png":
-            result["picture"] = hashlib.sha256(Path(output).read_bytes()).hexdigest()
+            result["picture"] = hashlib.sha256(output.read_bytes()).hexdigest()
         else:
             result["picture"] = ffmpeg(
-                "-i", output, "-map", "0:v:0", "-f", "hash", "-",
+                "-i", str(output), "-map", "0:v:0", "-f", "hash", "-",
             ).decode().strip()
+        # Include adjacent publication staging in the sample, and remove each
+        # completed delivery before taking the next case's peak.
+        shutil.rmtree(delivery)
         events = (work / (name + ".stderr")).read_text().splitlines()
         result["stageWork"] = [
             event for line in events if line.startswith("{")
@@ -455,6 +474,10 @@ def benchmark(entry, repeats, work, cases):
                     "render", "media.video.ts", "--encoder", "software",
                     "--quality", "fast", "--width", width, "--height", height,
                 ], "mp4")
+        if "held-transform" in cases:
+            run("held-transform", repeat, [
+                "render", "held-transform.video.ts", "--encoder", "software", "--quality", "fast",
+            ], "mp4")
     if "authoring" in cases:
         rows["authoring"] = authoring_benchmark(work, repeats)
     if "planning" in cases:
@@ -470,7 +493,7 @@ def benchmark(entry, repeats, work, cases):
     if "render-process-starts" in cases:
         rows["render-process-starts"] = render_process_starts(entry, work, repeats)
     fixtures = {}
-    for name in ("tōne.wav", "plate.mp4", "long.mp4", "spectrum.video.ts", "media.video.ts",
+    for name in ("tōne.wav", "plate.mp4", "long.mp4", "spectrum.video.ts", "media.video.ts", "held-transform.video.ts",
                  "authoring.video.ts", "local.ts", "maximum.video.ts", "embedded.mp4"):
         file = work / name
         if file.is_file():
@@ -491,7 +514,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, default=ROOT / "apps/cli/dist/index.js")
     parser.add_argument("--runs", type=int, default=3)
-    parser.add_argument("--case", action="append", choices=(*CASES, "timeline-samples", "watch-idle", "render-process-starts"),
+    parser.add_argument("--case", action="append", choices=(*CASES, "timeline-samples", "watch-idle", "render-process-starts", "held-transform"),
                         help="Select a workload. Repeat to run several (default: all).")
     args = parser.parse_args()
     if args.runs < 1:

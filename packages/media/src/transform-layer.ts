@@ -1,7 +1,7 @@
 import { startPictureCodec } from './media-engine.js';
 import { useRustPicture } from './picture-backend.js';
 import { createRenderVisualSampler, nativeKernels } from './native-kernels.js';
-import { rm } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { pipeline } from 'node:stream/promises';
 import type { Canvas, Image, SKRSContext2D } from '@napi-rs/canvas';
@@ -20,7 +20,11 @@ import type {
   TransitionRamp,
 } from '@opencut/shared';
 import { checkRenderSignal, MediaError } from './process.js';
-import { renderToolCommand, trackRenderProcess } from './render-budget.js';
+import {
+  accountRenderBytes,
+  renderToolCommand,
+  trackRenderProcess,
+} from './render-budget.js';
 import { rawPictureDecoder } from './picture-decode.js';
 import type { PictureDecoderInput } from './picture-decode.js';
 
@@ -150,10 +154,11 @@ class IncompleteTransformFrames extends MediaError {}
 export async function stageTransformLayer(
   options: TransformLayerOptions,
   destination: string,
+  stillPng = false,
 ) {
   const { source, signal } = options;
   try {
-    await writeTransformLayer(options, destination);
+    await writeTransformLayer(options, destination, stillPng);
   } catch (error) {
     if (
       source.kind !== 'media' ||
@@ -172,6 +177,7 @@ export async function stageTransformLayer(
         source: { ...source, sampling: { filter: seek.fallbackFilter } },
       },
       destination,
+      stillPng,
     );
   }
 }
@@ -250,6 +256,7 @@ function finishTransition(
 async function writeTransformLayer(
   options: TransformLayerOptions,
   destination: string,
+  stillPng: boolean,
 ) {
   checkRenderSignal(options.signal);
   const { createCanvas, ImageData, loadImage } =
@@ -293,37 +300,39 @@ async function writeTransformLayer(
     timeout,
     ...(options.signal ? [options.signal] : []),
   ]);
-  const encoder = ffmpeg(
-    [
-      '-n',
-      ...(options.onIntermediateProgress
-        ? ['-progress', 'pipe:1', '-stats_period', '0.25']
-        : []),
-      '-f',
-      'rawvideo',
-      '-pixel_format',
-      'rgba',
-      '-video_size',
-      `${width}x${height}`,
-      '-framerate',
-      `${rate.numerator}/${rate.denominator}`,
-      '-i',
-      'pipe:0',
-      '-an',
-      '-c:v',
-      'ffv1',
-      '-pix_fmt',
-      'bgra',
-      '-threads',
-      '2',
-      '-f',
-      'nut',
-      destination,
-    ],
-    signal,
-    false,
-    options.onIntermediateProgress,
-  );
+  const encoder = stillPng
+    ? undefined
+    : ffmpeg(
+        [
+          '-n',
+          ...(options.onIntermediateProgress
+            ? ['-progress', 'pipe:1', '-stats_period', '0.25']
+            : []),
+          '-f',
+          'rawvideo',
+          '-pixel_format',
+          'rgba',
+          '-video_size',
+          `${width}x${height}`,
+          '-framerate',
+          `${rate.numerator}/${rate.denominator}`,
+          '-i',
+          'pipe:0',
+          '-an',
+          '-c:v',
+          'ffv1',
+          '-pix_fmt',
+          'bgra',
+          '-threads',
+          '2',
+          '-f',
+          'nut',
+          destination,
+        ],
+        signal,
+        false,
+        options.onIntermediateProgress,
+      );
 
   const decoder = media && ffmpeg(media.args, signal, true);
 
@@ -465,6 +474,10 @@ async function writeTransformLayer(
         ctx.restore();
         if (ramp) finishTransition(ctx, frameIndex, ramp, width, height);
       }
+      if (stillPng) {
+        yield await output.encode('png');
+        continue;
+      }
       const pixels = ctx.getImageData(0, 0, width, height).data;
       const frame = Buffer.from(
         pixels.buffer,
@@ -479,9 +492,17 @@ async function writeTransformLayer(
       throw new MediaError('FFmpeg returned extra transform frames.');
   }
 
-  const transfer = pipeline(frames(), encoder.child.stdin!, { signal });
+  const transfer = encoder
+    ? pipeline(frames(), encoder.child.stdin!, { signal })
+    : (async () => {
+        for await (const png of frames()) {
+          signal.throwIfAborted();
+          accountRenderBytes(png.length);
+          await writeFile(destination, png, { flag: 'wx', signal });
+        }
+      })();
   const tasks = [
-    encoder.closed,
+    ...(encoder ? [encoder.closed] : []),
     ...(decoder ? [decoder.closed] : []),
     transfer,
   ];
