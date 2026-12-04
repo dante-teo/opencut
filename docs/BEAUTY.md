@@ -8,8 +8,10 @@ makes a lossless RGB MOV for OpenCut's normal preview and export paths.
 
 The tested host is Apple Silicon macOS with Python 3.12 and FFmpeg 9.1. MediaPipe
 also publishes Linux x86-64 wheels. Linux execution needs independent
-qualification. The backend is CPU-only. OpenCut checks installed versions and
-model hashes and never downloads them during processing.
+qualification. The backend is CPU-only. On Linux the MediaPipe wheel can still
+require shared graphics libraries, including `libGLESv2.so.2` from Debian's
+`libgles2` package. Preflight loads MediaPipe's image runtime and checks package
+versions and model hashes. Processing uses the installed models.
 
 Install into an isolated Python environment and download the three pinned model
 files. FFmpeg and ffprobe must be on PATH.
