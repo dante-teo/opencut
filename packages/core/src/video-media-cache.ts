@@ -6,8 +6,10 @@ import {
   readFile,
   readdir,
   rename,
-  rm,
+  rmdir,
+  unlink,
 } from 'node:fs/promises';
+import type { BigIntStats } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import {
@@ -82,6 +84,88 @@ type EncodedMediaEntry = Omit<
   interpolationSamples?: Fingerprint;
 };
 
+const attemptName = /^attempt-[a-zA-Z0-9]{6}$/;
+const manifestTemporary =
+  /^result\.json\.[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp$/;
+
+function sameDirectory(before: BigIntStats, current: BigIntStats | undefined) {
+  return (
+    current?.isDirectory() &&
+    current.ino === before.ino &&
+    current.dev === before.dev
+  );
+}
+
+async function removeEmptyDirectory(path: string) {
+  return rmdir(path).then(
+    () => true,
+    (error: unknown) => {
+      if (missing(error)) return true;
+      if (
+        error instanceof Error &&
+        'code' in error &&
+        (error.code === 'ENOTEMPTY' || error.code === 'EEXIST')
+      )
+        return false;
+      throw error;
+    },
+  );
+}
+
+/** A damaged receipt cannot authorize recursively removing an entry. */
+async function discardMediaDirectory(
+  path: string,
+  owned: ReadonlySet<string>,
+  attempt = false,
+) {
+  const directory = await ifPresent(lstat(path, { bigint: true }));
+  if (!directory) return true;
+  if (!directory.isDirectory()) return false;
+  const files = new Map<string, string>();
+  for (const name of await readdir(path)) {
+    if (!owned.has(name) && !(attempt && manifestTemporary.test(name)))
+      return false;
+    const artifact = await ifPresent(lstat(join(path, name), { bigint: true }));
+    if (!artifact || artifact.nlink !== 1n) return false;
+    const identity = fileIdentity(artifact);
+    if (!identity) return false;
+    files.set(name, identity);
+  }
+  for (const [name, identity] of files) {
+    if (
+      !sameDirectory(directory, await ifPresent(lstat(path, { bigint: true })))
+    )
+      return false;
+    const file = join(path, name);
+    const observed = await ifPresent(lstat(file, { bigint: true }));
+    if (
+      !observed ||
+      observed.nlink !== 1n ||
+      fileIdentity(observed) !== identity
+    )
+      return false;
+    await unlink(file);
+  }
+  if (!sameDirectory(directory, await ifPresent(lstat(path, { bigint: true }))))
+    return false;
+  return removeEmptyDirectory(path);
+}
+
+async function discardMediaStaging(path: string, owned: ReadonlySet<string>) {
+  const directory = await ifPresent(lstat(path, { bigint: true }));
+  if (!directory?.isDirectory()) return;
+  for (const attempt of await readdir(path)) {
+    if (!attemptName.test(attempt)) continue;
+    if (
+      !sameDirectory(directory, await ifPresent(lstat(path, { bigint: true })))
+    )
+      return;
+    await discardMediaDirectory(join(path, attempt), owned, true);
+  }
+  if (sameDirectory(directory, await ifPresent(lstat(path, { bigint: true }))))
+    await removeEmptyDirectory(path);
+}
+
 export async function hasOnlyMediaArtifacts(
   path: string,
   { artifacts }: VerifiedMediaEntry,
@@ -106,18 +190,40 @@ export async function materializeMediaEntry(
     signal,
   );
   const staging = mediaStageDirectory(directory, key);
+  const filename = `media.${format}`;
+  const owned = new Set(['result.json', filename]);
+  if (requirements.requiresInterpolationSamples)
+    owned.add(interpolationSamplePath(filename));
+  let attempt: string | undefined;
+  let complete = false;
   try {
     signal.throwIfAborted();
     const target = join(directory, key);
-    const filename = `media.${format}`;
     const publish = async (
       attempt: string,
-      entry: MediaEntry,
+      entry: VerifiedMediaEntry,
       reused: boolean,
     ) => {
+      if (!(await hasOnlyMediaArtifacts(attempt, entry)))
+        throw new MediaError(
+          'Recipe cache artifacts changed before publication.',
+        );
+      for (const artifact of entry.artifacts) {
+        const observed = await lstat(join(attempt, artifact.name), {
+          bigint: true,
+        });
+        if (
+          observed.nlink !== 1n ||
+          fileIdentity(observed) !== artifact.identity
+        )
+          throw new MediaError(
+            'Recipe cache artifacts changed before publication.',
+          );
+      }
       signal.throwIfAborted();
       await rename(attempt, target);
       await syncPath(directory);
+      complete = true;
       return {
         entry: {
           ...entry,
@@ -133,13 +239,23 @@ export async function materializeMediaEntry(
       signal,
       requirements,
     );
-    if (cached?.directory === target)
+    if (cached?.directory === target) {
+      complete = true;
       return { entry: cached.entry, reused: true };
-    await rm(target, { recursive: true, force: true });
+    }
+    if (!(await discardMediaDirectory(target, owned)))
+      throw new MediaError(
+        `Cannot repair recipe cache entry '${target}' with unowned artifacts. Use a separate recipe cache or move the unowned files before retrying.`,
+      );
     if (cached) return await publish(cached.directory, cached.entry, true);
-    await rm(staging, { recursive: true, force: true });
-    await mkdir(staging, { mode: 0o700 });
-    const attempt = await mkdtemp(join(staging, 'attempt-'));
+    if (!(await ifPresent(lstat(staging))))
+      await mkdir(staging, { mode: 0o700 });
+    const stage = await lstat(staging, { bigint: true });
+    if (!stage.isDirectory())
+      throw new MediaError(
+        `Recipe cache staging path '${staging}' is not a directory.`,
+      );
+    attempt = await mkdtemp(join(staging, 'attempt-'));
     const output = join(attempt, filename);
     const encoded = await encode(output);
     const result = 'metadata' in encoded ? encoded : { metadata: encoded };
@@ -179,14 +295,18 @@ export async function materializeMediaEntry(
       ...requirements,
       fingerprints,
     });
-    if (!entry || !(await hasOnlyMediaArtifacts(attempt, entry)))
+    if (!entry)
       throw new MediaError(
         'Recipe cache artifacts changed before publication.',
       );
     return await publish(attempt, entry, false);
   } finally {
     try {
-      await rm(staging, { recursive: true, force: true });
+      if (complete) await discardMediaStaging(staging, owned);
+      else if (attempt) {
+        await discardMediaDirectory(attempt, owned, true);
+        await removeEmptyDirectory(staging);
+      }
     } finally {
       release?.();
     }
@@ -223,7 +343,7 @@ export async function findMediaEntry(
     return [];
   });
   for (const name of attempts) {
-    if (!/^attempt-[a-zA-Z0-9]{6}$/.test(name)) continue;
+    if (!attemptName.test(name)) continue;
     const attempt = join(staging, name);
     const entry = await (async () => {
       const entry = await readMediaEntry(
@@ -315,12 +435,7 @@ export async function readMediaEntry(
       )
         return;
     const observed = await lstat(target, { bigint: true });
-    if (
-      !observed.isDirectory() ||
-      observed.ino !== directory.ino ||
-      observed.dev !== directory.dev
-    )
-      return;
+    if (!sameDirectory(directory, observed)) return;
     signal?.throwIfAborted();
     return {
       metadata: { ...metadata, path },

@@ -321,6 +321,11 @@ PATH="$T53_PATH" exec ffmpeg "$@"
   assert.match(saved.stderr, /step 1: cache-hit/);
   await absent(staged);
 
+  // A cache hit must leave unknown files in an earlier staging directory.
+  await mkdir(staged);
+  const stagingNote = join(staged, 'keep.txt');
+  await writeFile(stagingNote, 'unowned staging file');
+
   const damagedStage = compiled.steps[1]!;
   const media = join(cache, damagedStage.key, 'media.' + damagedStage.format);
   const info = await lstat(media);
@@ -332,9 +337,26 @@ PATH="$T53_PATH" exec ffmpeg "$@"
     (await inspectVideoBuild(file, { processing })).steps[1]!.reusable,
     false,
   );
+  const note = join(cache, damagedStage.key, 'keep.txt');
+  await writeFile(note, 'unowned cache file');
+  await assert.rejects(
+    cli(['validate', file, '--recipe-cache', cache]),
+    (error: Error) => error.message.includes('unowned artifacts'),
+  );
+  assert.equal(await readFile(note, 'utf8'), 'unowned cache file');
+  await rm(note);
+  const alias = join(root, 'cache-artifact-alias');
+  await link(media, alias);
+  await assert.rejects(
+    cli(['validate', file, '--recipe-cache', cache]),
+    (error: Error) => error.message.includes('unowned artifacts'),
+  );
+  assert.deepEqual(await readFile(alias), content);
+  await rm(alias);
   const fixed = await cli(['validate', file, '--recipe-cache', cache]);
   assert.match(fixed.stderr, /step 1: cache-hit/);
   assert.match(fixed.stderr, /step 2: completed/);
+  assert.equal(await readFile(stagingNote, 'utf8'), 'unowned staging file');
 
   const partialRender = await killWhileWriting(
     args,

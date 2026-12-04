@@ -274,7 +274,9 @@ checksum receipt together with a directory rename. Aborted work removes its
 stage. A guard stops the encoder process group if the build process exits
 unexpectedly. A retry adopts an abandoned attempt if its committed receipt
 matches the output checksum. Otherwise it discards the stage and starts a
-fresh attempt. The AI recipe worker
+fresh attempt. Repair and staging cleanup preserve unexplained files, symlinks,
+and hard-linked artifacts. A blocked repair can use a separate recipe cache.
+The AI recipe worker
 receives decoded pixels and presentation timestamps through bounded pipes.
 Interpolation keeps two input surfaces and one output surface. Video
 super-resolution keeps the current and previous input and output surfaces.
