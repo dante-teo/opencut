@@ -21,6 +21,8 @@ const failedPacketAllocation =
 
 type NativeRecipePipeline = {
   label: string;
+  /** @deprecated The native owner now creates an anonymous scene timing pipe. */
+  timingPipe?: string;
   decoder: string[];
   worker: { executable: string; args: string[] };
   encoder: string[];
