@@ -1477,6 +1477,11 @@ python3 scripts/media-engine-benchmark.py --case watch-idle --runs 3
 python3 scripts/media-engine-benchmark.py --case render-cancellation --runs 3
 ```
 
+Both benchmark drivers record the CLI entry's SHA-256 and the Git revision of
+the checkout that contains it. If you built from an exported source archive,
+pass its full commit ID with `--source-revision` so the report records the
+archive's supplied revision.
+
 The idle watch case uses Linux and strace to count source stat calls while
 a synthetic project with local imports sits ready in Live Preview.
 The `render-process-starts` case uses strace to count tool starts and

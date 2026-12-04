@@ -333,6 +333,7 @@ def main():
     global CLI
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, default=CLI[1])
+    parser.add_argument("--source-revision", help="Git commit of a CLI built from a source archive.")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--case", action="append", choices=(
         "subtitle", "glitterMinusFourFrames", "musicOnly", "unchanged", "replacementSource",
@@ -349,6 +350,11 @@ def main():
     parser.add_argument("--video-bitrate", type=int)
     args = parser.parse_args()
     CLI = ["node", args.cli.resolve(strict=True)]
+    provenance = runpy.run_path(str(ROOT / "scripts/benchmark_provenance.py"))["benchmark_provenance"]
+    try:
+        identity = provenance(CLI[1], args.source_revision)
+    except ValueError as error:
+        parser.error(str(error))
     if args.graphics_only and args.case:
         parser.error("--case applies to the revision workload.")
     if args.baseline and args.case and "replacementSource" in args.case:
@@ -388,12 +394,10 @@ def main():
         processor = execute(["sysctl", "-n", "machdep.cpu.brand_string"])[0].stdout.strip()
     print(json.dumps({
         "openCut": json.loads(execute([*CLI, "--version", "--json"])[0].stdout)["version"],
-        "cli": str(CLI[1]),
+        **identity,
         "hardware": {"processor": processor, "logicalCPUs": os.cpu_count(), "platform": platform.platform()},
         "node": execute(["node", "--version"])[0].stdout.strip(),
         "ffmpeg": execute(["ffmpeg", "-version"])[0].stdout.splitlines()[0],
-        "sourceRevision": execute(["git", "rev-parse", "HEAD"])[0].stdout.strip(),
-        "workingTreeChanges": bool(execute(["git", "status", "--porcelain"])[0].stdout.strip()),
         "renderSettings": {"encoder": args.encoder, "quality": args.quality, "videoBitrateKbps": args.video_bitrate,
                            "recipeWorkers": 1},
         "project": "Generated transparent React/SVG wipe at 1080p and 4K, 60 fps" if args.graphics_only else

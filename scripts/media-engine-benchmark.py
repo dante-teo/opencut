@@ -654,8 +654,6 @@ def benchmark(entry, repeats, work, cases):
             with file.open("rb") as source:
                 fixtures[name] = hashlib.file_digest(source, "sha256").hexdigest()
     return {
-        "sourceRevision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
-        "cli": str(entry),
         "host": {"platform": platform.platform(), "logicalCPUs": len(os.sched_getaffinity(0))
                  if hasattr(os, "sched_getaffinity") else os.cpu_count()},
         "node": subprocess.check_output(["node", "--version"], text=True).strip(),
@@ -668,6 +666,7 @@ def benchmark(entry, repeats, work, cases):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, default=ROOT / "apps/cli/dist/index.js")
+    parser.add_argument("--source-revision", help="Git commit of a CLI built from a source archive.")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--case", action="append", choices=(*CASES, "timeline-samples", "watch-idle",
                         "render-process-starts", "render-cancellation", "held-transform", "held-overlay",
@@ -679,13 +678,18 @@ def main():
     if GENERATED.is_symlink():
         parser.error("The generated fixture directory must not be a symlink")
     entry = args.cli.resolve(strict=True)
+    provenance = runpy.run_path(str(ROOT / "scripts/benchmark_provenance.py"))["benchmark_provenance"]
+    try:
+        identity = provenance(entry, args.source_revision)
+    except ValueError as error:
+        parser.error(str(error))
     GENERATED.mkdir(parents=True, exist_ok=True)
     cwd = Path.cwd()
     with tempfile.TemporaryDirectory(dir=GENERATED, prefix="media-bench-") as directory:
         work = Path(directory)
         os.chdir(work)
         try:
-            print(json.dumps(benchmark(entry, args.runs, work, args.case or CASES), indent=2))
+            print(json.dumps({**identity, **benchmark(entry, args.runs, work, args.case or CASES)}, indent=2))
         finally:
             os.chdir(cwd)
 
