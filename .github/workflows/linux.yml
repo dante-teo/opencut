@@ -20,7 +20,7 @@ jobs:
       - name: Install system dependencies
         run: |
           apt-get update
-          apt-get install --yes --no-install-recommends build-essential ca-certificates curl ffmpeg git procps
+          apt-get install --yes --no-install-recommends build-essential ca-certificates chromium curl ffmpeg git procps
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
@@ -44,9 +44,26 @@ jobs:
       - name: Test source video and Live Preview
         run: |
           mkdir -p tests/fixtures/generated
+          fixtures_parent=$(mktemp -d tests/fixtures/generated/linux-fixtures.XXXXXX)
+          export OPENCUT_TEST_FIXTURES="$PWD/$fixtures_parent/media"
+          pnpm fixtures:generate
           node --import tsx --test --test-concurrency=1 \
             tests/integration/compositing.native.spec.ts \
-            tests/integration/live-adapter.native.spec.ts
+            tests/integration/live-adapter.native.spec.ts \
+            tests/integration/process-memory.native.spec.ts \
+            tests/integration/video-delivery-publication.native.spec.ts
+          node --import tsx --test --test-name-pattern='raw picture codecs|software recipe jobs|native recipe pipeline|native embedded windows|picture render consumes one plan' \
+            tests/integration/media-engine.native.spec.ts
+          node --import tsx --test --test-name-pattern='bounded quick preview|bounded readback preserves|fixed crop and zoom|held transformed title|held still overlays' \
+            tests/integration/picture-backend.native.spec.ts
+          node --import tsx --test --test-name-pattern='throwing .*observer|unsupported HDR|BT.470BG and SMPTE|encoders used by the planned' \
+            tests/integration/cli-render-qa.native.spec.ts
+          node --import tsx --test --test-name-pattern='share a private copy|watch observes imports|cached revision evidence|source preparation reports|approved picture and audio use private inputs|stage change after MP4 verification' \
+            tests/integration/video-build.native.spec.ts tests/integration/video-watch.native.spec.ts \
+            tests/integration/video-definition.native.spec.ts tests/integration/video-revision.native.spec.ts
+          node --import tsx --test --test-name-pattern='source comparison preserves|changed picture revision stage' \
+            tests/integration/video-picture-revision.native.spec.ts
+          OPENCUT_LIVE_BROWSER_PATH=/usr/bin/chromium pnpm test:live-preview
       - name: Render and verify the opening card
         run: |
           mkdir -p tests/fixtures/generated

@@ -143,8 +143,9 @@ See [preview and export consistency](PREVIEW_EXPORT_CONSISTENCY.md).
 on each call. `createTimelineEvaluator(project)` instead validates and resolves
 once, then returns a timestamp-query function with identical results. Pass
 `true` as the second argument to sample subtitle visibility and animated transforms
-on the project frame grid. The function binary-searches each nonoverlapping lane
-and returns detached values, including stored keyframes. Recreate it after
+on the project frame grid. Rust groups subtitle cues at exact overlap boundaries and assigns each cue to
+the lowest available lane. The evaluator binary-searches each nonoverlapping
+lane and returns detached values, including stored keyframes. Recreate it after
 edits; mutating the original project or an earlier result does not update it.
 `resolveTimeline(project)` also exposes validated ordered clip ranges/defaults
 without a point query for adapters that need lookahead.

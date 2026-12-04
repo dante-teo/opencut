@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
+  createEmbeddedMediaSampler,
+  decodeStillFrame,
   inspectEncodedPicture,
   inspectPicturePackets,
+  probeMedia,
   randomAccessFrames,
 } from '../../packages/media/dist/index.js';
 import { once } from 'node:events';
@@ -31,6 +34,112 @@ const sample = fileURLToPath(
   new URL('../distribution/smoke.video.ts', import.meta.url),
 );
 
+test('native embedded windows preserve the VFR sample oracle and reuse codec starts', async (t) => {
+  await mkdir(fixtureDirectory, { recursive: true });
+  const directory = await mkdtemp(join(fixtureDirectory, 'embedded-window-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const tools = join(directory, 'tools');
+  await mkdir(tools);
+  const count = join(directory, 'starts');
+  for (const tool of ['ffmpeg', 'ffprobe']) {
+    const executable = execFileSync('which', [tool], {
+      encoding: 'utf8',
+    }).trim();
+    const quoted = "'" + executable.replaceAll("'", "'\"'\"'") + "'";
+    await writeFile(
+      join(tools, tool),
+      `#!/bin/sh
+echo ${tool} >> "$OPENCUT_TEST_EMBEDDED_STARTS"
+exec ${quoted} "$@"
+`,
+      { mode: 0o755 },
+    );
+  }
+  for (const origin of [0, 2, -2]) {
+    const path = join(directory, `vfr-${origin}.${origin < 0 ? 'ts' : 'mp4'}`);
+    execFileSync('ffmpeg', [
+      '-v',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc2=s=128x72:r=24:d=2',
+      '-copyts',
+      '-vf',
+      `select=not(between(n\\,8\\,14)),setpts=PTS+${origin}/TB`,
+      '-fps_mode',
+      'passthrough',
+      '-c:v',
+      'libx264',
+      '-threads',
+      '2',
+      '-g',
+      origin < 0 ? '1' : '12',
+      '-bf',
+      origin < 0 ? '0' : '3',
+      '-avoid_negative_ts',
+      'disabled',
+      ...(origin < 0 ? ['-mpegts_copyts', '1'] : []),
+      path,
+    ]);
+    const source = await probeMedia(path);
+    assert.equal(source.startTimeSeconds, origin);
+    const clock = Array.from({ length: 38 }, (_, frame) => ({
+      numerator: BigInt(frame),
+      denominator: 24n,
+    }));
+    const reference = new Map<number, string>();
+    for (const [i, time] of clock.entries())
+      reference.set(
+        i,
+        'data:image/png;base64,' +
+          (await decodeStillFrame(source, time, false)).toString('base64'),
+      );
+    const previousPath = process.env.PATH;
+    const previousTrace = process.env.OPENCUT_TEST_EMBEDDED_STARTS;
+    await writeFile(count, '');
+    process.env.PATH = [tools, previousPath ?? ''].join(delimiter);
+    process.env.OPENCUT_TEST_EMBEDDED_STARTS = count;
+    try {
+      const sampler = createEmbeddedMediaSampler();
+      for (const i of [...clock.keys(), 12, 8, 34, 0]) {
+        assert.equal(
+          await sampler(source, `immutable-${origin}`, clock[i]!),
+          reference.get(i),
+          `origin ${origin}, frame ${i}`,
+        );
+      }
+      const starts = (await readFile(count, 'utf8')).trim().split('\n');
+      assert.ok(starts.length < clock.length, JSON.stringify(starts));
+      t.diagnostic(
+        `origin ${origin}: ${starts.length} codec and probe starts for ${clock.length} sequential samples`,
+      );
+
+      const abort = new AbortController();
+      const aborted = createEmbeddedMediaSampler();
+      await aborted(source, `cancelled-${origin}`, clock[0]!);
+      const pending = aborted(
+        source,
+        `cancelled-${origin}`,
+        clock[1]!,
+        abort.signal,
+      );
+      abort.abort();
+      await assert.rejects(pending, { name: 'RenderCancelledError' });
+      assert.equal(
+        await aborted(source, `cancelled-${origin}`, clock[1]!),
+        reference.get(1),
+      );
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH;
+      else process.env.PATH = previousPath;
+      if (previousTrace === undefined)
+        delete process.env.OPENCUT_TEST_EMBEDDED_STARTS;
+      else process.env.OPENCUT_TEST_EMBEDDED_STARTS = previousTrace;
+    }
+  }
+});
+
 test('native media jobs reject an incompatible protocol before opening inputs', () => {
   const { status, stdout, stderr } = spawnSync(
     engine,
@@ -47,6 +156,66 @@ test('native media jobs reject an incompatible protocol before opening inputs', 
   assert.equal(status, 1);
   assert.equal(stdout, '');
   assert.match(stderr, /Incompatible OpenCut media engine/);
+});
+
+test('picture render consumes one plan while its owner pipe stays open', async (t) => {
+  await mkdir(fixtureDirectory, { recursive: true });
+  const directory = await mkdtemp(join(fixtureDirectory, 'picture-plan-pipe-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'picture.mp4');
+  const [release, protocol] = execFileSync(engine, ['--protocol'], {
+    encoding: 'utf8',
+  })
+    .trim()
+    .split(' ');
+  const request = {
+    release,
+    protocol: Number(protocol),
+    job: { kind: 'renderPicture' },
+  };
+  const child = spawn(engine, ['--job', JSON.stringify(request)], {
+    detached: true,
+    stdio: ['pipe', 'ignore', 'pipe'],
+  });
+  const signal = AbortSignal.timeout(10_000);
+  const finished = once(child, 'close', { signal });
+  let diagnostic = '';
+  child.stderr
+    .setEncoding('utf8')
+    .on('data', (line: string) => (diagnostic += line));
+  try {
+    const plan = Buffer.from(
+      JSON.stringify({
+        args: [
+          '-v',
+          'error',
+          '-f',
+          'lavfi',
+          '-i',
+          'testsrc2=s=96x64:r=30',
+          '-frames:v',
+          '3',
+          '-threads',
+          '1',
+          '-c:v',
+          'libx264',
+          path,
+        ],
+      }),
+    );
+    const header = Buffer.alloc(4);
+    header.writeUInt32LE(plan.length);
+    child.stdin.write(header.subarray(0, 2));
+    child.stdin.write(header.subarray(2));
+    child.stdin.write(plan);
+    const [code] = await finished;
+    assert.equal(code, 0, diagnostic);
+    assert.equal((await probeMedia(path)).video?.frameCount, 3);
+  } finally {
+    if (child.pid && child.exitCode === null && child.signalCode === null)
+      child.kill('SIGKILL');
+    child.stdin.destroy();
+  }
 });
 
 test('packet inspection retains legacy delivery hashes and safe access frames', async (t) => {
@@ -217,8 +386,7 @@ setInterval(() => {}, 1000);
       await awaitCondition(() => output.length > 0);
       assert.equal(output, 'frame bytes');
       child.stdio[3]!.destroy();
-      const [, signal] = await closed;
-      assert.equal(signal, 'SIGKILL');
+      assert.deepEqual(await closed, [1, null]);
       await awaitCondition(() => hasExited(codec));
     } finally {
       child.stdio[3]!.destroy();
@@ -325,3 +493,230 @@ if (args.includes('-count_frames')) {
     }
   },
 );
+
+test('software recipe jobs enforce file, memory, and time limits and reap their codec', async (t) => {
+  await mkdir(fixtureDirectory, { recursive: true });
+  const directory = await mkdtemp(join(fixtureDirectory, 'recipe-owner-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const marker = join(directory, 'codec.pid');
+  const output = join(directory, 'media.bin');
+  await writeFile(
+    join(directory, 'ffmpeg'),
+    `#!/usr/bin/env node
+import { writeFileSync } from 'node:fs';
+const { OPENCUT_TEST_RECIPE_MODE: mode, OPENCUT_TEST_RECIPE_PID: marker,
+        OPENCUT_TEST_RECIPE_OUTPUT: output } = process.env;
+writeFileSync(marker, String(process.pid));
+if (mode === 'write') {
+  writeFileSync(output, Buffer.alloc(48 * 1024, 42));
+} else {
+  if (mode === 'memory') globalThis.memory = Buffer.alloc(128 * 1024 * 1024, 42);
+  setInterval(() => {}, 1000);
+}
+`,
+    { mode: 0o755 },
+  );
+  const [release, protocol] = execFileSync(engine, ['--protocol'], {
+    encoding: 'utf8',
+  })
+    .trim()
+    .split(' ');
+  for (const [mode, code] of [
+    ['write', 0],
+    ['memory', 82],
+    ['deadline', 81],
+  ] as const) {
+    await rm(marker, { force: true });
+    const child = spawn(
+      engine,
+      [
+        '--job',
+        JSON.stringify({
+          protocol: Number(protocol),
+          release,
+          job: {
+            kind: 'softwareRecipe',
+            args: [],
+            maxFileBytes: 64 * 1024,
+            maxResidentBytes: (mode === 'memory' ? 96 : 512) * 1024 ** 2,
+            timeoutMs: mode === 'deadline' ? 500 : 5000,
+          },
+        }),
+      ],
+      {
+        detached: true,
+        stdio: ['ignore', 'ignore', 'pipe', 'pipe'],
+        env: {
+          ...process.env,
+          PATH: [directory, process.env.PATH ?? ''].join(delimiter),
+          OPENCUT_TEST_RECIPE_MODE: mode,
+          OPENCUT_TEST_RECIPE_PID: marker,
+          OPENCUT_TEST_RECIPE_OUTPUT: output,
+        },
+      },
+    );
+    let diagnostics = '';
+    child.stderr!.setEncoding('utf8').on('data', (chunk: string) => {
+      diagnostics += chunk;
+    });
+    const closed = once(child, 'close');
+    try {
+      assert.deepEqual(await closed, [code, null], diagnostics);
+      const pid = Number(await readFile(marker, 'utf8'));
+      assert.ok(pid > 0 && hasExited(pid), `unreaped codec in ${mode}`);
+    } finally {
+      child.stdio[3]!.destroy();
+      await closed;
+    }
+  }
+  assert.equal((await stat(output)).size, 48 * 1024);
+});
+
+test('native recipe pipeline pairs scene timing with lossless frames and reaps every stage', async (t) => {
+  await mkdir(fixtureDirectory, { recursive: true });
+  const directory = await mkdtemp(join(fixtureDirectory, 'recipe-pipeline-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const worker = join(directory, 'worker.mjs');
+  const timing = join(directory, 'timing');
+  const starts = join(directory, 'starts');
+  const output = join(directory, 'encoded.mkv');
+  const realFfmpeg = execFileSync('which', ['ffmpeg'], {
+    encoding: 'utf8',
+  }).trim();
+  await writeFile(
+    join(directory, 'ffmpeg'),
+    `#!/bin/sh
+echo "$$" >> "$OPENCUT_TEST_RECIPE_STARTS"
+exec "$OPENCUT_TEST_FFMPEG" "$@"
+`,
+    { mode: 0o755 },
+  );
+  await writeFile(
+    worker,
+    `import { appendFileSync, createReadStream, writeFileSync } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
+const [mode, timing] = process.argv.slice(2);
+appendFileSync(process.env.OPENCUT_TEST_RECIPE_STARTS, process.pid + '\\n');
+if (mode === 'fail') process.exit(42);
+if (mode === 'hold') setInterval(() => {}, 1000);
+else {
+  let metadata = '';
+  const source = createReadStream('', { fd: 3, encoding: 'utf8' });
+  await Promise.all([
+    (async () => { for await (const chunk of source) metadata += chunk; })(),
+    pipeline(process.stdin, process.stdout),
+  ]);
+  writeFileSync(timing, metadata);
+}
+`,
+  );
+  const [release, protocol] = execFileSync(engine, ['--protocol'], {
+    encoding: 'utf8',
+  })
+    .trim()
+    .split(' ');
+  const source = ['-f', 'lavfi', '-i', 'testsrc2=s=64x32:r=24:d=0.5'];
+  const raw = ['-threads:v', '1', '-f', 'rawvideo', 'pipe:1'];
+  for (const mode of ['pass', 'fail', 'hold']) {
+    const destination =
+      mode === 'pass' ? output : join(directory, `${mode}.mkv`);
+    await writeFile(starts, '');
+    const child = spawn(
+      engine,
+      [
+        '--job',
+        JSON.stringify({
+          protocol: Number(protocol),
+          release,
+          job: {
+            kind: 'recipePipeline',
+            pipeline: {
+              decoder: [
+                '-v',
+                'error',
+                ...source,
+                '-vf',
+                "scdet,metadata=mode=print:key=lavfi.scd.score:file='pipe\\:3':direct=1",
+                ...raw,
+              ],
+              worker: {
+                executable: process.execPath,
+                args: [worker, mode, timing],
+              },
+              encoder: [
+                '-v',
+                'error',
+                '-f',
+                'rawvideo',
+                '-pix_fmt',
+                'yuv420p',
+                '-s',
+                '64x32',
+                '-r',
+                '24',
+                '-i',
+                'pipe:0',
+                '-c:v',
+                'ffv1',
+                destination,
+              ],
+            },
+            maxFileBytes: 16 * 1024 * 1024,
+            maxResidentBytes: 512 * 1024 * 1024,
+            timeoutMs: 15_000,
+          },
+        }),
+      ],
+      {
+        detached: true,
+        stdio: ['ignore', 'ignore', 'pipe', 'pipe'],
+        env: {
+          ...process.env,
+          PATH: [directory, process.env.PATH ?? ''].join(delimiter),
+          OPENCUT_TEST_FFMPEG: realFfmpeg,
+          OPENCUT_TEST_RECIPE_STARTS: starts,
+        },
+      },
+    );
+    let diagnostics = '';
+    child.stderr!.setEncoding('utf8').on('data', (chunk: string) => {
+      diagnostics += chunk;
+    });
+    const closed = once(child, 'close');
+    const pids = async () =>
+      (await readFile(starts, 'utf8'))
+        .trim()
+        .split(/\s+/)
+        .map(Number)
+        .filter(Boolean);
+    try {
+      if (mode === 'hold') {
+        await awaitCondition(async () => (await pids()).length === 3);
+        child.stdio[3]!.destroy();
+      }
+      assert.deepEqual(
+        await closed,
+        [mode === 'pass' ? 0 : 1, null],
+        diagnostics,
+      );
+      const stages = await pids();
+      if (mode !== 'fail') assert.equal(stages.length, 3);
+      else assert.match(diagnostics, /status: 42/);
+      for (const pid of stages)
+        assert.ok(hasExited(pid), `unreaped stage ${pid} in ${mode}`);
+    } finally {
+      child.stdio[3]!.destroy();
+      await closed;
+    }
+  }
+  const records = (await readFile(timing, 'utf8')).trim().split('\n');
+  assert.equal(records.length, 24);
+  for (let frame = 0; frame < 12; frame++) {
+    assert.match(records[frame * 2]!, new RegExp(`^frame:${frame}\\s`));
+    assert.match(records[frame * 2 + 1]!, /^lavfi\.scd\.score=/);
+  }
+  assert.deepEqual(
+    execFileSync(realFfmpeg, ['-v', 'error', '-i', output, ...raw]),
+    execFileSync(realFfmpeg, ['-v', 'error', ...source, ...raw]),
+  );
+});

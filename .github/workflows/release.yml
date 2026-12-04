@@ -1,6 +1,18 @@
 name: OpenCut release
 
 on:
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - '.node-version'
+      - 'Cargo.*'
+      - 'package.json'
+      - 'pnpm-*.yaml'
+      - 'apps/**'
+      - 'native/**'
+      - 'packages/**'
+      - 'scripts/release/**'
+      - 'tests/**'
   workflow_dispatch:
     inputs:
       publish:
@@ -13,7 +25,7 @@ permissions:
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
@@ -80,6 +92,7 @@ jobs:
           cd dist/release
           shasum -a 256 -c SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: distribution
           path: dist/release/
@@ -87,7 +100,7 @@ jobs:
           compression-level: 0
 
   publish:
-    if: inputs.publish
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
     needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 10

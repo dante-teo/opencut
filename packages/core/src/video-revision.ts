@@ -125,6 +125,7 @@ export async function describeRevisionPlan(
   video: CompiledVideo,
   plan: VideoTimelineOptions,
   settings: RevisionRenderSettings,
+  currentBackend?: string,
 ) {
   if (plan.range || plan.maxDimension !== undefined)
     throw new MediaError('Revision evidence requires a full timeline render.');
@@ -151,9 +152,9 @@ export async function describeRevisionPlan(
         );
     }
   }
-  const backend = await recipeBackendVersion(
-    plan.signal ?? new AbortController().signal,
-  );
+  const backend =
+    currentBackend ??
+    (await recipeBackendVersion(plan.signal ?? new AbortController().signal));
   const inspected = await inspectTimelineRender(plan, {
     cache: { backend, sourceIdentity: identity },
     pendingSources: new Map(),

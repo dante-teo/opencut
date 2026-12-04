@@ -1,4 +1,5 @@
 import { visualGroupsSchema } from './visual-groups.js';
+import { nativeKernels } from '@opencut/media/native-kernels';
 import { z } from 'zod';
 import { transitionSchema, validateTransitions } from './transitions.js';
 import { canvasColorPattern } from '@opencut/shared';
@@ -313,7 +314,15 @@ function collectSemanticIssues(
       );
     }
   });
-  project.subtitles?.cues.forEach((cue, index) => {
+  const cues = project.subtitles?.cues ?? [];
+  const wordCues: number[] = [];
+  for (const [index, cue] of cues.entries())
+    if (cue.words?.length) wordCues.push(index);
+  const timing = cues.length
+    ? nativeKernels().checkSubtitleTiming(cues, declaredEnd, wordCues)
+    : [];
+  let checked = 0;
+  cues.forEach((cue, index) => {
     const location = `/subtitles/cues/${index}`;
     if (ids.has(cue.id))
       add(
@@ -322,35 +331,33 @@ function collectSemanticIssues(
         `ID '${cue.id}' is already in use.`,
       );
     ids.add(cue.id);
-    if (declaredEnd && compareTimes(cue.end, declaredEnd) > 0)
+    const check = timing[checked];
+    if (check?.cue !== index) return;
+    checked++;
+    if (check.afterCanvas)
       add(
         location + '/end',
         'timeline_bounds',
         'Subtitle ends after the declared canvas duration.',
       );
-    if (compareTimes(cue.end, cue.start) <= 0) {
+    if (check.problem === 'invalid_range')
       add(
         location + '/end',
         'invalid_range',
         'Subtitle end must be later than start.',
       );
-    } else {
-      try {
-        if (!validSubtitleWords(cue, subtractTimes(cue.end, cue.start)))
-          add(
-            location + '/words',
-            'invalid_range',
-            'Words must have ordered, non-overlapping text and time ranges within the cue.',
-          );
-      } catch (error) {
-        if (!(error instanceof RangeError)) throw error;
-        add(
-          location + '/end',
-          'time_overflow',
-          'Subtitle duration exceeds the supported time range.',
-        );
-      }
-    }
+    else if (check.problem === 'time_overflow')
+      add(
+        location + '/end',
+        'time_overflow',
+        'Subtitle duration exceeds the supported time range.',
+      );
+    else if (check.duration && !validSubtitleWords(cue, check.duration))
+      add(
+        location + '/words',
+        'invalid_range',
+        'Words must have ordered, non-overlapping text and time ranges within the cue.',
+      );
   });
   if (
     Date.parse(project.metadata.updatedAt) <

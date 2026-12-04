@@ -56,6 +56,42 @@ export class EncoderProbeError extends MediaError {
   }
 }
 
+/** Share a confirmed encoder selection within one render invocation. */
+export class RenderEncoderProbe {
+  #verified?: { key: string; report: RenderEncoderReport };
+
+  async select(
+    requested: RenderEncoder | undefined,
+    target: EncoderTarget,
+    signal?: AbortSignal,
+    skipProbe = false,
+  ) {
+    checkRenderSignal(signal);
+    if (skipProbe || requested === undefined)
+      return selectRenderEncoder(requested, target, signal, skipProbe);
+    const { codec, quality, width, height, rate, bitrate, keyframeInterval } =
+      target;
+    const key = JSON.stringify([
+      process.env.PATH,
+      requested,
+      codec,
+      quality,
+      width,
+      height,
+      rate.numerator,
+      rate.denominator,
+      bitrate,
+      keyframeInterval,
+    ]);
+    if (this.#verified?.key === key)
+      return structuredClone(this.#verified.report);
+    const report = await selectRenderEncoder(requested, target, signal);
+    checkRenderSignal(signal);
+    this.#verified = { key, report: structuredClone(report) };
+    return report;
+  }
+}
+
 export function encoderArguments(report: RenderEncoderReport): string[] {
   const { name, settings } = report;
   const { rateControl, pixelFormat, preset, threads, x265Params } = settings;

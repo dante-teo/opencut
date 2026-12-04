@@ -1,17 +1,15 @@
-use std::fs::File;
 use std::io::{Read, Write};
-use std::path::Path;
 use std::process::{Command, Stdio};
 
 use serde::Deserialize;
 
 use crate::Result;
 
-const MAX_PLAN_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_PLAN_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct RenderPlan {
+pub struct RenderPlan {
     args: Vec<String>,
     max_file_bytes: Option<u64>,
 }
@@ -42,9 +40,10 @@ pub fn codec(
     allocation: Option<u32>,
     input: bool,
     max_file_bytes: Option<u64>,
+    limits: Option<crate::owned_codec::Limits>,
 ) -> Result<()> {
     let mut command = ffmpeg(allocation, max_file_bytes)?;
-    let status = command
+    command
         .args(args)
         .stdin(if input {
             Stdio::inherit()
@@ -52,15 +51,24 @@ pub fn codec(
             Stdio::null()
         })
         .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .status()?;
+        .stderr(Stdio::inherit());
+    crate::owned_codec::start(&mut command)?;
+    let kind = if limits.is_some() {
+        "recipe step"
+    } else {
+        "picture codec"
+    };
+    let status = match limits {
+        Some(limits) => crate::owned_codec::wait_with_limits(limits),
+        None => crate::owned_codec::wait(),
+    }?;
     if !status.success() {
-        return Err(format!("FFmpeg picture codec failed ({status}).").into());
+        return Err(format!("FFmpeg {kind} failed ({status}).").into());
     }
     Ok(())
 }
 
-fn ffmpeg(allocation: Option<u32>, max_file_bytes: Option<u64>) -> Result<Command> {
+pub(crate) fn ffmpeg(allocation: Option<u32>, max_file_bytes: Option<u64>) -> Result<Command> {
     if let Some(bytes) = max_file_bytes {
         limit_file_size(bytes)?;
     }
@@ -71,25 +79,30 @@ fn ffmpeg(allocation: Option<u32>, max_file_bytes: Option<u64>) -> Result<Comman
     Ok(command)
 }
 
-pub fn render(path: &Path, allocation: Option<u32>, mut output: impl Write) -> Result<()> {
-    let mut bytes = Vec::new();
-    File::open(path)?
-        .take(MAX_PLAN_BYTES + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_PLAN_BYTES {
+pub fn read_plan(mut source: impl Read) -> Result<RenderPlan> {
+    let mut header = [0; 4];
+    source.read_exact(&mut header)?;
+    let length = u32::from_le_bytes(header) as usize;
+    if length > MAX_PLAN_BYTES {
         return Err("Picture render plan exceeds 4 MiB.".into());
     }
+    let mut bytes = vec![0; length];
+    source.read_exact(&mut bytes)?;
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
+pub fn render(plan: RenderPlan, allocation: Option<u32>, mut output: impl Write) -> Result<()> {
     let RenderPlan {
         args,
         max_file_bytes,
-    } = serde_json::from_slice(&bytes)?;
+    } = plan;
     let mut command = ffmpeg(allocation, max_file_bytes)?;
     command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
-    crate::process_output(command, |mut progress| {
+    crate::process_output(command, |progress| {
         let mut chunk = [0; 8192];
         loop {
             let read = progress.read(&mut chunk)?;
@@ -119,6 +132,22 @@ pub fn verify_range(source: impl Read, start: u32, end: u32) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_one_bounded_plan_without_consuming_the_owner_pipe() {
+        let payload = br#"{"args":["-version"],"maxFileBytes":1024}"#;
+        let mut message = (payload.len() as u32).to_le_bytes().to_vec();
+        message.extend(payload);
+        let mut truncated = &message[..message.len() - 1];
+        assert!(read_plan(&mut truncated).is_err());
+        message.push(b'X');
+        let mut pipe = message.as_slice();
+        let plan = read_plan(&mut pipe).unwrap();
+        assert_eq!(plan.args, ["-version"]);
+        assert_eq!(plan.max_file_bytes, Some(1024));
+        assert_eq!(pipe, b"X");
+        assert!(read_plan(&((MAX_PLAN_BYTES + 1) as u32).to_le_bytes()[..]).is_err());
+    }
 
     #[test]
     fn verifies_a_complete_picture_packet_count() {

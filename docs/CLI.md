@@ -260,6 +260,8 @@ MP4. It includes completed writes even after their temporary files are
 removed. Filesystem metadata, browser profiles, and build receipts are
 outside the meter. An export that reaches the limit stops with
 `SCRATCH_BUDGET_EXCEEDED` and leaves a previous delivery in place.
+With a scratch budget, OpenCut writes lossless picture ranges one at a time.
+Each writer uses the remaining allowance until its writes can be measured.
 Successful render reports include `storage.observed.accountedWriteBytes`
 and `deliveryBytes` as separate measurements.
 
@@ -344,7 +346,8 @@ refer to whole directories. The plan performs no moves or deletions.
   recipe entries used by the current timeline, an existing delivery, or
   another timeline in the same cache.
 - `eligible` includes unused verified recipe directories attributed only to
-  the selected timeline.
+  the selected timeline. OpenCut verifies the media and any interpolation
+  sample sidecar recorded in the recipe receipt.
 - `uncertain` includes entries without ownership evidence, directories
   with unexpected contents, and unclassified artifacts. Incomplete build
   receipts or dependency discovery prevent eligibility.
@@ -571,6 +574,9 @@ new baseline render report enables shifted reuse on subsequent revisions.
 The preflight uses existing recipe cache entries. Run without `--preflight`
 to process missing recipes. An equivalent mix keeps the approved AAC packets.
 A changed mix runs through the normal audio renderer and alignment check.
+During rendering, OpenCut copies the verified baseline to private scratch and
+uses that copy for packet reads. It rechecks the baseline and the verified
+delivery stage before publication.
 Preflight checks rendered text as well as authored text. A font fallback
 can change the rendered pixels, and a report that predates text raster
 evidence can require those ranges to be encoded again during a picture edit.
@@ -800,7 +806,9 @@ opencut review approved.mp4 --source-comparison --definition edit.video.ts \
 ```
 
 Open `source-review/index.html` to play the original at the delivery
-crop and scale, the processed source, and the delivered picture. The
+crop and scale, the processed source, and the delivered picture. When
+recipes only shift the source clock, the original panel keeps the
+authored rate and applies the trim offset before sampling. The
 JSON includes source stream dimensions, frame rate, codec and bitrate
 when available. Use `--from` and `--to` for an exclusive project-frame
 range within one shot, up to 20 seconds. When a report is missing or stale,
@@ -1009,12 +1017,16 @@ Press Ctrl+C in the terminal to stop it.
 Click the timeline to seek, press Space to play or pause, and use the arrow
 keys to step one project frame. The timeline follows the authored track order
 and includes subtitles, transitions, and markers.
+When playback uses short windows, the player prepares the next window based
+on recent buffering time. Seeking or switching revisions cancels obsolete
+preparation.
 
 Video clips show frames sampled from their trimmed source range. Stills and
 freeze frames show a single source image. On audio tracks, waveforms show
 peaks from each clip's trimmed source before timeline gain, fades, and mixing.
-Play the edit to check the mix. When the service is busy, the browser retries
-waveform requests while their clips are visible.
+Play the edit to check the mix. The browser retries temporary thumbnail and
+waveform failures while their clips are visible. Missing sources stay blank
+until the timeline changes.
 
 Saves preserve the current project time, playback intent, volume, zoom, and
 scroll position. Outlines show pending edits while each tab keeps its current
@@ -1053,8 +1065,14 @@ browser preview. The player uses an exact project frame while paused, a short
 audio/video window for early playback, and progressively switches to the
 complete preview as it becomes available. Window boundaries can briefly buffer
 while the next file loads.
+Visible thumbnail and waveform decodes take priority over rendering the
+complete preview. Still frames and short playback windows remain available
+during clip decoding.
 
 Each session caps the space used by source snapshots and playback files.
+Each revision resolution also limits new recipe output written to scratch.
+Verified recipe cache hits and the private source snapshots have separate
+accounting.
 If files in use temporarily leave too little room for the complete preview,
 the service retries when enough space becomes available. Still frames and
 short windows keep priority. If the complete file itself exceeds the cache
@@ -1463,14 +1481,80 @@ a different checkout or an unpacked release with `--cli`.
 ```sh
 python3 scripts/media-engine-benchmark.py --runs 3
 python3 scripts/media-engine-benchmark.py --runs 3 --cli /path/to/other/dist/index.js
+python3 scripts/media-engine-benchmark.py --case watch-idle --runs 3
+python3 scripts/media-engine-benchmark.py --case live-timeline --runs 3
+python3 scripts/media-engine-benchmark.py --case render-cancellation --runs 3
 ```
+
+Both benchmark drivers record the CLI entry's SHA-256 and the Git revision of
+the checkout that contains it. If you built from an exported source archive,
+pass its full commit ID with `--source-revision` so the report records the
+archive's supplied revision.
+SDK and kernel workloads load the packages from the selected build. Workloads
+that require packages or capabilities absent from that build report a skip.
+
+The idle watch case uses Linux and strace to count source stat calls while
+a synthetic project with local imports sits ready in Live Preview.
+The `live-timeline` case times projection of 128 clips and 20,000 subtitles
+at 60000/1001 fps. It hashes the resulting display timeline across repetitions.
+The `render-process-starts` case uses strace to count tool starts and
+temporary picture-plan file traffic independently of the timed runs.
+It also counts bytes transferred by read, write, and copy calls on files
+inside the generated workspace. Memory mappings and filesystem reflinks
+are outside those syscall byte counts.
+`--case codec-waits` counts media-engine child polls while exporting
+synthetic rotated footage with the same lossless intermediate path as a render.
+`--case recipe-pipe` uses a synthetic passthrough worker with real FFmpeg
+decoding, scene timing, and lossless encoding. It records wall time,
+sampled process-tree RSS, and decoded frame hashes. Vendor model inference
+needs separate platform validation.
+`--case held-overlay` measures overlapping static SVG and transparent image
+layers at 1080p, including wall time, process-tree RSS, and decoded hashes.
+`--case rotated-video` measures a moving, cropped and rotated inset on 1080p
+and 4K canvases. It records wall time, process-tree RSS, and decoded hashes.
+`--case animated-video` uses the same canvas sizes with animated position,
+scale and rotation to measure the cost of staging a changing inset.
+`--case watch-decodes` requests six thumbnails and two waveforms while Live
+Preview prepares playback for a project with 4K sources. It records response
+times, retries, checksums, and the service's process-tree RSS.
+`--case watch-source-queue` adds a delayed presentation probe and measures
+how soon another source can decode while clips share the pending index.
+`--case asset-probes` measures validation of a project with 24 independently
+stored sources, including wall time and peak process-tree RSS.
+The cancellation case interrupts a software 4K export after two seconds
+and measures the time until the CLI returns. It checks the cancellation
+exit code, the process-tree sample after exit, and that there is no
+published MP4.
 
 The benchmark checks cold and warm previews with eight minutes of
 audio analysis, three sampled frames from a 9,000-frame source, and
 1080p and 4K software exports from a short sequence of trimmed footage.
 The JSON includes elapsed time, sampled process-tree RSS, scratch size,
-and hashes of decoded video or PNG output. Use the same Node, FFmpeg,
-power settings and machine for both runs.
+fixture hashes and hashes of decoded video or PNG output. The repeated SDK
+case reports compilation latency and post-GC memory across 160 evaluations.
+Use `--case index --case render --case authoring` to measure the workflows
+that can run without Chromium. `--case planning` measures compilation and
+standalone planning on a 128-clip, 20,000-cue preview timeline near the
+600-second limit. It records the plan hash and exercises the caption limit
+without trying to burn all cues into one export. `--case embedded` compares
+repeated exact samples on a synthetic VFR source with a one-shot decode
+for every request. Use the same Node, FFmpeg, power settings and
+machine for both runs.
+
+Use the existing browser benchmark mode to measure warm Live Preview edits
+and seeks. Set `OPENCUT_LIVE_CLI` to compare with another built checkout.
+The window playback browser test also reports click-to-first-frame time,
+presentation intervals across window joins and the largest audible dropout
+with full playback deliberately unavailable.
+
+```sh
+OPENCUT_LIVE_BENCHMARK=1 node --import tsx --test \
+  --test-name-pattern='packaged Live Preview' tests/integration/live-preview.browser.spec.ts
+```
+
+The report includes individual times and p50/p95 for 20 caption saves and
+12 frame steps. It samples peak resident memory across the preview service
+and the browser process trees, plus temporary disk occupancy for the service.
 
 On an M1 Max with macOS 27.0.1, Node 24.12.0 and FFmpeg 9.1, the median of
 three cold audio-dependent previews dropped from 5.07 to 3.09 seconds
@@ -1518,7 +1602,10 @@ From a source checkout, build the CLI and run the revision benchmark.
 
 ```zsh
 python3 scripts/revision-benchmark.py --runs 3
+python3 scripts/revision-benchmark.py --static-svg --runs 3
 python3 scripts/revision-benchmark.py --graphics-only --quality fast --runs 3
+OPENCUT_GRAPHICS_BENCHMARK=1 python3 scripts/revision-benchmark.py \
+  --graphics-template --quality fast --runs 3
 ```
 
 It measures a burned-in caption edit, a four-frame graphic move and a
@@ -1526,6 +1613,10 @@ music-only swap on a generated vertical project. The JSON on stdout records
 times to playable review and full export, the host and encoder settings,
 cold and baseline-seeded cache runs, per-range cache decisions and changed
 dependencies, and the costliest graphics tasks. Stage clocks can overlap.
+The generated workload records its input hashes and Node version. Use
+`--static-svg` to measure the same three edit operations with static overlays
+on a host without the pinned Chromium renderer. Compare runs with the same
+graphics backend.
 Use `--baseline`, `--caption`, `--glitter`, `--music` and `--marks` to
 run the same cases with prepared project definitions. Use
 `--music-candidate` if the music revision is a different track selection
@@ -1536,6 +1627,10 @@ fresh picture ranges. The report includes time to a playable review and
 export, individual stage durations, sampled process-tree RSS and scratch
 usage, and decoded frame and transparent input checks. Compare stage
 durations individually because some stages overlap.
+`--graphics-template` measures a built-in `LowerThird` with a pinned image
+at the same resolutions. Set `OPENCUT_GRAPHICS_BENCHMARK=1` to record
+surface setup, React mount, resource scan and readiness, paint synchronization,
+and screenshot timings for individual raster requests.
 
 To reproduce the 1,730-frame picture revision fixture, run the native
 integration test after building the CLI. The default run uses a small

@@ -1,19 +1,23 @@
 mod audio;
 mod audio_packets;
 mod dialogue;
+mod embedded_frames;
+mod owned_codec;
 mod packets;
 mod picture_render;
 mod probe_records;
+mod recipe_pipeline;
 mod video;
 
 use std::error::Error;
-use std::io::{self, BufWriter, Read, Write};
+use std::io::{self, BufWriter, Write};
 use std::path::PathBuf;
 use std::process::{self, ChildStdout, Command, Stdio};
+use std::time::Duration;
 
 use serde::Deserialize;
 
-const PROTOCOL: u32 = 4;
+const PROTOCOL: u32 = 9;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 #[derive(Deserialize)]
@@ -64,9 +68,22 @@ enum Job {
         input: bool,
         max_file_bytes: Option<u64>,
     },
-    RenderPicture {
-        plan: PathBuf,
+    SoftwareRecipe {
+        args: Vec<String>,
+        max_file_bytes: u64,
+        max_resident_bytes: u64,
+        timeout_ms: u64,
     },
+    RecipePipeline {
+        pipeline: recipe_pipeline::Pipeline,
+        max_file_bytes: u64,
+        max_resident_bytes: u64,
+        timeout_ms: u64,
+    },
+    EmbeddedFrames {
+        request: embedded_frames::SampleRequest,
+    },
+    RenderPicture,
     VerifyPictureRange {
         path: PathBuf,
         start: u32,
@@ -92,22 +109,29 @@ fn media_tool(tool: &str, max_allocation_bytes: Option<u32>) -> Command {
 
 fn process_output<T>(
     mut command: Command,
-    consume: impl FnOnce(ChildStdout) -> Result<T>,
+    consume: impl FnOnce(&mut ChildStdout) -> Result<T>,
 ) -> Result<T> {
     let tool = command.get_program().to_string_lossy().into_owned();
-    let mut child = command.spawn().map_err(|err| {
+    let output = owned_codec::start(&mut command).map_err(|err| {
         if err.kind() == io::ErrorKind::NotFound {
             format!("Required executable '{tool}' was not found on PATH. Install FFmpeg/ffprobe manually to use media commands.")
         } else {
             format!("Cannot start {tool}: {err}")
         }
     })?;
-    let result = consume(child.stdout.take().expect("piped stdout"));
-    if result.is_err() {
-        let _ = child.kill();
-    }
-    let status = child.wait()?;
-    let value = result?;
+    let mut output = output.expect("piped stdout");
+    let value = match consume(&mut output) {
+        Ok(value) => value,
+        Err(error) => {
+            // Reap before closing the pipe. Closing it first lets a blocked
+            // writer report EPIPE and obscure the reader's actual failure.
+            owned_codec::stop();
+            owned_codec::wait()?;
+            return Err(error);
+        }
+    };
+    drop(output);
+    let status = owned_codec::wait()?;
     if !status.success() {
         return Err(format!("{tool} failed ({status}).").into());
     }
@@ -121,45 +145,6 @@ fn application_version() -> Result<String> {
     }
     let manifest: Manifest = serde_json::from_str(include_str!("../../../package.json"))?;
     Ok(manifest.version)
-}
-
-#[cfg(unix)]
-fn watch_owner_input(mut owner: impl Read + Send + 'static) -> Result<()> {
-    // Node starts a fresh session. Reject a shared group before starting the
-    // guard, so a direct invocation cannot signal the caller's other jobs.
-    let pid = process::id() as libc::pid_t;
-    if unsafe { libc::getpgrp() } != pid {
-        return Err("OpenCut media jobs require a private process group.".into());
-    }
-    std::thread::Builder::new()
-        .name("opencut-owner".into())
-        .spawn(move || {
-            // Codec streams use a separate owner pipe so normal raw stdin
-            // EOF can still flush the encoder.
-            let _ = owner.read(&mut [0]);
-            unsafe { libc::killpg(pid, libc::SIGKILL) };
-        })?;
-    Ok(())
-}
-
-#[cfg(unix)]
-fn watch_owner(raw_codec: bool) -> Result<()> {
-    if raw_codec {
-        use std::os::fd::FromRawFd;
-        const OWNER_FD: libc::c_int = 3;
-        if unsafe { libc::fcntl(OWNER_FD, libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
-            return Err(std::io::Error::last_os_error().into());
-        }
-        // Node reserves descriptor three for this worker's owner pipe.
-        watch_owner_input(unsafe { std::fs::File::from_raw_fd(OWNER_FD) })
-    } else {
-        watch_owner_input(io::stdin())
-    }
-}
-
-#[cfg(not(unix))]
-fn watch_owner(_: bool) -> Result<()> {
-    Err("The OpenCut native media engine requires a Unix process group.".into())
 }
 
 fn run() -> Result<()> {
@@ -182,7 +167,17 @@ fn run() -> Result<()> {
                 )
                 .into());
             }
-            watch_owner(matches!(&request.job, Job::PictureCodec { .. }))?;
+            // Read exactly one bounded plan. The same pipe remains open so
+            // its EOF can cancel the running job.
+            let picture_plan = if matches!(request.job, Job::RenderPicture) {
+                Some(picture_render::read_plan(io::stdin().lock())?)
+            } else {
+                None
+            };
+            owned_codec::watch_owner(matches!(
+                &request.job,
+                Job::PictureCodec { .. } | Job::SoftwareRecipe { .. } | Job::RecipePipeline { .. }
+            ))?;
             let limit = request.max_allocation_bytes;
             let mut output = BufWriter::with_capacity(64 * 1024, io::stdout().lock());
             match request.job {
@@ -303,10 +298,48 @@ fn run() -> Result<()> {
                     input,
                     max_file_bytes,
                 } => {
-                    picture_render::codec(args, limit, input, max_file_bytes)?;
+                    picture_render::codec(args, limit, input, max_file_bytes, None)?;
                 }
-                Job::RenderPicture { plan } => {
-                    picture_render::render(&plan, limit, &mut output)?;
+                Job::SoftwareRecipe {
+                    args,
+                    max_file_bytes,
+                    max_resident_bytes,
+                    timeout_ms,
+                } => {
+                    picture_render::codec(
+                        args,
+                        limit,
+                        false,
+                        Some(max_file_bytes),
+                        Some(owned_codec::Limits {
+                            timeout: Duration::from_millis(timeout_ms),
+                            resident_bytes: max_resident_bytes,
+                        }),
+                    )?;
+                }
+                Job::RecipePipeline {
+                    pipeline,
+                    max_file_bytes,
+                    max_resident_bytes,
+                    timeout_ms,
+                } => recipe_pipeline::run(
+                    pipeline,
+                    limit,
+                    max_file_bytes,
+                    owned_codec::Limits {
+                        timeout: Duration::from_millis(timeout_ms),
+                        resident_bytes: max_resident_bytes,
+                    },
+                )?,
+                Job::EmbeddedFrames { request } => {
+                    embedded_frames::sample(request, limit, &mut output)?;
+                }
+                Job::RenderPicture => {
+                    picture_render::render(
+                        picture_plan.expect("the picture plan was read before launch"),
+                        limit,
+                        &mut output,
+                    )?;
                 }
                 Job::VerifyPictureRange { path, start, end } => {
                     let mut command = media_tool("ffprobe", limit);
@@ -351,6 +384,9 @@ fn run() -> Result<()> {
 fn main() {
     if let Err(err) = run() {
         eprintln!("{err}");
-        process::exit(1);
+        process::exit(
+            err.downcast_ref::<owned_codec::LimitError>()
+                .map_or(1, owned_codec::LimitError::exit_code),
+        );
     }
 }

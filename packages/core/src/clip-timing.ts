@@ -72,6 +72,19 @@ export function clipSourcePosition(
   );
 }
 
+/** Convert to the decoder's nanosecond clock after exact source mapping. */
+export function sourceOriginNanoseconds(
+  clip: ClipTiming,
+  timelineTime: RationalTime = zero,
+) {
+  return nativeKernels().sourceOriginNanoseconds(
+    timelineTime,
+    clip.timelineStart,
+    clip.sourceIn,
+    clipSpeed(clip),
+  );
+}
+
 /** Sample a source on the project frame grid, including exact speed and trim. */
 export function sampleClipSourceFrame(
   clip: ClipTiming,

@@ -40,6 +40,8 @@ export function rationalTime(
   denominator: bigint,
 ): RationalTime {
   if (numerator < 0n) throw new RangeError('Time must not be negative.');
+  if (denominator <= 0n)
+    throw new RangeError('Time denominator must be positive.');
   let a = numerator;
   let b = denominator;
   while (b !== 0n) [a, b] = [b, a % b];

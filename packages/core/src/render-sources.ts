@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import {
   accountRenderFile,
-  decodeStillFrame,
+  createEmbeddedMediaSampler,
   exposeGraphic,
   MediaError,
   openGraphicsRenderer,
@@ -23,6 +23,10 @@ import {
 } from './graphic-sampling.js';
 import { compareTimes, frameTime } from './time.js';
 import type { AudioRenderClip, ProjectRenderPlan } from './render-plan.js';
+import {
+  compiledExecutionPlan,
+  compiledSourceAliases,
+} from './video-compiler.js';
 import type { CompiledVideo } from './video-compiler.js';
 import { diagnoseCompiledSourceChange } from './video-build.js';
 import { copyVideoInput, videoInputIdentity } from './video-input.js';
@@ -33,7 +37,7 @@ type BoundPlan = Awaited<ReturnType<CompiledVideo['resolveRender']>>;
 type RenderSourceBindings = Pick<
   VideoTimelineOptions,
   'boundSourceIdentity' | 'snapshotSource' | 'renderGraphic'
->;
+> & { checkSources(): void };
 type RenderGraphic = NonNullable<RenderSourceBindings['renderGraphic']>;
 
 export interface GraphicSamplingStats {
@@ -61,12 +65,19 @@ export async function withRenderSources<T>(
     ...audioControls
   }: RenderSourceOptions = {},
 ) {
-  const plan = {
-    ...(pinnedPlan ?? (await video.resolveRender())),
-    boundSourceIdentity: video.sourceIdentity,
-  };
+  const compiled = pinnedPlan ?? (await compiledExecutionPlan(video));
   return withDefaultRenderBudget(signal, async () => {
     const staged = new Map<string, Promise<string>>();
+    const sources = new Map<string, string>();
+    const plan = {
+      ...compiled,
+      boundSourceIdentity(path: string) {
+        const identity = video.sourceIdentity(path);
+        if (identity) sources.set(path, identity);
+        return identity;
+      },
+    };
+    const byIdentity = new Map<string, Promise<string>>();
     let sourceCount = 0;
     let directory: string | undefined;
     let opening: Promise<string> | undefined;
@@ -81,31 +92,66 @@ export async function withRenderSources<T>(
     ) {
       const existing = staged.get(path);
       if (existing) return existing;
-      const identity = video.sourceIdentity(path);
+      const identity = plan.boundSourceIdentity(path);
       if (!identity)
         throw new Error(`No compiled source identity for '${path}'.`);
-      const index = sourceCount++;
+      const extension = extname(path);
+      // Different suffixes can select different demuxers. Only share a private
+      // snapshot when both the compiled file identity and suffix match.
+      const key = JSON.stringify([identity, extension]);
+      const shared = byIdentity.get(key);
+      const check = () => {
+        signal?.throwIfAborted();
+        const observed = videoInputIdentity(path);
+        if (observed !== identity)
+          throw new SourceChangedError(path, stage, identity, observed);
+      };
       const pending = (async () => {
-        const snapshot = join(await open(), `${index}${extname(path)}`);
+        if (shared) {
+          check();
+          const snapshot = await shared;
+          check();
+          return snapshot;
+        }
+        const index = sourceCount++;
+        const snapshot = join(await open(), `${index}${extension}`);
         try {
           await accountRenderFile(path);
         } catch (error) {
-          const observed = videoInputIdentity(path);
-          if (observed !== identity)
-            throw new SourceChangedError(path, stage, identity, observed);
+          check();
           throw error;
         }
         await copyVideoInput(path, identity, snapshot, signal, stage);
         return snapshot;
       })();
+      if (!shared) byIdentity.set(key, pending);
       staged.set(path, pending);
       return pending;
+    }
+
+    function checkSources() {
+      signal?.throwIfAborted();
+      const verify = (path: string, identity: string) => {
+        const observed = videoInputIdentity(path);
+        if (observed !== identity)
+          throw new SourceChangedError(
+            path,
+            'render publication',
+            identity,
+            observed,
+          );
+      };
+      for (const [path, identity] of sources) verify(path, identity);
+      for (const { boundPath, path, identity } of compiledSourceAliases(video))
+        if (sources.has(boundPath) && !sources.has(path))
+          verify(path, identity);
     }
 
     // Keep the renderer's range pruning enabled when a source is already pinned.
     const sourceSnapshot = pinnedPlan
       ? async (path: string) => path
       : snapshotSource;
+    let sampleMedia: ReturnType<typeof createEmbeddedMediaSampler> | undefined;
     const decodeMedia = async (
       graphic: GraphicLayer,
       sample: number | import('./time.js').RationalTime,
@@ -118,7 +164,8 @@ export async function withRenderSources<T>(
         graphic.mediaFrames ?? {},
       )) {
         const info = plan.sourceMetadata.get(path);
-        if (!info)
+        const identity = video.sourceIdentity(path);
+        if (!info || !identity)
           throw new MediaError(
             `Missing pinned source for media frame '${id}'.`,
           );
@@ -131,37 +178,40 @@ export async function withRenderSources<T>(
           denominator: denominator * offsetDenominator,
         };
         const snapshot = await sourceSnapshot(path);
-        const png = await decodeStillFrame(
+        resources[id] = await (sampleMedia ??= createEmbeddedMediaSampler())(
           { ...info, path: snapshot },
+          identity,
           timestamp,
-          false,
           signal,
         );
-        resources[id] = 'data:image/png;base64,' + png.toString('base64');
       }
       return resources;
     };
-    const graphics = plan.visualClips.some(({ graphic }) => graphic)
+    const audio = plan.visualClips.some(({ graphic }) => graphic)
+      ? bindGraphicAudio(
+          video,
+          plan,
+          open,
+          sourceSnapshot,
+          audioControls,
+          signal,
+        )
+      : undefined;
+    const graphics = audio
       ? bindGraphicFrames(
           video,
           plan.frameRate,
           pictureCacheDirectory,
-          bindGraphicAudio(
-            video,
-            plan,
-            open,
-            sourceSnapshot,
-            audioControls,
-            signal,
-          ),
+          audio.sample,
           decodeMedia,
           graphicSampling,
         )
       : undefined;
     try {
       return await render({
-        ...plan,
+        ...(audio?.plan ?? plan),
         snapshotSource: sourceSnapshot,
+        checkSources,
         ...(graphics && { renderGraphic: graphics.frame }),
       });
     } catch (error) {
@@ -171,6 +221,7 @@ export async function withRenderSources<T>(
       try {
         await graphics?.close();
       } finally {
+        await Promise.allSettled(staged.values());
         if (directory) await rm(directory, { recursive: true, force: true });
       }
     }
@@ -181,7 +232,7 @@ function bindGraphicFrames(
   video: CompiledVideo,
   frameRate: BoundPlan['frameRate'],
   pictureCacheDirectory: string | undefined,
-  audioAt: ReturnType<typeof bindGraphicAudio>,
+  audioAt: ReturnType<typeof bindGraphicAudio>['sample'],
   mediaAt: (
     graphic: GraphicLayer,
     sample: number | import('./time.js').RationalTime,

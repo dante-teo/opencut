@@ -22,7 +22,12 @@ import type { CompiledVideoAsset, VideoAssetOptions } from './video-assets.js';
 import { validateDeclaredProject, validateProject } from './project.js';
 import type { MediaAsset, Project, TimelineClip } from './project.js';
 import { bindRenderSources } from './render-sources.js';
-import { planProjectRender } from './render-plan.js';
+import { planValidatedProjectRender } from './render-plan.js';
+import {
+  createResolvedTimelineEvaluator,
+  evaluateTimeline,
+  resolveValidatedTimeline,
+} from './evaluation.js';
 import { clipTimelineEnd } from './clip-timing.js';
 import { frameTime, rationalTime } from './time.js';
 import type { FrameRate, RationalTime } from './time.js';
@@ -70,6 +75,43 @@ function freeze<T>(value: T): T {
 }
 
 type BoundRenderPlan = ReturnType<typeof bindRenderSources>;
+type ExecutionPlan = BoundRenderPlan & {
+  sourceMetadata: ReadonlyMap<string, MediaMetadata>;
+};
+type SourceAlias = { path: string; boundPath: string; identity: string };
+const revisions = new WeakMap<
+  CompiledVideo,
+  {
+    plan: ExecutionPlan;
+    sourceAliases: readonly SourceAlias[];
+    evaluate?: ReturnType<typeof createResolvedTimelineEvaluator>;
+  }
+>();
+
+/** Borrow the compiled revision's plan inside OpenCut. Public callers get their own copy. */
+export async function compiledExecutionPlan(
+  video: CompiledVideo,
+): Promise<ExecutionPlan> {
+  return revisions.get(video)?.plan ?? video.resolveRender();
+}
+
+export function compiledSourceAliases(video: CompiledVideo) {
+  return revisions.get(video)?.sourceAliases ?? [];
+}
+
+export function evaluateCompiledTimeline(
+  video: CompiledVideo,
+  time: RationalTime,
+) {
+  const revision = revisions.get(video);
+  if (!revision) return evaluateTimeline(video.project, time);
+  revision.evaluate ??= createResolvedTimelineEvaluator(
+    video.project,
+    resolveValidatedTimeline(video.project),
+  );
+  return revision.evaluate(time);
+}
+
 type AuthoredTrack = VideoDefinition['tracks'][number];
 type AuthoredClip = AuthoredTrack['clips'][number];
 type AuthoredTime = AuthoredClip['at'];
@@ -109,9 +151,7 @@ export interface CompiledVideo {
   readonly graphicInputs: readonly VideoInput[];
   graphicSource(key: string): GraphicBundle | undefined;
   graphicScene(key: string): import('@opencut/shared').GraphicScene | undefined;
-  resolveRender(): Promise<
-    BoundRenderPlan & { sourceMetadata: ReadonlyMap<string, MediaMetadata> }
-  >;
+  resolveRender(): Promise<ExecutionPlan>;
 }
 
 export interface DefinitionSources {
@@ -205,7 +245,7 @@ export async function compileDefinition(
   }
   let renderPlan: BoundRenderPlan;
   try {
-    const plan = planProjectRender(project);
+    const plan = planValidatedProjectRender(project);
     for (const clip of plan.visualClips) {
       if (!clip.sourceWindow || !clip.assetId) continue;
       const source = assets.get(clip.assetId)?.media?.metadata.video;
@@ -266,6 +306,7 @@ export async function compileDefinition(
       scene ? [[bundle.key, freeze(scene)] as const] : [],
     ),
   );
+  const executionPlan = freeze({ ...renderPlan, sourceMetadata });
   const compiled: CompiledVideo = Object.freeze({
     graphicScene: (key: string) => scenes.get(key),
     graphicInputs: freeze(
@@ -331,11 +372,24 @@ export async function compileDefinition(
         return { path: source.metadata.path, identity: source.identity };
     },
     async resolveRender() {
-      return {
-        ...structuredClone(renderPlan),
-        sourceMetadata: new Map(sourceMetadata),
-      };
+      return structuredClone(executionPlan);
     },
+  });
+  // A watched revision deliberately keeps working with its private bindings
+  // after a save. Foreground revisions also retain the authored aliases.
+  const sourceAliases: SourceAlias[] = [];
+  if (!options.inputs && !options.pinnedSources) {
+    for (const { id, file } of project.assets) {
+      const boundPath = assets.get(id)?.media?.metadata.path;
+      const authored = resolve(dirname(path), file.path);
+      const identity = profileIdentities.get(authored);
+      if (boundPath && authored !== boundPath && identity)
+        sourceAliases.push({ path: authored, boundPath, identity });
+    }
+  }
+  revisions.set(compiled, {
+    plan: executionPlan,
+    sourceAliases: freeze(sourceAliases),
   });
   return compiled;
 }

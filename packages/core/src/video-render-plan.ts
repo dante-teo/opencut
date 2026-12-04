@@ -11,6 +11,7 @@ import {
 } from '@opencut/media';
 import { usesLayerTransform } from '@opencut/shared';
 import { compileVideoInput } from './video-files.js';
+import { compiledExecutionPlan } from './video-compiler.js';
 import { findMediaEntry, mediaCacheMissReason } from './video-media-cache.js';
 import { ifPresent, missing } from './video-integrity.js';
 import { videoInputIdentity } from './video-input.js';
@@ -91,10 +92,9 @@ export async function planVideoRender(
     authoredPaths,
     recipePlan: { steps: recipeSteps, pendingSources },
   });
-  const plan = await video.resolveRender();
-  bindGraphicAudio(
+  const { plan: bound } = bindGraphicAudio(
     video,
-    plan,
+    await compiledExecutionPlan(video),
     async () => {
       throw new Error('Planning cannot sample graphic audio.');
     },
@@ -102,6 +102,12 @@ export async function planVideoRender(
     controls,
     signal,
   );
+  const plan = burnSubtitles
+    ? bound
+    : {
+        ...bound,
+        visualClips: bound.visualClips.filter(({ subtitle }) => !subtitle),
+      };
   if (authoredPaths)
     await protectRenderInputs(
       video,
@@ -109,8 +115,6 @@ export async function planVideoRender(
       [...plan.sourceMetadata.keys(), ...authoredPaths],
       signal,
     );
-  if (!burnSubtitles)
-    plan.visualClips = plan.visualClips.filter(({ subtitle }) => !subtitle);
   const pictureRoot =
     pictureCacheDirectory && resolve(pictureCacheDirectory, 'picture-v1');
   const cache =
@@ -639,7 +643,10 @@ export async function planVideoRender(
   }
   return {
     planVersion: 1,
-    ok: savedPicture?.status !== 'blocked' && (sourceCoverage?.ok ?? true),
+    ok:
+      savedPicture?.status !== 'blocked' &&
+      (sourceCoverage?.ok ?? true) &&
+      timeline.color.sources.every((source) => !source.issue),
     definitionPath: video.path,
     output: resolve(output),
     width: outputWidth,
@@ -647,6 +654,7 @@ export async function planVideoRender(
     frameCount: outputFrameCount,
     composition,
     delivery: deliveryFormat,
+    color: timeline.color,
     shots,
     ...(sourceCoverage && { sourceCoverage }),
     encoder,

@@ -9,8 +9,7 @@ export async function withCommandCancellation(
     process.off('SIGTERM', cancel);
   };
   const cancel = (signal: NodeJS.Signals) => {
-    // An awaited TypeScript import cannot be aborted. Let a second signal
-    // terminate a definition that never returns.
+    // A second signal can force termination while the first unwinds cleanup.
     removeHandlers();
     exitCode = signal === 'SIGINT' ? 130 : 143;
     controller.abort();

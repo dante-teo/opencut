@@ -182,6 +182,32 @@ export async function processVideoRecipes(
     if (plan && missing(error)) return directory;
     throw error;
   });
+  const fingerprints = new Map<
+    string,
+    Promise<Awaited<ReturnType<typeof fingerprintFile>>>
+  >();
+  async function sourceDigest(input: IdentifiedMedia) {
+    assertCurrent(input);
+    const saved = recovery?.sources.get(input.metadata.path);
+    let pending = fingerprints.get(input.identity);
+    if (!pending) {
+      pending =
+        saved?.identity === input.identity
+          ? Promise.resolve(saved)
+          : fingerprintFile(input.metadata.path, processingSignal);
+      fingerprints.set(input.identity, pending);
+    }
+    const digest = await pending;
+    assertCurrent(input);
+    if (digest.identity !== input.identity)
+      throw new SourceChangedError(
+        input.metadata.path,
+        'recipe fingerprinting',
+        input.identity,
+        digest.identity,
+      );
+    return digest.sha256;
+  }
   const jobs = pending.values();
   await Promise.all(
     Array.from({ length: Math.min(concurrency, pending.length) }, async () => {
@@ -195,6 +221,7 @@ export async function processVideoRecipes(
             limits,
             admit,
             processingSignal,
+            sourceDigest,
             options.onProgress,
             recovery,
             plan,
@@ -223,6 +250,7 @@ async function processRecipe(
   limits: ProcessingLimits,
   admit: ReturnType<typeof recipeAdmission>,
   signal: AbortSignal,
+  sourceDigest: (input: IdentifiedMedia) => Promise<string>,
   onProgress?: VideoProcessingOptions['onProgress'],
   recovery?: RecipeRecovery,
   plan?: RecipeCachePlan,
@@ -232,13 +260,7 @@ async function processRecipe(
   // A partial final packet affects ffprobe's average, but not the cadence of
   // an interpolation result or subsequent steps that preserve its frame rate.
   let declaredCadence: number | null = null;
-  const saved = recovery?.sources.get(input.metadata.path);
-  let dependency = (
-    saved?.identity === input.identity
-      ? saved
-      : await fingerprintFile(input.metadata.path, signal)
-  ).sha256;
-  assertCurrent(input);
+  let dependency = await sourceDigest(input);
   for (const [index, { parameters }] of steps.entries()) {
     if (parameters.type === 'beauty' && !isActiveBeautyStep(parameters))
       continue;
@@ -315,13 +337,17 @@ async function processRecipe(
         )
           declaredCadence = step.media.frameRate;
       };
+      const requirements = {
+        requiresBeauty: !!analysis,
+        requiresInterpolationSamples: !!step.interpolation,
+      };
       if (plan) {
         const cached = await findMediaEntry(
           directory,
           key,
           step.format,
           signal,
-          !!analysis,
+          requirements,
         );
         if (!cached) {
           plan.steps.push({
@@ -442,22 +468,23 @@ async function processRecipe(
             );
           const metadata = await probeRecipeMedia(output, signal);
           validateRecipeOutput(source, metadata, step);
-          let interpolationSamples: MediaEntry['interpolationSamples'];
+          let interpolationSamples:
+            Awaited<ReturnType<typeof fingerprintFile>> | undefined;
           if (step.interpolation) {
-            const { bytes, sha256 } = await fingerprintFile(
+            const samples = await fingerprintFile(
               interpolationSamplePath(output),
               signal,
             );
             if (
-              bytes !==
+              samples.bytes !==
                 step.interpolation.timing.frameCount *
                   interpolationSampleBytes ||
-              bytes > limits.maxTemporaryBytes - info.size
+              samples.bytes > limits.maxTemporaryBytes - info.size
             )
               throw new MediaError(
                 'Interpolation sample report has an invalid length or exceeds the temporary file limit.',
               );
-            interpolationSamples = { bytes, sha256 };
+            interpolationSamples = samples;
           }
           accountRenderBytes(info.size + (interpolationSamples?.bytes ?? 0));
           assertCurrent(current);
@@ -467,7 +494,7 @@ async function processRecipe(
             ...(interpolationSamples && { interpolationSamples }),
           };
         },
-        !!analysis,
+        requirements,
       );
       assertCurrent(current);
       report(reused ? 'cache-hit' : 'completed');

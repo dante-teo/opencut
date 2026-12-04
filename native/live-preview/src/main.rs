@@ -1,10 +1,11 @@
 mod adapter;
+mod clip_decode;
+mod clip_preview_cache;
 mod http;
 mod model;
 mod revision_diff;
 mod session;
 mod thumbnail;
-mod watch;
 mod waveform;
 
 use adapter::Launch;
@@ -71,6 +72,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         ("app.js", "text/javascript; charset=utf-8"),
         ("protocol.js", "text/javascript; charset=utf-8"),
         ("timeline.js", "text/javascript; charset=utf-8"),
+        ("timeline-layout.js", "text/javascript; charset=utf-8"),
         ("timeline-media.js", "text/javascript; charset=utf-8"),
         ("timeline-motion.js", "text/javascript; charset=utf-8"),
         ("timeline-effects.js", "text/javascript; charset=utf-8"),
@@ -104,6 +106,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let Service {
         updates,
         resources,
+        admission,
         controls,
         shutdown,
         mut task,
@@ -112,6 +115,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         [vec![config.file], config.watch_files].concat(),
         opaque_id()?,
     )?;
+    let clip_decodes = clip_decode::ClipDecodes::new(admission);
     let web = http::Web {
         host,
         origin,
@@ -120,8 +124,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         controls,
         resources,
         streams: Arc::new(Semaphore::new(32)),
-        thumbnails: Arc::new(Semaphore::new(6)),
-        waveforms: Arc::new(Semaphore::new(2)),
+        clip_previews: Default::default(),
+        clip_decodes: clip_decodes.clone(),
     };
     let service = http::router(web, &token);
     let mut on_term = signal(SignalKind::terminate())?;
@@ -163,21 +167,20 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     let server = axum::serve(listener, service);
-    let mut actor_exited = false;
-    tokio::select! {
-        _ = owner => {},
-        _ = on_term.recv() => {},
-        _ = on_int.recv() => {},
-        result = &mut task => {
-            actor_exited = true;
-            result?;
-        },
-        result = server => { result?; },
-    }
+    let (actor_result, web_result) = tokio::select! {
+        _ = owner => (None, Ok(())),
+        _ = on_term.recv() => (None, Ok(())),
+        _ = on_int.recv() => (None, Ok(())),
+        result = &mut task => (Some(result), Ok(())),
+        result = server => (None, result),
+    };
+    clip_decodes.stop().await;
     let _ = shutdown.send(());
-    if !actor_exited {
-        task.await?;
+    match actor_result {
+        Some(result) => result?,
+        None => task.await?,
     }
     directory.close()?;
+    web_result?;
     Ok(())
 }

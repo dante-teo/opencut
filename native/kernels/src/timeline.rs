@@ -1,6 +1,8 @@
 use napi::bindgen_prelude::{BigInt as JsBigInt, Error, Result, Status};
 use napi_derive::napi;
 use num_bigint::{BigInt, Sign};
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 
 const MAX_SAFE: i128 = (1 << 53) - 1;
 
@@ -12,9 +14,16 @@ pub struct Time {
 }
 
 impl Time {
-    fn compare(self, other: Self) -> std::cmp::Ordering {
+    pub(crate) fn compare(self, other: Self) -> std::cmp::Ordering {
         (i128::from(self.numerator) * i128::from(other.denominator))
             .cmp(&(i128::from(other.numerator) * i128::from(self.denominator)))
+    }
+
+    fn is_safe(self) -> bool {
+        self.numerator >= 0
+            && i128::from(self.numerator) <= MAX_SAFE
+            && self.denominator > 0
+            && i128::from(self.denominator) <= MAX_SAFE
     }
 }
 
@@ -27,14 +36,20 @@ pub struct FramePosition {
 }
 
 fn position(time: Time, rate: Time) -> Result<FramePosition> {
-    let ticks = i128::from(time.numerator) * i128::from(rate.numerator);
-    let size = i128::from(time.denominator) * i128::from(rate.denominator);
-    if size <= 0 {
+    if time.denominator <= 0 || rate.denominator <= 0 {
         return Err(Error::new(
             Status::InvalidArg,
             "Timeline frame denominators must be positive.",
         ));
     }
+    if !time.is_safe() || !rate.is_safe() || rate.numerator == 0 {
+        return Err(Error::new(
+            Status::InvalidArg,
+            "Timeline frames require a safe nonnegative time and a positive rate.",
+        ));
+    }
+    let ticks = i128::from(time.numerator) * i128::from(rate.numerator);
+    let size = i128::from(time.denominator) * i128::from(rate.denominator);
     let floor = ticks / size;
     let aligned = ticks % size == 0;
     Ok(FramePosition {
@@ -122,20 +137,208 @@ fn js_bigint(value: BigInt) -> JsBigInt {
 /// Preserve the unreduced fraction exposed by the TypeScript SDK.
 #[napi]
 pub fn map_timeline_position(time: Time, from: Time, to: Time, rate: Time) -> SourcePosition {
+    let (numerator, denominator) = source_position_parts(time, from, to, rate);
+    SourcePosition {
+        numerator: js_bigint(numerator),
+        denominator: js_bigint(denominator),
+    }
+}
+
+fn source_position_parts(time: Time, from: Time, to: Time, rate: Time) -> (BigInt, BigInt) {
     let (elapsed, span) = difference(time, from);
     let offset_denominator = span * rate.denominator;
-    SourcePosition {
-        numerator: js_bigint(
-            elapsed * rate.numerator * to.denominator + to.numerator * &offset_denominator,
-        ),
-        denominator: js_bigint(offset_denominator * to.denominator),
+    (
+        elapsed * rate.numerator * to.denominator + to.numerator * &offset_denominator,
+        offset_denominator * to.denominator,
+    )
+}
+
+/// Quantize an exact source origin once for the FFmpeg nanosecond clock.
+#[napi]
+pub fn source_origin_nanoseconds(time: Time, from: Time, to: Time, rate: Time) -> Result<i64> {
+    if ![time, from, to, rate].into_iter().all(Time::is_safe) || rate.numerator == 0 {
+        return Err(Error::from_reason("Invalid source clock position."));
     }
+    let (numerator, denominator) = source_position_parts(time, from, to, rate);
+    let nanoseconds: BigInt = numerator * 1_000_000_000 / denominator;
+    i64::try_from(nanoseconds)
+        .ok()
+        .filter(|&value| (-MAX_SAFE..=MAX_SAFE).contains(&i128::from(value)))
+        .ok_or_else(|| Error::from_reason("Source origin exceeds the exact nanosecond range."))
 }
 
 #[napi(object)]
 pub struct ClipInterval {
     pub start: Time,
     pub end: Time,
+}
+
+#[napi(object)]
+pub struct SubtitleTimingCheck {
+    pub cue: u32,
+    pub after_canvas: bool,
+    pub problem: Option<String>,
+    pub duration: Option<Time>,
+}
+
+#[napi]
+pub fn check_subtitle_timing(
+    cues: Vec<ClipInterval>,
+    declared_end: Option<Time>,
+    word_cues: Vec<u32>,
+) -> Result<Vec<SubtitleTimingCheck>> {
+    if declared_end.is_some_and(|end| !end.is_safe())
+        || cues.len() > 20_000
+        || word_cues
+            .last()
+            .is_some_and(|&last| last as usize >= cues.len())
+        || word_cues.windows(2).any(|pair| pair[0] >= pair[1])
+    {
+        return Err(Error::from_reason("Invalid subtitle timing input."));
+    }
+    let mut words = word_cues.into_iter().peekable();
+    let mut checks = Vec::new();
+    for (cue, ClipInterval { start, end }) in (0u32..).zip(cues) {
+        if !start.is_safe() || !end.is_safe() {
+            return Err(Error::from_reason("Invalid subtitle time."));
+        }
+        let has_words = words.next_if_eq(&cue).is_some();
+        let after_canvas = declared_end.is_some_and(|limit| end.compare(limit).is_gt());
+        let (problem, duration) = if !start.compare(end).is_lt() {
+            (Some("invalid_range".to_owned()), None)
+        } else {
+            match subtitle_duration(start, end) {
+                Some(duration) => (None, has_words.then_some(duration)),
+                None => (Some("time_overflow".to_owned()), None),
+            }
+        };
+        if after_canvas || problem.is_some() || duration.is_some() {
+            checks.push(SubtitleTimingCheck {
+                cue,
+                after_canvas,
+                problem,
+                duration,
+            });
+        }
+    }
+    Ok(checks)
+}
+
+fn subtitle_duration(start: Time, end: Time) -> Option<Time> {
+    let n = i128::from(end.numerator) * i128::from(start.denominator)
+        - i128::from(start.numerator) * i128::from(end.denominator);
+    let d = i128::from(start.denominator) * i128::from(end.denominator);
+    let (mut a, mut b) = (n, d);
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    let (n, d) = (n / a, d / a);
+    (n <= MAX_SAFE && d <= MAX_SAFE).then_some(Time {
+        numerator: n as i64,
+        denominator: d as i64,
+    })
+}
+
+#[napi(object)]
+pub struct SubtitlePlacement {
+    pub cue: u32,
+    pub group: u32,
+    pub lane: u32,
+}
+
+#[napi]
+pub fn place_subtitle_cues(cues: Vec<ClipInterval>) -> Result<Vec<SubtitlePlacement>> {
+    subtitle_placements(&cues)
+}
+
+fn subtitle_placements(cues: &[ClipInterval]) -> Result<Vec<SubtitlePlacement>> {
+    let mut events = Vec::with_capacity(cues.len() * 2);
+    for (cue, interval) in cues.iter().enumerate() {
+        if !interval.start.is_safe()
+            || !interval.end.is_safe()
+            || !interval.start.compare(interval.end).is_lt()
+        {
+            return Err(Error::new(
+                Status::InvalidArg,
+                "Subtitle intervals require nonnegative, increasing rational times.",
+            ));
+        }
+        events.push((interval.start, true, cue));
+        events.push((interval.end, false, cue));
+    }
+    // Release an ending cue before placing a touching one. Stable authored
+    // order decides how simultaneous starts stack.
+    events.sort_unstable_by(|(time, start, cue), (other, other_start, other_cue)| {
+        time.compare(*other)
+            .then(start.cmp(other_start))
+            .then(cue.cmp(other_cue))
+    });
+    let count = events.len() / 2;
+    let mut placements = Vec::with_capacity(count);
+    let mut lanes = vec![0; count];
+    let mut free = BinaryHeap::new();
+    let mut next_lane = 0;
+    let mut active = 0;
+    let mut group = 0;
+    for (_, start, cue) in events {
+        if start {
+            if active == 0 && !placements.is_empty() {
+                group += 1;
+                free.clear();
+                next_lane = 0;
+            }
+            let lane = free.pop().map(|Reverse(lane)| lane).unwrap_or_else(|| {
+                let lane = next_lane;
+                next_lane += 1;
+                lane
+            });
+            lanes[cue] = lane;
+            placements.push(SubtitlePlacement {
+                cue: cue as u32,
+                group,
+                lane,
+            });
+            active += 1;
+        } else {
+            free.push(Reverse(lanes[cue]));
+            active -= 1;
+        }
+    }
+    Ok(placements)
+}
+
+#[napi(object)]
+pub struct SubtitleDisplayFrames {
+    pub cue: u32,
+    pub lane: u32,
+    pub start_frame: f64,
+    pub end_frame: f64,
+}
+
+/// Assign display lanes on exact times before projecting to half-open frames.
+#[napi]
+pub fn plan_subtitle_display_frames(
+    cues: Vec<ClipInterval>,
+    rate: Time,
+) -> Result<Vec<SubtitleDisplayFrames>> {
+    if !rate.is_safe() || rate.numerator == 0 || cues.len() > 20_000 {
+        return Err(Error::new(
+            Status::InvalidArg,
+            "Invalid subtitle display clock.",
+        ));
+    }
+    subtitle_placements(&cues)?
+        .into_iter()
+        .map(|SubtitlePlacement { cue, lane, .. }| {
+            let interval = &cues[cue as usize];
+            Ok(SubtitleDisplayFrames {
+                cue,
+                lane,
+                start_frame: position(interval.start, rate)?.ceil,
+                end_frame: position(interval.end, rate)?.ceil,
+            })
+        })
+        .collect()
 }
 
 #[napi(object)]

@@ -13,6 +13,11 @@ import {
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { compileVideo } from '../../packages/core/dist/video-files.js';
+import {
+  planPictureRevision,
+  renderPictureRevision,
+} from '../../packages/core/dist/video-picture-revision.js';
 import { fixtureDirectory } from '../fixture-paths.js';
 import { runTool } from '../../scripts/fixture-lib.js';
 
@@ -25,6 +30,153 @@ const height = large ? 3840 : 192;
 const span = (startFrame: number, endFrame: number) => ({
   startFrame,
   endFrame,
+});
+
+test('source comparison preserves the cut through a trimmed source at fractional speed', async (t) => {
+  if (
+    !runTool('ffmpeg', ['-hide_banner', '-h', 'full']).includes(
+      'filter_buffered_frames',
+    )
+  ) {
+    t.skip(
+      'This FFmpeg lacks the filter buffer limit required by software recipes.',
+    );
+    return;
+  }
+  await mkdir(fixtureDirectory, { recursive: true });
+  const directory = await mkdtemp(
+    join(fixtureDirectory, 'source-review-clock-'),
+  );
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const edit = join(directory, 'edit.video.ts');
+  const delivery = join(directory, 'delivery.mp4');
+  const review = join(directory, 'review');
+  const report = join(directory, 'report.json');
+  const cache = join(directory, 'cache');
+  runTool('ffmpeg', [
+    '-v',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    'color=blue:s=64x48:r=30:d=1.8',
+    '-vf',
+    "drawbox=w=iw:h=ih:c=red:t=fill:enable='between(n,12,23)',drawbox=w=iw:h=ih:c=lime:t=fill:enable='gte(n,24)'",
+    '-c:v',
+    'libx264',
+    join(directory, 'source.mp4'),
+  ]);
+  await writeFile(
+    edit,
+    'export default ' +
+      JSON.stringify({
+        canvas: { width: 64, height: 48, frameRate: 30, durationFrames: 44 },
+        assets: {
+          source: {
+            kind: 'video',
+            path: 'source.mp4',
+            recipe: [{ type: 'trim', start: 0.4, end: 1.6 }],
+          },
+        },
+        tracks: [
+          {
+            type: 'video',
+            clips: [
+              {
+                id: 'shot',
+                asset: 'source',
+                at: { numerator: 1, denominator: 6 },
+                sourceOut: 19,
+                speed: { numerator: 1, denominator: 2 },
+              },
+            ],
+          },
+        ],
+      }),
+  );
+  const invoke = (args: string[]) => {
+    const result = spawnSync(
+      process.execPath,
+      [entry, ...args, '--recipe-cache', cache, '--json'],
+      { encoding: 'utf8', timeout: 30_000 },
+    );
+    assert.equal(
+      result.status,
+      0,
+      result.error?.message || result.stdout || result.stderr,
+    );
+    return result.stdout;
+  };
+  await writeFile(
+    report,
+    invoke([
+      'render',
+      edit,
+      '--output',
+      delivery,
+      '--revision-evidence',
+      '--quality',
+      'fast',
+      '--encoder',
+      'software',
+    ]),
+  );
+  const result = JSON.parse(
+    invoke([
+      'review',
+      delivery,
+      '--source-comparison',
+      '--definition',
+      edit,
+      '--from',
+      '5',
+      '--to',
+      '35',
+      '--render-report',
+      report,
+      '--output',
+      review,
+    ]),
+  );
+  assert.equal(result.mapping.status, 'verified');
+  assert.deepEqual(result.sourceTime, {
+    original: { numerator: 2, denominator: 5 },
+    processed: { numerator: 0, denominator: 1 },
+  });
+  const colors: Record<string, string> = {};
+  for (const panel of ['original.mp4', 'processed.mp4', 'delivered.mp4']) {
+    const decoded = spawnSync('ffmpeg', [
+      '-v',
+      'error',
+      '-i',
+      join(review, panel),
+      '-vf',
+      'crop=2:2:(iw-2)/2:ih-2',
+      '-pix_fmt',
+      'rgb24',
+      '-f',
+      'rawvideo',
+      'pipe:1',
+    ]);
+    assert.equal(decoded.status, 0, decoded.stderr.toString());
+    const frames = decoded.stdout;
+    assert.equal(frames.length, 30 * 12, panel);
+    const samples: string[] = [];
+    for (let frame = 0; frame < 30; frame++) {
+      const [red, green, blue] = frames.subarray(frame * 12, frame * 12 + 3);
+      if (red! > 220 && green! < 25 && blue! < 25) samples.push('R');
+      else if (red! < 25 && green! > 220 && blue! < 25) samples.push('G');
+      else
+        assert.fail(`${panel} frame ${frame} was [${red}, ${green}, ${blue}]`);
+    }
+    colors[panel] = samples.join('');
+  }
+  const expected = 'R'.repeat(24) + 'G'.repeat(6);
+  assert.deepEqual(colors, {
+    'original.mp4': expected,
+    'processed.mp4': expected,
+    'delivered.mp4': expected,
+  });
 });
 
 test('React prop spans reuse later coded picture and keep audio in sync', async (t) => {
@@ -302,6 +454,85 @@ test('HEVC revision moves a closed packet range past a 1.8 second insert', async
     { ...span(0, 120), action: 'copy' },
     { ...span(120, 240), sourceStartFrame: 228, action: 'copy' },
   ]);
+});
+
+test('a changed picture revision stage cannot be published after verification', async (t) => {
+  await mkdir(fixtureDirectory, { recursive: true });
+  const directory = await mkdtemp(join(fixtureDirectory, 'revision-stage-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const edit = join(directory, 'edit.video.ts');
+  const baseline = join(directory, 'approved.mp4');
+  const output = join(directory, 'revision.mp4');
+  const write = (content: string) =>
+    writeFile(
+      edit,
+      'export default ' +
+        JSON.stringify({
+          canvas: { width: 96, height: 64, frameRate: 24, durationFrames: 72 },
+          tracks: [
+            {
+              type: 'text',
+              clips: [{ at: 0, duration: 12, text: { content } }],
+            },
+          ],
+        }),
+    );
+  await write('Opening');
+  const render = spawnSync(
+    process.execPath,
+    [
+      entry,
+      'render',
+      edit,
+      '-o',
+      baseline,
+      '--revision-evidence',
+      '--quality',
+      'fast',
+      '--encoder',
+      'software',
+      '--keyframe-interval',
+      '12',
+      '--json',
+    ],
+    { encoding: 'utf8', timeout: 30_000 },
+  );
+  assert.equal(render.status, 0, render.stderr || render.stdout);
+  const { revisionEvidence, outputFingerprint } = JSON.parse(render.stdout);
+  await write('New opening');
+  const video = await compileVideo(edit);
+  const preflight = await planPictureRevision(
+    video,
+    baseline,
+    output,
+    revisionEvidence,
+    outputFingerprint,
+  );
+  assert.equal(
+    preflight.report.status,
+    'eligible',
+    preflight.report.reasons.join('\n'),
+  );
+  await assert.rejects(
+    renderPictureRevision(video, output, revisionEvidence, preflight, {
+      async publishOutput(_result, commit) {
+        const scratch = (await readdir(directory)).find((name) =>
+          name.startsWith('.opencut-picture-revision-'),
+        );
+        assert.ok(scratch);
+        await writeFile(
+          join(directory, scratch, 'delivery.mp4'),
+          'changed revision stage',
+        );
+        await commit();
+      },
+    }),
+    {
+      code: 'SOURCE_CHANGED',
+      message: /changed during staged revision verification/,
+    },
+  );
+  await assert.rejects(readFile(output), { code: 'ENOENT' });
 });
 
 test('local revision reports timestamp failures and produces a reusable fallback', async (t) => {

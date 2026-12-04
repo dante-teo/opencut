@@ -1,5 +1,7 @@
 import { clamp, clock, seconds } from './protocol.js';
 import type { Item, Position, Timeline, Version } from './protocol.js';
+import { layoutTimeline } from './timeline-layout.js';
+import type { TimelineItems } from './timeline-layout.js';
 import { TimelineMedia } from './timeline-media.js';
 import {
   animateRevision,
@@ -14,19 +16,33 @@ function element(className: string, text?: string) {
   return node;
 }
 
+type ClipNode = { node: HTMLElement; caption: HTMLElement; item: Item };
+type RowNode = {
+  node: HTMLElement;
+  label: HTMLElement;
+  clips: Map<string, ClipNode>;
+  index: TimelineItems | undefined;
+};
+
 export class TimelineView {
   private shown: Version | null = null;
   private candidate: Version | null = null;
+  private layout: ReturnType<typeof layoutTimeline> = null;
   private position: Position | null = null;
   private target: Position | null = null;
   private pxPerSecond = 80;
   private queued = 0;
-  private readonly items = new Map<string, { node: HTMLElement; item: Item }>();
-  private readonly tracks = new Map<string, HTMLElement>();
+  private readonly items = new Map<string, ClipNode>();
+  private readonly rows = new Map<string, RowNode>();
   private readonly markers = new Map<string, HTMLElement>();
+  private readonly ticks = new Map<number, HTMLElement>();
   private readonly media = new TimelineMedia();
-  private head = element('head');
-  private goal = element('head target');
+  private readonly ruler = element('ruler');
+  private readonly head = element('head');
+  private readonly goal = element('head target');
+  private active = new Set<string>();
+  private measurement:
+    { label: number; row: number; ruler: number } | undefined;
   private pointer: number | null = null;
 
   constructor(
@@ -34,6 +50,8 @@ export class TimelineView {
     private sheet: HTMLElement,
     private seek: (frame: number, timeline: Timeline, settled: boolean) => void,
   ) {
+    this.ruler.append(element('label', 'Time'));
+    sheet.append(this.ruler, this.head, this.goal);
     const redraw = () => {
       if (this.queued) return;
       this.queued = requestAnimationFrame(() => {
@@ -42,7 +60,10 @@ export class TimelineView {
       });
     };
     viewport.addEventListener('scroll', redraw, { passive: true });
-    new ResizeObserver(redraw).observe(viewport);
+    new ResizeObserver(() => {
+      this.measurement = undefined;
+      redraw();
+    }).observe(viewport);
     sheet.addEventListener('pointerdown', (event) => {
       if (event.button !== 0 || (event.target as HTMLElement).closest('.label'))
         return;
@@ -62,23 +83,25 @@ export class TimelineView {
     sheet.addEventListener('pointercancel', end);
   }
 
-  private model() {
-    return this.shown?.timeline ?? this.candidate?.timeline;
-  }
-
-  private labelWidth() {
-    return Number.parseFloat(
-      getComputedStyle(this.sheet).getPropertyValue('--label-width'),
-    );
+  private measure() {
+    if (!this.measurement) {
+      const style = getComputedStyle(this.sheet);
+      this.measurement = {
+        label: Number.parseFloat(style.getPropertyValue('--label-width')),
+        row: Number.parseFloat(style.getPropertyValue('--row-height')),
+        ruler: this.ruler.offsetHeight || 29,
+      };
+    }
+    return this.measurement;
   }
 
   private seekAt(event: PointerEvent, settled: boolean) {
-    const model = this.model();
+    const model = this.layout?.model;
     if (!model?.frameCount) return false;
     const x =
       event.clientX -
       this.sheet.getBoundingClientRect().left -
-      this.labelWidth();
+      this.measure().label;
     const rate = model.frameRate;
     const frame = Math.min(
       model.frameCount - 1,
@@ -93,13 +116,32 @@ export class TimelineView {
     return true;
   }
 
+  private resizeSheet() {
+    const { label, row, ruler } = this.measure();
+    const model = this.layout?.model;
+    const pending = this.layout?.pending?.timeline;
+    const modelSeconds = model ? seconds(model.frameCount, model.frameRate) : 0;
+    const pendingSeconds = pending
+      ? seconds(pending.frameCount, pending.frameRate)
+      : 0;
+    const width = Math.max(
+      this.viewport.clientWidth,
+      label + Math.max(modelSeconds, pendingSeconds) * this.pxPerSecond + 24,
+    );
+    this.sheet.style.width = width + 'px';
+    this.sheet.style.height =
+      ruler + (this.layout?.rows.length ?? 0) * row + 'px';
+    return width;
+  }
+
   zoom(level: number) {
-    const label = this.labelWidth();
-    const old = this.pxPerSecond;
-    const middle = Math.max(0, (this.viewport.clientWidth - label) / 2);
-    const anchor = (this.viewport.scrollLeft + middle) / old;
+    const middle = Math.max(
+      0,
+      (this.viewport.clientWidth - this.measure().label) / 2,
+    );
+    const anchor = (this.viewport.scrollLeft + middle) / this.pxPerSecond;
     this.pxPerSecond = 10 * 2 ** level;
-    this.draw();
+    this.resizeSheet();
     this.viewport.scrollLeft = Math.max(0, anchor * this.pxPerSecond - middle);
     this.draw();
   }
@@ -107,10 +149,12 @@ export class TimelineView {
   show(shown: Version | null, candidate: Version | null) {
     const same = (a: Version | null, b: Version | null) =>
       a?.generation === b?.generation && a?.revision === b?.revision;
-    if (same(this.shown, shown) && same(this.candidate, candidate)) return;
     const previous = this.shown;
+    const accepted = !same(previous, shown);
+    if (!accepted && same(this.candidate, candidate)) return;
     this.shown = shown;
     this.candidate = candidate;
+    this.layout = layoutTimeline(shown, candidate);
     this.media.retain(shown?.generation, candidate?.generation);
     this.draw(
       !reducedMotion.matches &&
@@ -120,6 +164,7 @@ export class TimelineView {
         previous.generation === shown.baseGeneration
         ? shown
         : undefined,
+      accepted,
     );
   }
 
@@ -129,68 +174,58 @@ export class TimelineView {
       position?.rate !== this.position?.rate;
     this.position = position;
     this.target = target;
-    const timeline = this.model();
-    if (!timeline) return;
-    const frame = clamp(position, timeline);
-    this.head.hidden = !position || !timeline.frameCount;
-    this.goal.hidden = !target || !timeline.frameCount;
-    const labelWidth = this.labelWidth();
+    const model = this.layout?.model;
+    this.head.hidden = !position || !model?.frameCount;
+    this.goal.hidden = !target || !model?.frameCount;
+    if (!model) return;
+    const frame = clamp(position, model);
+    const label = this.measure().label;
     const x = (frame: number) =>
-      labelWidth + seconds(frame, timeline.frameRate) * this.pxPerSecond;
-    this.head.style.left = x(frame) + 'px';
-    this.goal.style.left = x(clamp(target, timeline)) + 'px';
-    if (moved)
-      for (const { item, node } of this.items.values())
-        node.dataset.active = String(frame >= item.start && frame < item.end);
+      label + seconds(frame, model.frameRate) * this.pxPerSecond;
+    if (!this.head.hidden) this.head.style.left = x(frame) + 'px';
+    if (!this.goal.hidden)
+      this.goal.style.left = x(clamp(target, model)) + 'px';
+    if (moved) this.markActive(frame);
   }
 
-  private draw(animation?: Version) {
-    const { shown, candidate } = this;
-    const model = this.model();
-    const geometry = () =>
-      captureTimeline(this.items, this.tracks, this.markers);
-    const previous = animation ? geometry() : undefined;
-    this.items.clear();
-    this.tracks.clear();
-    this.markers.clear();
-    if (!model) {
-      this.sheet.replaceChildren();
-      return;
+  private markActive(frame: number) {
+    const active = new Set<string>();
+    if (this.shown) {
+      for (const { index } of this.rows.values()) {
+        for (const item of index?.visible(frame, frame) ?? []) {
+          if (frame < item.end && this.items.has(item.id)) active.add(item.id);
+        }
+      }
     }
-    const left = this.viewport.scrollLeft;
-    const top = this.viewport.scrollTop;
-    const label = this.labelWidth();
-    const frame = clamp(this.position, model);
-    const x = (frame: number, timeline = model) =>
-      label + seconds(frame, timeline.frameRate) * this.pxPerSecond;
-    const first = left + label - 90;
-    const last = left + this.viewport.clientWidth + 90;
-    const pending =
-      shown && candidate?.generation !== shown.generation ? candidate : null;
-    const comparison =
-      pending?.baseGeneration === shown?.generation ? pending : null;
-    const changes = new Map(
-      comparison?.diff.items.map(({ id, kind }) => [id, kind]),
-    );
-    const changeTracks = new Set(comparison?.diff.tracks.map(({ id }) => id));
-    const candidateTracks = new Map(
-      comparison?.timeline.tracks.map((track) => [track.id, track]),
-    );
-    const thumbnailGeneration =
-      !reducedMotion.matches && comparison?.revision
-        ? comparison.generation
-        : undefined;
-    const width = Math.max(
-      this.viewport.clientWidth,
-      x(model.frameCount) + 24,
-      pending ? x(pending.timeline.frameCount, pending.timeline) + 24 : 0,
-    );
-    const content = document.createDocumentFragment();
-    const ruler = element('ruler');
-    ruler.append(element('label', 'Time'));
+    for (const id of this.active) {
+      const node = this.items.get(id)?.node;
+      if (node && !active.has(id)) node.dataset.active = 'false';
+    }
+    for (const id of active)
+      if (!this.active.has(id))
+        this.items.get(id)!.node.dataset.active = 'true';
+    this.active = active;
+  }
+
+  private removeClip(clip: ClipNode) {
+    if (this.items.get(clip.item.id) === clip) {
+      this.items.delete(clip.item.id);
+      this.active.delete(clip.item.id);
+    }
+    clip.node.remove();
+  }
+
+  private removeRow(id: string, row: RowNode) {
+    for (const clip of row.clips.values()) this.removeClip(clip);
+    row.node.remove();
+    this.rows.delete(id);
+  }
+
+  private drawTicks(first: number, last: number, label: number) {
     const steps = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60];
     const step = steps.find((step) => step * this.pxPerSecond >= 72) ?? 60;
-    const until = (Math.min(last, width) - label) / this.pxPerSecond;
+    const until = (last - label) / this.pxPerSecond;
+    const visible = new Set<number>();
     for (
       let i = Math.max(
         0,
@@ -199,100 +234,191 @@ export class TimelineView {
       i * step <= until;
       i++
     ) {
-      const tick = element('tick');
-      const stamp = document.createElement('span');
-      stamp.textContent = clock(i * step, step < 1 ? 1 : 0);
+      const key = Math.round(i * step * 10);
+      visible.add(key);
+      let tick = this.ticks.get(key);
+      if (!tick) {
+        tick = element('tick');
+        tick.append(document.createElement('span'));
+        this.ruler.append(tick);
+        this.ticks.set(key, tick);
+      }
+      const stamp = clock(i * step, step < 1 ? 1 : 0);
+      if (tick.firstElementChild!.textContent !== stamp)
+        tick.firstElementChild!.textContent = stamp;
       tick.style.left = label + i * step * this.pxPerSecond + 'px';
-      tick.append(stamp);
-      ruler.append(tick);
     }
-    content.append(ruler);
-    const rowHeight = Number.parseFloat(
-      getComputedStyle(this.sheet).getPropertyValue('--row-height'),
-    );
-    const add = (
-      row: HTMLElement,
-      item: Item,
-      timeline: Timeline,
-      ghost: boolean,
-    ) => {
-      const start = x(item.start, timeline);
-      const end = x(item.end, timeline);
-      if (end < first || start > last) return;
-      const node = element('clip');
-      const caption = document.createElement('span');
-      caption.className = 'clip-label';
-      caption.textContent = item.label;
-      node.append(caption);
-      node.title = item.label;
-      node.dataset.kind = item.kind;
-      node.dataset.item = item.id;
-      node.classList.toggle('audio-clip', row.dataset.kind === 'audio');
-      node.style.left = start + 'px';
-      node.style.width = Math.max(3, end - start) + 'px';
-      if (item.anchor !== undefined)
-        node.dataset.anchor = String(x(item.anchor, timeline) - start);
-      const change = changes.get(item.id);
-      if (ghost) {
-        node.classList.add('ghost');
-        if (
-          thumbnailGeneration !== undefined &&
-          item.hasThumbnails &&
-          (change === 'slipped' || change === 'replaced')
-        )
-          this.media.motionImages(thumbnailGeneration, item.id);
-      } else {
-        if (shown)
-          this.media.decorate(node, item, shown.generation, end - start);
-        if (change === 'removed') node.classList.add('removing');
-        node.dataset.active = String(frame >= item.start && frame < item.end);
-        this.items.set(item.id, { node, item });
-      }
-      row.append(node);
+    for (const [key, tick] of this.ticks) {
+      if (visible.has(key)) continue;
+      tick.remove();
+      this.ticks.delete(key);
+    }
+  }
+
+  private draw(animation?: Version, reset = false) {
+    const geometry = () =>
+      captureTimeline(
+        this.items,
+        new Map(
+          [...this.rows]
+            .filter(([, row]) => row.index)
+            .map(([id, row]) => [id, row.label]),
+        ),
+        this.markers,
+      );
+    const previous = animation ? geometry() : undefined;
+    if (reset || !this.layout) {
+      for (const [id, row] of this.rows) this.removeRow(id, row);
+      for (const marker of this.markers.values()) marker.remove();
+      this.markers.clear();
+    }
+    this.media.beginDraw();
+    this.ruler.hidden = !this.layout;
+    if (!this.layout) {
+      this.move(this.position, this.target);
+      this.media.endDraw();
+      return;
+    }
+
+    const { model, comparison, changes, changedTracks, rows } = this.layout;
+    const { label, row: rowHeight, ruler } = this.measure();
+    const width = this.resizeSheet();
+    const left = this.viewport.scrollLeft;
+    const top = this.viewport.scrollTop;
+    const first = left + label - 90;
+    const last = left + this.viewport.clientWidth + 90;
+    const x = (frame: number, timeline: Timeline) =>
+      label + seconds(frame, timeline.frameRate) * this.pxPerSecond;
+    const visibleItems = (index: TimelineItems, timeline: Timeline) => {
+      const rate =
+        timeline.frameRate.numerator / timeline.frameRate.denominator;
+      return index.visible(
+        ((first - label) * rate) / this.pxPerSecond,
+        ((last - label) * rate) / this.pxPerSecond,
+      );
     };
-    const currentTracks = new Set(model.tracks.map(({ id }) => id));
-    const entries = [
-      ...model.tracks,
-      ...Array.from(candidateTracks.values()).filter(
-        ({ id }) => !currentTracks.has(id),
-      ),
-    ];
-    for (const [index, track] of entries.entries()) {
-      const row = element('track');
-      row.dataset.kind = track.kind;
-      row.dataset.track = track.id;
-      row.classList.toggle('pending', changeTracks.has(track.id));
-      const name = element('label', track.name);
-      name.title = track.name;
-      row.append(name);
-      content.append(row);
-      const rowTop = index * rowHeight + 29;
-      const visible =
-        rowTop + rowHeight > top && rowTop < top + this.viewport.clientHeight;
-      if (!visible) continue;
-      if (currentTracks.has(track.id)) {
-        this.tracks.set(track.id, name);
-        for (const item of track.items) add(row, item, model, !shown);
+    this.drawTicks(first, Math.min(last, width), label);
+    const firstRow = Math.max(0, Math.floor((top - ruler) / rowHeight) - 1);
+    const lastRow = Math.min(
+      rows.length,
+      Math.ceil((top + this.viewport.clientHeight - ruler) / rowHeight) + 1,
+    );
+    const thumbnailGeneration =
+      !reducedMotion.matches && comparison?.revision
+        ? comparison.generation
+        : undefined;
+
+    const visibleRows = new Set<string>();
+    for (let index = firstRow; index < lastRow; index++) {
+      const entry = rows[index]!;
+      const { track } = entry;
+      visibleRows.add(track.id);
+      let row = this.rows.get(track.id);
+      if (!row) {
+        const node = element('track');
+        const label = element('label');
+        node.append(label);
+        this.sheet.insertBefore(node, this.head);
+        row = { node, label, clips: new Map(), index: entry.items };
+        this.rows.set(track.id, row);
       }
-      const ghost = candidateTracks.get(track.id);
-      if (ghost && comparison)
-        for (const item of ghost.items)
-          if (changes.has(item.id)) add(row, item, comparison.timeline, true);
+      row.index = entry.items;
+      row.node.dataset.kind = track.kind;
+      row.node.dataset.track = track.id;
+      row.node.style.top = ruler + index * rowHeight + 'px';
+      row.node.classList.toggle('alternate', index % 2 === 1);
+      row.node.classList.toggle('pending', changedTracks.has(track.id));
+      if (row.label.textContent !== track.name) {
+        row.label.textContent = track.name;
+        row.label.title = track.name;
+      }
+
+      const visible = new Set<string>();
+      let lastNode = row.label;
+      const add = (item: Item, timeline: Timeline, ghost: boolean) => {
+        const key = (ghost ? 'ghost:' : 'current:') + item.id;
+        visible.add(key);
+        let clip = row.clips.get(key);
+        if (!clip) {
+          const node = element(ghost ? 'clip ghost' : 'clip');
+          const caption = document.createElement('span');
+          caption.className = 'clip-label';
+          node.append(caption);
+          node.dataset.item = item.id;
+          if (!ghost) node.dataset.active = 'false';
+          clip = { node, caption, item };
+          row.clips.set(key, clip);
+        }
+        clip.item = item;
+        const { node, caption } = clip;
+        if (caption.textContent !== item.label) {
+          caption.textContent = item.label;
+          node.title = item.label;
+        }
+        node.dataset.kind = item.kind;
+        node.classList.toggle('audio-clip', track.kind === 'audio');
+        const start = x(item.start, timeline);
+        const width = x(item.end, timeline) - start;
+        node.style.left = start + 'px';
+        node.style.width = Math.max(3, width) + 'px';
+        if (item.anchor !== undefined)
+          node.dataset.anchor = String(x(item.anchor, timeline) - start);
+        else if (node.dataset.anchor !== undefined) delete node.dataset.anchor;
+        const change = changes.get(item.id);
+        if (ghost) {
+          if (
+            thumbnailGeneration !== undefined &&
+            item.hasThumbnails &&
+            (change === 'slipped' || change === 'replaced')
+          )
+            this.media.motionImages(thumbnailGeneration, item.id);
+        } else {
+          if (this.shown)
+            this.media.decorate(node, item, this.shown.generation, width);
+          node.classList.toggle('removing', change === 'removed');
+          this.items.set(item.id, clip);
+        }
+        if (lastNode.nextElementSibling !== node) lastNode.after(node);
+        lastNode = node;
+      };
+      if (entry.items)
+        for (const item of visibleItems(entry.items, model))
+          add(item, model, !this.shown);
+      if (entry.ghosts && comparison)
+        for (const item of visibleItems(entry.ghosts, comparison.timeline))
+          add(item, comparison.timeline, true);
+      for (const [key, clip] of row.clips) {
+        if (visible.has(key)) continue;
+        this.removeClip(clip);
+        row.clips.delete(key);
+      }
     }
+    for (const [id, row] of this.rows)
+      if (!visibleRows.has(id)) this.removeRow(id, row);
+
+    const visibleMarkers = new Set<string>();
     for (const marker of model.markers) {
-      const at = x(marker.frame);
+      const at = x(marker.frame, model);
       if (at < first || at > last) continue;
-      const node = element('marker');
-      const name = document.createElement('span');
-      name.textContent = marker.label;
+      visibleMarkers.add(marker.id);
+      let node = this.markers.get(marker.id);
+      if (!node) {
+        node = element('marker');
+        node.append(document.createElement('span'));
+        this.sheet.insertBefore(node, this.head);
+        this.markers.set(marker.id, node);
+      }
       node.style.left = at + 'px';
-      node.append(name);
-      content.append(node);
-      this.markers.set(marker.id, node);
+      if (node.firstElementChild!.textContent !== marker.label)
+        node.firstElementChild!.textContent = marker.label;
     }
-    this.sheet.style.width = width + 'px';
-    this.sheet.replaceChildren(content, this.head, this.goal);
+    for (const [id, node] of this.markers) {
+      if (visibleMarkers.has(id)) continue;
+      node.remove();
+      this.markers.delete(id);
+    }
     this.move(this.position, this.target);
+    this.markActive(clamp(this.position, model));
 
     if (animation && previous)
       animateRevision(
@@ -305,5 +431,6 @@ export class TimelineView {
             ? this.media.motionImages(animation.generation, id)
             : [],
       );
+    this.media.endDraw();
   }
 }

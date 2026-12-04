@@ -24,7 +24,11 @@ import {
   readCompileReceipts,
   recipeCleanupLeasePath,
 } from './video-build.js';
-import { mediaStageDirectory, readMediaEntry } from './video-media-cache.js';
+import {
+  hasOnlyMediaArtifacts,
+  mediaStageDirectory,
+  readMediaEntry,
+} from './video-media-cache.js';
 import type { MediaFingerprint } from './video-media-cache.js';
 import { videoInputIdentity } from './video-input.js';
 import { readDeliveryReport } from './video-render-report.js';
@@ -285,23 +289,24 @@ export async function inspectVideoDependencies(
           name,
         )?.[1];
         if (!format) continue;
-        const media = join(directory, name);
         const entry = await readMediaEntry(directory, key, format, signal, {
-          fingerprint: cacheFingerprints.get(media),
+          fingerprints: cacheFingerprints,
         });
-        if (entry)
-          matches.push({
-            media,
-            fingerprint: { identity: entry.identity, sha256: entry.sha256 },
-          });
+        if (entry) matches.push(entry);
       }
       // A generic receipt does not name its format. An ambiguous payload is
       // only classified if it was independently identified by build history.
       if (matches.length === 1) {
-        const { media, fingerprint } = matches[0]!;
-        cacheFingerprints.set(media, fingerprint);
-        add(path, 'cache-manifest', ownerPath(root), false);
-        add(media, 'cache-media', ownerPath(path), false);
+        for (const { name, role, identity, sha256 } of matches[0]!.artifacts) {
+          const artifact = join(directory, name);
+          cacheFingerprints.set(artifact, { identity, sha256 });
+          add(
+            artifact,
+            role,
+            ownerPath(role === 'cache-manifest' ? root : path),
+            false,
+          );
+        }
       }
     }
   }
@@ -348,11 +353,13 @@ export async function inspectVideoDependencies(
       references: [],
     };
     record.paths.push(ownerPath(path));
+    const fingerprint = cacheFingerprints.get(path);
     record.references.push(
       ...references.filter(
         ({ role }) =>
-          role !== 'cache-media' ||
-          cacheFingerprints.get(path)?.identity === videoInputIdentity(path),
+          (role !== 'cache-media' &&
+            (role !== 'cache-manifest' || !fingerprint)) ||
+          fingerprint?.identity === videoInputIdentity(path),
       ),
     );
     files.set(resolvedPath, record);
@@ -540,11 +547,8 @@ async function planRecipeCleanup(
     if (!info) continue;
     scanned.add(key);
     let bytes = 0;
-    const contents: string[] = [];
-    for await (const file of artifacts(path, signal)) {
+    for await (const file of artifacts(path, signal))
       if (file.info.isFile()) bytes += file.info.size;
-      contents.push(file.path);
-    }
     const recipe = recorded.get(key);
     const referencedBy = [...(recipe?.owners ?? [])].sort();
     const item = { path, bytes, referencedBy };
@@ -574,15 +578,11 @@ async function planRecipeCleanup(
       !info.isDirectory() ||
       !format ||
       extra ||
-      contents.length !== 2 ||
-      !contents.includes(join(path, 'result.json')) ||
-      !contents.includes(join(path, `media.${format}`)) ||
-      (await readdir(path)).length !== 2 ||
       !(files = await verifiedCleanupFiles(
         path,
         key,
         format,
-        cacheFingerprints.get(join(cache, key, `media.${format}`)),
+        cacheFingerprints,
         signal,
       ))
     )
@@ -618,35 +618,27 @@ async function planRecipeCleanup(
   };
 }
 
-async function cleanupFile(
-  path: string,
-  name: string,
-): Promise<CacheFile | undefined> {
-  const file = join(path, name);
-  const stats = await ifPresent(lstat(file));
-  if (!stats?.isFile() || stats.nlink !== 1) return;
-  const identity = videoInputIdentity(file);
-  if (identity) return { name, identity, bytes: stats.size };
-}
-
 async function verifiedCleanupFiles(
   path: string,
   key: string,
   format: string,
-  fingerprint: MediaFingerprint | undefined,
+  fingerprints: ReadonlyMap<string, MediaFingerprint>,
   signal?: AbortSignal,
-) {
-  const media = `media.${format}`;
-  const files = await Promise.all(
-    [media, 'result.json'].map((name) => cleanupFile(path, name)),
-  );
-  if (!files.every((file) => file !== undefined)) return;
+): Promise<CacheFile[] | undefined> {
   const entry = await readMediaEntry(path, key, format, signal, {
-    fingerprint,
+    fingerprints,
   });
-  if (entry?.identity !== files[0]?.identity) return;
-  if ((await cleanupFile(path, 'result.json'))?.identity === files[1]?.identity)
-    return files;
+  if (
+    !entry ||
+    entry.artifacts.some(({ links }) => links !== 1) ||
+    !(await ifPresent(hasOnlyMediaArtifacts(path, entry)))
+  )
+    return;
+  return entry.artifacts.map(({ name, bytes, identity }) => ({
+    name,
+    bytes,
+    identity,
+  }));
 }
 
 export async function applyVideoCleanup(

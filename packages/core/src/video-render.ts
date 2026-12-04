@@ -5,6 +5,7 @@ import {
   inspectEncodedPicture,
   PicturePacketBufferLimitError,
   MediaError,
+  RenderEncoderProbe,
   renderVideoTimeline,
   withExportProgress,
 } from '@opencut/media';
@@ -111,12 +112,15 @@ export function renderCompiledVideo(
   output: string,
   options: CompiledVideoRenderOptions = {},
 ) {
-  return withExportProgress(options.onProgress, (onProgress) =>
-    executeCompiledRender(
-      video,
-      output,
-      onProgress ? { ...options, onProgress } : options,
-    ),
+  return withExportProgress(
+    options.onProgress,
+    (onProgress, signal) =>
+      executeCompiledRender(
+        video,
+        output,
+        onProgress ? { ...options, onProgress, signal } : options,
+      ),
+    options.signal,
   );
 }
 
@@ -209,7 +213,7 @@ async function executeCompiledRender(
       withRenderSources(
         video,
         signal,
-        async (plan) => {
+        async ({ checkSources, ...plan }) => {
           if (overwrite)
             await protectRenderInputs(
               video,
@@ -224,7 +228,12 @@ async function executeCompiledRender(
           const pictureCache =
             pictureCacheDirectory === undefined
               ? undefined
-              : await openPictureCache(pictureCacheDirectory, video, signal);
+              : await openPictureCache(
+                  pictureCacheDirectory,
+                  video,
+                  signal,
+                  plan.boundSourceIdentity,
+                );
           const audioMixCache = await openAudioMixCache(
             audioMixCacheDirectory,
             signal,
@@ -234,11 +243,23 @@ async function executeCompiledRender(
             quality,
             burnSubtitles,
           });
+          const encoderProbe = revisionEvidence
+            ? new RenderEncoderProbe()
+            : undefined;
           const evidencePlan = revisionEvidence
             ? await describeRevisionPlan(
                 video,
-                { ...plan, ...settings, quality, signal, overwrite, output },
+                {
+                  ...plan,
+                  ...settings,
+                  quality,
+                  signal,
+                  overwrite,
+                  output,
+                  encoderProbe,
+                },
                 evidenceSettings,
+                pictureCache?.backend,
               )
             : undefined;
           let evidence: RevisionEvidence | undefined;
@@ -290,17 +311,19 @@ async function executeCompiledRender(
             quality,
             signal,
             overwrite,
+            encoderProbe,
             pictureCache,
             ...(audioMixCache && { audioMixCache }),
             ...(onProgress && { onProgress }),
             ...(buildMetadata && { buildMetadata }),
             ...(scratchDirectory && { scratchDirectory }),
-            async onVerifiedOutput(staged, verifiedPicture) {
+            async onVerifiedOutput(staged, verifiedPicture, inspectPicture) {
               if (evidencePlan) {
                 try {
                   const encoded =
                     verifiedPicture ??
-                    (await inspectEncodedPicture(staged, signal));
+                    (await (inspectPicture?.() ??
+                      inspectEncodedPicture(staged, signal)));
                   evidence = {
                     version: 1,
                     backend: evidencePlan.backend,
@@ -331,10 +354,15 @@ async function executeCompiledRender(
                 fingerprint = { bytes, sha256 };
               }
             },
-            ...(publishOutput && {
-              publishOutput: (result, publish) =>
-                publishOutput(describeDelivery(result), publish),
-            }),
+            publishOutput: (result, publish) => {
+              const publishChecked = () => {
+                checkSources();
+                return publish();
+              };
+              return publishOutput
+                ? publishOutput(describeDelivery(result), publishChecked)
+                : publishChecked();
+            },
             output,
           });
           return describeDelivery(result);
@@ -365,20 +393,24 @@ export async function renderVideo(
     ...options
   }: VideoRenderOptions = {},
 ) {
-  return withExportProgress(options.onProgress, async (onProgress) => {
-    const video = await compileVideo(file, {
-      signal: options.signal,
-      preview: options.burnSubtitles === false,
-      processing,
-      quality: options.quality ?? 'quality',
-      params,
-      audioMixEdit,
-      musicSelection,
-    });
-    return renderCompiledVideo(
-      video,
-      output,
-      onProgress ? { ...options, onProgress } : options,
-    );
-  });
+  return withExportProgress(
+    options.onProgress,
+    async (onProgress, signal) => {
+      const video = await compileVideo(file, {
+        signal,
+        preview: options.burnSubtitles === false,
+        processing,
+        quality: options.quality ?? 'quality',
+        params,
+        audioMixEdit,
+        musicSelection,
+      });
+      return renderCompiledVideo(
+        video,
+        output,
+        onProgress ? { ...options, onProgress, signal } : options,
+      );
+    },
+    options.signal,
+  );
 }

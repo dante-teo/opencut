@@ -1,16 +1,18 @@
 import { startPictureCodec } from './media-engine.js';
 import { useRustPicture } from './picture-backend.js';
 import { createRenderVisualSampler, nativeKernels } from './native-kernels.js';
-import { rm } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { pipeline } from 'node:stream/promises';
 import type { Canvas, Image, SKRSContext2D } from '@napi-rs/canvas';
 import {
+  clampVisualValue,
   drawMediaLayer,
   transformTextLayer,
   transitionLayerGeometry,
   transitionProgress,
   visualGeometry,
+  visualDefaults,
 } from '@opencut/shared';
 import type {
   KeyframeTime,
@@ -20,7 +22,11 @@ import type {
   TransitionRamp,
 } from '@opencut/shared';
 import { checkRenderSignal, MediaError } from './process.js';
-import { renderToolCommand, trackRenderProcess } from './render-budget.js';
+import {
+  accountRenderBytes,
+  renderToolCommand,
+  trackRenderProcess,
+} from './render-budget.js';
 import { rawPictureDecoder } from './picture-decode.js';
 import type { PictureDecoderInput } from './picture-decode.js';
 
@@ -49,8 +55,67 @@ export interface TransformLayerOptions {
   ramp?: TransitionRamp;
   grade?: ColorGrade;
   source: TransformSource;
+  readback?: { x: number; y: number; width: number; height: number };
   signal?: AbortSignal | undefined;
   onIntermediateProgress?: (chunk: Buffer) => void;
+}
+
+export function transformedMediaReadback(
+  width: number,
+  height: number,
+  aspect: number,
+  visual: VisualTransform,
+  animation: VisualAnimation | undefined,
+) {
+  const bounds = nativeKernels().layerReadbackBounds;
+  if (!animation)
+    return bounds(
+      width,
+      height,
+      visualGeometry(width, height, aspect, 1, visual),
+    );
+  const { keyframes } = animation;
+  const range = (property: 'x' | 'y' | 'scale') => {
+    const keys = keyframes[property];
+    const fallback = visual[property] ?? visualDefaults[property];
+    if (!keys?.length) return [fallback, fallback] as const;
+    let min = Infinity;
+    let max = -Infinity;
+    for (const key of keys) {
+      if (typeof key.easing !== 'string') return;
+      const value = clampVisualValue(property, key.curveValue ?? key.value);
+      min = Math.min(min, value);
+      max = Math.max(max, value);
+    }
+    return [min, max] as const;
+  };
+  const x = range('x');
+  const y = range('y');
+  const scale = range('scale');
+  // Springs and custom Beziers can overshoot positions or scale. Keep the
+  // full canvas unless those channels are bounded by their endpoints.
+  if (!x || !y || !scale) return;
+  const geometry = visualGeometry(
+    width,
+    height,
+    aspect,
+    1,
+    {
+      ...visual,
+      x: 0,
+      y: 0,
+      scale: scale[1],
+      opacity: 1,
+    },
+    'subpixel',
+  );
+  return bounds(width, height, geometry, {
+    minX: x[0],
+    maxX: x[1],
+    minY: y[0],
+    maxY: y[1],
+    changingRotation: !!keyframes.rotation?.length,
+  });
 }
 
 function ffmpeg(
@@ -80,7 +145,6 @@ function ffmpeg(
     killSignal: 'SIGKILL',
     windowsHide: true,
   });
-  if (progress) child.stdout!.on('data', progress);
   let diagnostics = '';
   child.stderr!.setEncoding('utf8').on('data', (chunk: string) => {
     diagnostics = (diagnostics + chunk).slice(-16384);
@@ -88,21 +152,36 @@ function ffmpeg(
   const closed = new Promise<void>((resolve, reject) => {
     let failure: Error | undefined;
     child.on('error', (error) => {
-      failure = error;
+      failure ??= error;
     });
-    const untrack = trackRenderProcess(child.pid, (error) => {
-      failure = error;
+    const stop = (error: Error) => {
+      failure ??= error;
       child.kill('SIGKILL');
-    });
+    };
+    const untrack = trackRenderProcess(child.pid, stop);
+    if (progress)
+      child.stdout!.on('data', (chunk: Buffer) => {
+        if (failure || signal.aborted) return;
+        try {
+          progress(chunk);
+        } catch (cause) {
+          stop(
+            new MediaError('OpenCut transform progress handler failed.', {
+              cause,
+            }),
+          );
+        }
+      });
     child.once('close', (code, signal) => {
       untrack();
       if (signal === 'SIGXFSZ' || /File too large/i.test(diagnostics))
         reject(new MediaError('Render exceeded its temporary disk budget.'));
-      else if (code === 0 && !failure) resolve();
+      else if (failure) reject(failure);
+      else if (code === 0) resolve();
       else
         reject(
           new MediaError(
-            `FFmpeg transform ${decode ? 'decode' : 'encode'} failed: ${diagnostics.trim() || failure?.message || code}`,
+            `FFmpeg transform ${decode ? 'decode' : 'encode'} failed: ${diagnostics.trim() || code}`,
           ),
         );
     });
@@ -136,10 +215,11 @@ class IncompleteTransformFrames extends MediaError {}
 export async function stageTransformLayer(
   options: TransformLayerOptions,
   destination: string,
+  stillPng = false,
 ) {
   const { source, signal } = options;
   try {
-    await writeTransformLayer(options, destination);
+    await writeTransformLayer(options, destination, stillPng);
   } catch (error) {
     if (
       source.kind !== 'media' ||
@@ -158,6 +238,7 @@ export async function stageTransformLayer(
         source: { ...source, sampling: { filter: seek.fallbackFilter } },
       },
       destination,
+      stillPng,
     );
   }
 }
@@ -236,6 +317,7 @@ function finishTransition(
 async function writeTransformLayer(
   options: TransformLayerOptions,
   destination: string,
+  stillPng: boolean,
 ) {
   checkRenderSignal(options.signal);
   const { createCanvas, ImageData, loadImage } =
@@ -250,6 +332,7 @@ async function writeTransformLayer(
     visual,
     animation,
   } = options;
+  const readback = options.readback ?? { x: 0, y: 0, width, height };
   const grade = options.grade;
   const applyGrade = grade
     ? (pixels: Uint8ClampedArray) =>
@@ -279,37 +362,39 @@ async function writeTransformLayer(
     timeout,
     ...(options.signal ? [options.signal] : []),
   ]);
-  const encoder = ffmpeg(
-    [
-      '-n',
-      ...(options.onIntermediateProgress
-        ? ['-progress', 'pipe:1', '-stats_period', '0.25']
-        : []),
-      '-f',
-      'rawvideo',
-      '-pixel_format',
-      'rgba',
-      '-video_size',
-      `${width}x${height}`,
-      '-framerate',
-      `${rate.numerator}/${rate.denominator}`,
-      '-i',
-      'pipe:0',
-      '-an',
-      '-c:v',
-      'ffv1',
-      '-pix_fmt',
-      'bgra',
-      '-threads',
-      '2',
-      '-f',
-      'nut',
-      destination,
-    ],
-    signal,
-    false,
-    options.onIntermediateProgress,
-  );
+  const encoder = stillPng
+    ? undefined
+    : ffmpeg(
+        [
+          '-n',
+          ...(options.onIntermediateProgress
+            ? ['-progress', 'pipe:1', '-stats_period', '0.25']
+            : []),
+          '-f',
+          'rawvideo',
+          '-pixel_format',
+          'rgba',
+          '-video_size',
+          `${readback.width}x${readback.height}`,
+          '-framerate',
+          `${rate.numerator}/${rate.denominator}`,
+          '-i',
+          'pipe:0',
+          '-an',
+          '-c:v',
+          'ffv1',
+          '-pix_fmt',
+          'bgra',
+          '-threads',
+          '2',
+          '-f',
+          'nut',
+          destination,
+        ],
+        signal,
+        false,
+        options.onIntermediateProgress,
+      );
 
   const decoder = media && ffmpeg(media.args, signal, true);
 
@@ -372,7 +457,7 @@ async function writeTransformLayer(
       const text = raster && source.kind === 'text' ? source : undefined;
       const input = text ? raster : (media?.canvas ?? graphic);
       const aspect = source.kind === 'graphic' ? source.aspect : media?.aspect;
-      const geometry =
+      const placement =
         input && aspect !== undefined
           ? visualGeometry(
               width,
@@ -383,6 +468,17 @@ async function writeTransformLayer(
               animation ? 'subpixel' : 'even',
             )
           : undefined;
+      const region = source.kind === 'media' ? source.visibleRegion : undefined;
+      const geometry =
+        placement && region
+          ? {
+              ...placement,
+              cropX: placement.cropX - region.x,
+              cropY: placement.cropY - region.y,
+              scaledWidth: region.width,
+              scaledHeight: region.height,
+            }
+          : placement;
       const ramp = options.ramp;
       if (paint) {
         const progress = ramp ? transitionProgress(frameIndex, ramp) : 0;
@@ -440,7 +536,16 @@ async function writeTransformLayer(
         ctx.restore();
         if (ramp) finishTransition(ctx, frameIndex, ramp, width, height);
       }
-      const pixels = ctx.getImageData(0, 0, width, height).data;
+      if (stillPng) {
+        yield await output.encode('png');
+        continue;
+      }
+      const pixels = ctx.getImageData(
+        readback.x,
+        readback.y,
+        readback.width,
+        readback.height,
+      ).data;
       const frame = Buffer.from(
         pixels.buffer,
         pixels.byteOffset,
@@ -454,9 +559,17 @@ async function writeTransformLayer(
       throw new MediaError('FFmpeg returned extra transform frames.');
   }
 
-  const transfer = pipeline(frames(), encoder.child.stdin!, { signal });
+  const transfer = encoder
+    ? pipeline(frames(), encoder.child.stdin!, { signal })
+    : (async () => {
+        for await (const png of frames()) {
+          signal.throwIfAborted();
+          accountRenderBytes(png.length);
+          await writeFile(destination, png, { flag: 'wx', signal });
+        }
+      })();
   const tasks = [
-    encoder.closed,
+    ...(encoder ? [encoder.closed] : []),
     ...(decoder ? [decoder.closed] : []),
     transfer,
   ];

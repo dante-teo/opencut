@@ -230,7 +230,11 @@ Keep these fields when copying edited keyframes to preserve that motion.
 Media recipes run first on the asset. The compositor selects and orients
 the resulting source frame, crops `sourceWindow` if present, then grades
 and fits the media on the canvas. Legacy `visual.crop` insets mask the fitted
-layer. Rotation uses the fitted layer's center, `x` and `y` position it, and
+layer. For fixed, unrotated, square-pixel 4:2:0 video with one source pixel
+per canvas pixel, the renderer can take the visible region before applying
+the transformed-layer decode cap. This preserves visible source detail on
+oversized inputs. The affected picture cache ranges get new keys.
+Rotation uses the fitted layer's center, `x` and `y` position it, and
 opacity scales alpha. Transitions weight the fitted layers before they
 composite over lower tracks and clip to the canvas. The audio renderer maps and retimes each source, applies its
 `effects` array in order, then applies the clip envelope and clip/track

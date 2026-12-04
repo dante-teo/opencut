@@ -1,6 +1,7 @@
 import { verifyPictureRange } from './media-engine.js';
 import { useRustPicture } from './picture-backend.js';
 import { nativeKernels } from './native-kernels.js';
+import { visiblePictureRegion } from './picture-decode.js';
 import { createHash } from 'node:crypto';
 import { opaqueCanvasColor } from '@opencut/shared';
 import type { TextLayer } from '@opencut/shared';
@@ -9,8 +10,7 @@ import { isStillImage, probeMedia } from './probe.js';
 import type { MediaMetadata } from './probe.js';
 import type { TextRaster } from './text.js';
 import type { VideoTimelineOptions, VisualTimelineClip } from './render.js';
-import { accountRenderFile, nativeRenderBudgetBytes } from './render-budget.js';
-import { availableParallelism } from 'node:os';
+import { accountRenderFile, renderNativeResources } from './render-budget.js';
 
 export interface PictureRange {
   startFrame: number;
@@ -24,6 +24,7 @@ export interface PictureCache {
   materialize(
     key: string,
     encode: (path: string) => Promise<MediaMetadata>,
+    signal?: AbortSignal,
   ): Promise<{ path: string; reused: boolean }>;
   encoded?: {
     find(key: string): Promise<string | undefined>;
@@ -63,16 +64,17 @@ export function pictureRangeBudget({
   height,
   frameRate,
 }: Pick<VideoTimelineOptions, 'width' | 'height' | 'frameRate'>) {
+  const { parallelism, nativeBudgetBytes } = renderNativeResources();
   const limit = nativeKernels().pictureRangeBudget(
     width,
     height,
     frameRate.numerator,
     frameRate.denominator,
-    nativeRenderBudgetBytes(),
+    nativeBudgetBytes,
   );
   return {
     maxFrames: limit.maxFrames,
-    workers: Math.min(availableParallelism(), limit.workers),
+    workers: Math.min(parallelism, limit.workers),
   };
 }
 
@@ -142,7 +144,21 @@ export async function planPictureRanges({
         }
         const { freezeFrame } = clip;
         still = !!freezeFrame || isStillImage(metadata);
-        sourceKey = [clip.path, identity, freezeFrame];
+        const region =
+          'ramp' in clip
+            ? undefined
+            : visiblePictureRegion(
+                metadata.video,
+                clip,
+                options.previewAtSize ? outputWidth : width,
+                options.previewAtSize ? outputHeight : height,
+              );
+        sourceKey = [
+          clip.path,
+          identity,
+          freezeFrame,
+          ...(region ? ['visible-source-region-v1', region] : []),
+        ];
       }
       layer = {
         still,
@@ -294,6 +310,7 @@ export async function saveEncodedPicture(
   key: string,
   path: string,
   timescale: number,
+  checkSource: () => void,
   signal?: AbortSignal,
 ) {
   const ffmpeg = [
@@ -312,6 +329,7 @@ export async function saveEncodedPicture(
     '-c:v',
     'copy',
   ];
+  checkSource();
   const fingerprint = await runMediaTool(
     'ffmpeg',
     [...ffmpeg, '-f', 'hash', '-hash', 'sha256', 'pipe:1'],
@@ -322,6 +340,7 @@ export async function saveEncodedPicture(
       stage: `identifying verified picture in '${path}'`,
     },
   );
+  checkSource();
   const hash = /^SHA256=([a-f0-9]{64})$/.exec(
     fingerprint.toString().trim(),
   )?.[1];
@@ -329,6 +348,7 @@ export async function saveEncodedPicture(
     throw new MediaError('Could not identify the encoded picture packets.');
   const id = `${key}.${hash}`;
   const saved = await cache.store(id, async (output) => {
+    checkSource();
     await runMediaTool(
       'ffmpeg',
       [
@@ -347,6 +367,7 @@ export async function saveEncodedPicture(
         stage: `saving verified picture '${id}'`,
       },
     );
+    checkSource();
     await accountRenderFile(output);
     return probeMedia(output, signal, { stage: 'verifying saved picture' });
   });
@@ -362,60 +383,57 @@ export async function cachePicture(
     startFrame: number,
     endFrame: number,
     destination: string,
+    signal: AbortSignal,
   ) => Promise<void>,
   onRange?: (range: PictureRange) => void,
   workers = 1,
 ) {
-  const cursor = useRustPicture()
-    ? new (nativeKernels().PictureCacheExecution)(planned, frameRate)
-    : undefined;
-  const verifyRange = cursor ? verifyPictureRange : verifyLegacyRange;
-  let concat = '';
-  const ranges: PictureRange[] = [];
-  const materialize = async ({
-    key,
-    startFrame,
-    endFrame,
-  }: (typeof planned)[number]) => {
-    checkRenderSignal(signal);
-    const { path, reused } = await cache.materialize(
-      key,
-      async (destination) => {
-        await encode(startFrame, endFrame, destination);
-        await verifyRange(destination, startFrame, endFrame, signal);
-        return probeMedia(destination, signal);
-      },
-    );
-    const range: PictureRange = {
-      startFrame,
-      endFrame,
-      status: reused ? 'reused' : 'rendered',
-    };
-    onRange?.(range);
-    return { path, reused, range };
-  };
-  for (let index = 0; index < planned.length; index += workers) {
-    const outcomes = await Promise.allSettled(
-      planned.slice(index, index + workers).map(materialize),
-    );
-    for (const outcome of outcomes) {
-      if (outcome.status === 'rejected') throw outcome.reason;
-      const { path, reused, range } = outcome.value;
-      if (cursor) cursor.commit(path, reused);
-      else {
-        if (/[\r\n]/.test(path))
-          throw new MediaError(
-            'Picture cache paths cannot contain line breaks.',
-          );
-        const duration =
-          ((range.endFrame - range.startFrame) * frameRate.denominator) /
-          frameRate.numerator;
-        concat += `file '${path.replaceAll("'", "'\\''")}'\nduration ${duration.toFixed(6)}\n`;
+  const cursor = new (nativeKernels().PictureCacheExecution)(
+    planned,
+    frameRate,
+  );
+  const verifyRange = useRustPicture() ? verifyPictureRange : verifyLegacyRange;
+  const cancellation = new AbortController();
+  const active = signal
+    ? AbortSignal.any([signal, cancellation.signal])
+    : cancellation.signal;
+  let failure: { reason: unknown } | undefined;
+  async function work() {
+    while (!active.aborted) {
+      const index = cursor.nextRange();
+      if (index == null) return;
+      const { key, startFrame, endFrame } = planned[index]!;
+      try {
+        const { path, reused } = await cache.materialize(
+          key,
+          async (destination) => {
+            checkRenderSignal(active);
+            await encode(startFrame, endFrame, destination, active);
+            await verifyRange(destination, startFrame, endFrame, active);
+            return probeMedia(destination, active);
+          },
+          active,
+        );
+        cursor.complete(index, path, reused);
+        onRange?.({
+          startFrame,
+          endFrame,
+          status: reused ? 'reused' : 'rendered',
+        });
+      } catch (reason) {
+        if (!failure) {
+          failure = { reason };
+          cancellation.abort(reason);
+        }
       }
-      ranges.push(range);
     }
   }
-  return { concat: cursor ? cursor.finish() : concat, ranges };
+  await Promise.all(
+    Array.from({ length: Math.min(workers, planned.length) }, work),
+  );
+  if (failure) throw failure.reason;
+  checkRenderSignal(signal);
+  return cursor.finish();
 }
 
 async function verifyLegacyRange(

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import {
   access,
@@ -19,7 +20,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { probeMedia } from '@opencut/sdk';
+import { probeMedia, renderVideo } from '@opencut/sdk';
+import { startPictureCodec } from '../../packages/media/src/media-engine.js';
 import { fixtureDirectory } from '../fixture-paths.js';
 import {
   command,
@@ -530,7 +532,7 @@ exec "$OPENCUT_TEST_REAL_FFMPEG" "$@"
     { mode: 0o755 },
   );
   const definition = join(directory, 'encoders.video.ts');
-  const write = (rotation: number) =>
+  const write = (rotation: number, animated = false) =>
     writeFile(
       definition,
       'export default ' +
@@ -545,6 +547,22 @@ exec "$OPENCUT_TEST_REAL_FFMPEG" "$@"
                   duration: 3,
                   visual: { rotation },
                   text: { content: 'OpenCut' },
+                  ...(animated && {
+                    keyframes: {
+                      x: [
+                        {
+                          time: { numerator: 0, denominator: 1 },
+                          value: 0,
+                          easing: 'linear',
+                        },
+                        {
+                          time: { numerator: 1, denominator: 24 },
+                          value: 5,
+                          easing: 'linear',
+                        },
+                      ],
+                    },
+                  }),
                 },
               ],
             },
@@ -599,6 +617,9 @@ exec "$OPENCUT_TEST_REAL_FFMPEG" "$@"
   assert.equal(warm.status, 0, warm.stderr);
   assert.equal(JSON.parse(warm.stdout).pictureRanges[0].status, 'reuse');
   await write(12);
+  const held = plan('ffv1');
+  assert.equal(held.status, 0, held.stderr);
+  await write(12, true);
   missing('ffv1');
 });
 
@@ -2813,6 +2834,24 @@ test('cleanup applies a reviewed plan and preserves shared cache, active deliver
   await writeFile(join(unknown, 'unexplained'), 'test');
   const recipeDir = join(cache, exclusive.key);
   const receipt = join(recipeDir, 'result.json');
+  const payload = join(recipeDir, `media.${exclusive.format}`);
+  const samples = payload + '.samples';
+  // Exercise the version 1 interpolation inventory with real cached video.
+  // Producing native interpolation samples requires VideoToolbox.
+  const originalSamples = Buffer.alloc(4 * 24);
+  for (let frame = 0; frame < 4; frame++)
+    originalSamples.writeBigInt64LE(BigInt(frame), frame * 24);
+  await writeFile(samples, originalSamples);
+  await writeFile(
+    receipt,
+    JSON.stringify({
+      ...JSON.parse(await readFile(receipt, 'utf8')),
+      interpolationSamples: {
+        bytes: originalSamples.length,
+        sha256: createHash('sha256').update(originalSamples).digest('hex'),
+      },
+    }),
+  );
   const before = await readFile(receipt);
   const inspectArgs = [
     'inspect',
@@ -2824,7 +2863,6 @@ test('cleanup applies a reviewed plan and preserves shared cache, active deliver
   ];
   const inspect = () => json(...inspectArgs).data.cleanupPlan;
   const preload = join(directory, 'count-cache-reads.mjs');
-  const payload = join(recipeDir, `media.${exclusive.format}`);
   await writeFile(
     preload,
     `
@@ -2857,8 +2895,23 @@ if (isMainThread) {
   });
   assert.equal(measured.status, 0, measured.stderr);
   assert.deepEqual(JSON.parse(measured.stderr), { payloadReads: 1 });
-  const plan = JSON.parse(measured.stdout).cleanupPlan;
+  const measuredInventory = JSON.parse(measured.stdout);
+  const plan = measuredInventory.cleanupPlan;
+  assert.deepEqual(
+    measuredInventory.files.find(
+      ({ resolvedPath }: { resolvedPath: string }) => resolvedPath === samples,
+    )?.roles,
+    ['cache-media'],
+  );
   assert.equal(plan.eligible.length, 1);
+  assert.deepEqual(
+    plan.eligible[0].files.map(({ name }: { name: string }) => name),
+    [
+      `media.${exclusive.format}`,
+      'result.json',
+      `media.${exclusive.format}.samples`,
+    ],
+  );
   assert.equal(plan.eligible[0].path, recipeDir);
   assert.ok(plan.eligible[0].bytes > before.length);
   assert.ok(
@@ -2897,6 +2950,24 @@ if (isMainThread) {
     ),
   );
   await rm(join(recipeDir, 'unexplained'));
+  const alias = join(directory, 'samples-alias');
+  await link(samples, alias);
+  assert.equal(inspect().eligible.length, 0);
+  await rm(alias);
+  await rename(samples, alias);
+  await symlink(alias, samples);
+  assert.equal(inspect().eligible.length, 0);
+  await rm(samples);
+  await rename(alias, samples);
+  const damagedSamples = Buffer.from(originalSamples);
+  damagedSamples[0] = damagedSamples[0]! ^ 1;
+  await writeFile(samples, damagedSamples);
+  assert.equal(inspect().eligible.length, 0);
+  assert.equal(
+    run(...inspectArgs.slice(0, -1), '--apply-cleanup', plan.planId).status,
+    1,
+  );
+  await writeFile(samples, originalSamples);
   const corrupt = await readFile(payload);
   corrupt[0] = corrupt[0]! ^ 1;
   await writeFile(payload, corrupt);
@@ -2963,6 +3034,271 @@ if (isMainThread) {
     ),
   );
   assert.deepEqual(rerendered.outputFingerprint, active.outputFingerprint);
+});
+
+test(
+  'a throwing transform observer fails after closing its native worker',
+  { timeout: 15_000 },
+  async () => {
+    const signal = AbortSignal.timeout(10_000);
+    const cause = new Error('transform observer');
+    const { child, closed } = startPictureCodec(
+      [
+        '-v',
+        'error',
+        '-nostdin',
+        '-stats_period',
+        '0.02',
+        '-progress',
+        'pipe:1',
+        '-f',
+        'lavfi',
+        '-i',
+        'testsrc2=size=128x72:rate=30',
+        '-f',
+        'null',
+        '-',
+      ],
+      signal,
+      false,
+      () => {
+        throw cause;
+      },
+    );
+    child.stdin?.end();
+    await assert.rejects(closed, (error: Error) => error.cause === cause);
+    assert.throws(() => process.kill(-child.pid!, 0), { code: 'ESRCH' });
+  },
+);
+
+test(
+  'a throwing encode observer leaves the previous MP4 and report intact',
+  { timeout: 15_000 },
+  async (t) => {
+    const directory = await mkdtemp(
+      join(fixtureDirectory, 'progress-failure-'),
+    );
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const definition = join(directory, 'edit.video.ts');
+    const output = join(directory, 'delivery.mp4');
+    await writeFile(
+      definition,
+      `export default {
+    canvas: { width: 128, height: 72, frameRate: 30, durationFrames: 30 },
+    tracks: [{ type: 'text', clips: [{ at: 0, duration: 30, text: { content: 'Opening' } }] }],
+  };`,
+    );
+    const { data: saved } = json(
+      'render',
+      definition,
+      '-o',
+      output,
+      '--encoder',
+      'software',
+    );
+    const picture = await readFile(output);
+    const report = await readFile(saved.renderReport);
+    const cause = new Error('encode observer');
+    await assert.rejects(
+      renderVideo(definition, output, {
+        encoder: 'software',
+        overwrite: true,
+        onProgress(event) {
+          if (event.stage === 'encoding' && event.processedFrames > 0)
+            throw cause;
+        },
+      }),
+      (error: Error) => error.cause === cause,
+    );
+    assert.deepEqual(await readFile(output), picture);
+    assert.deepEqual(await readFile(saved.renderReport), report);
+    assert.ok(
+      (await readdir(directory)).every((name) => !name.startsWith('.opencut-')),
+    );
+  },
+);
+
+test(
+  'preflight and render agree on unsupported HDR and wide-gamut sources',
+  { timeout: 30_000 },
+  async (t) => {
+    const directory = await mkdtemp(join(fixtureDirectory, 'picture-color-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const file = join(directory, 'edit.video.ts');
+    const output = join(directory, 'delivery.mp4');
+    const cache = join(directory, 'cache');
+    const compose = async (source: string) =>
+      writeFile(
+        file,
+        'export default ' +
+          JSON.stringify({
+            canvas: { width: 64, height: 64, frameRate: 24, durationFrames: 6 },
+            assets: { source: { kind: 'video', path: source + '.mkv' } },
+            tracks: [
+              {
+                type: 'video',
+                clips: [{ asset: 'source', at: 0, sourceOut: 6 }],
+              },
+            ],
+          }),
+      );
+    const tags = [
+      ['sdr', 'bt709', 'bt709', 'bt709'],
+      ['pq', 'bt2020', 'smpte2084', 'bt2020nc'],
+      ['hlg', 'bt2020', 'arib-std-b67', 'bt2020nc'],
+      ['p3', 'smpte432', 'iec61966-2-1', 'bt709'],
+    ] as const;
+    for (const [label, primaries, transfer, matrix] of tags) {
+      ffmpeg([
+        '-f',
+        'lavfi',
+        '-i',
+        'testsrc2=size=64x64:rate=24',
+        '-frames:v',
+        '6',
+        '-c:v',
+        'libx264',
+        '-threads',
+        '1',
+        '-vf',
+        `setparams=range=tv:color_primaries=${primaries}:color_trc=${transfer}:colorspace=${matrix}`,
+        join(directory, label + '.mkv'),
+      ]);
+    }
+    const options = [
+      '--output',
+      output,
+      '--recipe-cache',
+      cache,
+      '--encoder',
+      'software',
+    ];
+    const plan = () =>
+      run(
+        'render',
+        'plan',
+        file,
+        ...options,
+        '--skip-encoder-probe',
+        '--overwrite',
+      );
+    await compose('sdr');
+    const sdr = plan();
+    assert.equal(sdr.status, 0, sdr.stderr);
+    const supported = JSON.parse(sdr.stdout).color;
+    assert.equal(supported.working, 'sdr-rgb');
+    assert.equal(supported.delivery.colorPrimaries, 'bt709');
+    assert.equal(supported.sources[0].workingInputMatrix, 'bt709');
+    const previous = json('render', file, ...options).data;
+    const picture = await readFile(output);
+    const report = await readFile(previous.renderReport);
+    for (const [label, issue, kind] of [
+      ['pq', 'hdr', 'HDR'],
+      ['hlg', 'hdr', 'HDR'],
+      ['p3', 'wide-gamut', 'wide-gamut'],
+    ] as const) {
+      await compose(label);
+      const check = plan();
+      assert.equal(check.status, 1, check.stderr);
+      const result = JSON.parse(check.stdout);
+      assert.equal(result.ok, false);
+      assert.equal(
+        result.color.sources[0].issue,
+        issue,
+        JSON.stringify(result.color),
+      );
+      assert.ok(
+        result.warnings.some((warning: string) => warning.includes(kind)),
+      );
+      const rendered = run('render', file, ...options, '--overwrite');
+      assert.equal(rendered.status, 1);
+      assert.match(rendered.stderr, /Convert the source to BT.709 SDR/);
+      assert.deepEqual(await readFile(output), picture);
+      assert.deepEqual(await readFile(previous.renderReport), report);
+    }
+  },
+);
+
+test('BT.470BG and SMPTE 170M sources agree across direct and transformed SDR rendering', async (t) => {
+  const directory = await mkdtemp(join(fixtureDirectory, 'sdr-matrix-alias-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = (name: string) => join(directory, name);
+  const decoded = (name: string) =>
+    ffmpeg([
+      '-i',
+      path(name),
+      '-map',
+      '0:v:0',
+      '-pix_fmt',
+      'rgb24',
+      '-f',
+      'hash',
+      'pipe:1',
+    ]).toString();
+  const exports = new Map<number, string>();
+  for (const matrix of ['smpte170m', 'bt470bg']) {
+    ffmpeg([
+      '-f',
+      'lavfi',
+      '-i',
+      'smptebars=size=160x96:rate=24:duration=0.25',
+      '-c:v',
+      'ffv1',
+      '-threads',
+      '1',
+      '-color_range',
+      'tv',
+      '-colorspace',
+      matrix,
+      '-color_primaries',
+      'bt470bg',
+      '-color_trc',
+      'bt709',
+      path(`${matrix}.mkv`),
+    ]);
+    for (const rotation of [0, 9]) {
+      const file = path(`${matrix}-${rotation}.video.ts`);
+      const output = `${matrix}-${rotation}.mp4`;
+      await writeFile(
+        file,
+        'export default ' +
+          JSON.stringify({
+            canvas: {
+              width: 160,
+              height: 96,
+              frameRate: 24,
+              durationFrames: 6,
+            },
+            assets: { source: { kind: 'video', path: `${matrix}.mkv` } },
+            tracks: [
+              {
+                type: 'video',
+                clips: [
+                  {
+                    asset: 'source',
+                    at: 0,
+                    sourceOut: 6,
+                    visual: { rotation },
+                  },
+                ],
+              },
+            ],
+          }),
+      );
+      const args = [file, '-o', path(output), '--encoder', 'software'];
+      const plan = json('render', 'plan', ...args).data;
+      assert.equal(plan.color.sources[0].matrix, matrix);
+      assert.equal(
+        plan.color.sources[0].workingInputMatrix,
+        matrix === 'bt470bg' ? 'bt601' : matrix,
+      );
+      assert.equal(plan.color.delivery.colorSpace, 'bt709');
+      json('render', ...args);
+      const pixels = decoded(output);
+      if (matrix === 'smpte170m') exports.set(rotation, pixels);
+      else assert.equal(pixels, exports.get(rotation));
+    }
+  }
 });
 
 test('scratch budget stops an export and preserves a previous delivery', async (t) => {

@@ -14,7 +14,12 @@ settings, `--no-subtitles`, and `--overwrite` options. A rate override
 resamples the completed composition. Clip boundaries and source samples are
 first selected on the authored timeline grid. H.264 exports flatten
 transparency over black. The renderer supports SDR and does not promise
-preservation of arbitrary source color spaces or HDR metadata.
+preservation of arbitrary source color spaces or HDR metadata. OpenCut
+rejects composited picture inputs with HDR metadata or PQ, HLG, BT.2020, or
+P3 color tags. Convert
+these sources to BT.709 SDR before rendering. `render plan` reports the
+input tags and matrix, the SDR RGB working space, and the BT.709 delivery
+tags. Unknown tags use the existing SDR matrix heuristic.
 
 For 3:4 delivery at 2880 × 3840, compose on a 3:4 canvas such as
 1080 × 1440. OpenCut scales the finished canvas in the MP4 export and keeps
@@ -73,7 +78,20 @@ Use [`review export`](CLI.md#review-an-exact-export) to share an offline player
 for the exact MP4 with timecoded checkpoints. Reviewers can download their
 notes and check them against the next revision.
 
+Revision planning and execution share the confirmed encoder selection for
+the same delivery settings. Revision evidence uses the stream metadata
+already read for the verified delivery. It checks the staged file identity
+and scans the encoded packet timestamps and payloads before publication.
+The publisher rechecks the verified stage before committing it, including
+after any report preparation callback.
+Approved picture or audio streams are read from private copies. When both
+come from the same verified source with the same suffix, they share one
+copy and a single input. OpenCut rechecks the approved paths before publication.
+
 ## SDR color across picture ranges
+
+BT.470BG-tagged SDR input uses its BT.601 matrix coefficients. Preflight
+reports the source tag and the matrix name passed to FFmpeg separately.
 
 The compositor converts its full-range RGB surface to limited-range
 BT.709 YUV once at the delivery size and uses centered 4:2:0 chroma.

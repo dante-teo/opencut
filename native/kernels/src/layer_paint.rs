@@ -60,6 +60,88 @@ pub struct LayerPaint {
     pub transition: Option<TransitionPaint>,
 }
 
+#[napi(object)]
+pub struct LayerReadback {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[napi(object)]
+pub struct LayerMotion {
+    pub min_x: f64,
+    pub max_x: f64,
+    pub min_y: f64,
+    pub max_y: f64,
+    pub changing_rotation: bool,
+}
+
+#[napi]
+pub fn layer_readback_bounds(
+    width: u32,
+    height: u32,
+    layer: MediaPaint,
+    motion: Option<LayerMotion>,
+) -> Option<LayerReadback> {
+    let motion = motion.unwrap_or(LayerMotion {
+        min_x: 0.,
+        max_x: 0.,
+        min_y: 0.,
+        max_y: 0.,
+        changing_rotation: false,
+    });
+    if !layer.visible
+        || motion.min_x > motion.max_x
+        || motion.min_y > motion.max_y
+        || ![
+            layer.angle,
+            layer.center_x,
+            layer.center_y,
+            layer.layer_width,
+            layer.layer_height,
+            motion.min_x,
+            motion.max_x,
+            motion.min_y,
+            motion.max_y,
+        ]
+        .into_iter()
+        .all(f64::is_finite)
+    {
+        return None;
+    }
+    let (radius_x, radius_y) = if motion.changing_rotation {
+        let radius = layer.layer_width.hypot(layer.layer_height) / 2.;
+        (radius, radius)
+    } else {
+        let (sin, cos) = layer.angle.sin_cos();
+        (
+            (layer.layer_width * cos.abs() + layer.layer_height * sin.abs()) / 2.,
+            (layer.layer_width * sin.abs() + layer.layer_height * cos.abs()) / 2.,
+        )
+    };
+    // Enclose the entire rotated clip, including antialiased edges. Round
+    // outward to even pixels and intersect with the original canvas.
+    let edges = |center: f64, min: f64, max: f64, radius: f64, extent: u32| {
+        let start = ((center + min - radius - 2.) / 2.).floor() * 2.;
+        let end = ((center + max + radius + 2.) / 2.).ceil() * 2.;
+        (
+            start.clamp(0., f64::from(extent)) as u32,
+            end.clamp(0., f64::from(extent)) as u32,
+        )
+    };
+    let (x, right) = edges(layer.center_x, motion.min_x, motion.max_x, radius_x, width);
+    let (y, bottom) = edges(layer.center_y, motion.min_y, motion.max_y, radius_y, height);
+    (x < right && y < bottom && (x != 0 || y != 0 || right != width || bottom != height)).then(
+        || LayerReadback {
+            x,
+            y,
+            width: right - x,
+            height: bottom - y,
+        },
+    )
+}
+
 // Keep drawing on the same Skia canvas as the compatibility backend so
 // edge coverage, alpha quantization and sampling use the same operators.
 struct Canvas {

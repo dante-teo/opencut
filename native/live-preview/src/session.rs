@@ -1,9 +1,10 @@
 use crate::{
     adapter::{self, Adapter, Event, Launch, Op, Output, Reply, Request},
+    clip_decode::MediaAdmission,
     model::{self, Failure, Kind, Media, PROTOCOL, Snapshot, Version},
     revision_diff,
-    watch::{self, FileWatch, Inputs},
 };
+use opencut_source_watch::{self as watch, FileWatch, Inputs};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -14,11 +15,12 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{mpsc, oneshot, watch as channel},
+    sync::{OwnedRwLockWriteGuard, mpsc, oneshot, watch as channel},
     time::{Instant, MissedTickBehavior},
 };
 
 const DEBOUNCE: Duration = Duration::from_millis(180);
+const CLIP_BURST_GRACE: Duration = Duration::from_millis(100);
 const LEASE: Duration = Duration::from_secs(120);
 const VIEWER_TIMEOUT: Duration = Duration::from_secs(15);
 const DELIVERY_LEASE: Duration = Duration::from_secs(30);
@@ -122,7 +124,7 @@ pub enum ClipPreviewKind {
 }
 
 pub enum ClipPreviewSource {
-    Thumbnail(model::ThumbnailSource, f64),
+    Thumbnail(model::ThumbnailSource, model::ThumbnailTime),
     Waveform(model::WaveformSource, f64, f64),
 }
 
@@ -154,6 +156,16 @@ struct Active {
     started: Instant,
     cancelled: Option<Instant>,
     job: Job,
+    phase: ActivePhase,
+    full_slot: Option<OwnedRwLockWriteGuard<()>>,
+}
+
+enum ActivePhase {
+    Adapter,
+    Verifying {
+        event: Box<Event>,
+        inputs: tokio::task::JoinHandle<bool>,
+    },
 }
 
 enum Job {
@@ -219,11 +231,26 @@ enum Registration {
     NoSpace(u64),
 }
 
+enum AdapterState {
+    Running(Box<Adapter>),
+    Draining {
+        restart: bool,
+    },
+    Cleaning {
+        restart: bool,
+        task: tokio::task::JoinHandle<io::Result<()>>,
+    },
+    CleanupFailed,
+    Offline,
+}
+
 pub struct Session {
     launch: Launch,
     snapshot: Snapshot,
     updates: channel::Sender<Arc<Snapshot>>,
     resources: Resources,
+    admission: Arc<MediaAdmission>,
+    background_after: Instant,
     cache: HashMap<Key, String>,
     clients: HashMap<String, Client>,
     queue: Vec<Pending>,
@@ -231,7 +258,7 @@ pub struct Session {
     revisions: BTreeMap<u64, Resolved>,
     release: Vec<u64>,
     active: Option<Active>,
-    adapter: Option<Adapter>,
+    adapter: AdapterState,
     watcher: FileWatch,
     inputs: Inputs,
     last_inputs: Inputs,
@@ -248,6 +275,7 @@ pub struct Session {
 pub struct Service {
     pub updates: channel::Receiver<Arc<Snapshot>>,
     pub resources: Resources,
+    pub admission: Arc<MediaAdmission>,
     pub controls: mpsc::Sender<Control>,
     pub shutdown: oneshot::Sender<()>,
     pub task: tokio::task::JoinHandle<()>,
@@ -255,24 +283,29 @@ pub struct Service {
 
 impl Session {
     pub fn start(launch: Launch, paths: Vec<PathBuf>, session_id: String) -> io::Result<Service> {
-        let adapter = Adapter::start(&launch)?;
-        let (mut session, changes) = Self::new(launch, paths, session_id);
-        session.adapter = Some(adapter);
+        let (mut session, changes) = Self::new(launch, paths, session_id)?;
+        session.adapter = AdapterState::Running(Box::new(Adapter::start(&session.launch)?));
         let updates = session.updates.subscribe();
         let resources = session.resources.clone();
+        let admission = session.admission.clone();
         let (controls, control_rx) = mpsc::channel(64);
         let (shutdown, stop) = oneshot::channel();
         let task = tokio::spawn(session.run(control_rx, changes, stop));
         Ok(Service {
             updates,
             resources,
+            admission,
             controls,
             shutdown,
             task,
         })
     }
 
-    fn new(launch: Launch, paths: Vec<PathBuf>, session_id: String) -> (Self, mpsc::Receiver<()>) {
+    fn new(
+        launch: Launch,
+        paths: Vec<PathBuf>,
+        session_id: String,
+    ) -> io::Result<(Self, mpsc::Receiver<()>)> {
         let snapshot = Snapshot {
             protocol: PROTOCOL,
             session_id,
@@ -283,12 +316,21 @@ impl Session {
         };
         let (updates, _) = channel::channel(Arc::new(snapshot.clone()));
         let (notify, changes) = mpsc::channel(1);
+        let stamps = paths
+            .into_iter()
+            .map(|path| {
+                let stamp = watch::identity(&path);
+                (path, stamp)
+            })
+            .collect();
         let session = Self {
-            adapter: None,
+            adapter: AdapterState::Offline,
             launch,
             snapshot,
             updates,
             resources: Resources::default(),
+            admission: Arc::default(),
+            background_after: Instant::now(),
             cache: HashMap::new(),
             clients: HashMap::new(),
             queue: Vec::new(),
@@ -299,7 +341,9 @@ impl Session {
             source_revision: 1,
             build_source_revision: 0,
             successful_build: None,
-            watcher: FileWatch::new(paths, notify),
+            watcher: FileWatch::new(stamps, move || {
+                let _ = notify.try_send(());
+            })?,
             inputs: Inputs::new(),
             last_inputs: Inputs::new(),
             dirty: Some(Instant::now()),
@@ -308,7 +352,7 @@ impl Session {
             restarted: false,
             timings: std::env::var_os("OPENCUT_LIVE_TIMINGS").is_some(),
         };
-        (session, changes)
+        Ok((session, changes))
     }
 
     async fn run(
@@ -319,23 +363,35 @@ impl Session {
     ) {
         let mut tick = tokio::time::interval(Duration::from_millis(400));
         tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        let admission = self.admission.clone();
         loop {
             if let Err(error) = self.dispatch().await {
                 self.adapter_failed(error).await;
             }
-            let deadline = self.dirty.filter(|deadline| *deadline > Instant::now());
+            let now = Instant::now();
+            let deadline = self
+                .dirty
+                .into_iter()
+                .chain([self.background_after])
+                .filter(|deadline| *deadline > now)
+                .min();
             let outcome = tokio::select! {
                 biased;
                 _ = &mut shutdown => break,
                 event = receive(&mut self.adapter) => match event {
-                    Ok(event) => self.reply(event).await,
+                    Ok(event) => self.reply(event),
                     Err(error) => { self.adapter_failed(error).await; Ok(()) }
                 },
                 value = controls.recv() => match value {
                     Some(control) => self.control(control).await,
                     None => break,
                 },
-                Some(()) = changes.recv() => self.scan().await,
+                Some(()) = changes.recv() => self.notice_source_changes().await,
+                result = verify_inputs(&mut self.active) => self.complete_verification(result).await,
+                _ = admission.clip_activity() => {
+                    self.background_after = Instant::now() + CLIP_BURST_GRACE;
+                    Ok(())
+                },
                 _ = tick.tick() => self.maintain().await,
                 _ = wait_deadline(deadline) => Ok(()),
             };
@@ -343,10 +399,16 @@ impl Session {
                 self.adapter_failed(error).await;
             }
         }
-        if let Some(adapter) = self.adapter.take() {
-            adapter.stop().await;
+        match std::mem::replace(&mut self.adapter, AdapterState::Offline) {
+            AdapterState::Running(adapter) => adapter.stop().await,
+            AdapterState::Cleaning { task, .. } => {
+                let _ = task.await;
+            }
+            _ => {}
         }
         self.resources.lock().unwrap().clear();
+        let mut watcher = self.watcher;
+        let _ = tokio::task::spawn_blocking(move || watcher.close()).await;
     }
 
     fn publish(&self) {
@@ -363,11 +425,25 @@ impl Session {
         self.publish();
     }
 
-    async fn scan(&mut self) -> io::Result<()> {
-        if self.watcher.scan() {
-            self.source_changed().await?;
+    async fn notice_source_changes(&mut self) -> io::Result<()> {
+        if !self.watcher.take_changes().is_empty() {
+            if self.dirty.is_some() && self.active.is_none() {
+                self.dirty = Some(Instant::now() + DEBOUNCE);
+            } else {
+                self.source_changed().await?;
+            }
         }
         Ok(())
+    }
+
+    fn retain_source_watches(&self) {
+        self.watcher.retain(
+            self.inputs
+                .keys()
+                .chain(self.last_inputs.keys())
+                .cloned()
+                .collect(),
+        );
     }
 
     async fn source_changed(&mut self) -> io::Result<()> {
@@ -397,9 +473,13 @@ impl Session {
         if let Some(active) = &mut self.active {
             if active.cancelled.is_none() {
                 active.cancelled = Some(Instant::now());
-                self.adapter
-                    .as_mut()
-                    .expect("active adapter")
+                if !matches!(active.phase, ActivePhase::Adapter) {
+                    return Ok(());
+                }
+                let AdapterState::Running(adapter) = &mut self.adapter else {
+                    return Err(io::Error::other("Active preview has no adapter."));
+                };
+                adapter
                     .send(&Request {
                         protocol: PROTOCOL,
                         request_id: active.id,
@@ -422,9 +502,11 @@ impl Session {
             client.resources.retain(|_, expires| *expires > now);
         }
         self.trim_revisions();
+        self.finish_adapter_cleanup().await;
         if self
             .active
             .as_ref()
+            .filter(|active| matches!(active.phase, ActivePhase::Adapter))
             .and_then(|active| active.cancelled)
             .is_some_and(|since| since.elapsed() > Duration::from_secs(6))
         {
@@ -440,7 +522,7 @@ impl Session {
         {
             self.cancel().await?;
         }
-        self.scan().await
+        Ok(())
     }
 
     fn trim_revisions(&mut self) {
@@ -478,10 +560,13 @@ impl Session {
     }
 
     async fn dispatch(&mut self) -> io::Result<()> {
-        if self.adapter.is_none() {
+        if !matches!(self.adapter, AdapterState::Running(_)) {
             return Ok(());
         }
-        if self.active.is_some() {
+        if let Some(active) = &self.active {
+            if active.full_slot.is_some() && self.admission.clips_requested() {
+                return self.cancel().await;
+            }
             return Ok(());
         }
         self.queue.retain(|request| !request.answer.is_closed());
@@ -502,8 +587,8 @@ impl Session {
                     version.generation == *generation && version.full.is_none()
                 }) && self.lookup(key).is_none()
             });
-        let (job, generation) = if let Some(generation) = self.release.pop() {
-            (Job::Release, generation)
+        let (job, generation, full_slot) = if let Some(generation) = self.release.pop() {
+            (Job::Release, generation, None)
         } else if let Some(deadline) = self.dirty {
             if deadline > Instant::now() {
                 return Ok(());
@@ -515,10 +600,10 @@ impl Session {
             self.snapshot.error = None;
             self.inputs.clear();
             self.publish();
-            (Job::Evaluate, self.snapshot.generation)
+            (Job::Evaluate, self.snapshot.generation, None)
         } else if self.resolving {
             self.resolving = false;
-            (Job::Resolve, self.snapshot.generation)
+            (Job::Resolve, self.snapshot.generation, None)
         } else if let Some(index) = self
             .queue
             .iter()
@@ -539,11 +624,15 @@ impl Session {
                 );
                 return Ok(());
             }
-            (Job::Render(RenderJob::Interactive(request)), generation)
+            (
+                Job::Render(RenderJob::Interactive(request)),
+                generation,
+                None,
+            )
         } else if let Some((generation, key)) = self.warm.take() {
-            (Job::Render(RenderJob::Warm(key)), generation)
-        } else if let Some(full) = self.next_full_render() {
-            full
+            (Job::Render(RenderJob::Warm(key)), generation, None)
+        } else if let Some((full, generation, permit)) = self.next_full_render() {
+            (full, generation, Some(permit))
         } else {
             return Ok(());
         };
@@ -564,11 +653,16 @@ impl Session {
             started: Instant::now(),
             cancelled: None,
             job,
+            phase: ActivePhase::Adapter,
+            full_slot,
         });
-        self.adapter.as_mut().unwrap().send(&request).await
+        let AdapterState::Running(adapter) = &mut self.adapter else {
+            unreachable!("only a running adapter can receive work");
+        };
+        adapter.send(&request).await
     }
 
-    fn next_full_render(&mut self) -> Option<(Job, u64)> {
+    fn next_full_render(&mut self) -> Option<(Job, u64, OwnedRwLockWriteGuard<()>)> {
         let version = self
             .snapshot
             .candidate
@@ -582,6 +676,9 @@ impl Session {
         let key = make_key(version, Kind::Full, 0)?;
         let cached = self.lookup(&key).is_some();
         if !cached {
+            if Instant::now() < self.background_after {
+                return None;
+            }
             if let FullPlayback::WaitingForStorage(bytes) = resolved.full {
                 let resources = self.resources.lock().unwrap();
                 if !can_reserve(&resources, &self.protected_resources(), bytes) {
@@ -589,31 +686,76 @@ impl Session {
                 }
             }
         }
-        self.revisions.get_mut(&generation)?.full = FullPlayback::Attempted;
         if cached {
+            self.revisions.get_mut(&generation)?.full = FullPlayback::Attempted;
             self.finish_full(generation, &key);
             return None;
         }
-        Some((Job::Render(RenderJob::Full(key)), generation))
+        let permit = self.admission.try_full_playback()?;
+        self.revisions.get_mut(&generation)?.full = FullPlayback::Attempted;
+        Some((Job::Render(RenderJob::Full(key)), generation, permit))
     }
 
-    async fn reply(&mut self, reply: Reply) -> io::Result<()> {
-        let Some(active) = &self.active else {
+    fn reply(&mut self, reply: Reply) -> io::Result<()> {
+        let Some(active) = &mut self.active else {
             return Ok(());
         };
-        if reply.generation != active.generation || reply.request_id != active.id {
+        if reply.generation != active.generation
+            || reply.request_id != active.id
+            || !matches!(active.phase, ActivePhase::Adapter)
+        {
             return Err(io::Error::other(
                 "Preview adapter answered an unexpected request.",
             ));
         }
         if let Event::Input { path, identity } = reply.event {
             if active.cancelled.is_none() && active.generation == self.snapshot.generation {
-                self.watcher.record(path.clone());
+                self.watcher.record(path.clone(), identity.clone());
                 self.inputs.entry(path).or_insert(identity);
             }
             return Ok(());
         }
+        // The adapter replies only after its job has stopped. Publication
+        // checks can continue while the slot serves another clip codec.
+        drop(active.full_slot.take());
+        if active.cancelled.is_none()
+            && active.generation == self.snapshot.generation
+            && !matches!(active.job, Job::Release)
+            && self.dirty.is_none()
+        {
+            let inputs = self.inputs.clone();
+            active.phase = ActivePhase::Verifying {
+                event: Box::new(reply.event),
+                inputs: tokio::task::spawn_blocking(move || watch::unchanged(&inputs)),
+            };
+            return Ok(());
+        }
         let active = self.active.take().unwrap();
+        self.complete_reply(active, reply.event)
+    }
+
+    async fn complete_verification(&mut self, result: io::Result<bool>) -> io::Result<()> {
+        let mut active = self.active.take().expect("a verifying preview job");
+        let ActivePhase::Verifying { event, .. } =
+            std::mem::replace(&mut active.phase, ActivePhase::Adapter)
+        else {
+            unreachable!("verification completion belongs to the verifying phase");
+        };
+        match result {
+            Ok(false) if active.cancelled.is_none() => {
+                self.discard(&active);
+                self.watcher.take_changes();
+                self.source_changed().await
+            }
+            Ok(_) => self.complete_reply(active, *event),
+            Err(error) => {
+                self.discard(&active);
+                Err(error)
+            }
+        }
+    }
+
+    fn complete_reply(&mut self, active: Active, event: Event) -> io::Result<()> {
         if self.timings && !matches!(active.job, Job::Release) {
             eprintln!(
                 "Live Preview {} {:?} {}ms{}",
@@ -641,17 +783,7 @@ impl Session {
             return Ok(());
         }
         let generation = active.generation;
-        if active.generation == self.snapshot.generation
-            && !matches!(active.job, Job::Release)
-            && self.dirty.is_none()
-            && !watch::unchanged(&self.inputs)
-        {
-            self.discard(&active);
-            self.watcher.scan();
-            self.source_changed().await?;
-            return Ok(());
-        }
-        match (active.job, reply.event) {
+        match (active.job, event) {
             (
                 Job::Evaluate,
                 Event::Done {
@@ -693,8 +825,11 @@ impl Session {
                     },
                 );
                 self.snapshot.candidate = Some(version.clone());
+                // Give the browser a chance to request the new revision's
+                // visible clip media before starting speculative playback.
+                self.background_after = Instant::now() + CLIP_BURST_GRACE;
                 self.successful_build = Some(generation);
-                self.watcher.retain(&self.inputs, &self.last_inputs);
+                self.retain_source_watches();
                 if version.timeline.frame_count == 0 {
                     self.presentable(generation);
                 }
@@ -712,7 +847,7 @@ impl Session {
                     Job::Evaluate | Job::Resolve => {
                         self.release.push(generation);
                         self.snapshot.candidate = None;
-                        self.watcher.retain(&self.inputs, &self.last_inputs);
+                        self.retain_source_watches();
                     }
                     Job::Render(render) => {
                         self.remove_output(active.id, render.key().kind);
@@ -770,7 +905,7 @@ impl Session {
             }
             self.snapshot.last_good = Some(resolved.version.clone());
             self.last_inputs = resolved.inputs.clone();
-            self.watcher.retain(&self.inputs, &self.last_inputs);
+            self.retain_source_watches();
             if self
                 .snapshot
                 .error
@@ -842,13 +977,20 @@ impl Session {
     }
 
     async fn adapter_failed(&mut self, error: io::Error) {
-        if let Some(active) = self.active.take() {
-            self.discard(&active);
+        let previous = std::mem::replace(&mut self.adapter, AdapterState::Offline);
+        let AdapterState::Running(adapter) = previous else {
+            self.adapter = previous;
+            return;
+        };
+        let active = self.active.take();
+        if let Some(active) = &active {
+            self.discard(active);
         }
-        if let Some(adapter) = self.adapter.take() {
-            adapter.stop().await;
-        }
-        let _ = fs::remove_dir_all(self.launch.directory.join("adapter"));
+        adapter.stop().await;
+        drop(active);
+        let restart = !self.restarted;
+        self.restarted = true;
+        self.adapter = AdapterState::Draining { restart };
         for revision in self.revisions.values_mut() {
             revision.handle = false;
         }
@@ -865,21 +1007,71 @@ impl Session {
             format!("Preview adapter disconnected: {error}"),
             true,
         );
-        if !self.restarted {
-            self.restarted = true;
+        self.finish_adapter_cleanup().await;
+    }
+
+    async fn finish_adapter_cleanup(&mut self) {
+        if let AdapterState::Draining { restart } = self.adapter {
+            if self
+                .revisions
+                .values()
+                .any(|revision| Arc::strong_count(&revision.clip_leases) > 1)
+            {
+                return;
+            }
+            // Admitted decodes can open their source again after probing it.
+            // Keep those paths intact until their last lease has been released.
+            let directory = self.launch.directory.join("adapter");
+            self.adapter = AdapterState::Cleaning {
+                restart,
+                task: tokio::task::spawn_blocking(move || match fs::remove_dir_all(directory) {
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+                    result => result,
+                }),
+            };
+        }
+        if !matches!(&self.adapter, AdapterState::Cleaning { task, .. } if task.is_finished()) {
+            return;
+        }
+        let AdapterState::Cleaning { restart, task } =
+            std::mem::replace(&mut self.adapter, AdapterState::Offline)
+        else {
+            unreachable!("only a completed cleanup can be collected");
+        };
+        if let Err(error) = task
+            .await
+            .map_err(io::Error::other)
+            .and_then(|result| result)
+        {
+            self.adapter = AdapterState::CleanupFailed;
+            self.report(
+                self.snapshot.generation,
+                format!("Cannot clear the preview adapter workspace: {error}"),
+                true,
+            );
+        } else if restart {
             self.restart();
         }
     }
 
     fn restart(&mut self) {
-        if self.adapter.is_none() {
-            match Adapter::start(&self.launch) {
-                Ok(adapter) => self.adapter = Some(adapter),
+        match &mut self.adapter {
+            AdapterState::Draining { restart } | AdapterState::Cleaning { restart, .. } => {
+                *restart = true;
+                return;
+            }
+            AdapterState::CleanupFailed => {
+                self.adapter = AdapterState::Draining { restart: true };
+                return;
+            }
+            AdapterState::Offline => match Adapter::start(&self.launch) {
+                Ok(adapter) => self.adapter = AdapterState::Running(Box::new(adapter)),
                 Err(error) => {
                     self.report(self.snapshot.generation, error.to_string(), true);
                     return;
                 }
-            }
+            },
+            AdapterState::Running(_) => {}
         }
         self.dirty = Some(Instant::now() + DEBOUNCE);
     }
@@ -1101,6 +1293,16 @@ impl Session {
             answer,
         };
         self.queue.retain(|queued| queued.client != pending.client);
+        let checking_candidate = self.active.as_ref().is_some_and(|active| {
+            active.generation == pending.generation
+                && matches!(active.phase, ActivePhase::Verifying { .. })
+                && self
+                    .snapshot
+                    .last_good
+                    .as_ref()
+                    .map(|version| version.generation)
+                    != Some(pending.generation)
+        });
         let cached = self.lookup(&pending.key).is_some();
         let preempt = self
             .active
@@ -1114,7 +1316,7 @@ impl Session {
                 }
                 _ => false,
             });
-        if cached {
+        if cached && !checking_candidate {
             self.deliver(pending);
             self.presentable(request.generation);
         } else {
@@ -1309,10 +1511,17 @@ fn reject<T>(answer: Answer<T>, status: u16, message: &str) {
     let _ = answer.send(Err((status, message.to_string())));
 }
 
-async fn receive(adapter: &mut Option<Adapter>) -> io::Result<Reply> {
+async fn receive(adapter: &mut AdapterState) -> io::Result<Reply> {
     match adapter {
-        Some(adapter) => adapter.receive().await,
-        None => std::future::pending().await,
+        AdapterState::Running(adapter) => adapter.receive().await,
+        _ => std::future::pending().await,
+    }
+}
+
+async fn verify_inputs(active: &mut Option<Active>) -> io::Result<bool> {
+    match active.as_mut().map(|active| &mut active.phase) {
+        Some(ActivePhase::Verifying { inputs, .. }) => inputs.await.map_err(io::Error::other),
+        _ => std::future::pending().await,
     }
 }
 
@@ -1378,6 +1587,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn adapter_recovery_waits_for_admitted_clip_decodes_before_cleanup() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("reader.sh");
+        fs::write(&script, "exec /bin/cat >/dev/null\n").unwrap();
+        let launch = Launch {
+            node: "/bin/sh".into(),
+            script,
+            settings: String::new(),
+            directory: temp.path().into(),
+        };
+        let (mut session, _) = Session::new(launch, vec![], "test".into()).unwrap();
+        session.adapter = AdapterState::Running(Box::new(Adapter::start(&session.launch).unwrap()));
+        resolve_revision(&mut session, 1);
+        let lease = session.revisions[&1].clip_leases.clone();
+        let source = temp.path().join("adapter/source.mp4");
+        fs::write(&source, "leased decode input").unwrap();
+
+        session
+            .adapter_failed(io::Error::other("disconnected"))
+            .await;
+        session.maintain().await.unwrap();
+        assert!(matches!(session.adapter, AdapterState::Draining { .. }));
+        assert!(!session.revisions[&1].handle);
+        assert_eq!(fs::read_to_string(&source).unwrap(), "leased decode input");
+
+        drop(lease);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !matches!(session.adapter, AdapterState::Running(_)) {
+                session.maintain().await.unwrap();
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(!source.exists());
+        assert!(session.dirty.is_some());
+        let AdapterState::Running(adapter) = session.adapter else {
+            unreachable!();
+        };
+        adapter.stop().await;
+    }
+
+    #[tokio::test]
     async fn detecting_a_source_edit_on_adapter_reply_advances_the_source_revision() {
         let temp = tempfile::tempdir().unwrap();
         let source = temp.path().join("edit.video.ts");
@@ -1388,7 +1640,7 @@ mod tests {
             settings: String::new(),
             directory: temp.path().into(),
         };
-        let (mut session, _) = Session::new(launch, vec![source.clone()], "test".into());
+        let (mut session, _) = Session::new(launch, vec![source.clone()], "test".into()).unwrap();
         session.snapshot.generation = 1;
         session.dirty = None;
         session
@@ -1400,6 +1652,8 @@ mod tests {
             started: Instant::now(),
             cancelled: None,
             job: Job::Evaluate,
+            phase: ActivePhase::Adapter,
+            full_slot: None,
         });
         fs::write(source, "after the edit").unwrap();
 
@@ -1410,12 +1664,56 @@ mod tests {
                 generation: 1,
                 event: Event::Done { result: None },
             })
-            .await
             .unwrap();
+        assert_eq!(session.status()["sourceRevision"], 1);
+        let verification = verify_inputs(&mut session.active).await;
+        session.complete_verification(verification).await.unwrap();
         assert_eq!(session.status()["sourceRevision"], 2);
         assert_eq!(session.status()["buildStatus"], "queued");
-        session.scan().await.unwrap();
+        session.notice_source_changes().await.unwrap();
         assert_eq!(session.status()["sourceRevision"], 2);
+    }
+
+    #[tokio::test]
+    async fn status_remains_responsive_during_publication_checks() {
+        let temp = tempfile::tempdir().unwrap();
+        let launch = Launch {
+            node: PathBuf::new(),
+            script: PathBuf::new(),
+            settings: String::new(),
+            directory: temp.path().into(),
+        };
+        let (mut session, changes) = Session::new(launch, vec![], "test".into()).unwrap();
+        session.snapshot.generation = 1;
+        session.dirty = None;
+        let (release, waiting) = oneshot::channel::<()>();
+        session.active = Some(Active {
+            id: 1,
+            generation: 1,
+            started: Instant::now(),
+            cancelled: None,
+            job: Job::Evaluate,
+            phase: ActivePhase::Verifying {
+                event: Box::new(Event::Done { result: None }),
+                inputs: tokio::spawn(async { waiting.await.is_ok() }),
+            },
+            full_slot: None,
+        });
+        let (control, controls) = mpsc::channel(1);
+        let (stop, shutdown) = oneshot::channel();
+        let run = tokio::spawn(session.run(controls, changes, shutdown));
+        let (answer, status) = oneshot::channel();
+        control.send(Control::Status(answer)).await.unwrap();
+        let status = tokio::time::timeout(Duration::from_secs(1), status)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(status["sourceRevision"], 1);
+        assert!(status["latestSuccessfulBuildGeneration"].is_null());
+        assert_eq!(status["buildStatus"], "building");
+        stop.send(()).unwrap();
+        run.await.unwrap();
+        drop(release);
     }
 
     #[test]
@@ -1427,7 +1725,7 @@ mod tests {
             settings: String::new(),
             directory: temp.path().into(),
         };
-        let (mut session, _) = Session::new(launch, vec![], "test".into());
+        let (mut session, _) = Session::new(launch, vec![], "test".into()).unwrap();
         resolve_revision(&mut session, 1);
         let old = session.revisions.get_mut(&1).unwrap();
         old.version.timeline.tracks.push(model::Track {
@@ -1487,10 +1785,14 @@ mod tests {
             settings: String::new(),
             directory: temp.path().into(),
         };
-        let (mut session, _) = Session::new(launch, vec![], "test".into());
+        let (mut session, _) = Session::new(launch, vec![], "test".into()).unwrap();
 
         resolve_revision(&mut session, 1);
-        let (Job::Render(first), 1) = session.next_full_render().unwrap() else {
+        let busy = session.admission.try_full_playback().unwrap();
+        assert!(session.next_full_render().is_none());
+        assert_eq!(session.revisions[&1].full, FullPlayback::Pending);
+        drop(busy);
+        let (Job::Render(first), 1, _) = session.next_full_render().unwrap() else {
             panic!("Expected the first full playback job");
         };
         let full_bytes = MEDIA_BYTES * 2 / 3;
@@ -1520,7 +1822,7 @@ mod tests {
             .unwrap();
 
         resolve_revision(&mut session, 2);
-        let (Job::Render(blocked), 2) = session.next_full_render().unwrap() else {
+        let (Job::Render(blocked), 2, _) = session.next_full_render().unwrap() else {
             panic!("Expected an initial attempt for the new full preview");
         };
         finish_output(&mut session, 2, 2, blocked, full_bytes);
@@ -1573,7 +1875,7 @@ mod tests {
         assert!(session.next_full_render().is_none());
         drop(stream);
 
-        let (Job::Render(retry), 2) = session.next_full_render().unwrap() else {
+        let (Job::Render(retry), 2, _) = session.next_full_render().unwrap() else {
             panic!("Expected the same generation to retry once storage frees up");
         };
         finish_output(&mut session, 5, 2, retry, full_bytes);

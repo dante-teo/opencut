@@ -26,6 +26,7 @@ describe.skipIf(!['darwin', 'linux'].includes(process.platform))(
         stdin: new PassThrough(),
         stdout: new PassThrough(),
         stderr: new PassThrough(),
+        stdio: [null, null, null, new PassThrough()],
       });
       vi.mocked(spawn).mockReturnValueOnce(child as unknown as ChildProcess);
       const outcome = runRecipeProcess(
@@ -53,10 +54,9 @@ describe.skipIf(!['darwin', 'linux'].includes(process.platform))(
           ),
         },
       });
-      const args = vi.mocked(spawn).mock.lastCall?.[1];
-      const index = args?.indexOf('-max_alloc') ?? -1;
-      expect(index).toBeGreaterThanOrEqual(0);
-      expect(args?.[index + 1]).toBe(String(limits.maxNativeBytes));
+      const request = JSON.parse(vi.mocked(spawn).mock.lastCall![1]![1]!);
+      expect(request.maxAllocationBytes).toBe(limits.maxNativeBytes);
+      expect(request.job.maxResidentBytes).toBe(limits.maxNativeBytes);
     });
 
     it.each([

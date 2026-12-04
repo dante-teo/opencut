@@ -9,12 +9,13 @@ import type {
 } from '@opencut/shared';
 import type { VideoTimelineOptions } from '@opencut/media';
 import {
-  clipSourcePosition,
   clipSourceTime,
   clipSpeed,
+  sourceOriginNanoseconds,
 } from './clip-timing.js';
+import { validateProject } from './project.js';
 import type { Project, TimelineClip } from './project.js';
-import { continuesMediaRun, resolveTimeline } from './evaluation.js';
+import { continuesMediaRun, resolveValidatedTimeline } from './evaluation.js';
 import { stillAsset } from './transitions.js';
 import type { ResolvedMediaClip } from './evaluation.js';
 import { resolveAudioFade } from './audio.js';
@@ -98,21 +99,22 @@ export function frameAtOrAfter(time: RationalTime, rate: FrameRate): number {
   return nativeKernels().framePosition(time, rate).ceil;
 }
 
-function sourceOriginNanoseconds(
-  clip: TimelineClip,
-  time: RationalTime = { numerator: 0, denominator: 1 },
-): number {
-  const origin = clipSourcePosition(clip, time);
-  return Number((origin.numerator * 1_000_000_000n) / origin.denominator);
-}
-
 /** Pure compilation from saved-model semantics to ordered, integer-frame segments. */
 export function planProjectRender(
+  project: Project,
+  options?: { burnSubtitles?: boolean | undefined },
+): ProjectRenderPlan {
+  const result = validateProject(project);
+  if (!result.success) throw result.error;
+  return planValidatedProjectRender(result.project, options);
+}
+
+export function planValidatedProjectRender(
   project: Project,
   { burnSubtitles = true }: { burnSubtitles?: boolean | undefined } = {},
 ): ProjectRenderPlan {
   checkVisualGroups(project);
-  const timeline = resolveTimeline(project);
+  const timeline = resolveValidatedTimeline(project);
   const groupedTracks = new Set(
     project.visualGroups?.flatMap(({ tracks }) => tracks),
   );

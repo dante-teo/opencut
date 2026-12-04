@@ -20,10 +20,44 @@ import {
   trackRenderProcess,
 } from './render-budget.js';
 
-const protocol = 4;
+const protocol = 9;
 const executable = new URL('../dist/opencut-media-engine', import.meta.url);
 const reinstall = 'Reinstall OpenCut or rebuild @opencut/media with Cargo.';
 const maxAudioBytes = 64 * 1024 * 1024;
+const pngSignature = Buffer.from('89504e470d0a1a0a', 'hex');
+
+type EmbeddedFrameRequest = {
+  path: string;
+  stream: number;
+  originMicros: number;
+  timeBaseNumerator: number;
+  timeBaseDenominator: number;
+  sampleNumerator: string;
+  sampleDenominator: string;
+  scaleFilter: string;
+};
+
+type EmbeddedFrameWindow = {
+  endTick: bigint;
+  frames: { tick: bigint; png: Buffer }[];
+  bytes: number;
+};
+
+type RecipeJob = {
+  maxFileBytes: number;
+  maxResidentBytes: number;
+  timeoutMs: number;
+} & (
+  | { kind: 'softwareRecipe'; args: string[] }
+  | {
+      kind: 'recipePipeline';
+      pipeline: {
+        decoder: string[];
+        worker: { executable: string; args: string[] };
+        encoder: string[];
+      };
+    }
+);
 
 type Job =
   | {
@@ -56,7 +90,9 @@ type Job =
       input: boolean;
       maxFileBytes?: number;
     }
-  | { kind: 'renderPicture'; plan: string }
+  | RecipeJob
+  | { kind: 'embeddedFrames'; request: EmbeddedFrameRequest }
+  | { kind: 'renderPicture' }
   | { kind: 'verifyPictureRange'; path: string; start: number; end: number }
   | { kind: 'countVideo'; path: string };
 
@@ -72,13 +108,13 @@ export async function inspectMediaEngine() {
       };
 }
 
-function jobArguments(job: Job) {
+function jobArguments(job: Job, maxAllocationBytes = renderAllocationLimit()) {
   return [
     '--job',
     JSON.stringify({
       protocol,
       release: manifest.version,
-      maxAllocationBytes: renderAllocationLimit(),
+      maxAllocationBytes,
       job,
     }),
   ];
@@ -96,10 +132,9 @@ function superviseNativeJob(
   let failure: Error | undefined;
   let spawnError: Error | undefined;
   let diagnostics = '';
-  function stop(error?: Error) {
-    failure ??= error;
-    if (closed || child.pid === undefined || stopping) return;
-    stopping = true;
+  let watchdog: ReturnType<typeof setTimeout> | undefined;
+  function killGroup() {
+    if (closed || child.pid === undefined) return;
     try {
       process.kill(-child.pid, 'SIGKILL');
     } catch (cause) {
@@ -111,6 +146,15 @@ function superviseNativeJob(
       }
     }
   }
+  function stop(error?: Error) {
+    failure ??= error;
+    if (closed || child.pid === undefined || stopping) return;
+    stopping = true;
+    // Let the Rust owner reap its codec before taking the group down.
+    owner.destroy();
+    watchdog = setTimeout(killGroup, 1000);
+    watchdog.unref();
+  }
   const cancel = () => stop();
   const untrack = trackRenderProcess(child.pid, stop, true);
   child.on('error', (error) => {
@@ -118,8 +162,9 @@ function superviseNativeJob(
   });
   child.once('exit', (code) => {
     if (code !== 0 && child.pid !== undefined) {
-      // Even if the worker exited, a codec may still hold the job's pipes.
-      stop();
+      // A crashing worker can leave a codec holding its pipes.
+      stopping = true;
+      killGroup();
     }
   });
   child.stderr!.setEncoding('utf8').on('data', (chunk: string) => {
@@ -137,6 +182,7 @@ function superviseNativeJob(
   }>((resolve) => {
     child.once('close', (code, killedBy) => {
       closed = true;
+      clearTimeout(watchdog);
       untrack();
       owner.destroy();
       signal?.removeEventListener('abort', cancel);
@@ -178,30 +224,22 @@ export function startPictureCodec(
 ) {
   checkRenderSignal(signal);
   const maxFileBytes = decode ? undefined : renderFileLimit();
-  const job = jobArguments({
-    kind: 'pictureCodec',
-    args,
-    input: !decode,
-    ...(maxFileBytes !== undefined && { maxFileBytes }),
-  });
-  // The raw input pipe can finish independently of the owner pipe.
-  const child = spawn(fileURLToPath(executable), job, {
-    detached: true,
-    stdio: [
-      decode ? 'ignore' : 'pipe',
-      decode || progress ? 'pipe' : 'ignore',
-      'pipe',
-      'pipe',
-    ],
-    windowsHide: true,
-  });
-  const worker = superviseNativeJob(child, child.stdio[3]!, signal, 16384);
-  if (progress) child.stdout!.on('data', progress);
+  const { child, worker } = startOwnedCodec(
+    {
+      kind: 'pictureCodec',
+      args,
+      input: !decode,
+      ...(maxFileBytes !== undefined && { maxFileBytes }),
+    },
+    signal,
+    progress,
+  );
   const closed = worker.done.then(
     ({ code, killedBy, diagnostics, failure, spawnError }) => {
       if (exceededFileLimit(killedBy, diagnostics))
         throw renderDiskBudgetError('encoding a picture layer');
-      const error = failure ?? spawnError;
+      if (failure) throw failure;
+      const error = spawnError;
       if (code !== 0 || error)
         throw new MediaError(
           `FFmpeg transform ${decode ? 'decode' : 'encode'} failed: ${diagnostics || error?.message || code}`,
@@ -211,6 +249,70 @@ export function startPictureCodec(
   return { child, closed };
 }
 
+function startOwnedCodec(
+  job: Extract<Job, { kind: 'pictureCodec' }> | RecipeJob,
+  signal: AbortSignal,
+  progress?: (chunk: Buffer) => void,
+  maxAllocationBytes?: number,
+) {
+  const recipe = job.kind !== 'pictureCodec';
+  const input = job.kind === 'pictureCodec' && job.input;
+  // Raw picture input can finish independently of the owner pipe.
+  const child = spawn(
+    fileURLToPath(executable),
+    jobArguments(job, maxAllocationBytes),
+    {
+      detached: true,
+      stdio: [
+        input ? 'pipe' : 'ignore',
+        !input || progress ? 'pipe' : 'ignore',
+        'pipe',
+        'pipe',
+      ],
+      windowsHide: true,
+    },
+  );
+  const worker = superviseNativeJob(
+    child,
+    child.stdio[3]!,
+    signal,
+    recipe ? 8192 : 16384,
+  );
+  if (progress)
+    child.stdout!.on('data', (chunk: Buffer) => {
+      if (worker.stopping || signal.aborted) return;
+      try {
+        progress(chunk);
+      } catch (cause) {
+        worker.stop(
+          new MediaError(
+            recipe
+              ? 'OpenCut recipe progress handler failed.'
+              : 'OpenCut transform progress handler failed.',
+            { cause },
+          ),
+        );
+      }
+    });
+  return { child, worker };
+}
+
+export async function runRecipeCodec(
+  job: RecipeJob,
+  maxAllocationBytes: number,
+  signal: AbortSignal,
+  progress: (chunk: Buffer) => void,
+) {
+  checkRenderSignal(signal);
+  const { worker } = startOwnedCodec(job, signal, progress, maxAllocationBytes);
+  // The native deadline owns codec cleanup. Keep a watchdog for a hung owner.
+  const timeout = setTimeout(
+    () => worker.stop(new MediaError('Recipe step exceeded its time limit.')),
+    job.timeoutMs + 1000,
+  );
+  return await worker.done.finally(() => clearTimeout(timeout));
+}
+
 async function runMediaJob(
   job: Job,
   stage: string,
@@ -218,7 +320,9 @@ async function runMediaJob(
   signal?: AbortSignal,
   destination?: Buffer,
   timeoutMs = 600_000,
-  controls?: Pick<MediaToolControl, 'onStdout' | 'videoToolboxEncoder'>,
+  controls?: Pick<MediaToolControl, 'onStdout' | 'videoToolboxEncoder'> & {
+    picturePlan?: Buffer;
+  },
 ): Promise<Buffer> {
   checkRenderSignal(signal);
   const child = spawn(fileURLToPath(executable), jobArguments(job), {
@@ -227,6 +331,12 @@ async function runMediaJob(
     windowsHide: true,
   });
   const worker = superviseNativeJob(child, child.stdin, signal, 8192);
+  if (controls?.picturePlan && !worker.stopping) {
+    const length = Buffer.allocUnsafe(4);
+    length.writeUInt32LE(controls.picturePlan.length);
+    child.stdin.write(length);
+    child.stdin.write(controls.picturePlan);
+  }
   const timeout = setTimeout(
     () =>
       worker.stop(
@@ -371,6 +481,51 @@ export async function indexDecodedVideo(
   return { firstPts, ticks, frameClock };
 }
 
+export async function readEmbeddedFrameWindow(
+  request: EmbeddedFrameRequest,
+  signal?: AbortSignal,
+): Promise<EmbeddedFrameWindow | undefined> {
+  const maxFrames = 8;
+  const maxPngBytes = 2 * 1024 * 1024;
+  const bytes = await runMediaJob(
+    { kind: 'embeddedFrames', request },
+    `sampling embedded video '${request.path}'`,
+    12 + maxFrames * (12 + maxPngBytes),
+    signal,
+    undefined,
+    60_000,
+  );
+  if (!bytes.length) return;
+  const invalid = () =>
+    new MediaError('OpenCut returned an invalid embedded video window.');
+  if (bytes.length < 12) throw invalid();
+  const endTick = bytes.readBigInt64LE();
+  const count = bytes.readUInt32LE(8);
+  if (count < 2 || count > maxFrames) throw invalid();
+  const frames: EmbeddedFrameWindow['frames'] = [];
+  let offset = 12;
+  for (let i = 0; i < count; i++) {
+    if (offset + 12 > bytes.length) throw invalid();
+    const tick = bytes.readBigInt64LE(offset);
+    const length = bytes.readUInt32LE(offset + 8);
+    offset += 12;
+    if (
+      length < 8 ||
+      length > maxPngBytes ||
+      offset + length > bytes.length ||
+      tick >= endTick ||
+      (i > 0 && tick <= frames[i - 1]!.tick)
+    )
+      throw invalid();
+    const png = bytes.subarray(offset, offset + length);
+    if (!png.subarray(0, 8).equals(pngSignature)) throw invalid();
+    frames.push({ tick, png });
+    offset += length;
+  }
+  if (offset !== bytes.length) throw invalid();
+  return { endTick, frames, bytes: bytes.length };
+}
+
 export async function countDecodedVideo(path: string, signal?: AbortSignal) {
   const result = await runMediaJob(
     { kind: 'countVideo', path },
@@ -468,17 +623,21 @@ export async function compareEncodedAudio(
 }
 
 export async function runPictureRender(
-  plan: string,
+  args: string[],
   control: MediaToolControl,
 ) {
+  checkRenderSignal(control.signal);
+  const serialized = JSON.stringify({ args, maxFileBytes: renderFileLimit() });
+  if (Buffer.byteLength(serialized) > 4 * 1024 * 1024)
+    throw new MediaError('Picture render plan exceeds 4 MiB.');
   await runMediaJob(
-    { kind: 'renderPicture', plan },
+    { kind: 'renderPicture' },
     control.stage ?? 'rendering picture',
     4 * 1024 * 1024,
     control.signal,
     undefined,
     600_000,
-    control,
+    { ...control, picturePlan: Buffer.from(serialized) },
   );
 }
 

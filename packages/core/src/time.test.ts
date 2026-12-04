@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { compareTimes, frameTime } from './index.js';
+import { nativeKernels } from '@opencut/media/native-kernels';
+import {
+  addTimes,
+  compareTimes,
+  frameTime,
+  rationalTime,
+  subtractTimes,
+} from './index.js';
 
 describe('exact rational time', () => {
   it.each([
@@ -11,6 +18,70 @@ describe('exact rational time', () => {
     expect(frameTime(frame, { numerator: 30000, denominator: 1001 })).toEqual(
       expected,
     );
+  });
+
+  it.each([
+    [0n, 0n],
+    [5n, 0n],
+    [0n, -7n],
+    [5n, -7n],
+  ])(
+    'rejects invalid denominators before reducing %s/%s',
+    (numerator, denominator) => {
+      expect(() => rationalTime(numerator, denominator)).toThrow(
+        new RangeError('Time denominator must be positive.'),
+      );
+    },
+  );
+
+  it('reduces large exact values before checking JSON limits', () => {
+    const max = BigInt(Number.MAX_SAFE_INTEGER);
+    expect(rationalTime(0n, max * max)).toEqual({
+      numerator: 0,
+      denominator: 1,
+    });
+    const expected = { numerator: Number(max), denominator: Number(max - 1n) };
+    expect(rationalTime(max * max, (max - 1n) * max)).toEqual(expected);
+    expect(() => rationalTime(max + 1n, 1n)).toThrow(RangeError);
+    expect(() => rationalTime(1n, max + 1n)).toThrow(RangeError);
+    expect(() => rationalTime(-1n, 3n)).toThrow(RangeError);
+    expect(() =>
+      subtractTimes({ numerator: 1, denominator: 3 }, expected),
+    ).toThrow(RangeError);
+  });
+
+  it('validates both denominators and safe integers when planning on a native clock', () => {
+    const { framePosition } = nativeKernels();
+    const at = { numerator: 1001, denominator: 30_000 };
+    const rate = { numerator: 30_000, denominator: 1001 };
+    expect(framePosition(at, rate)).toMatchObject({
+      floor: 1,
+      ceil: 1,
+      aligned: true,
+    });
+    expect(() =>
+      framePosition({ ...at, denominator: -1 }, { ...rate, denominator: -1 }),
+    ).toThrow('Timeline frame denominators must be positive.');
+    expect(() =>
+      framePosition({ ...at, numerator: Number.MAX_SAFE_INTEGER + 1 }, rate),
+    ).toThrow('a safe nonnegative time and a positive rate');
+  });
+
+  it('preserves exact sums, differences, and native ordering across scaled fractions', () => {
+    for (let i = 1n; i <= 64n; i++) {
+      const left = rationalTime(i * 31n, 127n * 31n);
+      const right = rationalTime((i + 1n) * 11n, 127n * 11n);
+      const step = { numerator: 1, denominator: 127 };
+      expect(compareTimes(left, right)).toBe(-1);
+      expect(
+        compareTimes(left, {
+          numerator: Number(i * 31n),
+          denominator: 127 * 31,
+        }),
+      ).toBe(0);
+      expect(subtractTimes(right, left)).toEqual(step);
+      expect(addTimes(left, step)).toEqual(right);
+    }
   });
 
   it('supports integral and other fractional frame rates', () => {

@@ -1,9 +1,9 @@
 /** Internal bridge between the local preview service and the existing renderer. */
 import { resolve, dirname } from 'node:path';
+import { nativeKernels } from '@opencut/media/native-kernels';
 import { resolveTransition } from './transitions.js';
 import { frameAtOrAfter } from './render-plan.js';
 import { listValidatedTimeline } from './timeline-view.js';
-import { subtitleLanes } from './subtitles.js';
 import { compileDeclaredTimeline } from './video-compiler.js';
 import type { Project } from './project.js';
 import type { ParsedVideoDefinition } from './video-definition.js';
@@ -16,6 +16,8 @@ import { identifyVideoInput } from './video-input.js';
 import { hashJson } from './video-integrity.js';
 import { clipSpeed } from './clip-timing.js';
 import type { RationalTime } from './time.js';
+
+export type { VideoSourceProbes } from './video-assets.js';
 
 type ThumbnailSource = {
   path: string;
@@ -186,22 +188,40 @@ export function liveTimeline(
   }));
   const subtitles = timeline.subtitles;
   const subtitleStyle = hashJson(subtitles?.style ?? null);
-  for (const [index, cues] of subtitleLanes(subtitles?.cues ?? []).entries()) {
+  const cues = subtitles?.cues ?? [];
+  const lanes: LiveItem[][] = [];
+  if (cues.length)
+    for (const {
+      cue,
+      lane,
+      startFrame,
+      endFrame,
+    } of nativeKernels().planSubtitleDisplayFrames(
+      cues.map(({ start, end }) => ({ start, end })),
+      frameRate,
+    )) {
+      const authored = cues[cue]!;
+      (lanes[lane] ??= []).push({
+        id: 'subtitle:' + authored.id,
+        stable: true,
+        kind: 'subtitle',
+        label: authored.text,
+        start: startFrame,
+        end: endFrame,
+        signature: hashJson([
+          subtitleStyle,
+          { ...authored, id: undefined, start: undefined, end: undefined },
+        ]),
+      });
+    }
+  for (const [index, items] of lanes.entries()) {
     tracks.push({
       id: 'subtitles:' + index,
       name: index ? 'Subtitles ' + (index + 1) : 'Subtitles',
       kind: 'subtitle',
       stable: true,
       signature: subtitleStyle,
-      items: cues.map(({ id, start, end, ...cue }) => ({
-        id: 'subtitle:' + id,
-        stable: true,
-        kind: 'subtitle',
-        label: cue.text,
-        start: frame(start),
-        end: frame(end),
-        signature: hashJson([subtitleStyle, cue]),
-      })),
+      items,
     });
   }
   const clips = new Map(project.clips.map((clip) => [clip.id, clip]));

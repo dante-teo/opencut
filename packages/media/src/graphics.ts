@@ -148,6 +148,8 @@ export function openGraphicsRenderer() {
             ...(readMedia && { mediaFrames: await readMedia() }),
           },
           signal,
+          // This immutable layer key includes its effective props and surface.
+          bundle.template ? graphic.key : undefined,
         );
       }
       if (

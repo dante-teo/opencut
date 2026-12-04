@@ -1,8 +1,11 @@
 import type { SourceWindow } from '@opencut/shared';
+import { visualGeometry } from '@opencut/shared';
 import { nativeKernels } from './native-kernels.js';
 import { useRustPicture } from './picture-backend.js';
 import { sourceWindowFilter } from './source-window.js';
 import { indexedSeekArgs } from './video-filter.js';
+import type { MediaStream } from './probe.js';
+import type { VisualTimelineClip } from './render.js';
 
 type ScheduleDecode = ReturnType<typeof nativeKernels>['pictureDecodeSchedule'];
 
@@ -58,6 +61,7 @@ export interface PictureDecoderInput {
   aspect: number;
   matrix: string;
   window?: SourceWindow;
+  visibleRegion?: SourceWindow;
   /** Project-frame sampling and range filters. Still images need neither. */
   sampling?: {
     filter: string;
@@ -75,7 +79,8 @@ export function rawPictureDecoder(source: PictureDecoderInput, frames: number) {
         width,
         height,
         matrix,
-        window: source.window,
+        window: source.visibleRegion ?? source.window,
+        windowBeforeRgb: !!source.visibleRegion,
         filter: sampling?.filter,
         seek: sampling?.seek ? indexedSeekArgs(sampling.seek.seconds) : [],
         frames,
@@ -128,4 +133,36 @@ export function rawPictureDecoder(source: PictureDecoderInput, frames: number) {
       'pipe:1',
     ],
   };
+}
+
+export function visiblePictureRegion(
+  video: MediaStream | null | undefined,
+  clip: Extract<VisualTimelineClip, { path: string }>,
+  width: number,
+  height: number,
+) {
+  if (
+    !useRustPicture() ||
+    !video?.width ||
+    !video.height ||
+    !clip.crop ||
+    clip.sourceWindow ||
+    clip.freezeFrame ||
+    clip.animation ||
+    clip.grade ||
+    (clip.opacity ?? 1) !== 1
+  )
+    return;
+  return (
+    nativeKernels().visibleSourceRegion({
+      sourceWidth: video.width,
+      sourceHeight: video.height,
+      canvasWidth: width,
+      canvasHeight: height,
+      pixelFormat: video.pixelFormat ?? '',
+      sourceRotation: video.rotation ?? 0,
+      sampleAspectRatio: video.sampleAspectRatio ?? 1,
+      placement: visualGeometry(width, height, video.width, video.height, clip),
+    }) ?? undefined
+  );
 }

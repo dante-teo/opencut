@@ -1,0 +1,13 @@
+[package]
+name = "opencut-source-watch"
+version = "0.1.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+notify = { version = "8", default-features = false, features = ["macos_kqueue"] }
+
+[dev-dependencies]
+tempfile = "3"

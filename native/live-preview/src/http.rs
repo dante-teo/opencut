@@ -1,14 +1,12 @@
 use crate::{
+    clip_decode::ClipDecodes,
+    clip_preview_cache::ClipPreviewCache,
     model::Kind,
-    session::{
-        ClipPreviewKind, ClipPreviewSource, Control, LeaseRequest, PreviewRequest, Rejection,
-        Resources,
-    },
-    thumbnail, waveform,
+    session::{ClipPreviewKind, Control, LeaseRequest, PreviewRequest, Rejection, Resources},
 };
 use axum::{
     Json, Router,
-    body::Body,
+    body::{Body, Bytes},
     extract::{DefaultBodyLimit, Path, Request, State},
     http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
@@ -23,7 +21,6 @@ use std::{collections::HashMap, convert::Infallible, io::SeekFrom, sync::Arc, ti
 use tokio::{
     io::{AsyncReadExt, AsyncSeekExt},
     sync::{Semaphore, mpsc, oneshot, watch},
-    time::timeout,
 };
 use tokio_util::io::ReaderStream;
 
@@ -36,8 +33,8 @@ pub struct Web {
     pub controls: mpsc::Sender<Control>,
     pub resources: Resources,
     pub streams: Arc<Semaphore>,
-    pub thumbnails: Arc<Semaphore>,
-    pub waveforms: Arc<Semaphore>,
+    pub clip_previews: Arc<ClipPreviewCache>,
+    pub clip_decodes: ClipDecodes,
 }
 
 pub fn router(web: Web, token: &str) -> Router {
@@ -84,7 +81,7 @@ async fn same_origin(State(web): State<Web>, request: Request, next: Next) -> Re
     headers.insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
     headers.insert(header::CONTENT_SECURITY_POLICY,
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
             .parse().unwrap());
     response
 }
@@ -171,28 +168,25 @@ async fn clip_preview(web: Web, generation: u64, id: String, kind: ClipPreviewKi
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
-    let (slots, wait) = match kind {
-        // A queued request can outlive the animation that preloaded it.
-        ClipPreviewKind::Thumbnail(_) => (&web.thumbnails, Duration::from_secs(12)),
-        ClipPreviewKind::Waveform => (&web.waveforms, Duration::from_secs(5)),
-    };
-    let Ok(Ok(_permit)) = timeout(wait, slots.acquire()).await else {
+    let Some(slot) = web.clip_previews.get(&lease.source) else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
-    let (mime, bytes) = match &lease.source {
-        ClipPreviewSource::Thumbnail(source, time) => {
-            let Ok(image) = thumbnail::decode(source, *time).await else {
-                return StatusCode::SERVICE_UNAVAILABLE.into_response();
-            };
-            ("image/jpeg", image)
-        }
-        ClipPreviewSource::Waveform(source, seek, duration) => (
-            "application/octet-stream",
-            waveform::decode(source, *seek, *duration).await,
-        ),
+    let mime = match kind {
+        ClipPreviewKind::Thumbnail(_) => "image/jpeg",
+        ClipPreviewKind::Waveform => "application/octet-stream",
     };
-    let Some(bytes) = bytes else {
-        return StatusCode::NOT_FOUND.into_response();
+    let result = slot
+        .load(move |cancelled| async move {
+            web.clip_decodes
+                .decode(lease, cancelled)
+                .await
+                .map(|bytes| bytes.map(Bytes::from))
+        })
+        .await;
+    let bytes = match result {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
     (
         [

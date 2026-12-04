@@ -13,9 +13,20 @@ pub struct CachedRange {
 #[napi]
 pub struct PictureCacheExecution {
     rate: Time,
-    current: usize,
+    admitted: usize,
     planned: Vec<FrameRange>,
-    playlist: String,
+    completed: Vec<Option<CompletedRange>>,
+}
+
+struct CompletedRange {
+    path: String,
+    reused: bool,
+}
+
+#[napi(object)]
+pub struct PictureCachePlaylist {
+    pub concat: String,
+    pub ranges: Vec<CachedRange>,
 }
 
 // Match the existing six-decimal playlist representation, including its
@@ -48,48 +59,68 @@ impl PictureCacheExecution {
     pub fn new(planned: Vec<FrameRange>, rate: Time) -> Self {
         Self {
             rate,
-            current: 0,
+            admitted: 0,
+            completed: (0..planned.len()).map(|_| None).collect(),
             planned,
-            playlist: String::new(),
         }
     }
 
     #[napi]
-    pub fn commit(&mut self, path: String, reused: bool) -> Result<CachedRange> {
+    pub fn next_range(&mut self) -> Option<u32> {
+        if self.admitted == self.planned.len() {
+            return None;
+        }
+        let index = self.admitted;
+        self.admitted += 1;
+        Some(index as u32)
+    }
+
+    #[napi]
+    pub fn complete(&mut self, index: u32, path: String, reused: bool) -> Result<()> {
+        let index = index as usize;
+        if index >= self.admitted || self.completed[index].is_some() {
+            return Err(Error::new(
+                Status::InvalidArg,
+                "Picture cache range was not pending.",
+            ));
+        }
         if path.contains(['\r', '\n']) {
             return Err(Error::new(
                 Status::InvalidArg,
                 "Picture cache paths cannot contain line breaks.",
             ));
         }
-        let Some(range) = self.planned.get(self.current) else {
-            return Err(Error::new(
-                Status::InvalidArg,
-                "Picture cache has no pending range.",
-            ));
-        };
-        let count = range.end_frame - range.start_frame;
-        let duration = count as f64 * self.rate.denominator as f64 / self.rate.numerator as f64;
-        let path = path.replace('\'', "'\\''");
-        let duration = duration_text(duration);
-        self.playlist
-            .push_str(&format!("file '{path}'\nduration {duration}\n"));
-        self.current += 1;
-        Ok(CachedRange {
-            start_frame: range.start_frame,
-            end_frame: range.end_frame,
-            status: if reused { "reused" } else { "rendered" }.into(),
-        })
+        self.completed[index] = Some(CompletedRange { path, reused });
+        Ok(())
     }
 
     #[napi]
-    pub fn finish(&mut self) -> Result<String> {
-        if self.current != self.planned.len() {
-            return Err(Error::new(
-                Status::InvalidArg,
-                "Picture cache still has pending ranges.",
-            ));
+    pub fn finish(&self) -> Result<PictureCachePlaylist> {
+        let mut concat = String::new();
+        let mut ranges = Vec::with_capacity(self.planned.len());
+        for (range, completed) in self.planned.iter().zip(&self.completed) {
+            let Some(completed) = completed else {
+                return Err(Error::new(
+                    Status::InvalidArg,
+                    "Picture cache still has pending ranges.",
+                ));
+            };
+            let count = range.end_frame - range.start_frame;
+            let duration = count as f64 * self.rate.denominator as f64 / self.rate.numerator as f64;
+            let path = completed.path.replace('\'', "'\\''");
+            let duration = duration_text(duration);
+            concat.push_str(&format!("file '{path}'\nduration {duration}\n"));
+            ranges.push(CachedRange {
+                start_frame: range.start_frame,
+                end_frame: range.end_frame,
+                status: if completed.reused {
+                    "reused"
+                } else {
+                    "rendered"
+                }
+                .into(),
+            });
         }
-        Ok(std::mem::take(&mut self.playlist))
+        Ok(PictureCachePlaylist { concat, ranges })
     }
 }

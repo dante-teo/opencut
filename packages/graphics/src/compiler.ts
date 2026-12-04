@@ -99,7 +99,7 @@ export type BuiltinGraphic =
 function builtinEntry(graphic: BuiltinGraphic) {
   if (graphic.kind === 'template')
     return `import { ${graphic.name} as Component } from ${JSON.stringify(templates)};
-      installGraphic(Component);`;
+      installGraphic(Component, false, undefined, { fixedTemplateProps: true });`;
   if (graphic.kind === 'scene')
     return `import {createElement} from 'react';
       import {SceneGraphic} from ${runtimeFile('./scene.js')};

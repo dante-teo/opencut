@@ -8,13 +8,16 @@ import { join } from 'node:path';
 import { dialoguePresetControls } from '@opencut/shared';
 import type { ProfessionalMix } from '@opencut/shared';
 import {
-  audioClipSample,
-  audioSourceSamples,
   buildAudioGraph,
   centeredChannelWarnings,
   groupAudioRuns,
+  planAudioSamples,
 } from './audio-graph.js';
-import type { AudioRenderClip, StagedDialogue } from './audio-graph.js';
+import type {
+  AudioRenderClip,
+  AudioSampleLookup,
+  StagedDialogue,
+} from './audio-graph.js';
 import {
   clamp,
   detectDialogue,
@@ -78,6 +81,7 @@ export async function renderAudioGraph(
   mode: NonNullable<Parameters<typeof buildAudioGraph>[3]>,
   sampleRate: number,
   channels: number,
+  windows = planAudioSamples(options),
 ) {
   const args: string[] = [];
   const filters: string[] = [];
@@ -87,6 +91,7 @@ export async function renderAudioGraph(
     {
       filters,
       readSource,
+      windows,
       inputPathFor: (source) => options.snapshotSource?.(source) ?? source,
       openInput: (_clip, input) => {
         args.push('-protocol_whitelist', 'file', '-threads', '1', '-i', input);
@@ -126,7 +131,7 @@ export async function renderAudioGraph(
 function crossfadePlacements(
   clips: AudioRenderClip[],
   sources: ReadonlyMap<string, MediaMetadata>,
-  rate: VideoTimelineOptions['frameRate'],
+  windows: AudioSampleLookup,
   maximum: number,
 ) {
   const placements = new Map<string, Placement>(
@@ -139,8 +144,7 @@ function crossfadePlacements(
     track.push(clip);
     tracks.set(clip.trackId, track);
   }
-  const start = (clip: AudioRenderClip) => audioClipSample(rate, clip, 'start');
-  const end = (clip: AudioRenderClip) => audioClipSample(rate, clip, 'end');
+  const start = (clip: AudioRenderClip) => windows(clip).timelineStart;
   const unity = (clip: AudioRenderClip) =>
     !clip.retiming ||
     clip.retiming.speed.numerator === clip.retiming.speed.denominator;
@@ -149,14 +153,15 @@ function crossfadePlacements(
     for (let i = 1; i < track.length; i++) {
       const a = track[i - 1]!;
       const b = track[i]!;
-      if (end(a) !== start(b) || a.fadeOut || b.fadeIn) continue;
+      const first = windows(a);
+      const second = windows(b);
+      if (first.timelineEnd !== second.timelineStart || a.fadeOut || b.fadeIn)
+        continue;
       const previous = placements.get(a.clipId)!;
       const next = placements.get(b.clipId)!;
-      const sourceA = audioSourceSamples(a, rate);
-      const sourceB = audioSourceSamples(b, rate);
-      const lengthA = end(a) - start(a);
-      const lengthB = end(b) - start(b);
-      if (a.path === b.path && sourceA.end === sourceB.start) continue;
+      const lengthA = first.timelineEnd - first.timelineStart;
+      const lengthB = second.timelineEnd - second.timelineStart;
+      if (a.path === b.path && first.sourceEnd === second.sourceStart) continue;
       const length = Math.floor(Math.min(maximum, lengthA / 4, lengthB / 4));
       if (!length) continue;
       const mediaB = sources.get(b.clipId)!;
@@ -165,10 +170,11 @@ function crossfadePlacements(
         (mediaB.video?.startTimeSeconds ?? mediaB.audio?.startTimeSeconds ?? 0);
       const incoming =
         unity(b) &&
-        sourceB.start - Math.max(0, Math.ceil(audioOffset * 48000)) >= length;
+        second.sourceStart - Math.max(0, Math.ceil(audioOffset * 48000)) >=
+          length;
       const duration = audioSourceDuration(sources.get(a.clipId)!) ?? 0;
       const outgoing =
-        unity(a) && Math.floor(duration * 48000) - sourceA.end >= length;
+        unity(a) && Math.floor(duration * 48000) - first.sourceEnd >= length;
       if (incoming) {
         next.pre = length;
         next.fadeIn = { offset: 0, length };
@@ -252,22 +258,13 @@ function processingFilters(
   return chain;
 }
 
-function authoredGain(
-  clip: AudioRenderClip,
-  rate: VideoTimelineOptions['frameRate'],
-) {
-  const start = audioClipSample(rate, clip, 'start');
-  const end = audioClipSample(rate, clip, 'end');
+function authoredGain(clip: AudioRenderClip, windows: AudioSampleLookup) {
+  const { timelineStart, timelineEnd, attack, release, gainSamples } =
+    windows(clip);
   const fadeIn = clip.fadeIn;
   const fadeOut = clip.fadeOut;
-  const attack = fadeIn
-    ? audioClipSample(rate, clip, 'start', fadeIn.duration) - start
-    : 0;
-  const release = fadeOut
-    ? audioClipSample(rate, clip, 'end', fadeOut.duration) - start
-    : Infinity;
-  const keys = clip.gainKeys?.map(({ time, value }) => ({
-    sample: audioClipSample(rate, clip, 'start', time) - start,
+  const keys = clip.gainKeys?.map(({ value }, index) => ({
+    sample: gainSamples[index]!,
     value,
   }));
   const lerp = (a: number, b: number, fraction: number) =>
@@ -281,7 +278,7 @@ function authoredGain(
       gain *= lerp(
         fadeOut.from,
         fadeOut.to,
-        (sample - release) / (end - start - release),
+        (sample - release) / (timelineEnd - timelineStart - release),
       );
     if (keys?.length) {
       // Profile and phrase scans can revisit earlier samples.
@@ -308,6 +305,7 @@ async function stageDialogue(
   readSource: SourceReader,
   folder: string,
   baseSamples: number,
+  windows: AudioSampleLookup,
 ) {
   const settings = presetSettings(mix);
   const backend = (
@@ -315,14 +313,17 @@ async function stageDialogue(
       signal: options.signal,
     })
   ).toString();
-  const { frameRate, signal } = options;
+  const { signal } = options;
+  const hasSamples = (clip: AudioRenderClip) => {
+    const { timelineStart, timelineEnd } = windows(clip);
+    return timelineEnd > timelineStart;
+  };
   const candidates = (options.audioClips ?? []).filter(
     (clip) =>
       clip.role === 'dialogue' &&
       !clip.muted &&
       clip.volume > 0 &&
-      audioClipSample(frameRate, clip, 'end') >
-        audioClipSample(frameRate, clip, 'start'),
+      hasSamples(clip),
   );
   const sources = new Map<string, MediaMetadata>();
   for (const clip of candidates) {
@@ -333,13 +334,11 @@ async function stageDialogue(
   const crossfades = crossfadePlacements(
     clips,
     sources,
-    frameRate,
+    windows,
     Math.round((mix.crossfadeMs ?? 22) * 48),
   );
   const ai = mix.ai && clips.length ? await localEnhancer(signal) : undefined;
   const dialogue = new Map<string, StagedDialogue>();
-  const sample = (clip: AudioRenderClip, edge: 'start' | 'end') =>
-    audioClipSample(frameRate, clip, edge);
   const runs = new Map<
     string,
     {
@@ -364,26 +363,30 @@ async function stageDialogue(
       speed.numerator === speed.denominator
     )
       continue;
-    const start = run.find(
-      (clip) => sample(clip, 'end') > sample(clip, 'start'),
-    );
+    const start = run.find(hasSamples);
     if (!start) continue;
     const last = run.at(-1)!;
-    const origin = sample(start, 'start');
+    const origin = windows(start).timelineStart;
+    const tail = windows(last);
     const shared = {
       clips: run,
       start: origin,
-      samples: sample(last, 'end') - origin,
-      sourceIn: audioSourceSamples(first, frameRate).start,
-      sourceOut: audioSourceSamples(last, frameRate).end,
+      samples: tail.timelineEnd - origin,
+      sourceIn: windows(first).sourceStart,
+      sourceOut: tail.sourceEnd,
     };
     for (const clip of run) runs.set(clip.clipId, shared);
   }
   const analyses = [];
   for (const [index, clip] of clips.entries()) {
     checkRenderSignal(signal);
-    const start = sample(clip, 'start');
-    const length = sample(clip, 'end') - start;
+    const {
+      timelineStart: start,
+      timelineEnd,
+      sourceStart,
+      sourceEnd,
+    } = windows(clip);
+    const length = timelineEnd - start;
     const placement = crossfades.get(clip.clipId)!;
     const { pre, post, fadeIn, fadeOut } = placement;
     const samples = pre + length + post;
@@ -412,7 +415,7 @@ async function stageDialogue(
       source.audio!.startTimeSeconds,
       source.video?.startTimeSeconds,
       source.startTimeSeconds,
-      audioSourceSamples(clip, frameRate),
+      { start: sourceStart, end: sourceEnd },
       clip.retiming?.speed,
       samples,
       pre,
@@ -442,6 +445,7 @@ async function stageDialogue(
         { isolate: handles },
         48000,
         2,
+        windows,
       );
     if (run) {
       // Drain the tempo filter once at the end of the contiguous source range.
@@ -467,7 +471,7 @@ async function stageDialogue(
       await isolate(raw, [clip], samples, placement);
     }
     const rawProfile = await profileDialogue(raw, key, signal);
-    const gainAt = authoredGain(clip, frameRate);
+    const gainAt = authoredGain(clip, windows);
     const rawActivity = detectDialogue(rawProfile, pre, length, () => 1);
     const contrast = rawActivity.level - rawProfile.floor;
     const noisy =
@@ -608,14 +612,18 @@ export async function prepareProfessionalMix(
   { base, from, to }: { base: number; from: number; to: number },
   beginMastering?: () => void,
 ) {
+  const windows = planAudioSamples(options);
   const { dialogue, music, warnings } = await stageDialogue(
     options,
     mix,
     readSource,
     folder,
     base,
+    windows,
   );
-  warnings.push(...(await centeredChannelWarnings(options, readSource)));
+  warnings.push(
+    ...(await centeredChannelWarnings(options, readSource, windows)),
+  );
   beginMastering?.();
   const { path, report } = await masterAudioMix(
     options,
@@ -633,6 +641,7 @@ export async function prepareProfessionalMix(
         kind === 'wet' ? { dialogue, music } : { bypassChannelMode: true },
         rate,
         channels,
+        windows,
       ),
   );
   const automation = {

@@ -1,6 +1,7 @@
-import { clipDuration, clipTimelineEnd } from './clip-timing.js';
-import { validateProject, type Project } from './project.js';
-import { compareTimes, frameTime } from './time.js';
+import { nativeKernels } from '@opencut/media/native-kernels';
+import { clipDuration } from './clip-timing.js';
+import { validateProject, type Project, type TimelineClip } from './project.js';
+import { addTimes, frameTime } from './time.js';
 
 const ZERO = { numerator: 0, denominator: 1 };
 
@@ -20,19 +21,27 @@ export function listValidatedTimeline(validated: Project) {
           validated.settings.durationFrames,
           validated.settings.frameRate,
         );
+  const { compareTimelineTimes } = nativeKernels();
+  const byTrack = new Map<string, TimelineClip[]>();
+  for (const clip of validated.clips) {
+    const clips = byTrack.get(clip.trackId);
+    if (clips) clips.push(clip);
+    else byTrack.set(clip.trackId, [clip]);
+  }
   const tracks = validated.tracks.map((track) => ({
     ...track,
-    clips: validated.clips
-      .filter((clip) => clip.trackId === track.id)
-      .sort((a, b) => compareTimes(a.timelineStart, b.timelineStart))
+    clips: (byTrack.get(track.id) ?? [])
+      .sort((a, b) => compareTimelineTimes(a.timelineStart, b.timelineStart))
       .map((clip) => {
-        const timelineEnd = clipTimelineEnd(clip);
-        if (compareTimes(timelineEnd, duration) > 0) duration = timelineEnd;
-        return { ...clip, duration: clipDuration(clip), timelineEnd };
+        const length = clipDuration(clip);
+        const timelineEnd = addTimes(clip.timelineStart, length);
+        if (compareTimelineTimes(timelineEnd, duration) > 0)
+          duration = timelineEnd;
+        return { ...clip, duration: length, timelineEnd };
       }),
   }));
   for (const cue of validated.subtitles?.cues ?? []) {
-    if (compareTimes(cue.end, duration) > 0) duration = cue.end;
+    if (compareTimelineTimes(cue.end, duration) > 0) duration = cue.end;
   }
   return {
     frameRate: validated.settings.frameRate,

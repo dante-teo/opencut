@@ -1,5 +1,6 @@
 pub mod cleanup;
 pub mod compositor;
+pub mod delivery;
 pub mod dialogue;
 pub mod grade;
 pub mod layer_paint;
@@ -7,4 +8,7 @@ pub mod luma;
 pub mod picture;
 pub mod picture_cache;
 pub mod picture_decode;
+pub mod process_memory;
+pub mod render_clock;
 pub mod timeline;
+pub mod watch;

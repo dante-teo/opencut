@@ -2,17 +2,21 @@
 """Measure playable reviews and exports for a subtitle, four-frame cue move and music swap."""
 
 import argparse
+import base64
 import hashlib
 import json
 import runpy
 import os
 from pathlib import Path
 import platform
+import random
 import shutil
 import statistics
+import struct
 import subprocess
 import tempfile
 import time
+import zlib
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,14 +37,49 @@ def write_json(path, value):
     path.write_text(json.dumps(value) + "\n", encoding="utf-8")
 
 
-def generated_project(directory):
+def graphic_portrait():
+    # A textured 512px illustration exercises image transfer and readiness.
+    side = 512
+    noise = random.Random(58)
+    pixels = bytearray()
+    for y in range(side):
+        pixels.append(0)
+        for x in range(side):
+            head = (x - 256) ** 2 + (y - 200) ** 2 < 92**2
+            shoulders = (x - 256) ** 2 + (y - 438) ** 2 < 156**2
+            color = (190, 124, 81) if head else (73, 100, 146) if shoulders else (95, 190, 170)
+            pixels.extend(channel + noise.randrange(-30, 31) for channel in color)
+
+    def chunk(kind, data):
+        return (struct.pack(">I", len(data)) + kind + data
+                + struct.pack(">I", zlib.crc32(kind + data)))
+
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", side, side, 8, 2, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
+    return "data:image/png;base64," + base64.b64encode(png).decode()
+
+
+def generated_project(directory, static_svg=False):
     def ffmpeg(source, *options):
         execute(["ffmpeg", "-v", "error", "-nostdin", "-n", "-f", "lavfi", "-i", source, *options])
 
     ffmpeg("testsrc2=s=180x320:r=24:d=6", "-c:v", "libx264", "-threads", "2", directory / "plate.mp4")
+    ffmpeg("testsrc2=s=180x320:r=24:d=6", "-vf", "hue=h=80", "-c:v", "libx264",
+           "-threads", "2", directory / "replacement.mp4")
     for name, frequency in [("voice", 410), ("music-a", 190), ("music-b", 695)]:
         ffmpeg(f"sine=f={frequency}:sample_rate=48000:d=6", directory / (name + ".wav"))
-    (directory / "Graphic.tsx").write_text("""
+    if static_svg:
+        graphics = {}
+        for name, x, y, color in (("glitter", 10, 40, "#f5db71"), ("card", 106, 120, "#d74545")):
+            filename = name + ".svg"
+            (directory / filename).write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" width="180" height="320">'
+                f'<rect x="{x}" y="{y}" width="30" height="60" fill="{color}"/></svg>',
+                encoding="utf-8",
+            )
+            graphics[name] = {"kind": "graphic", "renderer": "svg", "path": filename}
+    else:
+        (directory / "Graphic.tsx").write_text("""
 import { useGraphicFrame } from '@opencut/graphics/react';
 export default function Graphic({ card }) {
   const x = Math.min(useGraphicFrame(), 12) * 8 + 10;
@@ -49,6 +88,12 @@ export default function Graphic({ card }) {
   </svg>;
 }
 """, encoding="utf-8")
+        graphic = {"kind": "graphic", "renderer": "react", "path": "Graphic.tsx"}
+        graphics = {
+            "glitter": {**graphic, "durationFrames": 36},
+            "card": {**graphic, "durationFrames": 48, "props": {"card": True},
+                     "staticRanges": [{"startFrame": 12, "endFrame": 48}]},
+        }
 
     def track(id, type, *clips, **extra):
         return {"id": id, "type": type, "clips": clips, **extra}
@@ -56,14 +101,11 @@ export default function Graphic({ card }) {
     def clip(id, asset, at, source_out, **extra):
         return {"id": id, "asset": asset, "at": at, "sourceOut": source_out, **extra}
 
-    graphic = {"kind": "graphic", "renderer": "react", "path": "Graphic.tsx"}
     definition = {
         "canvas": {"width": 180, "height": 320, "frameRate": 24, "durationFrames": 144},
         "assets": {
             "plate": {"kind": "video", "path": "plate.mp4"},
-            "glitter": {**graphic, "durationFrames": 36},
-            "card": {**graphic, "durationFrames": 48, "props": {"card": True},
-                     "staticRanges": [{"startFrame": 12, "endFrame": 48}]},
+            **graphics,
             **{key: {"kind": "audio", "path": f"{key}.wav"} for key in ("voice", "music-a", "music-b")},
         },
         "tracks": [
@@ -81,6 +123,9 @@ export default function Graphic({ card }) {
     }
     baseline = directory / "baseline.video.ts"
     baseline.write_text("export default " + json.dumps(definition) + ";\n", encoding="utf-8")
+    replacement = directory / "replacement.video.ts"
+    definition["assets"]["plate"]["path"] = "replacement.mp4"
+    replacement.write_text("export default " + json.dumps(definition) + ";\n", encoding="utf-8")
     paths = []
     for name, operation in [
         ("caption", {"operation": "caption", "id": "opening", "text": "A bit more sparkle"}),
@@ -93,7 +138,7 @@ export default function Graphic({ card }) {
         paths.append(output)
     marks = directory / "marks.json"
     write_json(marks, [{"name": "opening", "start": 0, "end": 1.75}, {"name": "reveal", "start": 2.5, "end": 4}])
-    return baseline, *paths, baseline, marks, ["--music-candidate", "bed-b"]
+    return baseline, *paths, baseline, marks, ["--music-candidate", "bed-b"], replacement
 
 
 def measure(args, cache_state, output_kind):
@@ -123,14 +168,14 @@ def measure(args, cache_state, output_kind):
             key=lambda item: item["seconds"], reverse=True,
         )[:5],
         "pictureRanges": data.get("pictureRanges", []),
-        **{key: data[key] for key in ("width", "height", "frameRate", "frameCount", "encoder", "graphicSampling", "pictureReuse")
+        **{key: data[key] for key in ("width", "height", "frameRate", "frameCount", "encoder", "graphicSampling", "pictureReuse", "storage")
            if key in data},
     }
     return row, data
 
 
 def benchmark(directory, args, project):
-    baseline, caption, glitter, music, marks, selection = project
+    baseline, caption, glitter, music, marks, selection, replacement = project
 
     def processing(cache):
         return ["--recipe-workers", "1", "--recipe-cache", cache / "recipe", "--json"]
@@ -153,6 +198,8 @@ def benchmark(directory, args, project):
     cases = {}
     for name, source, selection in [("subtitle", caption, []), ("glitterMinusFourFrames", glitter, []),
                                     ("musicOnly", music, selection)]:
+        if args.case and name not in args.case:
+            continue
         rows = {"cold": [], "warm": [], "review": [], "remix": []}
         for i in range(args.runs):
             label = f"{name}-{i + 1}"
@@ -197,12 +244,28 @@ def benchmark(directory, args, project):
             "medianSecondsToPlayable": {key: statistics.median(row["secondsToPlayable"] for row in samples)
                                         for key, samples in rows.items() if samples},
         }
+    for name, source in (("unchanged", baseline), ("replacementSource", replacement)):
+        if source is None or (args.case and name not in args.case):
+            continue
+        rows = []
+        for i in range(args.runs):
+            cache = directory / f"{name}-{i}-cache"
+            shutil.copytree(seed, cache)
+            out = directory / f"{name}-{i}.mp4"
+            row, _ = render(source, out, cache, "warm")
+            rows.append(row)
+            shutil.rmtree(cache)
+        cases[name] = {
+            "runs": {"warm": rows},
+            "medianSecondsToPlayable": {"warm": statistics.median(row["secondsToPlayable"] for row in rows)},
+        }
     return {"baseline": baseline_run, "cases": cases}
 
 
 def graphics_benchmark(directory, args):
     helpers = runpy.run_path(ROOT / "tests/reference-motion/measure.py")
     results = []
+    portrait = graphic_portrait() if args.graphics_template else None
     for width, height in ((1080, 1920), (2160, 3840)):
         folder = directory / str(height)
         folder.mkdir()
@@ -210,7 +273,13 @@ def graphics_benchmark(directory, args):
         scratch = folder / "scratch"
         scratch.mkdir()
         definition = folder / "transition.video.ts"
-        (folder / "Transition.tsx").write_text("""
+        transition = folder / "Transition.tsx"
+        if portrait:
+            asset = {"kind": "graphic", "renderer": "template", "template": "LowerThird",
+                     "durationFrames": 72, "props": {"name": "Motion study", "role": "Live graphics",
+                                                      "portrait": portrait}}
+        else:
+            transition.write_text("""
 import { useGraphicFrame, useGraphicTiming } from '@opencut/graphics/react';
 export default function Transition() {
   const tick = Math.floor(useGraphicFrame() / 4);
@@ -223,17 +292,17 @@ export default function Transition() {
   </svg>;
 }
 """, encoding="utf-8")
+            asset = {"kind": "graphic", "renderer": "react", "path": transition.name, "durationFrames": 72}
         definition.write_text("export default " + json.dumps({
             "canvas": {"width": width, "height": height, "frameRate": 60, "durationFrames": 72,
                        "backgroundColor": "#304080"},
-            "assets": {
-                "transition": {"kind": "graphic", "renderer": "react", "path": "Transition.tsx",
-                               "durationFrames": 72},
-            },
+            "assets": {"transition": asset},
             "tracks": [{"id": "graphics", "type": "video", "clips": [
                 {"id": "wash", "asset": "transition", "at": 0, "sourceOut": 72}
             ]}],
         }) + ";", encoding="utf-8")
+        fixture_hashes = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+                          for path in (definition, transition) if path.is_file()}
         env = ["--recipe-cache", folder / "recipes", "--json"]
 
         def profile(label, command):
@@ -249,6 +318,10 @@ export default function Transition() {
                  if key in e}
                 for e in events if e.get("event") == "progress" and e.get("percent") == 100
             ]
+            graphics = [{key: value for key, value in e.items() if key != "event"}
+                        for e in events if e.get("event") == "graphics-benchmark"]
+            if graphics:
+                row["graphicsFrames"] = graphics
             return row
 
         def samples(file):
@@ -289,14 +362,26 @@ export default function Transition() {
             if row["cold"]["sampleFrameHashes"] != row["warm"]["sampleFrameHashes"]:
                 raise RuntimeError("Cold and warm exports differ.")
             rows.append(row)
-        results.append({"width": width, "height": height, "fps": 60, "runs": rows})
+        results.append({"width": width, "height": height, "fps": 60,
+                        "fixtureSha256": fixture_hashes, "runs": rows})
     return {"graphics": results}
 
 
 def main():
+    global CLI
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cli", type=Path, default=CLI[1])
+    parser.add_argument("--source-revision", help="Git commit of a CLI built from a source archive.")
     parser.add_argument("--runs", type=int, default=3)
-    parser.add_argument("--graphics-only", action="store_true")
+    parser.add_argument("--case", action="append", choices=(
+        "subtitle", "glitterMinusFourFrames", "musicOnly", "unchanged", "replacementSource",
+    ))
+    workload = parser.add_mutually_exclusive_group()
+    workload.add_argument("--graphics-only", action="store_true")
+    workload.add_argument("--graphics-template", action="store_true",
+                          help="Measure repeated frames of a built-in LowerThird instead of authored JSX.")
+    workload.add_argument("--static-svg", action="store_true",
+                          help="Use browser-free SVG overlays in the generated revision workload.")
     parser.add_argument("--encoder", choices=("software", "videotoolbox"), default="software")
     parser.add_argument("--quality", choices=("fast", "quality", "maximum"), default="quality")
     for key in ("baseline", "caption", "glitter", "music", "marks"):
@@ -304,6 +389,17 @@ def main():
     parser.add_argument("--music-candidate")
     parser.add_argument("--video-bitrate", type=int)
     args = parser.parse_args()
+    args.graphics_only |= args.graphics_template
+    CLI = ["node", args.cli.resolve(strict=True)]
+    provenance = runpy.run_path(str(ROOT / "scripts/benchmark_provenance.py"))["benchmark_provenance"]
+    try:
+        identity = provenance(CLI[1], args.source_revision)
+    except ValueError as error:
+        parser.error(str(error))
+    if args.graphics_only and args.case:
+        parser.error("--case applies to the revision workload.")
+    if args.baseline and args.case and "replacementSource" in args.case:
+        parser.error("replacementSource requires the generated fixtures.")
     if args.video_bitrate is not None and not 100 <= args.video_bitrate <= 100000:
         parser.error("--video-bitrate must be 100–100000 kb/s")
     if args.runs < 1:
@@ -311,6 +407,8 @@ def main():
     custom = (args.baseline, args.caption, args.glitter, args.music, args.marks)
     if any(custom) and not all(custom):
         parser.error("Supply --baseline, --caption, --glitter, --music and --marks together.")
+    if args.static_svg and args.baseline:
+        parser.error("--static-svg applies to the generated workload.")
     if not args.baseline:
         if FIXTURES.is_symlink():
             parser.error("The generated fixture directory must not be a symlink.")
@@ -320,22 +418,33 @@ def main():
         if args.graphics_only:
             result = graphics_benchmark(directory, args)
         else:
-            project = (*[path.resolve() for path in custom],
-                   ["--music-candidate", args.music_candidate] if args.music_candidate else []) if args.baseline else generated_project(directory)
+            if args.baseline:
+                selection = ["--music-candidate", args.music_candidate] if args.music_candidate else []
+                project = (*[path.resolve() for path in custom], selection, None)
+            else:
+                project = generated_project(directory, args.static_svg)
+                fixture_sha256 = {
+                    path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+                    for path in sorted(directory.iterdir()) if path.is_file()
+                }
             result = benchmark(directory, args, project)
+            if not args.baseline:
+                result["fixtureSha256"] = fixture_sha256
     processor = platform.processor() or platform.machine()
     if platform.system() == "Darwin":
         processor = execute(["sysctl", "-n", "machdep.cpu.brand_string"])[0].stdout.strip()
     print(json.dumps({
         "openCut": json.loads(execute([*CLI, "--version", "--json"])[0].stdout)["version"],
+        **identity,
         "hardware": {"processor": processor, "logicalCPUs": os.cpu_count(), "platform": platform.platform()},
+        "node": execute(["node", "--version"])[0].stdout.strip(),
         "ffmpeg": execute(["ffmpeg", "-version"])[0].stdout.splitlines()[0],
-        "sourceRevision": execute(["git", "rev-parse", "HEAD"])[0].stdout.strip(),
-        "workingTreeChanges": bool(execute(["git", "status", "--porcelain"])[0].stdout.strip()),
         "renderSettings": {"encoder": args.encoder, "quality": args.quality, "videoBitrateKbps": args.video_bitrate,
                            "recipeWorkers": 1},
-        "project": "Generated transparent React/SVG wipe at 1080p and 4K, 60 fps" if args.graphics_only else
+        "project": "Generated LowerThird at 1080p and 4K, 60 fps" if args.graphics_template else
+                   "Generated transparent React/SVG wipe at 1080p and 4K, 60 fps" if args.graphics_only else
                    (str(args.baseline.resolve()) if args.baseline else "Generated 180×320, 24 fps, six-second project"),
+        "graphicsBackend": "custom" if args.baseline else "static-svg" if args.static_svg else "template" if args.graphics_template else "react",
         "runsPerCase": args.runs,
         "cacheDefinitions": {"cold": "Empty OpenCut picture and recipe caches; operating-system caches are uncontrolled.",
                              "warm": "A populated graphics raster cache with the picture cache cleared." if args.graphics_only else "Independent copy of the OpenCut caches seeded by the baseline."},

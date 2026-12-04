@@ -1,45 +1,47 @@
 import { execFile } from 'node:child_process';
 import { availableParallelism, totalmem } from 'node:os';
 import { promisify } from 'node:util';
+import { nativeKernels } from './native-kernels.js';
 
 const exec = promisify(execFile);
-const GiB = 1024 ** 3;
 
 export function hostRenderResources() {
   const installedBytes = totalmem();
   const parallelism = availableParallelism();
   const appleSilicon =
     process.platform === 'darwin' && process.arch === 'arm64';
-  // Reserve most unified memory for model/driver allocations, the OS and
-  // the editor. Process RSS is only the part we can enforce directly.
+  let plan: ReturnType<typeof nativeKernels>['hostRenderResources'] | undefined;
+  try {
+    plan = nativeKernels().hostRenderResources;
+  } catch {
+    // Keep system diagnostics available if the engine addon could not load.
+  }
+  if (plan) return plan(installedBytes, parallelism, appleSilicon);
+  const GiB = 1024 ** 3;
   const nativeBudgetBytes = Math.min(
-    appleSilicon ? 8 * GiB : 4 * GiB,
-    Math.max(256 * 1024 ** 2, Math.floor(installedBytes / 4)),
-  );
-  const recipeWorkers = Math.max(
-    1,
-    Math.min(
-      Math.floor(parallelism / 2),
-      Math.floor(nativeBudgetBytes / GiB),
-      4,
-    ),
-  );
-  // Batch slots run one recipe step each and enforce their share of the
-  // total budget. A small batch can use a second slot on a three-core host.
-  const batchWorkers = Math.max(
-    1,
-    Math.min(
-      Math.ceil(parallelism / 2),
-      Math.floor(nativeBudgetBytes / (GiB / 2)),
-      4,
-    ),
+    (appleSilicon ? 8 : 4) * GiB,
+    Math.max(GiB / 4, Math.floor(installedBytes / 4)),
   );
   return {
     installedBytes,
     parallelism,
     nativeBudgetBytes,
-    recipeWorkers,
-    batchWorkers,
+    recipeWorkers: Math.max(
+      1,
+      Math.min(
+        Math.floor(parallelism / 2),
+        Math.floor(nativeBudgetBytes / GiB),
+        4,
+      ),
+    ),
+    batchWorkers: Math.max(
+      1,
+      Math.min(
+        Math.ceil(parallelism / 2),
+        Math.floor(nativeBudgetBytes / (GiB / 2)),
+        4,
+      ),
+    ),
   };
 }
 

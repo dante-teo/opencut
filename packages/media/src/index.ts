@@ -13,6 +13,7 @@ export {
 export { orientedSource, resolveSourceWindow } from './source-window.js';
 export {
   decodeStillFrame,
+  createEmbeddedMediaSampler,
   extractFrame,
   readVideoPresentationTicks,
 } from './frame.js';
@@ -81,7 +82,7 @@ export type {
   GraphicBundle,
 } from './graphics.js';
 export type { RenderEncoderReport } from './render-encoder.js';
-export { EncoderProbeError } from './render-encoder.js';
+export { EncoderProbeError, RenderEncoderProbe } from './render-encoder.js';
 export { withExportProgress } from './render-progress.js';
 export type { RenderProgress } from './render-progress.js';
 export { renderContactSheet, renderMp4ContactSheet } from './contact-sheet.js';

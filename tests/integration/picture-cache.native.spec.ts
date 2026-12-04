@@ -23,9 +23,12 @@ import {
   renderVideo,
 } from '@opencut/sdk';
 import {
+  accountRenderFile,
   findSourceChange as findMp4SourceChange,
   readMp4FrameIndex,
+  renderFileLimit,
   renderVideoTimeline,
+  withRenderBudget,
 } from '../../packages/media/src/index.js';
 import type {
   PictureCache,
@@ -700,6 +703,8 @@ test('ordinary footage uses the same frames in cached and sequential renders acr
       output: join(directory, 'reference.mp4'),
     };
     const entries = new Map<string, string>();
+    const activeWriteLimits = new Map<string, number>();
+    const maxTemporaryBytes = 64 * 1024 * 1024;
     const pictureCache: PictureCache = {
       backend: 'test',
       sourceIdentity: (path) => path,
@@ -707,17 +712,38 @@ test('ordinary footage uses the same frames in cached and sequential renders acr
         const cached = entries.get(key);
         if (cached) return { path: cached, reused: true };
         const path = join(directory, key + '.nut');
-        await encode(path);
-        entries.set(key, path);
-        return { path, reused: false };
+        const limit = renderFileLimit();
+        try {
+          if (limit !== undefined) {
+            activeWriteLimits.set(path, limit);
+            assert.ok(
+              [...activeWriteLimits.values()].reduce(
+                (sum, bytes) => sum + bytes,
+                0,
+              ) <= maxTemporaryBytes,
+              'active range writers must fit the cumulative scratch allowance',
+            );
+          }
+          await encode(path);
+          await accountRenderFile(path);
+          entries.set(key, path);
+          return { path, reused: false };
+        } finally {
+          activeWriteLimits.delete(path);
+        }
       },
     };
     const reference = await renderVideoTimeline(options);
-    const cached = await renderVideoTimeline({
-      ...options,
-      pictureCache,
-      output: join(directory, 'cached.mp4'),
-    });
+    const cached = await withRenderBudget(
+      { maxTemporaryBytes, maxNativeBytes: 2 * 1024 ** 3 },
+      () =>
+        renderVideoTimeline({
+          ...options,
+          pictureCache,
+          pictureWorkers: 4,
+          output: join(directory, 'cached.mp4'),
+        }),
+    );
     assert.ok(picture(cached.path).equals(picture(reference.path)));
     verifyVideoTimestamps(cached.path, frameRate, 156);
     const warm = await renderVideoTimeline({

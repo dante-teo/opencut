@@ -36,6 +36,39 @@ const hash = async (path: string) =>
     .update(await readFile(path))
     .digest('hex');
 
+test('source preparation reports the first invalid asset in stable order', async (t) => {
+  await mkdir(fixtureDirectory, { recursive: true });
+  const directory = await mkdtemp(join(fixtureDirectory, 'probe-order-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(join(directory, 'corrupt.mp4'), 'invalid video fixture');
+  await writeFile(
+    join(directory, 'other.mp4'),
+    'another invalid video fixture',
+  );
+  const project = join(directory, 'edit.video.ts');
+  await writeFile(
+    project,
+    `export default {
+    canvas: { width: 96, height: 64, frameRate: 24, durationFrames: 12 },
+    assets: {
+      b: { kind: 'video', path: 'other.mp4' },
+      a: { kind: 'video', path: 'corrupt.mp4' }
+    },
+    tracks: [{ type: 'video', clips: [{ asset: 'a', at: 0, sourceOut: 12 }] }]
+  };`,
+  );
+  const result = spawnSync(
+    process.execPath,
+    [entry, 'validate', project, '--json'],
+    {
+      encoding: 'utf8',
+      timeout: 30_000,
+    },
+  );
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /assets\.a\.path: Cannot probe/);
+});
+
 test('T44 public CLI renders and previews a 20-second TypeScript definition', async () => {
   requireTool('ffmpeg');
   requireTool('ffprobe');

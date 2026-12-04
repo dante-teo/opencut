@@ -1078,11 +1078,19 @@ def runtime_versions():
     }
 
 
+def preflight():
+    from mediapipe.tasks.python.core import mediapipe_c_bindings
+
+    # The pinned wheel loads its native dependencies lazily when a task starts.
+    mediapipe_c_bindings.load_raw_library()
+    return runtime_versions()
+
+
 if __name__ == "__main__":
     command = sys.argv[1]
     try:
         if command == "preflight":
-            emit({"event": "result", "result": runtime_versions()})
+            emit({"event": "result", "result": preflight()})
         else:
             request = json.loads(Path(sys.argv[2]).read_text())
             if command in {"analyze", "render"} and runtime_versions() != request["runtime"]:

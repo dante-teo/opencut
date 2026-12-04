@@ -79,6 +79,10 @@ For an ordinary footage edit, follow the media workflow below.
    Use `superResolution` for AI upscaling and `denoise` on supported hardware.
    Preserve authored quality; never silently downsize a source or substitute a
    lighter model to satisfy an unsupported processor.
+   Wait for cancellation to finish before retrying a recipe. OpenCut stops the
+   running recipe pipeline and keeps previously verified cache entries.
+   Live Preview can report a temporary storage error while processing a changed
+   recipe, before the new revision is ready for playback.
    Check [AI recipe support and scene boundaries](references/video-definitions.md#media-recipes).
 2. Set canvas size, frame rate, ordered tracks, and clip ranges. Use integer
    frame positions or exact rationals as documented. Give new tracks, clips
@@ -95,8 +99,10 @@ For an ordinary footage edit, follow the media workflow below.
    [layout assertions](references/video-definitions.md#layout-assertions) for
    essential caption, panel, watermark and coverage geometry.
 4. Open `opencut preview DEFINITION --watch --ui` for interactive browser
-   review. The timeline shows video and image thumbnails and waveforms from
-   the trimmed audio source. Use playback to check gains, fades, and the mix.
+   review. Visible timeline clips show video and image thumbnails or waveforms
+   from the trimmed audio source. Temporary failures retry while clips remain
+   visible. The complete preview can finish after visible clip media loads.
+   Use playback to check gains, fades, and the mix.
    On save, the timeline animates confirmed splits, joins, additions,
    deletions, ripples, moves, replacements, trims, slips and newly added
    transitions unless reduced motion is enabled. Keep explicit clip and track
@@ -113,11 +119,19 @@ For an ordinary footage edit, follow the media workflow below.
    available.
 5. Deliver a new MP4 with `opencut render DEFINITION --output final.mp4`.
    Run `opencut render plan DEFINITION --output final.mp4 --json` with the
-   same options to check composition and delivery specs, each shot's cadence,
+   same options to check the exact output frame count and dimensions, each shot's cadence,
    cache reuse, and storage stages first. Use `--scratch-budget-bytes`
-   to limit cumulative metered writes on an export. Use the SDK's
+   to limit cumulative metered writes on an export. With this limit in place,
+   OpenCut writes lossless picture ranges one at a time. Use the SDK's
    [`create4K60Delivery`](../../docs/SDK.md#4k60-delivery-variants) for a native
    4K60 composition with interpolation on selected shots.
+   Check `render plan` for unsupported HDR or wide-gamut picture tags.
+   Convert those inputs to BT.709 SDR before rendering.
+   For oversized sources, review tight reframing at delivery size. A fixed
+   one-to-one crop can preserve source detail before scaling, and `sourceWindow`
+   selects an explicit source-pixel region.
+   A fixed transformed inset can use a smaller lossless intermediate while
+   preserving its position and edge coverage on the project canvas.
    Keep the MP4 and its adjacent `final.mp4.render.json`. If the report has
    `revisionEvidenceUnavailable`, use a full render for later picture changes.
    See [delivery reports](../../docs/CLI.md#delivery-reports).
@@ -127,6 +141,7 @@ For an ordinary footage edit, follow the media workflow below.
    with `opencut subtitles export DEFINITION --output final.srt` if requested.
 6. For variants, use `defineVideo(shape, compose)` with `videoParams` and
    reusable TypeScript helpers. Validate a sample with `--params params.json`.
+   Keep module evaluation finite and read authoring diagnostics on stderr.
    Run `opencut batch DEFINITION --variants variants.json --output-dir outputs --json`.
    Read each result and retry corrected entries with `--only id,id`.
 7. If interrupted, run `opencut build inspect DEFINITION --json` with the
@@ -155,8 +170,10 @@ place `kind: 'graphic'` assets on video tracks. React requires the pinned
 Chromium Headless Shell. Static SVG uses the same composition commands
 without a browser and supports text with bundled or declared local fonts.
 For direct built-in templates, `validate` and `package` check asset defaults
-and placement props. React errors carry mapped source locations when
-available. Keep animation source-local and use matching preview/export quality.
+and placement props. Direct templates reuse their placement props between
+frame captures and still sample the requested source time. React errors carry
+mapped source locations when available. Keep animation source-local and use
+matching preview/export quality.
 See [React and SVG graphics](../../docs/GRAPHICS.md).
 
 For targeted face, body or skin work, use the
@@ -194,7 +211,9 @@ file path relative to the authored definition. See the
 - Use `opencut timeline patch --dry-run` to check frame ranges, ripple movement
   and source availability before writing a new definition. For a client note
   on one shot, use `review --source-comparison` with the delivery, definition
-  and matching report. Use a `replace-source` patch to keep the shot's timing
+  and matching report. Compare cut timing in all three panels. Trim recipes
+  shift the original panel's source position while preserving the authored rate.
+  Use a `replace-source` patch to keep the shot's timing
   while changing the take, and choose embedded audio explicitly if needed.
   Put `replace-source` before any `trim` of that clip in the same patch.
   Use `insert-dialogue` to restore a picture, cleaned audio and caption together.
@@ -204,9 +223,10 @@ file path relative to the authored definition. See the
   stored elsewhere. Check `checks`, `pendingChecks`, the changed and encoded
   frame ranges, packet reuse and soundtrack decision before rendering to a
   new output. After a ripple, `sourceStartFrame` in a copy range identifies
-  its baseline position. An eligible revision still verifies timestamps on the actual
-  segments and delivery. Use `--fallback` when a full picture render is
-  acceptable. Keep the new MP4 and its adjacent report for the next baseline.
+  its baseline position. An eligible revision reads a private baseline copy
+  and verifies timestamps on the actual segments and delivery. Use `--fallback`
+  when a full picture render is acceptable. Keep the new MP4 and its adjacent
+  report for the next baseline.
   Use a successful revision report to sample splice joins with
   `preview contact-sheet --around picture`.
   [Local picture revisions](../../docs/CLI.md#local-picture-revisions)

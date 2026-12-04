@@ -323,6 +323,11 @@ cards accept an optional captured `icon` URL. For direct template entries,
 without launching Chromium. Templates embedded in a custom component
 check their props during rendering.
 
+A direct template sends its resolved placement props to Chromium once per
+matching graphics surface. Changes to the props get a separate surface.
+Each frame still mounts a fresh React tree and waits for images and fonts.
+Existing portable bundles can continue sending props with each frame.
+
 Templates scale with the logical surface and have bilingual defaults. Chart
 labels ellipsize in a single line. Other text wraps, with clipping at the
 surface edge for very long content.
@@ -385,8 +390,9 @@ Set `scene: { version: 1, units: 'px', children: [...] }`. Use
   Each entry supplies a video asset ID and optional rational `offset` in
   seconds. OpenCut adds the offset to the graphic source time exactly and
   samples the covering frame from the pinned video. A sample exactly on a
-  frame's presentation timestamp selects that frame. Use up to two references
-  per graphic. An out-of-range sample reports a rendering error.
+  frame's presentation timestamp selects that frame. Nearby forward requests
+  can share a lossless decode window on the pinned source clock. Use up to two
+  references per graphic. An out-of-range sample reports a rendering error.
 - Text takes explicit pixel bounds, size, color, alignment and optional
   font and stroke. Newlines break lines. Use `runs` for styled spans with
   separate font, weight and color. Apply motion to the text box or use a
@@ -456,7 +462,9 @@ existing frame sampling.
 
 The browser host prepares one bounded surface at a time, seeks at an
 explicit sample, waits for readiness associated with the request, and
-captures it with transparency. React components can call
+captures it with transparency. During one render, an identical exact-time
+sample from pinned video can reuse the PNG resource within a bounded cache.
+React components can call
 `useGraphicReadiness()` and register a promise synchronously from a
 layout effect. Resolve it after the work needed for that frame, such as
 canvas drawing, completes. The runtime also waits for required fonts and

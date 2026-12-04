@@ -1,4 +1,5 @@
-import type { visualGeometry } from '@opencut/shared';
+import type { RenderTimeMapping, visualGeometry } from '@opencut/shared';
+import type { AudioRenderClip } from './audio-graph.js';
 import type {
   DialogueActivity,
   DialogueInterval,
@@ -37,8 +38,99 @@ type RevisionRanges = {
 
 type PictureClock = Time & { start: number; end: number };
 type PicturePlacement = { x: number; y: number; hold: boolean };
+type RenderCanvas = {
+  width: number;
+  height: number;
+  frameCount: number;
+  frameRate: Time;
+};
+
+export interface AudioSampleWindow {
+  timelineStart: number;
+  timelineEnd: number;
+  sourceStart: number;
+  sourceEnd: number;
+  attack: number;
+  release: number;
+  gainSamples: readonly number[];
+}
 
 interface Kernels {
+  sampleProcessMemory(
+    pids: readonly number[],
+    groups: readonly number[],
+  ): Promise<number>;
+  hostRenderResources(
+    installedBytes: number,
+    parallelism: number,
+    appleSilicon: boolean,
+  ): {
+    installedBytes: number;
+    parallelism: number;
+    nativeBudgetBytes: number;
+    recipeWorkers: number;
+    batchWorkers: number;
+  };
+  validRenderClocks(
+    picture: readonly RenderTimeMapping[],
+    audio: readonly Pick<
+      AudioRenderClip,
+      'frameCount' | 'retiming' | 'fadeIn' | 'fadeOut'
+    >[],
+    rate: Time,
+  ): boolean;
+  planAudioSampleWindows(
+    clips: readonly Pick<
+      AudioRenderClip,
+      | 'timelineStartFrame'
+      | 'sourceStartFrame'
+      | 'frameCount'
+      | 'retiming'
+      | 'fadeIn'
+      | 'fadeOut'
+      | 'gainKeys'
+    >[],
+    rate: Time,
+  ): AudioSampleWindow[];
+  SourceFileWatch: new (
+    path: string,
+    changed: () => void,
+    observed?: string,
+  ) => {
+    record(path: string, observed?: string): void;
+    retain(paths: string[]): void;
+    takeChanges(): string[];
+    close(): void;
+  };
+  validRenderCanvas(canvas: RenderCanvas): boolean;
+  planDeliveryGeometry(options: {
+    canvas: RenderCanvas;
+    resolution: string;
+    codec: string;
+    singleFrame: boolean;
+    outputSize?: Pick<RenderCanvas, 'width' | 'height'> | undefined;
+    maxDimension?: number | undefined;
+    range?: FrameRange | undefined;
+    outputFrameRate?: Time | undefined;
+    keyframeInterval?: number | undefined;
+    videoBitrateKbps?: number | undefined;
+    audioBitrateKbps: number;
+    audioSampleRate: number;
+    audioChannels: number;
+  }): {
+    outputWidth: number;
+    outputHeight: number;
+    startFrame: number;
+    endFrame: number;
+    outputFrameCount: number;
+    durationSeconds: number;
+  };
+  pictureColorIssue(
+    hasHdrMetadata: boolean,
+    transfer?: string | null,
+    primaries?: string | null,
+    matrix?: string | null,
+  ): 'hdr' | 'wide-gamut' | null;
   removeReviewedCacheEntry(
     path: string,
     stage: string,
@@ -51,6 +143,18 @@ interface Kernels {
     width: number,
     height: number,
   ): Omit<VisualGroup, 'id' | 'tracks'>;
+  layerReadbackBounds(
+    width: number,
+    height: number,
+    layer: ReturnType<typeof visualGeometry>,
+    motion?: {
+      minX: number;
+      maxX: number;
+      minY: number;
+      maxY: number;
+      changingRotation: boolean;
+    },
+  ): { x: number; y: number; width: number; height: number } | null;
   paintPictureLayer(
     context: object,
     image: object | undefined,
@@ -127,15 +231,27 @@ interface Kernels {
     matrix: string;
     window?:
       { x: number; y: number; width: number; height: number } | undefined;
+    windowBeforeRgb?: boolean | undefined;
     filter?: string | undefined;
     seek: string[];
     frames: number;
   }): { args: string[]; width: number; height: number };
-  selectPictureInputs(
+  visibleSourceRegion(input: {
+    sourceWidth: number;
+    sourceHeight: number;
+    canvasWidth: number;
+    canvasHeight: number;
+    pixelFormat: string;
+    sourceRotation: number;
+    sampleAspectRatio: number;
+    placement: ReturnType<typeof visualGeometry>;
+  }): { x: number; y: number; width: number; height: number } | null;
+  PictureInputIndex: new (
     clips: (FrameRange & { id: string })[],
     transitions: (FrameRange & { members: string[] })[],
-    range: FrameRange,
-  ): { clips: number[]; transitions: number[] };
+  ) => {
+    select(range: FrameRange): { clips: number[]; transitions: number[] };
+  };
   boundPictureInputs(
     layers: FrameRange[],
     range: FrameRange,
@@ -145,11 +261,12 @@ interface Kernels {
     planned: FrameRange[],
     rate: Time,
   ) => {
-    commit(
-      path: string,
-      reused: boolean,
-    ): FrameRange & { status: 'reused' | 'rendered' };
-    finish(): string;
+    nextRange(): number | null;
+    complete(index: number, path: string, reused: boolean): void;
+    finish(): {
+      concat: string;
+      ranges: (FrameRange & { status: 'reused' | 'rendered' })[];
+    };
   };
   PictureCompositor: new (
     width: number,
@@ -249,6 +366,16 @@ interface Kernels {
   ): (FrameRange & { action: 'copy' | 'encode'; sourceStartFrame?: number })[];
   gradeRgba(pixels: Buffer, grade: ColorGrade): void;
   compareTimelineTimes(left: Time, right: Time): -1 | 0 | 1;
+  checkSubtitleTiming(
+    cues: readonly { start: Time; end: Time }[],
+    declaredEnd: Time | undefined,
+    wordCues: readonly number[],
+  ): {
+    cue: number;
+    afterCanvas: boolean;
+    problem?: 'invalid_range' | 'time_overflow';
+    duration?: Time;
+  }[];
   framePosition(
     time: Time,
     rate: Time,
@@ -278,12 +405,20 @@ interface Kernels {
     to: Time,
     rate: Time,
   ): ExactPosition;
+  sourceOriginNanoseconds(time: Time, from: Time, to: Time, rate: Time): number;
   KeyframeChannel: new (times: Time[]) => {
     locate(
       time: Time,
       start: Time,
     ): { right: number; progress?: ExactPosition };
   };
+  placeSubtitleCues(
+    cues: Interval<Time>[],
+  ): { cue: number; group: number; lane: number }[];
+  planSubtitleDisplayFrames(
+    cues: Interval<Time>[],
+    rate: Time,
+  ): { cue: number; lane: number; startFrame: number; endFrame: number }[];
   TimelineTrack: new (
     clips: Interval<Time>[],
     transitions: Interval<number>[],

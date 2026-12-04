@@ -1,28 +1,25 @@
 import { execFile } from 'node:child_process';
 import { access, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
-import type { BigIntStats } from 'node:fs';
 import { resolve } from 'node:path';
+import {
+  checkRenderSignal,
+  MediaError,
+  RenderCancelledError,
+} from './media-error.js';
+import { fileIdentity } from './source-integrity.js';
 import {
   renderDiskBudgetError,
   renderToolCommand,
   trackRenderProcess,
 } from './render-budget.js';
 
-export class MediaError extends Error {
-  override name = 'MediaError';
-}
-
-export class RenderCancelledError extends MediaError {
-  override name = 'RenderCancelledError';
-  constructor() {
-    super('Render cancelled.');
-  }
-}
-
-export function checkRenderSignal(signal?: AbortSignal): void {
-  if (signal?.aborted) throw new RenderCancelledError();
-}
+export {
+  checkRenderSignal,
+  MediaError,
+  RenderCancelledError,
+} from './media-error.js';
+export { fileIdentity } from './source-integrity.js';
 
 export interface MediaToolControl {
   signal?: AbortSignal | undefined;
@@ -57,12 +54,6 @@ export async function localFile(file: string): Promise<string> {
     throw new MediaError(`Cannot read media file '${path}'.`, { cause: error });
   }
   return path;
-}
-
-export function fileIdentity(info: BigIntStats) {
-  return info.isFile()
-    ? `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`
-    : null;
 }
 
 export async function sourceFileStamp(path: string) {

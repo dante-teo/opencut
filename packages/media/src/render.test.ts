@@ -16,6 +16,7 @@ import type { VideoTimelineOptions } from './render.js';
 import { probeMedia } from './probe.js';
 import type { MediaMetadata, MediaStream } from './probe.js';
 import { MediaError, runMediaTool } from './process.js';
+import { nativeKernels } from './native-kernels.js';
 import {
   countDecodedVideo,
   runPictureRender,
@@ -120,10 +121,7 @@ beforeEach(async () => {
     path.endsWith('render.mp4') ? { ...verified, path } : { ...source, path },
   );
   vi.mocked(countDecodedVideo).mockImplementation(async () => count);
-  vi.mocked(runPictureRender).mockImplementation(async (plan, control) => {
-    const { args } = JSON.parse(await readFile(plan, 'utf8')) as {
-      args: string[];
-    };
+  vi.mocked(runPictureRender).mockImplementation(async (args, control) => {
     await runMediaTool('ffmpeg', args, 4 * 1024 * 1024, 600_000, control);
   });
   vi.mocked(verifyPictureRange).mockImplementation(
@@ -897,6 +895,36 @@ it('preflights exact preview range length and downscales the finished canvas', a
 });
 
 it.each([
+  [7, 24, 1, 30_000, 1001],
+  [599, 60_000, 1001, 24_000, 1001],
+  [600, 2_147_483_645, 2_147_483_643, 2_147_483_640, 17_895_697],
+])(
+  'preflights %i composition frames using exact cross-clock rounding',
+  async (frameCount, inputN, inputD, outputN, outputD) => {
+    vi.mocked(runMediaTool).mockResolvedValue(
+      Buffer.from(' V..... libx264 H.264\n A..... aac AAC'),
+    );
+    const ticks = BigInt(frameCount) * BigInt(inputD) * BigInt(outputN);
+    const divisor = BigInt(inputN) * BigInt(outputD);
+    const expected = Number((ticks + divisor - 1n) / divisor);
+    const outputFrameRate = { numerator: outputN, denominator: outputD };
+    const pictureOnly = { ...options, visualClips: [] };
+    delete pictureOnly.segments;
+    const summary = await validateVideoTimeline({
+      ...pictureOnly,
+      frameCount,
+      frameRate: { numerator: inputN, denominator: inputD },
+      outputFrameRate,
+    });
+    expect(summary).toMatchObject({
+      frameRate: outputFrameRate,
+      frameCount: expected,
+      durationSeconds: (expected * outputD) / outputN,
+    });
+  },
+);
+
+it.each([
   { startFrame: -1, endFrame: 2 },
   { startFrame: 2, endFrame: 2 },
   { startFrame: 0, endFrame: 13 },
@@ -921,4 +949,35 @@ it('rejects preview range resampling and oversized previews before execution', a
     renderVideoTimeline({ ...options, maxDimension: 1921 }),
   ).rejects.toThrow('Preview size');
   expect(runMediaTool).not.toHaveBeenCalled();
+});
+
+it('selects the same ordered picture inputs as a half-open range scan', () => {
+  const clips = Array.from({ length: 64 }, (_, i) => {
+    const startFrame = (i * 41) % 71;
+    return { id: String(i), startFrame, endFrame: startFrame + 2 + (i % 9) };
+  });
+  clips.push({ id: 'base', startFrame: 0, endFrame: 100 });
+  const transitions = [
+    { startFrame: 30, endFrame: 39, members: ['1', '20'] },
+    { startFrame: 10, endFrame: 21, members: ['3', '5'] },
+    { startFrame: 34, endFrame: 42, members: ['2', '3'] },
+  ];
+  const index = new (nativeKernels().PictureInputIndex)(clips, transitions);
+  for (const startFrame of [82, 0, 42, 9, 21, 10, 37, 0, 30, 100]) {
+    for (const length of [1, 2, 16]) {
+      const endFrame = startFrame + length;
+      const overlaps = (item: { startFrame: number; endFrame: number }) =>
+        item.startFrame < endFrame && startFrame < item.endFrame;
+      const selected = transitions.filter(overlaps);
+      const members = new Set(selected.flatMap(({ members }) => members));
+      expect(index.select({ startFrame, endFrame })).toEqual({
+        clips: clips.flatMap((clip, i) =>
+          overlaps(clip) || members.has(clip.id) ? [i] : [],
+        ),
+        transitions: transitions.flatMap((transition, i) =>
+          overlaps(transition) ? [i] : [],
+        ),
+      });
+    }
+  }
 });

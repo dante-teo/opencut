@@ -507,6 +507,104 @@ test('graphic import failures retain source-change details through esbuild', asy
   );
 });
 
+test('direct templates match fresh React captures across seeks and prop changes', async (t) => {
+  const { compileReactGraphic, openReactGraphics } =
+    await import('../../packages/graphics/dist/renderer.js');
+  await mkdir(fixtureDirectory, { recursive: true });
+  const directory = await mkdtemp(join(fixtureDirectory, 'graphic-seeks-'));
+  const renderer = () =>
+    openReactGraphics(
+      () => readFile(readFont('NotoSansSC.ttf')),
+      () => () => {},
+    );
+  const direct = renderer();
+  const fresh = renderer();
+  const portrait =
+    'data:image/svg+xml;base64,' +
+    Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#55bdac"/></svg>',
+    ).toString('base64');
+  const cases = [
+    ['LowerThird', { name: '林晓 · Xiao Lin', portrait }],
+    ['StatisticCard', { label: 'Delivered', value: 125, unit: 'kg' }],
+    ['BarChart', { data: [{ label: 'one', value: 10 }] }],
+    ['Callout', { label: 'Stage', x: 0.3, y: 0.4 }],
+    ['SectionCard', { heading: 'Field notes', icon: portrait }],
+  ] as const;
+  try {
+    for (const [name, initialProps] of cases) {
+      await t.test(name, { timeout: 45_000 }, async ({ signal }) => {
+        const path = join(directory, name + '.tsx');
+        await writeFile(
+          path,
+          `import { useRef } from 'react';
+          import { ${name} as Template } from '@opencut/graphics/templates';
+          export default function Reference(props) {
+            const count = useRef(0);
+            if (++count.current !== 1) throw new Error('Expected fresh frame state');
+            return <Template {...props} />;
+          }`,
+        );
+        const read = (file: string) => readFile(file);
+        const reference = await compileReactGraphic(path, {}, read, signal);
+        const template = await compileReactGraphic(
+          path,
+          {},
+          read,
+          signal,
+          undefined,
+          { kind: 'template', name },
+        );
+        const props = { ...initialProps, theme: 'dark' };
+        for (const [frame, theme] of [
+          [0, 'dark'],
+          [1, 'dark'],
+          [2, 'dark'],
+          [16, 'dark'],
+          [7, 'dark'],
+          [2, 'dark'],
+          [7, 'light'],
+          [7, 'dark'],
+          [23, 'dark'],
+        ] as const) {
+          props.theme = theme;
+          const request = {
+            props,
+            timing: {
+              frame,
+              durationFrames: 24,
+              frameRate: { numerator: 24, denominator: 1 },
+              seconds: frame / 24,
+              width: 384,
+              height: 216,
+            },
+          };
+          const expected = await fresh.frame(reference, request, signal);
+          assert.deepEqual(
+            await direct.frame(template, request, signal, theme),
+            expected,
+            `${name} frame ${frame}, ${theme}`,
+          );
+          if (frame === 23)
+            assert.deepEqual(
+              await direct.frame(
+                { ...reference, template: name },
+                request,
+                signal,
+                theme,
+              ),
+              expected,
+              `${name} bundle with per-frame prop transfer`,
+            );
+        }
+      });
+    }
+  } finally {
+    await Promise.all([direct.close(), fresh.close()]);
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test(
   'a Chromium crash invalidates the surface and closes its tracked process',
   { timeout: 25_000 },

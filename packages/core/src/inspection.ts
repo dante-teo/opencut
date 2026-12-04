@@ -4,8 +4,11 @@ import { snapshotSchema, clipSchema, clipVisualSchema } from './project.js';
 import type { Project } from './project.js';
 import { evaluateTimelineFrame } from './evaluation.js';
 import { listTimeline } from './timeline-view.js';
-import { frameRateSchema, timeSchema } from './time.js';
+import { frameRateSchema, frameTime, timeSchema } from './time.js';
 import type { FrameRate, RationalTime } from './time.js';
+import type { TimelineEvaluation } from './evaluation.js';
+import { evaluateCompiledTimeline } from './video-compiler.js';
+import type { CompiledVideo } from './video-compiler.js';
 
 const natural = z.int().nonnegative();
 const version = z.literal(1);
@@ -129,13 +132,37 @@ export function inspectProject(project: Project, path: string) {
 
 /** Point inspection uses the exact evaluator consumed by the Project viewer. */
 export function inspectTimeline(project: Project, path: string, frame: number) {
+  return timelineInspection(
+    project,
+    path,
+    frame,
+    evaluateTimelineFrame(project, frame),
+  );
+}
+
+export function inspectCompiledTimeline(video: CompiledVideo, frame: number) {
+  const time = frameTime(frame, video.project.settings.frameRate);
+  return timelineInspection(
+    video.project,
+    video.path,
+    frame,
+    evaluateCompiledTimeline(video, time),
+  );
+}
+
+function timelineInspection(
+  project: Project,
+  path: string,
+  frame: number,
+  evaluation: TimelineEvaluation,
+) {
   return timelineInspectionSchema.parse({
     inspectionVersion: 1,
     path,
     projectId: project.metadata.id,
     frame,
     frameRate: project.settings.frameRate,
-    ...evaluateTimelineFrame(project, frame),
+    ...evaluation,
   });
 }
 

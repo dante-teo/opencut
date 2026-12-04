@@ -11,26 +11,26 @@ import {
 } from '@opencut/media';
 import type { RenderProgress, VisualTimelineClip } from '@opencut/media';
 import type { CompiledVideo } from './video-compiler.js';
-import { originalRecipeTime } from './video-recipe.js';
+import { originalRecipeBounds, originalRecipeTime } from './video-recipe.js';
 import type { VideoRecipeInspection } from './video-recipe.js';
-import { frameTime, rationalTime, subtractTimes } from './time.js';
+import {
+  compareTimes,
+  frameTime,
+  rationalTime,
+  subtractTimes,
+} from './time.js';
 import type { RationalTime } from './time.js';
 import { fingerprintFile, matchesFingerprint } from './video-integrity.js';
 import type { FileFingerprint } from './video-integrity.js';
 import { inspectVideoRevision } from './video-revision.js';
 import type { RevisionEvidence } from './video-revision.js';
-import { clipSpeed } from './clip-timing.js';
+import { clipSpeed, sourceOriginNanoseconds } from './clip-timing.js';
 import { previewVideo } from './video-preview.js';
 import { videoInputIdentity } from './video-input.js';
 
 type Shot = Extract<VisualTimelineClip, { path: string }>;
 
 const decimal = (time: RationalTime) => time.numerator / time.denominator;
-const scaledTime = (time: RationalTime, scale: RationalTime) =>
-  rationalTime(
-    BigInt(time.numerator) * BigInt(scale.numerator),
-    BigInt(time.denominator) * BigInt(scale.denominator),
-  );
 
 function geometry(
   shot: Shot,
@@ -228,22 +228,34 @@ export async function reviewSourcePicture(
     orientedSource(processed.video),
     recipe,
   );
-  const originalIn = originalRecipeTime(clip.sourceIn, recipe);
-  const originalOut = originalRecipeTime(clip.sourceOut, recipe);
-  const sourceDuration = subtractTimes(originalOut, originalIn);
-  const timelineDuration = subtractTimes(clip.timelineEnd, clip.timelineStart);
-  const speed = rationalTime(
-    BigInt(sourceDuration.numerator) * BigInt(timelineDuration.denominator),
-    BigInt(sourceDuration.denominator) * BigInt(timelineDuration.numerator),
-  );
+  const {
+    sourceIn: originalIn,
+    sourceOut: originalOut,
+    preservesRate,
+  } = originalRecipeBounds(clip.sourceIn, clip.sourceOut, recipe);
+  const authoredSpeed = clipSpeed(clip);
+  let speed = authoredSpeed;
+  if (!preservesRate) {
+    const sourceDuration = subtractTimes(originalOut, originalIn);
+    const timelineDuration = subtractTimes(
+      clip.timelineEnd,
+      clip.timelineStart,
+    );
+    speed = rationalTime(
+      BigInt(sourceDuration.numerator) * BigInt(timelineDuration.denominator),
+      BigInt(sourceDuration.denominator) * BigInt(timelineDuration.numerator),
+    );
+  }
   const timingChanged =
-    originalIn.numerator * clip.sourceIn.denominator !==
-      clip.sourceIn.numerator * originalIn.denominator ||
-    speed.numerator * clipSpeed(clip).denominator !==
-      clipSpeed(clip).numerator * speed.denominator;
-  const ns = (time: RationalTime) => Math.trunc(decimal(time) * 1e9);
-  const sourceOrigin =
-    ns(originalIn) - ns(scaledTime(clip.timelineStart, speed));
+    compareTimes(originalIn, clip.sourceIn) !== 0 ||
+    compareTimes(speed, authoredSpeed) !== 0;
+  const timing = {
+    timelineStart: clip.timelineStart,
+    timelineEnd: clip.timelineEnd,
+    sourceIn: originalIn,
+    sourceOut: originalOut,
+    speed,
+  };
   const adjustedSar =
     Math.abs(original.video.rotation ?? 0) % 180 === 90 ? 1 / raw.sar : raw.sar;
   const unprocessed: Shot = {
@@ -253,15 +265,12 @@ export async function reviewSourcePicture(
     ...(timingChanged && {
       sourceStartFrame: 0,
       retiming: {
-        timelineStart: clip.timelineStart,
-        timelineEnd: clip.timelineEnd,
-        sourceIn: originalIn,
-        sourceOut: originalOut,
-        speed,
-        sourceOriginNs: sourceOrigin,
-        localSourceOriginNs:
-          sourceOrigin +
-          ns(scaledTime(frameTime(shot.timelineStartFrame, frameRate), speed)),
+        ...timing,
+        sourceOriginNs: sourceOriginNanoseconds(timing),
+        localSourceOriginNs: sourceOriginNanoseconds(
+          timing,
+          frameTime(shot.timelineStartFrame, frameRate),
+        ),
       },
     }),
   };

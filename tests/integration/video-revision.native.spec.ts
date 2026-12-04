@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { readdirSync, writeFileSync } from 'node:fs';
 import {
   mkdir,
   mkdtemp,
@@ -8,11 +9,16 @@ import {
   stat,
   writeFile,
 } from 'node:fs/promises';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Script } from 'node:vm';
-import { compareAudioPackets } from '../../packages/media/dist/index.js';
+import {
+  compareAudioPackets,
+  inspectEncodedPicture,
+  renderVideoTimeline,
+} from '../../packages/media/dist/index.js';
+import { sourceIdentity } from '../../packages/media/dist/source-integrity.js';
 import { maxRenderedSubtitleCues } from '../../packages/shared/dist/index.js';
 import { fixtureDirectory } from '../fixture-paths.js';
 import { runTool } from '../../scripts/fixture-lib.js';
@@ -42,6 +48,229 @@ const ffmpeg = (...args: string[]) =>
   runTool('ffmpeg', ['-v', 'error', '-nostdin', '-n', ...args]);
 const draft = (path: string, definition: unknown) =>
   writeFile(path, 'export default ' + JSON.stringify(definition) + ';\n');
+
+test('cached revision evidence reuses tool identity and metadata while verifying every packet', () =>
+  fixture(async (dir) => {
+    const tools = join(dir, 'tools');
+    const journal = join(dir, 'probes.log');
+    await mkdir(tools);
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: [tools, process.env.PATH ?? ''].join(delimiter),
+      OPENCUT_TEST_PROBES: journal,
+    };
+    for (const tool of ['ffmpeg', 'ffprobe']) {
+      const target = spawnSync('which', [tool], { encoding: 'utf8' });
+      assert.equal(target.status, 0, target.stderr);
+      env[`OPENCUT_TEST_REAL_${tool.toUpperCase()}`] = target.stdout.trim();
+      await writeFile(
+        join(tools, tool),
+        `#!/bin/sh
+kind=''
+delivery=''
+for argument do
+  case "$argument" in
+    -version) kind=version ;;
+    color=s=*format=yuv420p) kind=encoder ;;
+    -show_format) kind=metadata ;;
+    -show_packets) kind=packets ;;
+    */render.mp4) delivery=yes ;;
+  esac
+done
+if [ "$kind" = version ] || [ "$kind" = encoder ] || { [ "$delivery" = yes ] && [ -n "$kind" ]; }; then
+  printf '%s %s\\n' '${tool}' "$kind" >> "$OPENCUT_TEST_PROBES"
+fi
+exec "$OPENCUT_TEST_REAL_${tool.toUpperCase()}" "$@"
+`,
+        { mode: 0o755 },
+      );
+    }
+    const definition = join(dir, 'edit.video.ts');
+    await draft(definition, {
+      canvas: { width: 96, height: 64, frameRate: 24, durationFrames: 12 },
+      tracks: [
+        {
+          type: 'text',
+          clips: [
+            { at: 0, duration: 12, text: { content: 'Picture evidence' } },
+          ],
+        },
+      ],
+    });
+    let hashes: string[] | undefined;
+    for (const state of ['rendered', 'reused']) {
+      await writeFile(journal, '');
+      const result = spawnSync(
+        process.execPath,
+        [
+          cli,
+          'render',
+          definition,
+          '--encoder',
+          'software',
+          '--quality',
+          'fast',
+          '--picture-cache',
+          join(dir, 'picture'),
+          '--revision-evidence',
+          '--output',
+          join(dir, state + '.mp4'),
+          '--json',
+        ],
+        { env, encoding: 'utf8', timeout: 30_000 },
+      );
+      assert.equal(result.status, 0, result.stderr);
+      const { revisionEvidence, pictureRanges } = JSON.parse(result.stdout);
+      assert.deepEqual(pictureRanges, [
+        { startFrame: 0, endFrame: 12, status: state },
+      ]);
+      assert.equal(revisionEvidence.frameCount, 12);
+      const received = [
+        revisionEvidence.packetHash,
+        revisionEvidence.timingHash,
+      ];
+      for (const hash of received) assert.match(hash, /^[a-f0-9]{64}$/);
+      if (hashes) assert.deepEqual(received, hashes);
+      else hashes = received;
+      const calls = (await readFile(journal, 'utf8')).trim().split('\n');
+      assert.deepEqual(calls.sort(), [
+        'ffmpeg encoder',
+        'ffmpeg version',
+        'ffprobe metadata',
+        'ffprobe packets',
+        'ffprobe version',
+      ]);
+    }
+  }));
+
+test('approved picture and audio use private inputs and reject a changed source before publication', () =>
+  fixture(async (dir) => {
+    const definition = join(dir, 'edit.video.ts');
+    const approved = join(dir, 'approved.mp4');
+    const output = join(dir, 'delivery.mp4');
+    runTool('ffmpeg', [
+      '-v',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=frequency=337:sample_rate=48000:d=1',
+      '-c:a',
+      'pcm_s16le',
+      join(dir, 'tone.wav'),
+    ]);
+    await draft(definition, {
+      canvas: { width: 96, height: 64, frameRate: 24, durationFrames: 24 },
+      assets: { tone: { kind: 'audio', path: 'tone.wav' } },
+      tracks: [
+        {
+          type: 'text',
+          clips: [{ at: 0, duration: 24, text: { content: 'Approved' } }],
+        },
+        { type: 'audio', clips: [{ asset: 'tone', at: 0, sourceOut: 24 }] },
+      ],
+    });
+    command([
+      'render',
+      definition,
+      '--encoder',
+      'software',
+      '--quality',
+      'fast',
+      '-o',
+      approved,
+    ]);
+    const { packetHash, timingHash } = await inspectEncodedPicture(approved);
+    const identity = sourceIdentity(approved);
+    assert.ok(identity);
+    const source = { path: approved, identity };
+    const options = {
+      width: 96,
+      height: 64,
+      frameRate: { numerator: 24, denominator: 1 },
+      frameCount: 24,
+      segments: [{ kind: 'gap' as const, frameCount: 24 }],
+      output,
+      audioFrom: source,
+      quality: 'fast' as const,
+      encoder: 'software' as const,
+    };
+    const stagedExternalFiles = () =>
+      readdirSync(dir)
+        .filter((name) => name.startsWith('.opencut-render-'))
+        .flatMap((name) => readdirSync(join(dir, name)))
+        .filter((name) => name.startsWith('external-'));
+    let shared: string[] | undefined;
+    const delivery = await renderVideoTimeline({
+      ...options,
+      pictureFrom: { ...source, packetHash, timingHash },
+      onProgress(event) {
+        if (event.stage === 'muxing') shared ??= stagedExternalFiles();
+      },
+    });
+    assert.deepEqual(shared, ['external-picture.mp4']);
+    assert.equal(delivery.audioReuse?.approvedMaster, approved);
+    assert.equal(delivery.audioReuse?.passed, true);
+    const previous = await readFile(output);
+
+    let edited = false;
+    await assert.rejects(
+      renderVideoTimeline({
+        ...options,
+        overwrite: true,
+        onProgress(event) {
+          if (event.stage !== 'encoding' || edited) return;
+          assert.deepEqual(stagedExternalFiles(), ['external-audio.mp4']);
+          writeFileSync(
+            approved,
+            'edited while the private snapshot was in use',
+          );
+          edited = true;
+        },
+      }),
+      { code: 'SOURCE_CHANGED' },
+    );
+    assert.equal(edited, true);
+    assert.deepEqual(await readFile(output), previous);
+  }));
+
+test('a stage change after MP4 verification leaves the previous delivery in place', () =>
+  fixture(async (dir) => {
+    const output = join(dir, 'delivery.mp4');
+    for (const change of ['verification hook', 'publication callback']) {
+      await writeFile(output, 'previous delivery');
+      let verified = '';
+      await assert.rejects(
+        renderVideoTimeline({
+          width: 96,
+          height: 64,
+          frameRate: { numerator: 24, denominator: 1 },
+          frameCount: 12,
+          segments: [{ kind: 'gap', frameCount: 12 }],
+          output,
+          overwrite: true,
+          quality: 'fast',
+          encoder: 'software',
+          async onVerifiedOutput(staged) {
+            verified = staged;
+            if (change === 'verification hook')
+              await writeFile(staged, 'changed stage');
+          },
+          async publishOutput(_result, publish) {
+            if (change === 'publication callback')
+              await writeFile(verified, 'changed stage');
+            await publish();
+          },
+        }),
+        {
+          code: 'SOURCE_CHANGED',
+          message: /changed during staged MP4 verification/,
+        },
+        change,
+      );
+      assert.equal(await readFile(output, 'utf8'), 'previous delivery', change);
+    }
+  }));
 
 test('render plan distinguishes holds from fresh samples on a slower delivery grid', () =>
   fixture(async (dir) => {

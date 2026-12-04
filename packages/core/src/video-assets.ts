@@ -1,6 +1,7 @@
 import { open, realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import {
+  hostRenderResources,
   isStillImage,
   probeMedia,
   probeRecipeMedia,
@@ -28,6 +29,7 @@ import type {
   VideoProcessingOptions,
 } from './video-processing.js';
 
+const maxStoredProbes = 256;
 export type VideoSourceProbes = Map<
   string,
   {
@@ -81,9 +83,12 @@ export async function compileVideoAssets(
     quality = 'quality',
   }: VideoAssetOptions,
 ) {
-  const prepared: PreparedAsset[] = [];
-  const required: RecipeInput[] = [];
-  for (const id of Object.keys(definitions).sort()) {
+  const ids = Object.keys(definitions).sort();
+  const prepared = new Array<PreparedAsset>(ids.length);
+  let next = 0;
+  const failures: { index: number; error: unknown }[] = [];
+  const prepare = async (id: string): Promise<PreparedAsset> => {
+    signal?.throwIfAborted();
     const definition = definitions[id]!;
     const path = resolve(directory, definition.path);
     const pinned = pinnedSources?.get(path);
@@ -97,19 +102,39 @@ export async function compileVideoAssets(
         quality,
       });
       if (pinned) recipe.inspection.source = path;
-      prepared.push({ id, definition, path: source, recipe });
-      if (referenced.has(id)) required.push(recipe);
-    } else {
-      const source =
-        pinned ?? (inputs ? await inputs.snapshotMedia(path) : path);
-      const media = await probeAsset(id, source, { signal, probes });
-      prepared.push({
-        id,
-        compiled: compileProbedAsset(id, definition, media),
-      });
+      return { id, definition, path: source, recipe };
     }
-  }
+    const source = pinned ?? (inputs ? await inputs.snapshotMedia(path) : path);
+    const media = await probeAsset(id, source, { signal, probes });
+    return { id, compiled: compileProbedAsset(id, definition, media) };
+  };
 
+  const worker = async () => {
+    while (!failures.length && next < ids.length) {
+      const index = next++;
+      try {
+        prepared[index] = await prepare(ids[index]!);
+      } catch (error) {
+        failures.push({ index, error });
+      }
+    }
+  };
+  const available = ids.length > 1 ? hostRenderResources().recipeWorkers : 1;
+  const requested = processing?.concurrency;
+  const limit =
+    requested !== undefined && Number.isSafeInteger(requested) && requested > 0
+      ? Math.min(requested, available)
+      : available;
+  // Drain admitted source probes before returning a failure. Keep the first
+  // error in asset order even when a later probe finishes earlier.
+  await Promise.all(
+    Array.from({ length: Math.min(ids.length, limit) }, worker),
+  );
+  const [failure] = failures.sort((a, b) => a.index - b.index);
+  if (failure) throw failure.error;
+  const required = prepared.flatMap((asset) =>
+    'recipe' in asset && referenced.has(asset.id) ? [asset.recipe] : [],
+  );
   const processed = await processVideoRecipes(
     required,
     processing,
@@ -275,9 +300,12 @@ async function probeAsset(
     record?.(identifyVideoInput(canonical, 'media'));
     const probe = recipe ? probeRecipeMedia : probeMedia;
     let entry = probes?.get(canonical);
-    if (identity && entry?.identity !== identity) {
-      entry = { identity };
-      probes?.set(canonical, entry);
+    if (identity && probes) {
+      if (entry?.identity !== identity) entry = { identity };
+      probes.delete(canonical);
+      probes.set(canonical, entry);
+      if (probes.size > maxStoredProbes)
+        probes.delete(probes.keys().next().value!);
     }
     const mode = recipe ? 'recipe' : 'standard';
     const pending = entry?.[mode] ?? probe(canonical, signal);

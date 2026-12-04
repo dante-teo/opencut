@@ -22,38 +22,44 @@ function transitionRange({ layers }: Transitions[number]) {
   return { startFrame, endFrame, members: layers.map(({ clipId }) => clipId) };
 }
 
-export function selectPictureInputs(
+export function indexPictureInputs(
   clips: readonly VisualTimelineClip[],
   transitions: Transitions,
-  { startFrame, endFrame }: Range,
-): { visualClips: VisualTimelineClip[]; visualTransitions: Transitions } {
+): (range: Range) => {
+  visualClips: VisualTimelineClip[];
+  visualTransitions: Transitions;
+} {
   if (useRustPicture()) {
-    const selected = nativeKernels().selectPictureInputs(
+    const index = new (nativeKernels().PictureInputIndex)(
       clips.map(clipRange),
       transitions.map(transitionRange),
-      { startFrame, endFrame },
     );
-    return {
-      visualClips: selected.clips.map((i) => clips[i]!),
-      visualTransitions: selected.transitions.map((i) => transitions[i]!),
+    return (range) => {
+      const selected = index.select(range);
+      return {
+        visualClips: selected.clips.map((i) => clips[i]!),
+        visualTransitions: selected.transitions.map((i) => transitions[i]!),
+      };
     };
   }
-  const overlaps = (start: number, end: number) =>
-    start < endFrame && startFrame < end;
-  const visualTransitions = transitions.filter(({ layers }) =>
-    overlaps(layers[0]!.ramp.startFrame, layers[0]!.ramp.endFrame),
-  );
-  const members = new Set(
-    visualTransitions.flatMap(({ layers }) =>
-      layers.map(({ clipId }) => clipId),
-    ),
-  );
-  const visualClips = clips.filter(
-    ({ clipId, timelineStartFrame, frameCount }) =>
-      members.has(clipId) ||
-      overlaps(timelineStartFrame, timelineStartFrame + frameCount),
-  );
-  return { visualClips, visualTransitions };
+  return ({ startFrame, endFrame }) => {
+    const overlaps = (start: number, end: number) =>
+      start < endFrame && startFrame < end;
+    const visualTransitions = transitions.filter(({ layers }) =>
+      overlaps(layers[0]!.ramp.startFrame, layers[0]!.ramp.endFrame),
+    );
+    const members = new Set(
+      visualTransitions.flatMap(({ layers }) =>
+        layers.map(({ clipId }) => clipId),
+      ),
+    );
+    const visualClips = clips.filter(
+      ({ clipId, timelineStartFrame, frameCount }) =>
+        members.has(clipId) ||
+        overlaps(timelineStartFrame, timelineStartFrame + frameCount),
+    );
+    return { visualClips, visualTransitions };
+  };
 }
 
 export function boundPictureInputs(

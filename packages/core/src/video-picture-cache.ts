@@ -15,6 +15,7 @@ export async function openPictureCache(
   directory: string,
   video: CompiledVideo,
   signal: AbortSignal = new AbortController().signal,
+  compiledIdentity = video.sourceIdentity,
 ): Promise<PictureCache> {
   if (!directory.trim())
     throw new MediaError('Choose a picture cache directory.');
@@ -44,7 +45,7 @@ export async function openPictureCache(
     },
     sourceIdentity(path) {
       signal.throwIfAborted();
-      const identity = video.sourceIdentity(path);
+      const identity = compiledIdentity(path);
       const observed = videoInputIdentity(path);
       if (!identity || observed !== identity)
         throw new SourceChangedError(
@@ -55,12 +56,12 @@ export async function openPictureCache(
         );
       return identity;
     },
-    async materialize(key, encode) {
+    async materialize(key, encode, active = signal) {
       const { entry, reused } = await materializeMediaEntry(
         cache,
         key,
         'mkv',
-        signal,
+        active,
         async (path) => {
           const metadata = await encode(path);
           await accountRenderFile(path);

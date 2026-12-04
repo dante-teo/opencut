@@ -1,13 +1,9 @@
-import { randomUUID } from 'node:crypto';
-import { open, rm } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
 import { nativeKernels } from './native-kernels.js';
 import { legacyPictureCompositor } from './visual-group.js';
 import type { PictureClock } from './visual-group.js';
 import { runPictureRender } from './media-engine.js';
-import { checkRenderSignal, runMediaTool } from './process.js';
+import { runMediaTool } from './process.js';
 import type { MediaToolControl } from './process.js';
-import { renderFileLimit } from './render-budget.js';
 
 /** Keep the previous backend available for direct parity comparisons. */
 export function useRustPicture() {
@@ -69,24 +65,5 @@ export async function runPictureCommand(
     await runMediaTool('ffmpeg', args, 4 * 1024 * 1024, 600_000, control);
     return;
   }
-  checkRenderSignal(control.signal);
-  const plan = JSON.stringify({ args, maxFileBytes: renderFileLimit() });
-  const path = join(
-    dirname(args.at(-1)!),
-    `.opencut-picture-${randomUUID()}.json`,
-  );
-  const file = await open(path, 'wx', 0o600);
-  try {
-    try {
-      await file.writeFile(plan, { signal: control.signal });
-    } finally {
-      await file.close();
-    }
-    await runPictureRender(path, control);
-  } catch (error) {
-    checkRenderSignal(control.signal);
-    throw error;
-  } finally {
-    await rm(path, { force: true });
-  }
+  await runPictureRender(args, control);
 }

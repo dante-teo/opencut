@@ -37,10 +37,8 @@ import type { VideoInput } from './video-input.js';
 import { fingerprintFile, hashJson } from './video-integrity.js';
 import { processingSettings } from './video-processing.js';
 import type { VideoProcessingProgress } from './video-processing.js';
-import {
-  readDefinitionScript,
-  readIsolatedDefinitionScript,
-} from './video-script.js';
+import { readIsolatedDefinitionScript } from './video-script.js';
+import type { ScriptImport } from './video-script.js';
 
 export type VideoCompileOptions = Pick<
   CompilationOptions,
@@ -372,7 +370,7 @@ export async function readVideoInput(
   file: string,
   options: InputOptions,
   record = options.inputs?.record,
-  trace?: Parameters<typeof readDefinitionScript>[3],
+  trace?: (edge: ScriptImport) => void,
 ) {
   if (!isVideoDefinitionPath(file))
     throw new VideoDefinitionError('Expected a .video.ts file.');
@@ -415,16 +413,13 @@ export async function readVideoInput(
       packagedGraphics: packaged.graphics,
     };
   }
-  const result =
-    trace || options.scriptWorker || params !== undefined
-      ? await readIsolatedDefinitionScript(
-          path,
-          options.signal,
-          record,
-          params,
-          options.scriptWorker?.maxOldGenerationSizeMb,
-          trace,
-        )
-      : await readDefinitionScript(path, record, params);
+  const result = await readIsolatedDefinitionScript(
+    path,
+    options.signal,
+    record,
+    params,
+    options.scriptWorker?.maxOldGenerationSizeMb,
+    trace,
+  );
   return { path, ...result, verified: undefined, packagedGraphics: undefined };
 }

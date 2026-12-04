@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import {
   appendFile,
@@ -14,13 +15,14 @@ import {
   rm,
   writeFile,
 } from 'node:fs/promises';
+import { availableParallelism, cpus, release } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { chromium, webkit } from 'playwright-core';
 import type { Page, Response as BrowserResponse, Route } from 'playwright-core';
-import type { Snapshot } from '../../apps/preview-web/src/protocol.js';
+import type { Snapshot, Version } from '../../apps/preview-web/src/protocol.js';
 import { fixtureDirectory } from '../fixture-paths.js';
 
 const run = promisify(execFile);
@@ -178,10 +180,152 @@ test(
       edited.latestBuildGeneration,
     );
     assert.equal(displayed(failed).generation, edited.latestBuildGeneration);
+    const layout = await checkTimelineViewport(page);
+    t.diagnostic('Dense timeline viewport ' + JSON.stringify(layout));
+    assert.ok(layout.rows < 12, JSON.stringify(layout));
+    assert.ok(layout.initialClips < 400, JSON.stringify(layout));
+    assert.ok(
+      layout.reusedNode && layout.changedActive && layout.lastRowMounted,
+    );
+    assert.equal(layout.initialRowRetainedOffscreen, false);
     await page.close();
     await waitForStatus((state) => !state.viewerConnected);
   },
 );
+
+async function checkTimelineViewport(page: Page) {
+  return page.evaluate(async () => {
+    const { TimelineView } = (await import(
+      new URL('static/timeline.js', location.href).href
+    )) as typeof import('../../apps/preview-web/src/timeline.js');
+    const viewport = document.createElement('div');
+    viewport.className = 'timeline';
+    Object.assign(viewport.style, {
+      position: 'fixed',
+      left: '-2000px',
+      top: '0',
+      width: '650px',
+      height: '200px',
+    });
+    const sheet = document.createElement('div');
+    sheet.className = 'sheet';
+    viewport.append(sheet);
+    document.body.append(viewport);
+    const view = new TimelineView(viewport, sheet, () => {});
+    const rate = { numerator: 100, denominator: 1 };
+    const version: Version = {
+      generation: 1,
+      revision: 'dense',
+      baseGeneration: null,
+      full: null,
+      diff: {
+        items: [],
+        tracks: [],
+        splits: [],
+        joins: [],
+        ripples: [],
+        settings: false,
+        markers: false,
+      },
+      timeline: {
+        name: 'Dense timeline',
+        frameRate: rate,
+        frameCount: 60_000,
+        width: 640,
+        height: 360,
+        markers: [],
+        tracks: [
+          {
+            id: 'captions',
+            name: 'Captions',
+            kind: 'subtitle',
+            stable: true,
+            items: Array.from({ length: 20_000 }, (_, i) => ({
+              id: 'caption-' + i,
+              label: 'Caption ' + i,
+              kind: 'subtitle',
+              stable: true,
+              start: i * 3,
+              end: (i + 1) * 3,
+            })),
+          },
+          ...Array.from({ length: 120 }, (_, i) => ({
+            id: 'row-' + i,
+            name: 'Track ' + i,
+            kind: 'text',
+            stable: true,
+            items: [
+              {
+                id: 'item-' + i,
+                label: 'Item ' + i,
+                kind: 'text',
+                stable: true,
+                start: i * 500,
+                end: (i + 1) * 500,
+              },
+            ],
+          })),
+        ],
+      },
+    };
+    const rendering = {
+      painted() {
+        return new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        );
+      },
+    };
+    const layoutStarted = performance.now();
+    view.show(version, null);
+    const layoutMs = performance.now() - layoutStarted;
+    await rendering.painted();
+    const rows = sheet.querySelectorAll('.track').length;
+    const initialClips = sheet.querySelectorAll('.clip').length;
+    const first = sheet.querySelector('[data-item="caption-0"]');
+    view.move({ frame: 0, rate }, null);
+    const initiallyActive = first?.getAttribute('data-active') === 'true';
+    view.move({ frame: 3, rate }, null);
+    const changedActive =
+      initiallyActive &&
+      first?.getAttribute('data-active') === 'false' &&
+      sheet
+        .querySelector('[data-item="caption-1"]')
+        ?.getAttribute('data-active') === 'true';
+
+    viewport.scrollLeft = 28;
+    await rendering.painted();
+    const reusedNode = Boolean(
+      first && first === sheet.querySelector('[data-item="caption-0"]'),
+    );
+    const draws: number[] = [];
+    for (let sample = 0; sample < 12; sample++) {
+      const started = performance.now();
+      view.zoom(sample % 2 ? 2 : 3);
+      draws.push(performance.now() - started);
+    }
+    viewport.scrollTop = viewport.scrollHeight;
+    await rendering.painted();
+    const lastRowMounted = Boolean(
+      sheet.querySelector('[data-track="row-119"]'),
+    );
+    const initialRowRetainedOffscreen = Boolean(
+      sheet.querySelector('[data-track="captions"]'),
+    );
+    viewport.remove();
+    return {
+      rows,
+      initialClips,
+      reusedNode,
+      changedActive,
+      lastRowMounted,
+      initialRowRetainedOffscreen,
+      layoutMs,
+      zoomP95Ms: draws.sort((a, b) => a - b)[
+        Math.ceil(draws.length * 0.95) - 1
+      ]!,
+    };
+  });
+}
 
 function gate() {
   let open!: () => void;
@@ -191,7 +335,299 @@ function gate() {
   return { promise, open };
 }
 
-async function usage(pid: number, scratch: string) {
+test(
+  'window playback stages the next range and preserves frame and audio continuity',
+  { timeout: 65_000 },
+  async (t) => {
+    await mkdir(fixtureDirectory, { recursive: true });
+    const directory = await mkdtemp(
+      join(fixtureDirectory, 'live-window-playback-'),
+    );
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    await run('ffmpeg', [
+      '-v',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=frequency=480:sample_rate=48000:duration=25',
+      join(directory, 'tone.wav'),
+    ]);
+    const file = join(directory, 'window.video.ts');
+    await writeFile(
+      file,
+      'export default ' +
+        JSON.stringify({
+          canvas: {
+            width: 128,
+            height: 72,
+            frameRate: { numerator: 30_000, denominator: 1001 },
+            durationFrames: 740,
+          },
+          assets: { tone: { kind: 'audio', path: 'tone.wav' } },
+          tracks: [
+            {
+              type: 'audio',
+              clips: [{ asset: 'tone', at: 0, sourceOut: 740 }],
+            },
+          ],
+        }),
+    );
+    const child = spawn(process.execPath, [
+      cli,
+      'preview',
+      file,
+      '--watch',
+      '--ui',
+      '--no-open',
+      '--size',
+      '128',
+      '--json',
+    ]);
+    const exited = once(child, 'exit');
+    let diagnostics = '';
+    child.stderr.on('data', (chunk: Buffer) => {
+      diagnostics += chunk.toString();
+    });
+    t.after(async () => {
+      child.kill('SIGTERM');
+      await exited;
+    });
+    const { url } = await Promise.race([
+      new Promise<{ url: string }>((resolve) => {
+        let text = '';
+        child.stdout.on('data', (chunk: Buffer) => {
+          text += chunk.toString();
+          if (text.includes('\n')) resolve(JSON.parse(text.split('\n')[0]!));
+        });
+      }),
+      exited.then(() => {
+        throw new Error(diagnostics);
+      }),
+    ]);
+    const executablePath = process.env.OPENCUT_LIVE_BROWSER_PATH;
+    const browser = await chromium.launch(
+      executablePath ? { executablePath } : {},
+    );
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    page.on('pageerror', (error) => {
+      diagnostics += `\n${error.message}`;
+    });
+    await page.addInitScript(() => {
+      const subscribe = EventSource.prototype.addEventListener;
+      EventSource.prototype.addEventListener = function (
+        type: string,
+        listener:
+          | EventListenerOrEventListenerObject
+          | ((this: EventSource, event: MessageEvent) => unknown),
+        options?: boolean | AddEventListenerOptions,
+      ) {
+        if (type !== 'message' || typeof listener !== 'function')
+          return subscribe.call(
+            this,
+            type,
+            listener as EventListenerOrEventListenerObject,
+            options,
+          );
+        return subscribe.call(
+          this,
+          type,
+          (event: Event) => {
+            const snapshot = JSON.parse((event as MessageEvent<string>).data);
+            if (snapshot.candidate) snapshot.candidate.full = null;
+            if (snapshot.lastGood) snapshot.lastGood.full = null;
+            listener.call(
+              this,
+              new MessageEvent('message', { data: JSON.stringify(snapshot) }),
+            );
+          },
+          options,
+        );
+      };
+    });
+    const fourth = gate();
+    const requestedFourth = gate();
+    t.after(fourth.open);
+    const requests: number[] = [];
+    const beforeBoundary: number[] = [];
+    await page.route('**/preview', async (route) => {
+      const request = route.request().postDataJSON();
+      if (request.kind === 'window') {
+        requests.push(request.frame);
+        if (request.frame === 209 || request.frame === 418) {
+          const stillPlaying = await page.evaluate(() => {
+            const node = document.querySelector<HTMLVideoElement>(
+              'video[data-kind="window"]:not([data-staged])',
+            );
+            return Boolean(node && !node.ended && !node.paused);
+          });
+          if (stillPlaying) beforeBoundary.push(request.frame);
+        }
+        if (request.frame === 627) {
+          requestedFourth.open();
+          await fourth.promise;
+        }
+      }
+      await route.continue().catch(() => {});
+    });
+    await page.goto(url);
+    await page.locator(liveFrame).waitFor();
+    await page.evaluate(() => {
+      const audio = new AudioContext({ sampleRate: 48_000 });
+      const processor = audio.createScriptProcessor(512, 1, 1);
+      const plays = {
+        windows: [] as { frame: number; start: number; end: number }[],
+        presentation: [] as {
+          start: number;
+          firstAt: number;
+          lastAt: number;
+        }[],
+        requestedAt: 0,
+        audible: [] as boolean[],
+        sample(node: HTMLVideoElement) {
+          node.requestVideoFrameCallback((_, frame) => {
+            if (!node.isConnected) return;
+            if (
+              node.dataset.kind === 'window' &&
+              node.dataset.staged === undefined
+            ) {
+              const start = Number(node.dataset.start);
+              const at = frame.expectedDisplayTime;
+              const previous = this.presentation.at(-1);
+              if (previous?.start === start) previous.lastAt = at;
+              else this.presentation.push({ start, firstAt: at, lastAt: at });
+            }
+            this.sample(node);
+          });
+        },
+        scan() {
+          const picture = document.querySelector('#picture')!;
+          for (const node of picture.querySelectorAll('video')) {
+            if (!connected.has(node)) {
+              connected.add(node);
+              audio.createMediaElementSource(node).connect(processor);
+              this.sample(node);
+            }
+            if (
+              node.dataset.staged !== undefined ||
+              node.dataset.kind !== 'window'
+            )
+              continue;
+            const start = Number(node.dataset.start);
+            if (start === this.windows.at(-1)?.start) continue;
+            this.windows.push({
+              frame: Number(node.dataset.frame),
+              start,
+              end: Number(node.dataset.end),
+            });
+          }
+        },
+      };
+      const connected = new WeakSet<HTMLVideoElement>();
+      processor.onaudioprocess = (event) => {
+        const samples = event.inputBuffer.getChannelData(0);
+        const rms = Math.sqrt(
+          samples.reduce((sum, value) => sum + value * value, 0) /
+            samples.length,
+        );
+        plays.audible.push(rms > 0.025);
+        event.outputBuffer.getChannelData(0).set(samples);
+      };
+      processor.connect(audio.destination);
+      const observe = new MutationObserver(() => plays.scan());
+      observe.observe(document.querySelector('#picture')!, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['data-kind', 'data-staged', 'data-start'],
+      });
+      document.getElementById('play')!.addEventListener(
+        'click',
+        () => {
+          plays.requestedAt = performance.now();
+          void audio.resume();
+        },
+        { once: true },
+      );
+      Object.assign(window, { windowPlaybackEvidence: plays });
+    });
+    await page.getByRole('button', { name: 'Play', exact: true }).click();
+    await page.waitForFunction(
+      () => {
+        const playing = document.querySelector<HTMLElement>(
+          'video[data-kind="window"]:not([data-staged])',
+        );
+        return Number(playing?.dataset.frame) >= 442;
+      },
+      undefined,
+      { timeout: 35_000 },
+    );
+    const evidence = await page.evaluate(
+      () =>
+        (
+          window as Window & {
+            windowPlaybackEvidence?: {
+              windows: { frame: number; start: number; end: number }[];
+              presentation: {
+                start: number;
+                firstAt: number;
+                lastAt: number;
+              }[];
+              requestedAt: number;
+              audible: boolean[];
+            };
+          }
+        ).windowPlaybackEvidence!,
+    );
+    assert.deepEqual(evidence.windows, [
+      { frame: 0, start: 0, end: 209 },
+      { frame: 209, start: 180, end: 418 },
+      { frame: 418, start: 389, end: 627 },
+    ]);
+    assert.deepEqual(requests.slice(0, 3), [0, 209, 418]);
+    assert.deepEqual(beforeBoundary, [209, 418]);
+    assert.deepEqual(
+      evidence.presentation.map(({ start }) => start),
+      [0, 180, 389],
+      diagnostics,
+    );
+    const firstFrameMs =
+      evidence.presentation[0]!.firstAt - evidence.requestedAt;
+    const windowExtraMs = evidence.presentation
+      .slice(1)
+      .map(({ firstAt }, index) =>
+        Math.max(0, firstAt - evidence.presentation[index]!.lastAt - 1001 / 30),
+      );
+    const audible = evidence.audible.slice(
+      evidence.audible.indexOf(true),
+      evidence.audible.lastIndexOf(true) + 1,
+    );
+    assert.ok(audible.length > 1000, diagnostics);
+    let gapBlocks = 0;
+    let longest = 0;
+    for (const heard of audible) {
+      gapBlocks = heard ? 0 : gapBlocks + 1;
+      longest = Math.max(longest, gapBlocks);
+    }
+    t.diagnostic(
+      `Longest audio dropout across two window boundaries: ${((longest * 512) / 48).toFixed(1)} ms`,
+    );
+    t.diagnostic(
+      'Live Preview window presentation ' +
+        JSON.stringify({ firstFrameMs, windowExtraMs }),
+    );
+    assert.ok(longest <= 9, 'expected no audio stall longer than 96 ms');
+
+    await requestedFourth.promise;
+    await page.getByRole('button', { name: 'Next frame' }).click();
+    await page.locator(liveFrame).waitFor();
+    fourth.open();
+    assert.equal(await page.locator(liveVideo).count(), 0);
+  },
+);
+
+async function usage(roots: number[], scratch: string) {
   const [processes, entries] = await Promise.all([
     run('/bin/ps', ['-axo', 'pid=,ppid=,rss=']),
     readdir(scratch, { recursive: true, withFileTypes: true }),
@@ -201,7 +637,7 @@ async function usage(pid: number, scratch: string) {
     .split('\n')
     .map((entry) => entry.trim().split(/\s+/).map(Number));
   const visited = new Set<number>();
-  const pending = [pid];
+  const pending = [...roots];
   let rss = 0;
   while (pending.length) {
     const parent = pending.pop()!;
@@ -234,6 +670,123 @@ async function presented(page: Page, generation: number, kind = liveFrame) {
   return item;
 }
 
+async function measureWarmPreview(
+  one: Page,
+  caption: string,
+  until: (predicate: (snapshot: Snapshot) => boolean) => Promise<Snapshot>,
+) {
+  const metrics = {
+    structure: [] as number[],
+    picture: [] as number[],
+    window: [] as number[],
+  };
+  let generation = 0;
+  for (let sample = -1; sample < 20; sample++) {
+    const label = 'Benchmark caption ' + sample;
+    const started = performance.now();
+    await writeFile(caption, label);
+    await one.waitForFunction(
+      (line) =>
+        [...document.querySelectorAll('[data-item="subtitle:intro"]')].some(
+          (element) => element.textContent === line,
+        ),
+      label,
+    );
+    if (sample >= 0) metrics.structure.push(performance.now() - started);
+    const current = (
+      await until(
+        (value) =>
+          Boolean(value.candidate?.revision) &&
+          value.candidate?.timeline.tracks.some((track) =>
+            track.items.some(
+              (item) => item.id === 'subtitle:intro' && item.label === label,
+            ),
+          ) === true,
+      )
+    ).candidate!;
+    generation = current.generation;
+    await presented(one, generation);
+    if (sample >= 0) metrics.picture.push(performance.now() - started);
+    await one.evaluate(async (generation) => {
+      const clientId = crypto.randomUUID();
+      const response = await fetch('preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          protocol: 1,
+          clientId,
+          requestId: 1,
+          generation,
+          kind: 'window',
+          frame: 1,
+        }),
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!response.ok) throw new Error(await response.text());
+      const media = (await response.json()) as { resource: string };
+      const element = document.createElement('video');
+      element.muted = true;
+      element.preload = 'auto';
+      try {
+        const decoded = new Promise<void>((resolve, reject) => {
+          element.oncanplay = () => resolve();
+          element.onerror = () =>
+            reject(new Error('Could not decode the measured preview window.'));
+          AbortSignal.timeout(20_000).addEventListener(
+            'abort',
+            () => reject(new Error('Measured preview window did not buffer.')),
+            { once: true },
+          );
+        });
+        element.src = 'media/' + media.resource;
+        await decoded;
+      } finally {
+        element.removeAttribute('src');
+        element.load();
+        await fetch('lease', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ protocol: 1, clientId, close: true }),
+        });
+      }
+    }, current.generation);
+    if (sample >= 0) metrics.window.push(performance.now() - started);
+  }
+  const seek: number[] = [];
+  const picture = one.locator(
+    liveFrame + '[data-generation="' + generation + '"]',
+  );
+  for (let i = 0; i < 12; i++) {
+    const next = Number(await picture.getAttribute('data-frame')) + 1;
+    const started = performance.now();
+    await one.getByRole('button', { name: 'Next frame' }).click();
+    await one
+      .locator(
+        liveFrame +
+          '[data-generation="' +
+          generation +
+          '"][data-frame="' +
+          next +
+          '"]',
+      )
+      .waitFor();
+    seek.push(performance.now() - started);
+  }
+  const samplesMs = { ...metrics, seek };
+  const summarize = (quantile: number) =>
+    Object.fromEntries(
+      Object.entries(samplesMs).map(([key, values]) => [
+        key,
+        Math.round(
+          values.toSorted((a, b) => a - b)[
+            Math.ceil(values.length * quantile) - 1
+          ]!,
+        ),
+      ]),
+    );
+  return { p50Ms: summarize(0.5), p95Ms: summarize(0.95), samplesMs };
+}
+
 type TimelineEffect = {
   id: string;
   kind: string;
@@ -255,7 +808,7 @@ async function traceTimelineMotion(page: Page) {
           delay: typeof options === 'object' ? (options.delay ?? 0) : 0,
           thumbnails: Array.from(
             this.querySelectorAll('img'),
-            (image) => image.getAttribute('src') ?? '',
+            (image) => image.dataset.source ?? '',
           ),
         });
       return animate.call(this, frames, options);
@@ -450,10 +1003,53 @@ test(
       'export default { ...definition, name };',
     ].join('\n');
     await writeFile(file, script);
+    const benchmark = process.env.OPENCUT_LIVE_BENCHMARK === '1';
+    const fixtureSha256 = benchmark
+      ? Object.fromEntries(
+          await Promise.all(
+            [
+              'edit.video.ts',
+              'title.ts',
+              'caption.txt',
+              'source.mp4',
+              'tone.wav',
+              'mark.svg',
+            ].map(async (name) => [
+              name,
+              createHash('sha256')
+                .update(await readFile(join(directory, name)))
+                .digest('hex'),
+            ]),
+          ),
+        )
+      : undefined;
     const scratch = join(directory, 'temporary');
     await mkdir(scratch);
     const scratchAlias = join(directory, 'temporary-link');
     await symlink(scratch, scratchAlias, 'dir');
+    const tools = join(directory, 'tools');
+    const waveformTimeout = join(directory, 'waveform-timeout');
+    await mkdir(tools);
+    await writeFile(
+      join(tools, 'ffmpeg'),
+      `#!/bin/sh
+export PATH="$OPENCUT_TEST_ORIGINAL_PATH"
+for argument do
+  if [ "$OPENCUT_LIVE_BENCHMARK" = 1 ]; then break; fi
+  if [ "$argument" = aresample=48000:async=1:first_pts=0 ]; then
+    if mkdir "$OPENCUT_TEST_WAVEFORM_TIMEOUT" 2>/dev/null; then
+      printf '%s\n' "$$" > "$OPENCUT_TEST_WAVEFORM_TIMEOUT/pid"
+      exec sleep 15
+    fi
+    if mkdir "$OPENCUT_TEST_WAVEFORM_TIMEOUT/failed" 2>/dev/null; then
+      exit 1
+    fi
+  fi
+done
+exec "$OPENCUT_TEST_FFMPEG" "$@"
+`,
+      { mode: 0o700 },
+    );
     const child = spawn(
       process.execPath,
       [
@@ -473,6 +1069,10 @@ test(
         env: {
           ...process.env,
           OPENCUT_LIVE_TIMINGS: '1',
+          OPENCUT_TEST_ORIGINAL_PATH: process.env.PATH,
+          OPENCUT_TEST_FFMPEG: ffmpeg,
+          OPENCUT_TEST_WAVEFORM_TIMEOUT: waveformTimeout,
+          PATH: tools + ':' + process.env.PATH,
           TMPDIR: scratchAlias,
         },
       },
@@ -483,13 +1083,14 @@ test(
       await exited;
     });
     const peak = { rss: 0, scratch: 0 };
+    let viewerPid: number | undefined;
     let sampling = false;
-    if (process.env.OPENCUT_LIVE_BENCHMARK === '1' && child.pid) {
+    if (benchmark && child.pid) {
       const pid = child.pid;
       const interval = setInterval(() => {
         if (sampling) return;
         sampling = true;
-        void usage(pid, scratch)
+        void usage(viewerPid === undefined ? [pid] : [pid, viewerPid], scratch)
           .then((sample) => {
             peak.rss = Math.max(peak.rss, sample.rss);
             peak.scratch = Math.max(peak.scratch, sample.scratch);
@@ -549,15 +1150,69 @@ test(
     );
     const chosen = process.env.OPENCUT_LIVE_BROWSER ?? 'chromium';
     const executablePath = process.env.OPENCUT_LIVE_BROWSER_PATH;
-    const browser = await (chosen === 'webkit' ? webkit : chromium).launch(
-      executablePath ? { executablePath } : {},
-    );
-    t.after(() => browser.close());
+    const browserType = chosen === 'webkit' ? webkit : chromium;
+    const launch = executablePath ? { executablePath } : {};
+    const server = benchmark
+      ? await browserType.launchServer({ ...launch, host: '127.0.0.1' })
+      : undefined;
+    if (server) {
+      t.after(() => server.close());
+      viewerPid = server.process().pid;
+      assert.ok(viewerPid, 'expected a viewer process to account for');
+    }
+    const browser = server
+      ? await browserType.connect(server.wsEndpoint())
+      : await browserType.launch(launch);
+    if (!server) t.after(() => browser.close());
     const one = await browser.newPage({
       viewport: { width: 1100, height: 800 },
     });
     const faults: string[] = [];
     one.on('pageerror', (error) => faults.push(error.message));
+    async function stopPreview() {
+      child.kill('SIGINT');
+      const [code] = await exited;
+      assert.equal(code, 130);
+      await assert.rejects(fetch(base + 'snapshot'));
+      assert.deepEqual(await readdir(scratch), []);
+    }
+    if (benchmark) {
+      await one.goto(base);
+      const initial = (
+        await until((value) => Boolean(value.candidate?.revision))
+      ).candidate!;
+      await presented(one, initial.generation);
+      const times = await measureWarmPreview(one, caption, until);
+      assert.ok(peak.rss > 0, 'expected samples from the service and viewer');
+      t.diagnostic(
+        'Live Preview benchmark ' +
+          JSON.stringify({
+            ...times,
+            peakServiceAndViewerMiB: Math.round(peak.rss / 1024 ** 2),
+            peakServiceScratchMiB: Math.round(peak.scratch / 1024 ** 2),
+            cli,
+            fixtureSha256,
+            preview: {
+              size: 640,
+              cache: 'warm after one unmeasured save',
+              frameRate: rate,
+            },
+            host: {
+              platform: process.platform,
+              arch: process.arch,
+              release: release(),
+              cpu: cpus()[0]?.model,
+              parallelism: availableParallelism(),
+            },
+            browser: browser.version(),
+            node: process.version,
+            ffmpeg: (await run(ffmpeg, ['-version'])).stdout.split('\n')[0],
+          }),
+      );
+      assert.deepEqual(faults, []);
+      await stopPreview();
+      return;
+    }
     const thumbnailResponses = new Map<string, BrowserResponse>();
     one.on('response', (response) => {
       if (response.url().startsWith(base + 'thumbnail/'))
@@ -574,13 +1229,23 @@ test(
     const busyWaveform = gate();
     t.after(() => busyWaveform.open());
     let waveformAttempts = 0;
+    const waveformStatuses: number[] = [];
+    one.on('response', (response) => {
+      if (response.url().endsWith('/clip%3Atone-clip'))
+        waveformStatuses.push(response.status());
+    });
     await one.route('**/waveform/*/clip%3Atone-clip', async (route) => {
-      if (++waveformAttempts <= 4) {
+      waveformAttempts++;
+      if (waveformAttempts === 1) {
         await busyWaveform.promise;
         await route.fulfill({ status: 503 });
-      } else {
-        await route.continue();
-      }
+      } else if (waveformAttempts === 2) await route.abort('connectionreset');
+      else await route.continue();
+    });
+    let thumbnailAttempts = 0;
+    await one.route('**/thumbnail/*/clip%3Apicture/1', async (route) => {
+      if (++thumbnailAttempts === 1) await route.fulfill({ status: 503 });
+      else await route.continue();
     });
     await one.goto(base);
     const initial = (await until((value) => Boolean(value.candidate?.revision)))
@@ -608,19 +1273,39 @@ test(
       3,
       JSON.stringify(initial.timeline.tracks[0]),
     );
-    const backgrounds = await tiles.evaluateAll((elements) =>
-      elements.map((element) => getComputedStyle(element).backgroundImage),
+    await one.waitForFunction(() => {
+      const tiles = [
+        ...document.querySelectorAll(
+          '[data-item="clip:picture"] .clip-thumbnail',
+        ),
+      ];
+      return (
+        tiles.length === 3 &&
+        tiles.every((tile) =>
+          getComputedStyle(tile).backgroundImage.startsWith('url("blob:'),
+        )
+      );
+    });
+    const sizes = await tiles.evaluateAll((elements) =>
+      Promise.all(
+        elements.map(async (element) => {
+          const image = new Image();
+          image.src = getComputedStyle(element).backgroundImage.slice(5, -2);
+          await image.decode();
+          return image.naturalWidth;
+        }),
+      ),
     );
-    for (const background of backgrounds) {
-      const url = /^url\("(.*)"\)$/.exec(background)?.[1];
-      assert.ok(url, background);
-      const image =
-        thumbnailResponses.get(url) ??
-        (await one.waitForResponse((response) => response.url() === url));
-      assert.equal(image.status(), 200, background + '\n' + diagnostics);
-      assert.equal(image.headers()['content-type'], 'image/jpeg');
-      assert.ok((await image.body()).byteLength > 100);
+    assert.ok(sizes.every((width) => width > 0 && width <= 120));
+    for (const slot of [0, 1, 2]) {
+      const url =
+        base + 'thumbnail/' + initial.generation + '/clip%3Apicture/' + slot;
+      const image = thumbnailResponses.get(url);
+      assert.equal(image?.status(), 200, url + '\n' + diagnostics);
+      assert.equal(image?.headers()['content-type'], 'image/jpeg');
     }
+    assert.equal(thumbnailAttempts, 2);
+    await one.unroute('**/thumbnail/*/clip%3Apicture/1');
     const wave = one.locator('[data-item="clip:tone-clip"] .clip-waveform');
     const firstCanvas = await wave.elementHandle();
     assert.equal(waveformAttempts, 1);
@@ -631,6 +1316,10 @@ test(
     // The original canvas must paint without a zoom, scroll, or other redraw.
     assert.equal(await firstCanvas.getAttribute('data-ready'), '');
     assert.equal(waveformAttempts, 5);
+    assert.deepEqual(waveformStatuses, [503, 503, 503, 200]);
+    const timedOutCodec = Number(await readFile(join(waveformTimeout, 'pid')));
+    assert.ok(timedOutCodec > 1);
+    assert.throws(() => process.kill(timedOutCodec, 0), { code: 'ESRCH' });
     await one.unroute('**/waveform/*/clip%3Atone-clip');
     const signal = await wave.evaluate((element) => {
       const canvas = element as HTMLCanvasElement;
@@ -1122,9 +1811,12 @@ test(
     );
     await stillTile.waitFor();
     assert.equal(await stillTile.count(), 1);
-    assert.match(
-      (await stillTile.getAttribute('style')) ?? '',
-      /clip%3Astill-thumbnail\/1/,
+    await reduced.waitForFunction(() =>
+      getComputedStyle(
+        document.querySelector(
+          '[data-item="clip:still-thumbnail"] .clip-thumbnail',
+        )!,
+      ).backgroundImage.startsWith('url("blob:'),
     );
     for (const [clip, channel] of [
       ['clip:tail-thumbnail', 2],
@@ -1175,109 +1867,9 @@ test(
         value.generation > secondMotion.generation &&
         Boolean(value.candidate?.revision),
     );
-    if (process.env.OPENCUT_LIVE_BENCHMARK === '1') {
-      await second.close();
-      const metrics = {
-        structure: [] as number[],
-        picture: [] as number[],
-        window: [] as number[],
-      };
-      for (let sample = 0; sample < 20; sample++) {
-        const label = 'Benchmark caption ' + sample;
-        const started = performance.now();
-        await writeFile(caption, label);
-        await one.waitForFunction(
-          (line) =>
-            [...document.querySelectorAll('[data-item="subtitle:intro"]')].some(
-              (element) => element.textContent === line,
-            ),
-          label,
-        );
-        metrics.structure.push(performance.now() - started);
-        const current = (
-          await until(
-            (value) =>
-              Boolean(value.candidate?.revision) &&
-              value.candidate?.timeline.tracks.some((track) =>
-                track.items.some(
-                  (item) =>
-                    item.id === 'subtitle:intro' && item.label === label,
-                ),
-              ) === true,
-          )
-        ).candidate!;
-        await presented(one, current.generation);
-        metrics.picture.push(performance.now() - started);
-        await one.evaluate(async (generation) => {
-          const clientId = crypto.randomUUID();
-          const response = await fetch('preview', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              protocol: 1,
-              clientId,
-              requestId: 1,
-              generation,
-              kind: 'window',
-              frame: 1,
-            }),
-            signal: AbortSignal.timeout(20_000),
-          });
-          if (!response.ok) throw new Error(await response.text());
-          const media = (await response.json()) as { resource: string };
-          const element = document.createElement('video');
-          element.muted = true;
-          element.preload = 'auto';
-          try {
-            const decoded = new Promise<void>((resolve, reject) => {
-              element.oncanplay = () => resolve();
-              element.onerror = () =>
-                reject(
-                  new Error('Could not decode the measured preview window.'),
-                );
-              AbortSignal.timeout(20_000).addEventListener(
-                'abort',
-                () =>
-                  reject(new Error('Measured preview window did not buffer.')),
-                { once: true },
-              );
-            });
-            element.src = 'media/' + media.resource;
-            await decoded;
-          } finally {
-            element.removeAttribute('src');
-            element.load();
-            await fetch('lease', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ protocol: 1, clientId, close: true }),
-            });
-          }
-        }, current.generation);
-        metrics.window.push(performance.now() - started);
-      }
-      const p95 = (values: number[]) =>
-        Math.round(
-          values.sort((a, b) => a - b)[Math.ceil(values.length * 0.95) - 1]!,
-        );
-      t.diagnostic(
-        '20 warm saves p95 (ms) ' +
-          JSON.stringify({
-            structure: p95(metrics.structure),
-            visibleFrame: p95(metrics.picture),
-            playableWindow: p95(metrics.window),
-            peakProcessTreeMiB: Math.round(peak.rss / 1024 ** 2),
-            peakTemporaryMiB: Math.round(peak.scratch / 1024 ** 2),
-          }),
-      );
-    }
     assert.deepEqual(faults, []);
     t.diagnostic(diagnostics.trim());
 
-    child.kill('SIGINT');
-    const [code] = await exited;
-    assert.equal(code, 130);
-    await assert.rejects(fetch(base + 'snapshot'));
-    assert.deepEqual(await readdir(scratch), []);
+    await stopPreview();
   },
 );

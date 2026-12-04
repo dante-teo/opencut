@@ -3,12 +3,13 @@ import {
   nativeKernels,
 } from '@opencut/media/native-kernels';
 import { transitionOpacity, visualDefaults } from '@opencut/shared';
+import { validateProject } from './project.js';
 import type { Project, TimelineClip } from './project.js';
 import { audioFadeGain, baseAudioGain, keyframeGain } from './audio.js';
 import { clipSpeed, sampleClipSourceTime } from './clip-timing.js';
 import { resolveTransition, stillAsset } from './transitions.js';
-import { listTimeline } from './timeline-view.js';
-import { subtitleTextLayers } from './subtitles.js';
+import { listValidatedTimeline } from './timeline-view.js';
+import { compileSubtitleTextLayers } from './subtitles.js';
 import { compareTimes, frameTime, subtractTimes, timeSchema } from './time.js';
 import type { RationalTime } from './time.js';
 
@@ -72,7 +73,13 @@ export type ResolvedTimelineClip = ResolvedMediaClip | ResolvedTextClip;
 
 /** Shared resolution for point evaluation and offline render compilation. */
 export function resolveTimeline(project: Project) {
-  const timeline = listTimeline(project);
+  const result = validateProject(project);
+  if (!result.success) throw result.error;
+  return resolveValidatedTimeline(result.project);
+}
+
+export function resolveValidatedTimeline(project: Project) {
+  const timeline = listValidatedTimeline(project);
   const assets = new Map(project.assets.map((asset) => [asset.id, asset]));
   const inactiveMusic = new Set(
     project.musicComparison?.candidates
@@ -126,7 +133,7 @@ export function resolveTimeline(project: Project) {
         };
       }),
   );
-  for (const [lane, layers] of subtitleTextLayers({
+  for (const [lane, layers] of compileSubtitleTextLayers({
     settings: project.settings,
     subtitles: timeline.subtitles,
   }).entries()) {
@@ -221,7 +228,19 @@ export function createTimelineEvaluator(
   project: Project,
   sampleVisuals = false,
 ) {
-  const timeline = resolveTimeline(project);
+  return createResolvedTimelineEvaluator(
+    project,
+    resolveTimeline(project),
+    sampleVisuals,
+  );
+}
+
+/** Build native indexes for a timeline already resolved from a validated snapshot. */
+export function createResolvedTimelineEvaluator(
+  project: Project,
+  timeline: ReturnType<typeof resolveValidatedTimeline>,
+  sampleVisuals = false,
+) {
   const backgroundColor = project.settings.backgroundColor ?? '#000000';
   const rate = { ...project.settings.frameRate };
   const needsFrameSampling =

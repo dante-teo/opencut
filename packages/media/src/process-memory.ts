@@ -1,13 +1,9 @@
-import { execFile } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { inspectNativeExecutable } from './native-executable.js';
 import { MediaError } from './process.js';
-
-type ProcessSelection = { pids: readonly number[] } | { group: number };
+import { nativeKernels } from './native-kernels.js';
 
 const mac = process.platform === 'darwin';
 const nativeSampler = new URL('./process-memory', import.meta.url);
-const sampler = mac ? fileURLToPath(nativeSampler) : '/bin/ps';
 const reinstallHint = 'Reinstall OpenCut or rebuild @opencut/media.';
 
 export async function inspectRenderMemory() {
@@ -18,11 +14,7 @@ export async function inspectRenderMemory() {
       ...helper,
       hint: `OpenCut RSS helper: ${helper.status}. ${reinstallHint}`,
     };
-  const sampled = await new Promise<boolean>((resolve) => {
-    sampleProcessMemory({ pids: [process.pid] }, (error, bytes) =>
-      resolve(!error && bytes > 0),
-    );
-  });
+  const sampled = await sampleProcessMemory([process.pid], []).catch(() => 0);
   return sampled
     ? helper
     : {
@@ -32,80 +24,24 @@ export async function inspectRenderMemory() {
       };
 }
 
-export function sampleProcessMemory(
-  selection: ProcessSelection,
-  result: (failure: MediaError | null, bytes: number) => void,
+export async function sampleProcessMemory(
+  pids: readonly number[],
+  groups: readonly number[],
 ) {
-  const group = 'group' in selection;
-  const fail = (
-    cause: unknown,
-    message = cause instanceof Error ? cause.message : String(cause),
-  ) =>
-    result(
-      new MediaError(`Cannot sample native memory: ${message}`, { cause }),
-      0,
-    );
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    execFile(
-      sampler,
-      sampleArguments(selection),
-      { timeout: 1000, maxBuffer: mac ? 1024 : 1024 * 1024 },
-      (error, stdout, stderr) => {
-        const diagnostic = stderr.trim();
-        if (error || diagnostic) {
-          // ps exits with status 1 and no output if the requested PIDs are gone.
-          if (
-            !mac &&
-            !group &&
-            error?.code === 1 &&
-            !stdout.trim() &&
-            !diagnostic
-          )
-            result(null, 0);
-          else if (mac && error?.code === 'ENOENT')
-            fail(error, `OpenCut RSS helper is missing. ${reinstallHint}`);
-          else fail(error ?? diagnostic, diagnostic || undefined);
-          return;
-        }
-        let bytes: number;
-        try {
-          bytes = mac ? integer(stdout.trim()) : linuxRss(selection, stdout);
-          if (!Number.isSafeInteger(bytes))
-            throw new Error('Invalid RSS total.');
-        } catch (cause) {
-          fail(cause);
-          return;
-        }
-        result(null, bytes);
-      },
-    );
+    const sample = nativeKernels().sampleProcessMemory(pids, groups);
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error('RSS sampling timed out.')),
+        1000,
+      );
+    });
+    return await Promise.race([sample, deadline]);
   } catch (cause) {
-    fail(cause);
+    const message = cause instanceof Error ? cause.message : String(cause);
+    throw new MediaError(`Cannot sample native memory: ${message}`, { cause });
+  } finally {
+    clearTimeout(timer);
   }
-}
-
-function sampleArguments(selection: ProcessSelection) {
-  if ('group' in selection)
-    return mac ? ['group', String(selection.group)] : ['-axo', 'pgid=,rss='];
-  return mac
-    ? ['pids', ...selection.pids.map(String)]
-    : ['-o', 'rss=', '-p', selection.pids.join(',')];
-}
-
-function integer(value: string) {
-  if (!/^\d+$/.test(value)) throw new Error('Invalid RSS sample.');
-  return Number(value);
-}
-
-function linuxRss(selection: ProcessSelection, output: string) {
-  const lines = output.trim().split('\n');
-  let kib = 0;
-  for (const line of lines) {
-    if (!line.trim()) continue;
-    if ('group' in selection) {
-      const [group = '', rss = ''] = line.trim().split(/\s+/);
-      if (integer(group) === selection.group) kib += integer(rss);
-    } else kib += integer(line.trim());
-  }
-  return kib * 1024;
 }

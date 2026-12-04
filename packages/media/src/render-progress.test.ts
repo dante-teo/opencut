@@ -68,6 +68,65 @@ describe('structured FFmpeg progress', () => {
     }
   });
 
+  it('cancels quiet work after a throwing heartbeat and waits for cleanup', async () => {
+    vi.useFakeTimers();
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+    const cause = new Error('heartbeat observer');
+    let cleaned = false;
+    try {
+      const attempt = withExportProgress(
+        (event) => {
+          if (event.heartbeat) throw cause;
+        },
+        async (_report, signal) => {
+          try {
+            await new Promise<void>((_resolve, reject) => {
+              signal!.addEventListener(
+                'abort',
+                () => reject(new Error('stopped')),
+                { once: true },
+              );
+            });
+          } finally {
+            await Promise.resolve();
+            cleaned = true;
+          }
+        },
+      );
+      const result = expect(attempt).rejects.toMatchObject({ cause });
+      clock.mockReturnValue(5000);
+      vi.advanceTimersByTime(5000);
+      await result;
+      expect(cleaned).toBe(true);
+    } finally {
+      clock.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves a successful render successful after a throwing ready listener', async () => {
+    const warning = vi
+      .spyOn(process, 'emitWarning')
+      .mockImplementation(() => {});
+    try {
+      const result = await withExportProgress(
+        (event) => {
+          if (event.stage === 'ready') throw new Error('ready observer');
+        },
+        async (report) => {
+          renderProgress(1, report, { stage: 'ready' }).update(1);
+          return 'published';
+        },
+      );
+      expect(result).toBe('published');
+      expect(warning).toHaveBeenCalledWith(
+        expect.stringContaining('ready observer'),
+      );
+    } finally {
+      warning.mockRestore();
+    }
+  });
+
   it('parses split/coalesced CRLF records, ignores unknown fields and keeps progress monotonic', () => {
     const callback = vi.fn();
     const progress = renderProgress(20, callback);

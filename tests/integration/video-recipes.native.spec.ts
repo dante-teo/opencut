@@ -199,6 +199,11 @@ test('T48 invalidation follows dependencies, skips unused work and repairs damag
     const manifest = join(cacheDirectory, manifestKey, 'result.json');
     await rm(manifest);
     await mkdir(manifest);
+    const note = join(manifest, 'keep.txt');
+    await writeFile(note, 'unowned manifest data');
+    await assert.rejects(build(), /unowned artifacts/);
+    assert.equal(await readFile(note, 'utf8'), 'unowned manifest data');
+    await rm(note);
     await build();
     assert.deepEqual(materialized(), ['soundtrack:2']);
     assert.equal((await entries(cacheDirectory)).length, 9);

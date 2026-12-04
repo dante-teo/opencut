@@ -232,6 +232,74 @@ test(
 );
 
 test(
+  'the pinned beauty models analyze a synthetic empty scene on the exact source clock',
+  {
+    skip:
+      (!python || !models) && 'Set up the pinned beauty runtime and models.',
+    timeout: 30_000,
+  },
+  async (t) => {
+    const dir = await scratch(t);
+    const source = join(dir, 'empty-scene.mp4');
+    await ffmpeg(
+      '-f',
+      'lavfi',
+      '-i',
+      'color=gray:size=128x96:rate=24000/1001',
+      '-frames:v',
+      '12',
+      '-c:v',
+      'libx264',
+      '-threads',
+      '1',
+      '-pix_fmt',
+      'yuv420p',
+      '-colorspace',
+      'bt709',
+      '-color_primaries',
+      'bt709',
+      '-color_trc',
+      'bt709',
+      source,
+    );
+    const args = [
+      'beauty',
+      'analyze',
+      source,
+      '--recipe-cache',
+      join(dir, 'cache'),
+    ];
+    const [first, second] = await Promise.all([command(args), command(args)]);
+    assert.equal(first.id, second.id);
+    assert.deepEqual([first.cache, second.cache].sort(), ['built', 'hit']);
+    assert.equal(first.summary.frames, 12);
+    assert.deepEqual(first.summary.tracks, []);
+    assert.equal(first.summary.shots.length, 1);
+
+    const [numerator, denominator] = (first.summary.timeBase as string)
+      .split('/')
+      .map(BigInt);
+    const db = new DatabaseSync(first.database, { readOnly: true });
+    try {
+      const frames = db
+        .prepare('SELECT frame, pts FROM frames ORDER BY frame')
+        .all();
+      assert.equal(frames.length, 12);
+      const firstPts = BigInt(Number(frames[0]!.pts));
+      for (const [index, frame] of frames.entries()) {
+        assert.equal(frame.frame, index);
+        assert.equal(
+          (BigInt(Number(frame.pts)) - firstPts) * numerator! * 24000n,
+          BigInt(index) * denominator! * 1001n,
+        );
+      }
+    } finally {
+      db.close();
+    }
+  },
+);
+
+test(
   'local inference, concurrent cache reuse, track binding, preview parity and quality evidence',
   {
     skip:
