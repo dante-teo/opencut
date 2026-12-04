@@ -88,6 +88,67 @@ describe('Rust render kernels', () => {
       BigInt(a.numerator) * offset - 2n * BigInt(a.denominator),
     );
   });
+
+  it('validates retiming and fade spans without rounding at the render boundary', () => {
+    const { validRenderClocks } = nativeKernels();
+    const max = Number.MAX_SAFE_INTEGER;
+    const time = (numerator: number, denominator = 1) => ({
+      numerator,
+      denominator,
+    });
+    const rate = time(30);
+    const fadeOut = { duration: time(1, max), from: 1, to: 0 };
+    const audio = {
+      frameCount: 30,
+      fadeIn: { duration: time(max - 1, max), from: 0, to: 1 },
+      fadeOut,
+    };
+    expect(validRenderClocks([], [audio], rate)).toBe(true);
+    expect(
+      validRenderClocks(
+        [],
+        [{ ...audio, fadeOut: { ...fadeOut, duration: time(2, max) } }],
+        rate,
+      ),
+    ).toBe(false);
+    expect(
+      validRenderClocks(
+        [],
+        [{ ...audio, fadeIn: { ...audio.fadeIn, to: 0.5 } }],
+        rate,
+      ),
+    ).toBe(false);
+    expect(
+      validRenderClocks(
+        [],
+        [{ frameCount: 30, fadeIn: { duration: time(1), from: 0, to: 0.5 } }],
+        rate,
+      ),
+    ).toBe(true);
+
+    const retiming = {
+      timelineStart: time(max - 2, max - 1),
+      timelineEnd: time(max - 1, max),
+      sourceIn: time(0),
+      sourceOut: time(1),
+      speed: time(1, 4),
+    };
+    expect(
+      validRenderClocks([retiming], [{ frameCount: 0, retiming }], rate),
+    ).toBe(true);
+    expect(
+      validRenderClocks([], [{ frameCount: 0, retiming, fadeOut }], rate),
+    ).toBe(false);
+    for (const speed of [
+      time(1, 0),
+      time(1, -1),
+      time(1, 4.5),
+      time(1, 5),
+      time(5),
+    ]) {
+      expect(validRenderClocks([{ ...retiming, speed }], [], rate)).toBe(false);
+    }
+  });
 });
 
 describe('Rust export and revision kernels', () => {

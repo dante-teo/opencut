@@ -346,12 +346,7 @@ export interface VideoTimelineResult {
 }
 
 function validateOptions(options: VideoTimelineOptions): void {
-  const {
-    width,
-    height,
-    frameRate: { numerator, denominator },
-    frameCount,
-  } = options;
+  const { width, height, frameCount } = options;
   const segments = options.segments ?? [];
   if (
     !nativeKernels().validRenderCanvas(options) ||
@@ -384,8 +379,7 @@ function validateOptions(options: VideoTimelineOptions): void {
             !Number.isSafeInteger(clip.frameCount) ||
             clip.frameCount <= 0 ||
             (clip.retiming !== undefined &&
-              (!validRetiming(clip.retiming) ||
-                !validSourceOrigin(clip.retiming))) ||
+              (!clip.retiming || !validSourceOrigin(clip.retiming))) ||
             !Number.isSafeInteger(clip.sourceStartFrame + clip.frameCount) ||
             !Number.isSafeInteger(clip.timelineStartFrame + clip.frameCount) ||
             clip.timelineStartFrame + clip.frameCount > frameCount ||
@@ -418,7 +412,9 @@ function validateOptions(options: VideoTimelineOptions): void {
         clip.sourceStartFrame < 0 ||
         !Number.isSafeInteger(clip.frameCount) ||
         clip.frameCount < (clip.retiming ? 0 : 1) ||
-        (clip.retiming !== undefined && !validRetiming(clip.retiming)) ||
+        clip.retiming === null ||
+        clip.fadeIn === null ||
+        clip.fadeOut === null ||
         !Number.isSafeInteger(clip.sourceStartFrame + clip.frameCount) ||
         clip.timelineStartFrame + clip.frameCount > frameCount ||
         !Number.isFinite(clip.volume) ||
@@ -426,10 +422,9 @@ function validateOptions(options: VideoTimelineOptions): void {
         clip.volume > 1 ||
         typeof clip.muted !== 'boolean' ||
         typeof clip.required !== 'boolean' ||
-        (clip.channelMode !== undefined &&
-          clip.channelMode !== 'mono-center') ||
-        !validAudioFades(clip, numerator, denominator),
-    )
+        (clip.channelMode !== undefined && clip.channelMode !== 'mono-center'),
+    ) ||
+    !validTimelineClocks(options)
   )
     throw new MediaError(
       'Invalid video render plan: use positive integer frame counts, even sides up to 3840 (at most 3840x2160 pixels), 1–120 fps, at most 128 non-subtitle visual or audio clips (or 128 legacy segments), valid transforms and #RRGGBB[AA]/transparent background, and 600 seconds.',
@@ -452,13 +447,6 @@ function seconds(time: Rational): number {
   return time.numerator / time.denominator;
 }
 
-function timeDifference(a: Rational, b: Rational): bigint {
-  return (
-    BigInt(a.numerator) * BigInt(b.denominator) -
-    BigInt(b.numerator) * BigInt(a.denominator)
-  );
-}
-
 function validSourceOrigin(
   retiming: NonNullable<VisualTimelineClip['retiming']>,
 ) {
@@ -469,69 +457,30 @@ function validSourceOrigin(
   );
 }
 
-function validRetiming(timing: RenderTimeMapping): boolean {
-  return (
-    !!timing &&
-    [
-      timing.timelineStart,
-      timing.timelineEnd,
-      timing.sourceIn,
-      timing.sourceOut,
-      timing.speed,
-    ].every(validRational) &&
-    timeDifference(timing.speed, { numerator: 1, denominator: 4 }) >= 0n &&
-    timeDifference(timing.speed, { numerator: 4, denominator: 1 }) <= 0n &&
-    timeDifference(timing.timelineStart, timing.timelineEnd) < 0n &&
-    timeDifference(timing.timelineEnd, { numerator: 600, denominator: 1 }) <=
-      0n &&
-    timeDifference(timing.sourceIn, timing.sourceOut) < 0n
+function validTimelineClocks(options: VideoTimelineOptions) {
+  const picture: RenderTimeMapping[] = [];
+  for (const clip of options.visualClips ?? [])
+    if (clip.retiming) picture.push(clip.retiming);
+  const audio = (options.audioClips ?? []).filter(
+    ({ retiming, fadeIn, fadeOut }) =>
+      retiming !== undefined || fadeIn !== undefined || fadeOut !== undefined,
   );
+  return validateRenderClocks(picture, audio, options.frameRate);
 }
 
-function validAudioFades(
-  {
-    fadeIn,
-    fadeOut,
-    frameCount,
-    retiming,
-  }: NonNullable<VideoTimelineOptions['audioClips']>[number],
-  numerator: number,
-  denominator: number,
-): boolean {
-  const fades = [fadeIn, fadeOut];
-  for (const fade of fades) {
-    if (fade === undefined) continue;
-    if (
-      !validRational(fade?.duration) ||
-      fade.duration.numerator === 0 ||
-      ![fade.from, fade.to].every(
-        (gain) => Number.isFinite(gain) && gain >= 0 && gain <= 1,
-      )
-    )
-      return false;
+function validateRenderClocks(
+  picture: RenderTimeMapping[],
+  audio: AudioRenderClip[],
+  rate: VideoTimelineOptions['frameRate'],
+) {
+  if (!picture.length && !audio.length) return true;
+  try {
+    return nativeKernels().validRenderClocks(picture, audio, rate);
+  } catch {
+    // Preserve the render-plan diagnostic for malformed objects at the
+    // JavaScript boundary, including a missing rational member.
+    return false;
   }
-  const a = BigInt(fadeIn?.duration.numerator ?? 0);
-  const b = BigInt(fadeIn?.duration.denominator ?? 1);
-  const c = BigInt(fadeOut?.duration.numerator ?? 0);
-  const d = BigInt(fadeOut?.duration.denominator ?? 1);
-  const { timelineStart: start, timelineEnd: end } = retiming ?? {};
-  const frames =
-    start && end
-      ? timeDifference(end, start)
-      : BigInt(frameCount) * BigInt(denominator);
-  const rate =
-    start && end
-      ? BigInt(start.denominator) * BigInt(end.denominator)
-      : BigInt(numerator);
-  return (
-    (a * d + c * b) * rate <= frames * b * d &&
-    (!fadeIn ||
-      (fadeIn.from <= fadeIn.to &&
-        (fadeIn.to === 1 || a * rate === frames * b))) &&
-    (!fadeOut ||
-      (fadeOut.from >= fadeOut.to &&
-        (fadeOut.from === 1 || c * rate === frames * d)))
-  );
 }
 
 interface StagedInput {
@@ -910,6 +859,7 @@ async function prepareTimeline(
         }));
   const byOwner = new Map<string, VisualTransition[]>();
   const windows = new Map<string, TransitionRamp[]>();
+  const transitionTimings: RenderTimeMapping[] = [];
   for (const transition of transitions) {
     const [first, second] = transition.layers;
     const ramp = first?.ramp;
@@ -929,9 +879,7 @@ async function prepareTimeline(
       transition.layers.some(
         (layer) =>
           !visualClips.some(({ clipId }) => clipId === layer.clipId) ||
-          (layer.retiming &&
-            (!validRetiming(layer.retiming) ||
-              !validSourceOrigin(layer.retiming))) ||
+          (layer.retiming && !validSourceOrigin(layer.retiming)) ||
           layer.timelineStartFrame !== ramp.startFrame ||
           layer.frameCount !== ramp.endFrame - ramp.startFrame ||
           layer.ramp.startFrame !== ramp.startFrame ||
@@ -944,11 +892,14 @@ async function prepareTimeline(
     owned.push(transition);
     byOwner.set(transition.afterClipId, owned);
     for (const layer of transition.layers) {
+      if (layer.retiming) transitionTimings.push(layer.retiming);
       const ranges = windows.get(layer.clipId) ?? [];
       ranges.push(ramp);
       windows.set(layer.clipId, ranges);
     }
   }
+  if (!validateRenderClocks(transitionTimings, [], frameRate))
+    throw new MediaError('Invalid video transition render plan.');
   let input = 0;
   const inputStart = args.length;
   const registerInput = (filename: string, write: StagedInput['write']) => {

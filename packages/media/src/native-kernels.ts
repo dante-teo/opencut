@@ -1,4 +1,5 @@
-import type { visualGeometry } from '@opencut/shared';
+import type { RenderTimeMapping, visualGeometry } from '@opencut/shared';
+import type { AudioRenderClip } from './audio-graph.js';
 import type {
   DialogueActivity,
   DialogueInterval,
@@ -60,6 +61,14 @@ interface Kernels {
     recipeWorkers: number;
     batchWorkers: number;
   };
+  validRenderClocks(
+    picture: readonly RenderTimeMapping[],
+    audio: readonly Pick<
+      AudioRenderClip,
+      'frameCount' | 'retiming' | 'fadeIn' | 'fadeOut'
+    >[],
+    rate: Time,
+  ): boolean;
   SourceFileWatch: new (
     path: string,
     changed: () => void,

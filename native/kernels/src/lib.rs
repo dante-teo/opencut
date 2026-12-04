@@ -9,5 +9,6 @@ pub mod picture;
 pub mod picture_cache;
 pub mod picture_decode;
 pub mod process_memory;
+pub mod render_clock;
 pub mod timeline;
 pub mod watch;

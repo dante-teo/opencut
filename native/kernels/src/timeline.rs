@@ -14,7 +14,7 @@ pub struct Time {
 }
 
 impl Time {
-    fn compare(self, other: Self) -> std::cmp::Ordering {
+    pub(crate) fn compare(self, other: Self) -> std::cmp::Ordering {
         (i128::from(self.numerator) * i128::from(other.denominator))
             .cmp(&(i128::from(other.numerator) * i128::from(self.denominator)))
     }
