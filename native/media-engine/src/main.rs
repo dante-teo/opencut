@@ -102,7 +102,7 @@ fn media_tool(tool: &str, max_allocation_bytes: Option<u32>) -> Command {
 
 fn process_output<T>(
     mut command: Command,
-    consume: impl FnOnce(ChildStdout) -> Result<T>,
+    consume: impl FnOnce(&mut ChildStdout) -> Result<T>,
 ) -> Result<T> {
     let tool = command.get_program().to_string_lossy().into_owned();
     let output = owned_codec::start(&mut command).map_err(|err| {
@@ -112,12 +112,19 @@ fn process_output<T>(
             format!("Cannot start {tool}: {err}")
         }
     })?;
-    let result = consume(output.expect("piped stdout"));
-    if result.is_err() {
-        owned_codec::stop();
-    }
+    let mut output = output.expect("piped stdout");
+    let value = match consume(&mut output) {
+        Ok(value) => value,
+        Err(error) => {
+            // Reap before closing the pipe. Closing it first lets a blocked
+            // writer report EPIPE and obscure the reader's actual failure.
+            owned_codec::stop();
+            owned_codec::wait()?;
+            return Err(error);
+        }
+    };
+    drop(output);
     let status = owned_codec::wait()?;
-    let value = result?;
     if !status.success() {
         return Err(format!("{tool} failed ({status}).").into());
     }

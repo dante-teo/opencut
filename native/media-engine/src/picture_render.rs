@@ -102,7 +102,7 @@ pub fn render(plan: RenderPlan, allocation: Option<u32>, mut output: impl Write)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
-    crate::process_output(command, |mut progress| {
+    crate::process_output(command, |progress| {
         let mut chunk = [0; 8192];
         loop {
             let read = progress.read(&mut chunk)?;
