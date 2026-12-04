@@ -8,5 +8,6 @@ pub mod luma;
 pub mod picture;
 pub mod picture_cache;
 pub mod picture_decode;
+pub mod process_memory;
 pub mod timeline;
 pub mod watch;

@@ -8,6 +8,7 @@ use std::{
 };
 
 use crate::Result;
+use opencut_process_memory::resident_bytes;
 
 struct Job {
     cancelled: bool,
@@ -114,63 +115,6 @@ pub fn wait_with_limits(limits: Option<Limits>) -> Result<ExitStatus> {
         // the codec is running. The thread can kill only the active child.
         thread::sleep(Duration::from_millis(5));
     }
-}
-
-#[cfg(target_os = "linux")]
-fn resident_bytes(pid: u32) -> io::Result<u64> {
-    let sample = match std::fs::read_to_string(format!("/proc/{pid}/statm")) {
-        Ok(sample) => sample,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
-        Err(error) => return Err(error),
-    };
-    let pages: u64 = sample
-        .split_ascii_whitespace()
-        .nth(1)
-        .and_then(|value| value.parse().ok())
-        .ok_or_else(|| io::Error::other("Invalid process resident size."))?;
-    let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    u64::try_from(page_size)
-        .ok()
-        .and_then(|size| pages.checked_mul(size))
-        .ok_or_else(|| io::Error::other("Invalid process page size."))
-}
-
-#[cfg(target_os = "macos")]
-fn resident_bytes(pid: u32) -> io::Result<u64> {
-    use std::{
-        mem::{MaybeUninit, size_of},
-        os::raw::c_void,
-    };
-
-    let mut task = MaybeUninit::<libc::proc_taskinfo>::uninit();
-    let size = size_of::<libc::proc_taskinfo>() as libc::c_int;
-    let received = unsafe {
-        libc::proc_pidinfo(
-            pid as libc::pid_t,
-            libc::PROC_PIDTASKINFO,
-            0,
-            task.as_mut_ptr().cast::<c_void>(),
-            size,
-        )
-    };
-    if received == size {
-        Ok(unsafe { task.assume_init() }.pti_resident_size)
-    } else {
-        let error = io::Error::last_os_error();
-        if received == 0 && error.raw_os_error() == Some(libc::ESRCH) {
-            return Ok(0);
-        }
-        Err(io::Error::other(format!(
-            "Cannot read RSS for process {pid}: {error}"
-        )))
-    }
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn resident_bytes(_: u32) -> io::Result<u64> {
-    Err(io::Error::other(
-        "Recipe memory sampling requires Linux or macOS.",
-    ))
 }
 
 #[cfg(unix)]

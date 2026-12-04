@@ -45,6 +45,10 @@ type RenderCanvas = {
 };
 
 interface Kernels {
+  sampleProcessMemory(
+    pids: readonly number[],
+    groups: readonly number[],
+  ): Promise<number>;
   SourceFileWatch: new (
     path: string,
     changed: () => void,

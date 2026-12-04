@@ -6,6 +6,10 @@ import { runMediaTool } from './process.js';
 import { withRenderBudget } from './render-budget.js';
 
 vi.mock('node:child_process', () => ({ execFile: vi.fn() }));
+const sampleProcessMemory = vi.hoisted(() => vi.fn<() => Promise<number>>());
+vi.mock('./native-kernels.js', () => ({
+  nativeKernels: () => ({ sampleProcessMemory }),
+}));
 const end = vi.fn();
 
 function respond(error: Error | null, stdout = '', stderr = ''): void {
@@ -204,16 +208,23 @@ describe('render subprocess lifecycle', () => {
         const cause = Object.assign(new Error(`spawn sampler ${code}`), {
           code,
         });
-        vi.mocked(execFile).mockImplementationOnce((...args: unknown[]) => {
-          if (code === 'EPERM') throw cause;
-          const callback = args[3] as (
-            error: Error,
-            output: string,
-            diagnostic: string,
-          ) => void;
-          setImmediate(() => callback(cause, '', ''));
-          return {} as ChildProcess;
-        });
+        if (process.platform === 'linux') {
+          if (code === 'EPERM')
+            sampleProcessMemory.mockImplementationOnce(() => {
+              throw cause;
+            });
+          else sampleProcessMemory.mockRejectedValueOnce(cause);
+        } else
+          vi.mocked(execFile).mockImplementationOnce((...args: unknown[]) => {
+            if (code === 'EPERM') throw cause;
+            const callback = args[3] as (
+              error: Error,
+              output: string,
+              diagnostic: string,
+            ) => void;
+            setImmediate(() => callback(cause, '', ''));
+            return {} as ChildProcess;
+          });
         const render = withRenderBudget(limits, () =>
           runMediaTool('ffmpeg', []),
         );
@@ -243,24 +254,21 @@ describe('render subprocess lifecycle', () => {
       vi.useFakeTimers();
       try {
         const child = pending();
-        vi.mocked(execFile).mockImplementation((...args: unknown[]) => {
-          const callback = args[3] as (
-            error: Error | null,
-            output: string,
-            diagnostic: string,
-          ) => void;
-          const exited = vi.mocked(execFile).mock.calls.length === 2;
-          if (process.platform === 'darwin')
+        if (process.platform === 'linux') {
+          sampleProcessMemory
+            .mockResolvedValueOnce(0)
+            .mockResolvedValueOnce(2048);
+        } else
+          vi.mocked(execFile).mockImplementation((...args: unknown[]) => {
+            const callback = args[3] as (
+              error: Error | null,
+              output: string,
+              diagnostic: string,
+            ) => void;
+            const exited = vi.mocked(execFile).mock.calls.length === 2;
             callback(null, exited ? '0' : '2048', '');
-          else if (exited)
-            callback(
-              Object.assign(new Error('ps exited'), { code: 1 }),
-              '',
-              '',
-            );
-          else callback(null, '2', '');
-          return {} as ChildProcess;
-        });
+            return {} as ChildProcess;
+          });
         const render = withRenderBudget(limits, () => runMediaTool(tool, []));
         const outcome = render.catch((error: unknown) => error);
         await vi.advanceTimersByTimeAsync(50);
@@ -282,15 +290,20 @@ describe('render subprocess lifecycle', () => {
     vi.useFakeTimers();
     try {
       const child = pending();
-      vi.mocked(execFile).mockImplementationOnce((...args: unknown[]) => {
-        const callback = args[3] as (
-          error: Error | null,
-          output: string,
-          diagnostic: string,
-        ) => void;
-        callback(null, 'invalid', '');
-        return {} as ChildProcess;
-      });
+      if (process.platform === 'linux') {
+        sampleProcessMemory.mockRejectedValueOnce(
+          new Error('Invalid RSS sample.'),
+        );
+      } else
+        vi.mocked(execFile).mockImplementationOnce((...args: unknown[]) => {
+          const callback = args[3] as (
+            error: Error | null,
+            output: string,
+            diagnostic: string,
+          ) => void;
+          callback(null, 'invalid', '');
+          return {} as ChildProcess;
+        });
       const render = withRenderBudget(limits, () => runMediaTool('ffmpeg', []));
       const outcome = render.catch((error: unknown) => error);
       await vi.advanceTimersByTimeAsync(50);

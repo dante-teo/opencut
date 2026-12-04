@@ -35,7 +35,7 @@ def make_projects(cases):
     frames = 30 * 480
     if "spectrum" in cases:
         ffmpeg("-f", "lavfi", "-i", "sine=f=221:sample_rate=48000:d=480", "tōne.wav")
-    if "render" in cases:
+    if "render" in cases or "render-process-starts" in cases:
         ffmpeg(
             "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30000/1001:d=3",
             "-threads", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "plate.mp4",
@@ -341,6 +341,32 @@ def watch_idle_benchmark(entry, work, runs):
     return rows
 
 
+def render_process_starts(entry, work, runs):
+    if platform.system() != "Linux" or not shutil.which("strace"):
+        return {"skipped": "Render process counts require Linux and strace."}
+    rows = []
+    for i in range(runs):
+        trace = work / f"render-execs-{i}.trace"
+        output = work / f"render-execs-{i}.mp4"
+        result = subprocess.run([
+            "strace", "-f", "-qq", "-e", "trace=execve", "-o", str(trace),
+            "node", str(entry), "render", "media.video.ts", "--encoder", "software",
+            "--quality", "fast", "--width", "1920", "--height", "1080",
+            "--output", str(output), "--json",
+        ], capture_output=True, text=True, timeout=60)
+        if result.returncode:
+            if "ptrace" in result.stderr and "Operation not permitted" in result.stderr:
+                return {"skipped": "The execution environment denied ptrace."}
+            raise RuntimeError(result.stderr)
+        execs = [line for line in trace.read_text().splitlines() if "execve(\"" in line]
+        rows.append({
+            "execveCalls": len(execs),
+            "rssSamplerStarts": sum('execve("/bin/ps",' in line for line in execs),
+            "picture": ffmpeg("-i", str(output), "-map", "0:v:0", "-f", "hash", "-").decode().strip(),
+        })
+    return rows
+
+
 def benchmark(entry, repeats, work, cases):
     measure = runpy.run_path(str(ROOT / "tests/reference-motion/measure.py"))["run"]
     scratch = work / "scratch"
@@ -403,6 +429,8 @@ def benchmark(entry, repeats, work, cases):
         rows["picture-selection"] = picture_selection_benchmark(work, repeats)
     if "watch-idle" in cases:
         rows["watch-idle"] = watch_idle_benchmark(entry, work, repeats)
+    if "render-process-starts" in cases:
+        rows["render-process-starts"] = render_process_starts(entry, work, repeats)
     fixtures = {}
     for name in ("tōne.wav", "plate.mp4", "long.mp4", "spectrum.video.ts", "media.video.ts",
                  "authoring.video.ts", "local.ts", "maximum.video.ts", "embedded.mp4"):
@@ -425,7 +453,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, default=ROOT / "apps/cli/dist/index.js")
     parser.add_argument("--runs", type=int, default=3)
-    parser.add_argument("--case", action="append", choices=(*CASES, "watch-idle"),
+    parser.add_argument("--case", action="append", choices=(*CASES, "watch-idle", "render-process-starts"),
                         help="Select a workload. Repeat to run several (default: all).")
     args = parser.parse_args()
     if args.runs < 1:
