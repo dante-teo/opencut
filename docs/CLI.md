@@ -1474,6 +1474,7 @@ a different checkout or an unpacked release with `--cli`.
 python3 scripts/media-engine-benchmark.py --runs 3
 python3 scripts/media-engine-benchmark.py --runs 3 --cli /path/to/other/dist/index.js
 python3 scripts/media-engine-benchmark.py --case watch-idle --runs 3
+python3 scripts/media-engine-benchmark.py --case live-timeline --runs 3
 python3 scripts/media-engine-benchmark.py --case render-cancellation --runs 3
 ```
 
@@ -1486,6 +1487,8 @@ that require packages or capabilities absent from that build report a skip.
 
 The idle watch case uses Linux and strace to count source stat calls while
 a synthetic project with local imports sits ready in Live Preview.
+The `live-timeline` case times projection of 128 clips and 20,000 subtitles
+at 60000/1001 fps. It hashes the resulting display timeline across repetitions.
 The `render-process-starts` case uses strace to count tool starts and
 temporary picture-plan file traffic independently of the timed runs.
 It also counts bytes transferred by read, write, and copy calls on files

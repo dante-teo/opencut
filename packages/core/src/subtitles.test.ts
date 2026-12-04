@@ -12,6 +12,8 @@ import {
   serializeSubtitles,
   subtitleLanes,
 } from './index.js';
+import { parseVideoDefinition } from './video-definition.js';
+import { liveTimeline } from './video-live.js';
 
 const ms = (numerator: number) => ({ numerator, denominator: 1000 });
 const fixtures = (format: 'srt' | 'vtt') =>
@@ -263,6 +265,41 @@ describe('subtitle evaluation', () => {
       }
       expect(subtitleLanes(cues)).toEqual(expected);
     }
+  });
+
+  it('projects Live Preview subtitle lanes onto rational half-open frame boundaries', () => {
+    const frameRate = { numerator: 30_000, denominator: 1001 };
+    const canvas = { width: 1080, height: 1920, frameRate };
+    const project = createProject({ name: 'Live captions', settings: canvas });
+    const cues = [
+      { id: 'first', text: 'First', start: ms(0), end: ms(103) },
+      { id: 'overlap', text: 'Overlap', start: ms(65), end: ms(112) },
+      { id: 'touching', text: 'Touching', start: ms(103), end: ms(145) },
+      { id: 'short', text: 'Short', start: ms(145), end: ms(146) },
+      {
+        id: 'long',
+        text: 'Long exact boundary',
+        start: { numerator: 15_000 * 1001, denominator: 30_000 },
+        end: { numerator: 15_002 * 1001, denominator: 30_000 },
+      },
+    ];
+    project.subtitles = { style: {}, cues };
+    const definition = parseVideoDefinition({ canvas, tracks: [] });
+    const { frameCount, tracks } = liveTimeline(project, definition);
+    expect(frameCount).toBe(15_002);
+    expect(
+      tracks.map(({ items }) =>
+        items.map(({ id, start, end }) => [id, start, end]),
+      ),
+    ).toEqual([
+      [
+        ['subtitle:first', 0, 4],
+        ['subtitle:touching', 4, 5],
+        ['subtitle:short', 5, 5],
+        ['subtitle:long', 15_000, 15_002],
+      ],
+      [['subtitle:overlap', 2, 4]],
+    ]);
   });
 
   it('resolves overlapping cue layers on half-open boundaries and samples only at render time', () => {

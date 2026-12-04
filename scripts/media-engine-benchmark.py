@@ -315,6 +315,44 @@ console.log(JSON.stringify({ samplesMs, sha256: hash.digest('hex') }));
     return rows
 
 
+def live_timeline_benchmark(entry, work, runs):
+    make_maximum_timeline(work)
+    script = work / "live-timeline.mjs"
+    script.write_text("""
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { compileVideo } from """ + benchmark_module(entry, "sdk") + """;
+import { liveTimeline } from """ + benchmark_module(entry, "core", "video-live.js") + """;
+
+const { project, definition } = await compileVideo('maximum.video.ts', {
+  preview: true,
+  processing: { cacheDirectory: 'live-timeline-cache' },
+});
+const samplesMs = [];
+const hashes = new Set();
+for (let i = 0; i < 16; i++) {
+  const started = performance.now();
+  const timeline = liveTimeline(project, definition);
+  samplesMs.push(performance.now() - started);
+  assert.equal(timeline.frameCount, 35964);
+  const subtitles = timeline.tracks.filter(({ kind }) => kind === 'subtitle');
+  assert.equal(subtitles.length, 1);
+  assert.equal(subtitles[0].items.length, 20000);
+  assert.equal(subtitles[0].items.at(-1).end, 20000);
+  hashes.add(createHash('sha256').update(JSON.stringify(timeline)).digest('hex'));
+}
+assert.equal(hashes.size, 1);
+console.log(JSON.stringify({ samplesMs, sha256: [...hashes][0] }));
+""", encoding="utf-8")
+    rows = []
+    for _ in range(runs):
+        row = json.loads(subprocess.check_output(["node", str(script)]))
+        row["warmMedianMs"] = statistics.median(row["samplesMs"][1:])
+        row["warmP95Ms"] = statistics.quantiles(row["samplesMs"][1:], n=100, method="inclusive")[94]
+        rows.append(row)
+    return rows
+
+
 def embedded_benchmark(entry, work, runs):
     source = work / "embedded.mp4"
     ffmpeg(
@@ -650,7 +688,8 @@ def benchmark(entry, repeats, work, cases):
                 raise RuntimeError(f"Render cancellation did not stop cleanly: {result}")
             rows.setdefault("render-cancellation", []).append(result)
     for case, measure in (("authoring", authoring_benchmark), ("planning", planning_benchmark),
-                          ("timeline-samples", timeline_sample_benchmark), ("embedded", embedded_benchmark),
+                          ("timeline-samples", timeline_sample_benchmark), ("live-timeline", live_timeline_benchmark),
+                          ("embedded", embedded_benchmark),
                           ("picture-selection", picture_selection_benchmark)):
         if case in cases:
             try:
@@ -688,7 +727,7 @@ def main():
     parser.add_argument("--cli", type=Path, default=ROOT / "apps/cli/dist/index.js")
     parser.add_argument("--source-revision", help="Git commit of a CLI built from a source archive.")
     parser.add_argument("--runs", type=int, default=3)
-    parser.add_argument("--case", action="append", choices=(*CASES, "timeline-samples", "watch-idle",
+    parser.add_argument("--case", action="append", choices=(*CASES, "timeline-samples", "live-timeline", "watch-idle",
                         "render-process-starts", "render-cancellation", "held-transform", "held-overlay",
                         "portrait-render", "codec-waits", "asset-probes"),
                         help="Select a workload. Repeat to run several (default: core workloads).")

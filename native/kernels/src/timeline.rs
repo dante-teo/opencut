@@ -248,8 +248,12 @@ pub struct SubtitlePlacement {
 
 #[napi]
 pub fn place_subtitle_cues(cues: Vec<ClipInterval>) -> Result<Vec<SubtitlePlacement>> {
+    subtitle_placements(&cues)
+}
+
+fn subtitle_placements(cues: &[ClipInterval]) -> Result<Vec<SubtitlePlacement>> {
     let mut events = Vec::with_capacity(cues.len() * 2);
-    for (cue, interval) in cues.into_iter().enumerate() {
+    for (cue, interval) in cues.iter().enumerate() {
         if !interval.start.is_safe()
             || !interval.end.is_safe()
             || !interval.start.compare(interval.end).is_lt()
@@ -301,6 +305,40 @@ pub fn place_subtitle_cues(cues: Vec<ClipInterval>) -> Result<Vec<SubtitlePlacem
         }
     }
     Ok(placements)
+}
+
+#[napi(object)]
+pub struct SubtitleDisplayFrames {
+    pub cue: u32,
+    pub lane: u32,
+    pub start_frame: f64,
+    pub end_frame: f64,
+}
+
+/// Assign display lanes on exact times before projecting to half-open frames.
+#[napi]
+pub fn plan_subtitle_display_frames(
+    cues: Vec<ClipInterval>,
+    rate: Time,
+) -> Result<Vec<SubtitleDisplayFrames>> {
+    if !rate.is_safe() || rate.numerator == 0 || cues.len() > 20_000 {
+        return Err(Error::new(
+            Status::InvalidArg,
+            "Invalid subtitle display clock.",
+        ));
+    }
+    subtitle_placements(&cues)?
+        .into_iter()
+        .map(|SubtitlePlacement { cue, lane, .. }| {
+            let interval = &cues[cue as usize];
+            Ok(SubtitleDisplayFrames {
+                cue,
+                lane,
+                start_frame: position(interval.start, rate)?.ceil,
+                end_frame: position(interval.end, rate)?.ceil,
+            })
+        })
+        .collect()
 }
 
 #[napi(object)]

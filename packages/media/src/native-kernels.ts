@@ -403,6 +403,10 @@ interface Kernels {
   placeSubtitleCues(
     cues: Interval<Time>[],
   ): { cue: number; group: number; lane: number }[];
+  planSubtitleDisplayFrames(
+    cues: Interval<Time>[],
+    rate: Time,
+  ): { cue: number; lane: number; startFrame: number; endFrame: number }[];
   TimelineTrack: new (
     clips: Interval<Time>[],
     transitions: Interval<number>[],
