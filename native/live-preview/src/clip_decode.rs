@@ -26,6 +26,7 @@ pub type Reply = Result<Option<Vec<u8>>, Failure>;
 pub struct ClipDecodes {
     thumbnails: Arc<Semaphore>,
     waveforms: Arc<Semaphore>,
+    thumbnail_indexes: Arc<thumbnail::ThumbnailIndexes>,
     stopping: watch::Sender<bool>,
 }
 
@@ -34,6 +35,7 @@ impl Default for ClipDecodes {
         Self {
             thumbnails: Arc::new(Semaphore::new(THUMBNAILS as usize)),
             waveforms: Arc::new(Semaphore::new(WAVEFORMS as usize)),
+            thumbnail_indexes: Arc::default(),
             stopping: watch::channel(false).0,
         }
     }
@@ -54,6 +56,7 @@ impl ClipDecodes {
             }
         };
         let (reply, result) = oneshot::channel();
+        let thumbnail_indexes = self.thumbnail_indexes.clone();
         // The task owns the slot and pinned source until every child has stopped,
         // including if the HTTP future is dropped during a decode.
         tokio::spawn(async move {
@@ -64,7 +67,7 @@ impl ClipDecodes {
             };
             let result = match &lease.source {
                 ClipPreviewSource::Thumbnail(source, time) => {
-                    thumbnail::decode(&mut job, source, *time).await
+                    thumbnail::decode(&mut job, &thumbnail_indexes, source, *time).await
                 }
                 ClipPreviewSource::Waveform(source, seek, duration) => {
                     waveform::decode(&mut job, source, *seek, *duration).await
@@ -98,6 +101,16 @@ pub struct DecodeJob {
 }
 
 impl DecodeJob {
+    pub async fn until<T>(&mut self, work: impl Future<Output = T>) -> Result<T, Failure> {
+        tokio::select! {
+            biased;
+            _ = self.reply.closed() => Err(Failure::Cancelled),
+            _ = self.shutdown.wait_for(|&stopping| stopping) => Err(Failure::Cancelled),
+            _ = sleep_until(self.deadline) => Err(Failure::Deadline),
+            result = work => Ok(result),
+        }
+    }
+
     pub async fn capture(&mut self, command: Command, max: usize) -> Result<Vec<u8>, Failure> {
         self.read(command, |stdout| async move {
             let mut output = Vec::new();
@@ -151,20 +164,17 @@ impl DecodeJob {
             .map_err(|_| Failure::Codec)?;
         let group = child.id().expect("a newly spawned child has a process id") as i32;
         let stdout = child.stdout.take().expect("the codec stdout is piped");
-        let result = tokio::select! {
-            biased;
-            _ = self.reply.closed() => Err(Failure::Cancelled),
-            _ = self.shutdown.wait_for(|&stopping| stopping) => Err(Failure::Cancelled),
-            _ = sleep_until(self.deadline) => Err(Failure::Deadline),
-            result = async {
+        let result = self
+            .until(async {
                 let output = read(stdout).await.map_err(|_| Failure::Codec)?;
                 if child.wait().await.map_err(|_| Failure::Codec)?.success() {
                     Ok(output)
                 } else {
                     Err(Failure::Codec)
                 }
-            } => result,
-        };
+            })
+            .await
+            .and_then(|result| result);
         if result.is_err() && child.id().is_some() {
             // The group belongs to this job and the leader has yet to be reaped.
             unsafe { libc::kill(-group, libc::SIGKILL) };

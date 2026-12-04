@@ -4,14 +4,72 @@ use crate::{
     model::{ThumbnailSampling, ThumbnailSource, ThumbnailTime},
 };
 use opencut_media_clock::{PresentationClock, format_micros, seek_before_tick};
-use tokio::process::Command;
+use std::{
+    collections::VecDeque,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
+use tokio::{process::Command, sync::Mutex as AsyncMutex};
+
+const MAX_SOURCES: usize = 32;
+const MAX_WINDOWS: usize = 4;
+const MAX_TICKS: usize = 512;
+
+type Windows = Arc<AsyncMutex<VecDeque<Vec<i64>>>>;
+
+struct SourceIndex {
+    path: PathBuf,
+    stream: u32,
+    windows: Windows,
+}
+
+#[derive(Default)]
+pub struct ThumbnailIndexes(Mutex<VecDeque<SourceIndex>>);
+
+impl ThumbnailIndexes {
+    fn windows(&self, source: &ThumbnailSource) -> Windows {
+        // This private path names one immutable source for all revisions
+        // that still hold a lease on it.
+        let mut entries = self.0.lock().unwrap();
+        if let Some(index) = entries
+            .iter()
+            .position(|entry| entry.path == source.path && entry.stream == source.stream)
+        {
+            let entry = entries.remove(index).unwrap();
+            let windows = entry.windows.clone();
+            entries.push_back(entry);
+            return windows;
+        }
+        let windows = Arc::default();
+        if entries.len() == MAX_SOURCES {
+            let Some(index) = entries
+                .iter()
+                .position(|entry| Arc::strong_count(&entry.windows) == 1)
+            else {
+                return windows;
+            };
+            entries.remove(index);
+        }
+        entries.push_back(SourceIndex {
+            path: source.path.clone(),
+            stream: source.stream,
+            windows: windows.clone(),
+        });
+        windows
+    }
+}
 
 fn origin_micros(seconds: f64) -> Option<i64> {
     let micros = (seconds * 1_000_000.0).round();
     (micros.abs() <= ((1u64 << 53) - 1) as f64).then_some(micros as i64)
 }
 
-pub async fn decode(job: &mut DecodeJob, source: &ThumbnailSource, time: ThumbnailTime) -> Reply {
+pub async fn decode(
+    job: &mut DecodeJob,
+    indexes: &ThumbnailIndexes,
+    source: &ThumbnailSource,
+    time: ThumbnailTime,
+) -> Reply {
     let (seek, tick) = match &source.sampling {
         ThumbnailSampling::Still => (0, None),
         ThumbnailSampling::Video {
@@ -32,7 +90,7 @@ pub async fn decode(job: &mut DecodeJob, source: &ThumbnailSource, time: Thumbna
             else {
                 return Ok(None);
             };
-            let Some(tick) = covering_frame(job, source, clock, container).await? else {
+            let Some(tick) = covering_frame(job, indexes, source, clock, container).await? else {
                 return Ok(None);
             };
             let Some(seek) = seek_before_tick(tick, time_base, container) else {
@@ -46,21 +104,84 @@ pub async fn decode(job: &mut DecodeJob, source: &ThumbnailSource, time: Thumbna
 
 async fn covering_frame(
     job: &mut DecodeJob,
+    indexes: &ThumbnailIndexes,
     source: &ThumbnailSource,
     clock: PresentationClock,
     container: i64,
 ) -> Result<Option<i64>, Failure> {
+    let windows = indexes.windows(source);
+    let mut windows = job.until(windows.lock()).await?;
+    let target = clock.covering_tick;
+    if let Some(tick) = windows
+        .iter()
+        .rev()
+        .find_map(|ticks| cached_covering(ticks, target))
+    {
+        return Ok(Some(tick));
+    }
     let start = clock.target_micros.saturating_sub(1_000_000);
     let start = (start > container).then_some(start);
     let end = clock.target_micros.saturating_add(1_000_001);
-    let frame = probe_covering(job, source, start, end, clock.covering_tick).await?;
-    if frame.is_none() && start.is_some() {
+    let mut frames = probe_covering(job, source, start, end, target).await?;
+    if frames.covering.is_none() && start.is_some() {
         // A seek within a VFR gap can land on the next keyframe. Inspect from
         // the input head when the near probe returned no covering tick.
-        probe_covering(job, source, None, end, clock.covering_tick).await
-    } else {
-        Ok(frame)
+        frames = probe_covering(job, source, None, end, target).await?;
     }
+    if frames.ordered.len() >= 2 {
+        if windows.len() == MAX_WINDOWS {
+            windows.pop_front();
+        }
+        windows.push_back(frames.ordered);
+    }
+    Ok(frames.covering)
+}
+
+fn cached_covering(ticks: &[i64], target: i64) -> Option<i64> {
+    // The last observed tick is the exclusive guard. Without another
+    // observed timestamp, the probe cannot establish coverage after it.
+    if target >= *ticks.last()? {
+        return None;
+    }
+    let index = ticks
+        .partition_point(|&tick| tick <= target)
+        .checked_sub(1)?;
+    Some(ticks[index])
+}
+
+struct ObservedFrames {
+    covering: Option<i64>,
+    ordered: Vec<i64>,
+}
+
+fn observed_frames(output: &str, target: i64) -> ObservedFrames {
+    let mut covering = None;
+    let mut ordered = Vec::new();
+    let mut reusable = true;
+    for line in output.lines().filter(|line| !line.trim().is_empty()) {
+        let tick = line
+            .split(',')
+            .next()
+            .and_then(|value| value.parse::<i64>().ok())
+            .filter(|tick| tick.unsigned_abs() < (1u64 << 53));
+        if let Some(tick) = tick {
+            if tick <= target {
+                covering = covering.max(Some(tick));
+            }
+            if reusable
+                && ordered.len() < MAX_TICKS
+                && ordered.last().is_none_or(|&last| last < tick)
+            {
+                ordered.push(tick);
+                continue;
+            }
+        }
+        reusable = false;
+    }
+    if !reusable {
+        ordered.clear();
+    }
+    ObservedFrames { covering, ordered }
 }
 
 async fn probe_covering(
@@ -69,7 +190,7 @@ async fn probe_covering(
     start: Option<i64>,
     end: i64,
     target: i64,
-) -> Result<Option<i64>, Failure> {
+) -> Result<ObservedFrames, Failure> {
     let mut command = Command::new("ffprobe");
     command
         .args([
@@ -97,12 +218,8 @@ async fn probe_covering(
         ])
         .arg(&source.path);
     let output = job.capture(command, 4 * 1024 * 1024).await?;
-    Ok(std::str::from_utf8(&output)
-        .map_err(|_| Failure::Codec)?
-        .lines()
-        .filter_map(|line| line.split(',').next()?.parse::<i64>().ok())
-        .filter(|&tick| tick <= target && tick.unsigned_abs() < (1u64 << 53))
-        .max())
+    let text = std::str::from_utf8(&output).map_err(|_| Failure::Codec)?;
+    Ok(observed_frames(text, target))
 }
 
 async fn decode_jpeg(
@@ -161,4 +278,25 @@ async fn decode_jpeg(
         return Err(Failure::Codec);
     }
     Ok(Some(output))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_reuses_ordered_ticks_inside_the_verified_window() {
+        let frames = observed_frames("-30,\n\n-25\n0\n7\n", -1);
+        assert_eq!(frames.covering, Some(-25));
+        assert_eq!(cached_covering(&frames.ordered, -31), None);
+        assert_eq!(cached_covering(&frames.ordered, -25), Some(-25));
+        assert_eq!(cached_covering(&frames.ordered, 6), Some(0));
+        assert_eq!(cached_covering(&frames.ordered, 7), None);
+
+        for probe in ["-30\n-25\n-25\n7", "-30\nN/A\n-25\n7"] {
+            let frames = observed_frames(probe, 0);
+            assert_eq!(frames.covering, Some(-25));
+            assert!(frames.ordered.is_empty());
+        }
+    }
 }

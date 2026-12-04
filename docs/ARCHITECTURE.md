@@ -178,7 +178,10 @@ revisions that use the same pinned source, stream, and sample or range.
 
 The thumbnail decoder uses the same exact presentation clock as embedded
 video. It requests the covering tick on the selected stream and checks from
-the source start if seeking into a gap returns a later frame. The waveform
+the source start if seeking into a gap returns a later frame. Nearby
+thumbnails of the same pinned stream share a bounded presentation index.
+Each window ends at its last verified tick, which serves as the exclusive
+guard. Requests outside that coverage trigger a new probe. The waveform
 decoder reads stereo audio at 48 kHz over the trimmed source range and keeps
 the largest sample magnitude across both channels in each display bin.
 Thumbnail and waveform requests have separate concurrency limits and timeouts.

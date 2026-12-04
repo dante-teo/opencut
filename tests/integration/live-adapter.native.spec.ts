@@ -149,6 +149,93 @@ test(
 );
 
 test(
+  'Live Preview shares a presentation probe for nearby source thumbnails',
+  { timeout: 30_000 },
+  async (t) => {
+    await mkdir(fixtureDirectory, { recursive: true });
+    const directory = await mkdtemp(
+      join(fixtureDirectory, 'live-thumbnail-index-'),
+    );
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    ffmpeg([
+      '-f',
+      'lavfi',
+      '-i',
+      'color=red:s=128x72:r=24:d=2',
+      '-vf',
+      "drawbox=c=lime:t=fill:enable='between(n,8,17)',drawbox=c=blue:t=fill:enable='gte(n,18)'",
+      '-g',
+      '24',
+      '-bf',
+      '2',
+      '-c:v',
+      'libx264',
+      join(directory, 'input.mp4'),
+    ]);
+    const file = join(directory, 'edit.video.ts');
+    await writeFile(
+      file,
+      `export default {
+    canvas: {width: 128, height: 72, frameRate: 24, durationFrames: 24},
+    assets: {video: {kind: 'video', path: 'input.mp4'}},
+    tracks: [{type: 'video', clips: [{id: 'shot', asset: 'video', at: 0, sourceOut: 24}]}]
+  };`,
+    );
+    const { stdout } = await promisify(execFile)('which', ['ffprobe']);
+    const probes = join(directory, 'probes');
+    await writeFile(probes, '');
+    await writeFile(
+      join(directory, 'ffprobe'),
+      `#!/bin/sh
+for argument do
+  if [ "$argument" = -read_intervals ]; then
+    printf 'probe\\n' >> "$OPENCUT_TEST_THUMBNAIL_PROBES"
+    break
+  fi
+done
+exec "$OPENCUT_TEST_FFPROBE" "$@"
+`,
+      { mode: 0o755 },
+    );
+    const url = await thumbnailService(t, file, 'clip:shot', {
+      ...process.env,
+      PATH: [directory, process.env.PATH ?? ''].join(delimiter),
+      OPENCUT_TEST_THUMBNAIL_PROBES: probes,
+      OPENCUT_TEST_FFPROBE: stdout.trim(),
+    });
+    const expectedChannel = [0, 1, 2];
+    await Promise.all(
+      [2, 0, 1].map(async (slot) => {
+        const response = await fetch(url.replace(/\/1$/, `/${slot}`), {
+          signal: AbortSignal.timeout(10_000),
+        });
+        assert.equal(response.status, 200);
+        const rgb = ffmpeg(
+          [
+            '-i',
+            'pipe:0',
+            '-vf',
+            'scale=1:1',
+            '-pix_fmt',
+            'rgb24',
+            '-f',
+            'rawvideo',
+            'pipe:1',
+          ],
+          Buffer.from(await response.arrayBuffer()),
+        );
+        for (const [channel, value] of rgb.entries())
+          assert.ok(
+            channel === expectedChannel[slot] ? value > 230 : value < 30,
+            `Slot ${slot} was [${[...rgb]}].`,
+          );
+      }),
+    );
+    assert.equal(await readFile(probes, 'utf8'), 'probe\n');
+  },
+);
+
+test(
   'a Linux thumbnail codec stops when the preview service is killed',
   {
     skip: process.platform !== 'linux',
