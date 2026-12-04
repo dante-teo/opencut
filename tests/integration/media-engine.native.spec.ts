@@ -571,3 +571,152 @@ if (mode === 'write') {
   }
   assert.equal((await stat(output)).size, 48 * 1024);
 });
+
+test('native recipe pipeline pairs scene timing with lossless frames and reaps every stage', async (t) => {
+  await mkdir(fixtureDirectory, { recursive: true });
+  const directory = await mkdtemp(join(fixtureDirectory, 'recipe-pipeline-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const worker = join(directory, 'worker.mjs');
+  const timing = join(directory, 'timing');
+  const starts = join(directory, 'starts');
+  const output = join(directory, 'encoded.mkv');
+  const realFfmpeg = execFileSync('which', ['ffmpeg'], {
+    encoding: 'utf8',
+  }).trim();
+  await writeFile(
+    join(directory, 'ffmpeg'),
+    `#!/bin/sh
+echo "$$" >> "$OPENCUT_TEST_RECIPE_STARTS"
+exec "$OPENCUT_TEST_FFMPEG" "$@"
+`,
+    { mode: 0o755 },
+  );
+  await writeFile(
+    worker,
+    `import { appendFileSync, createReadStream, writeFileSync } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
+const [mode, timing] = process.argv.slice(2);
+appendFileSync(process.env.OPENCUT_TEST_RECIPE_STARTS, process.pid + '\\n');
+if (mode === 'fail') process.exit(42);
+if (mode === 'hold') setInterval(() => {}, 1000);
+else {
+  let metadata = '';
+  const source = createReadStream('', { fd: 3, encoding: 'utf8' });
+  await Promise.all([
+    (async () => { for await (const chunk of source) metadata += chunk; })(),
+    pipeline(process.stdin, process.stdout),
+  ]);
+  writeFileSync(timing, metadata);
+}
+`,
+  );
+  const [release, protocol] = execFileSync(engine, ['--protocol'], {
+    encoding: 'utf8',
+  })
+    .trim()
+    .split(' ');
+  const source = ['-f', 'lavfi', '-i', 'testsrc2=s=64x32:r=24:d=0.5'];
+  const raw = ['-threads:v', '1', '-f', 'rawvideo', 'pipe:1'];
+  for (const mode of ['pass', 'fail', 'hold']) {
+    const destination =
+      mode === 'pass' ? output : join(directory, `${mode}.mkv`);
+    await writeFile(starts, '');
+    const child = spawn(
+      engine,
+      [
+        '--job',
+        JSON.stringify({
+          protocol: Number(protocol),
+          release,
+          job: {
+            kind: 'recipePipeline',
+            pipeline: {
+              decoder: [
+                '-v',
+                'error',
+                ...source,
+                '-vf',
+                "scdet,metadata=mode=print:key=lavfi.scd.score:file='pipe\\:3':direct=1",
+                ...raw,
+              ],
+              worker: {
+                executable: process.execPath,
+                args: [worker, mode, timing],
+              },
+              encoder: [
+                '-v',
+                'error',
+                '-f',
+                'rawvideo',
+                '-pix_fmt',
+                'yuv420p',
+                '-s',
+                '64x32',
+                '-r',
+                '24',
+                '-i',
+                'pipe:0',
+                '-c:v',
+                'ffv1',
+                destination,
+              ],
+            },
+            maxFileBytes: 16 * 1024 * 1024,
+            maxResidentBytes: 512 * 1024 * 1024,
+            timeoutMs: 15_000,
+          },
+        }),
+      ],
+      {
+        detached: true,
+        stdio: ['ignore', 'ignore', 'pipe', 'pipe'],
+        env: {
+          ...process.env,
+          PATH: [directory, process.env.PATH ?? ''].join(delimiter),
+          OPENCUT_TEST_FFMPEG: realFfmpeg,
+          OPENCUT_TEST_RECIPE_STARTS: starts,
+        },
+      },
+    );
+    let diagnostics = '';
+    child.stderr!.setEncoding('utf8').on('data', (chunk: string) => {
+      diagnostics += chunk;
+    });
+    const closed = once(child, 'close');
+    const pids = async () =>
+      (await readFile(starts, 'utf8'))
+        .trim()
+        .split(/\s+/)
+        .map(Number)
+        .filter(Boolean);
+    try {
+      if (mode === 'hold') {
+        await awaitCondition(async () => (await pids()).length === 3);
+        child.stdio[3]!.destroy();
+      }
+      assert.deepEqual(
+        await closed,
+        [mode === 'pass' ? 0 : 1, null],
+        diagnostics,
+      );
+      const stages = await pids();
+      if (mode !== 'fail') assert.equal(stages.length, 3);
+      else assert.match(diagnostics, /status: 42/);
+      for (const pid of stages)
+        assert.ok(hasExited(pid), `unreaped stage ${pid} in ${mode}`);
+    } finally {
+      child.stdio[3]!.destroy();
+      await closed;
+    }
+  }
+  const records = (await readFile(timing, 'utf8')).trim().split('\n');
+  assert.equal(records.length, 24);
+  for (let frame = 0; frame < 12; frame++) {
+    assert.match(records[frame * 2]!, new RegExp(`^frame:${frame}\\s`));
+    assert.match(records[frame * 2 + 1]!, /^lavfi\.scd\.score=/);
+  }
+  assert.deepEqual(
+    execFileSync(realFfmpeg, ['-v', 'error', '-i', output, ...raw]),
+    execFileSync(realFfmpeg, ['-v', 'error', ...source, ...raw]),
+  );
+});

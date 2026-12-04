@@ -68,7 +68,7 @@ pub fn codec(
     Ok(())
 }
 
-fn ffmpeg(allocation: Option<u32>, max_file_bytes: Option<u64>) -> Result<Command> {
+pub(crate) fn ffmpeg(allocation: Option<u32>, max_file_bytes: Option<u64>) -> Result<Command> {
     if let Some(bytes) = max_file_bytes {
         limit_file_size(bytes)?;
     }

@@ -6,6 +6,7 @@ mod owned_codec;
 mod packets;
 mod picture_render;
 mod probe_records;
+mod recipe_pipeline;
 mod video;
 
 use std::error::Error;
@@ -16,7 +17,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-const PROTOCOL: u32 = 8;
+const PROTOCOL: u32 = 9;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 #[derive(Deserialize)]
@@ -69,6 +70,12 @@ enum Job {
     },
     SoftwareRecipe {
         args: Vec<String>,
+        max_file_bytes: u64,
+        max_resident_bytes: u64,
+        timeout_ms: u64,
+    },
+    RecipePipeline {
+        pipeline: recipe_pipeline::Pipeline,
         max_file_bytes: u64,
         max_resident_bytes: u64,
         timeout_ms: u64,
@@ -169,7 +176,7 @@ fn run() -> Result<()> {
             };
             owned_codec::watch_owner(matches!(
                 &request.job,
-                Job::PictureCodec { .. } | Job::SoftwareRecipe { .. }
+                Job::PictureCodec { .. } | Job::SoftwareRecipe { .. } | Job::RecipePipeline { .. }
             ))?;
             let limit = request.max_allocation_bytes;
             let mut output = BufWriter::with_capacity(64 * 1024, io::stdout().lock());
@@ -310,6 +317,20 @@ fn run() -> Result<()> {
                         }),
                     )?;
                 }
+                Job::RecipePipeline {
+                    pipeline,
+                    max_file_bytes,
+                    max_resident_bytes,
+                    timeout_ms,
+                } => recipe_pipeline::run(
+                    pipeline,
+                    limit,
+                    max_file_bytes,
+                    owned_codec::Limits {
+                        timeout: Duration::from_millis(timeout_ms),
+                        resident_bytes: max_resident_bytes,
+                    },
+                )?,
                 Job::EmbeddedFrames { request } => {
                     embedded_frames::sample(request, limit, &mut output)?;
                 }

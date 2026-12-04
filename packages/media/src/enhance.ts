@@ -269,7 +269,6 @@ export async function runEnhancement(
   await runRecipeProcess(
     {
       label: 'AI enhancement',
-      timingPipe: `${output}.frames`,
       decoder: [
         ...recipeInputArguments(),
         '-i',

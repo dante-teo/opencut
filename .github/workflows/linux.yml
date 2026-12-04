@@ -49,7 +49,7 @@ jobs:
             tests/integration/live-adapter.native.spec.ts \
             tests/integration/process-memory.native.spec.ts \
             tests/integration/video-delivery-publication.native.spec.ts
-          node --import tsx --test --test-name-pattern='raw picture codecs|software recipe jobs|native embedded windows|picture render consumes one plan' \
+          node --import tsx --test --test-name-pattern='raw picture codecs|software recipe jobs|native recipe pipeline|native embedded windows|picture render consumes one plan' \
             tests/integration/media-engine.native.spec.ts
           node --import tsx --test --test-name-pattern='bounded quick preview|bounded readback preserves|fixed crop and zoom|held transformed title|held still overlays' \
             tests/integration/picture-backend.native.spec.ts

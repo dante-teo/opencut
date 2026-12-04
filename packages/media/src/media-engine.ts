@@ -20,7 +20,7 @@ import {
   trackRenderProcess,
 } from './render-budget.js';
 
-const protocol = 8;
+const protocol = 9;
 const executable = new URL('../dist/opencut-media-engine', import.meta.url);
 const reinstall = 'Reinstall OpenCut or rebuild @opencut/media with Cargo.';
 const maxAudioBytes = 64 * 1024 * 1024;
@@ -42,6 +42,22 @@ type EmbeddedFrameWindow = {
   frames: { tick: bigint; png: Buffer }[];
   bytes: number;
 };
+
+type RecipeJob = {
+  maxFileBytes: number;
+  maxResidentBytes: number;
+  timeoutMs: number;
+} & (
+  | { kind: 'softwareRecipe'; args: string[] }
+  | {
+      kind: 'recipePipeline';
+      pipeline: {
+        decoder: string[];
+        worker: { executable: string; args: string[] };
+        encoder: string[];
+      };
+    }
+);
 
 type Job =
   | {
@@ -74,13 +90,7 @@ type Job =
       input: boolean;
       maxFileBytes?: number;
     }
-  | {
-      kind: 'softwareRecipe';
-      args: string[];
-      maxFileBytes: number;
-      maxResidentBytes: number;
-      timeoutMs: number;
-    }
+  | RecipeJob
   | { kind: 'embeddedFrames'; request: EmbeddedFrameRequest }
   | { kind: 'renderPicture' }
   | { kind: 'verifyPictureRange'; path: string; start: number; end: number }
@@ -240,13 +250,13 @@ export function startPictureCodec(
 }
 
 function startOwnedCodec(
-  job: Extract<Job, { kind: 'pictureCodec' | 'softwareRecipe' }>,
+  job: Extract<Job, { kind: 'pictureCodec' }> | RecipeJob,
   signal: AbortSignal,
   progress?: (chunk: Buffer) => void,
   maxAllocationBytes?: number,
 ) {
-  const recipe = job.kind === 'softwareRecipe';
-  const input = !recipe && job.input;
+  const recipe = job.kind !== 'pictureCodec';
+  const input = job.kind === 'pictureCodec' && job.input;
   // Raw picture input can finish independently of the owner pipe.
   const child = spawn(
     fileURLToPath(executable),
@@ -287,8 +297,8 @@ function startOwnedCodec(
   return { child, worker };
 }
 
-export async function runSoftwareRecipeCodec(
-  job: Extract<Job, { kind: 'softwareRecipe' }>,
+export async function runRecipeCodec(
+  job: RecipeJob,
   maxAllocationBytes: number,
   signal: AbortSignal,
   progress: (chunk: Buffer) => void,

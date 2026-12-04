@@ -677,6 +677,57 @@ exec "$OPENCUT_BENCH_FFPROBE" "$@"
     return rows
 
 
+def recipe_pipe_benchmark(entry, work, runs, measure):
+    # Forward real raw frames and check the paired scene/timing records through
+    # the same descriptor that a VideoToolbox worker receives.
+    worker = work / "recipe-passthrough.py"
+    worker.write_text('''import os, sys
+from pathlib import Path
+size = 640 * 360 * 3 // 2
+frames = 0
+with os.fdopen(3, "r") as timing:
+    while line := timing.readline():
+        assert f"frame:{frames:<4}" in line, line
+        assert timing.readline().startswith("lavfi.scd.score=")
+        frame = sys.stdin.buffer.read(size)
+        assert len(frame) == size
+        sys.stdout.buffer.write(frame)
+        frames += 1
+assert frames == 48 and not sys.stdin.buffer.read(1)
+Path(sys.argv[1]).write_text(str(frames))
+''', encoding="utf-8")
+    scenario = work / "recipe-pipe.mjs"
+    scenario.write_text(r'''
+import { runRecipeProcess } from ''' + benchmark_module(entry, "media", "recipe-process.js") + r''';
+const [python, worker, output, frameCount] = process.argv.slice(2);
+let events = 0;
+await runRecipeProcess({
+  label: 'synthetic recipe pipeline', timingPipe: output + '.frames',
+  decoder: ['-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=24:d=2', '-vf',
+    "scdet,metadata=mode=print:key=lavfi.scd.score:file='pipe\\:3':direct=1",
+    '-f', 'rawvideo', 'pipe:1'],
+  worker: { executable: python, args: [worker, frameCount] },
+  encoder: ['-f', 'rawvideo', '-pixel_format', 'yuv420p', '-video_size', '640x360',
+    '-framerate', '24', '-i', 'pipe:0', '-c:v', 'ffv1', '-threads:v', '1', output],
+}, { maxTemporaryBytes: 64 * 1024 ** 2, maxNativeBytes: 512 * 1024 ** 2,
+  maxBufferedFrames: 24, maxPixels: 640 * 360, timeoutMs: 10000 },
+  new AbortController().signal, () => events++);
+console.log(JSON.stringify({ events }));
+''', encoding="utf-8")
+    rows = []
+    python = shutil.which("python3")
+    for index in range(runs):
+        output = work / f"recipe-pipe-{index}.mkv"
+        count = work / f"recipe-pipe-{index}.frames"
+        row = measure(["node", str(scenario), python, str(worker), str(output), str(count)],
+                      work, work / "scratch", f"recipe-pipe-{index}", 2 * 1024**3, 2 * 1024**3)
+        if row["exitCode"] or count.read_text() != "48":
+            raise RuntimeError((work / f"recipe-pipe-{index}.stderr").read_text())
+        row["picture"] = ffmpeg("-i", str(output), "-map", "0:v:0", "-f", "hash", "-").decode().strip()
+        rows.append(row)
+    return rows
+
+
 def render_process_starts(entry, work, runs, project="media"):
     if platform.system() != "Linux" or not shutil.which("strace"):
         return {"skipped": "Render process counts require Linux and strace."}
@@ -864,6 +915,8 @@ def benchmark(entry, repeats, work, cases):
         rows["watch-decodes"] = watch_decodes_benchmark(entry, work, repeats, helpers)
     if "watch-source-queue" in cases:
         rows["watch-source-queue"] = watch_decodes_benchmark(entry, work, repeats, helpers, shared_source=True)
+    if "recipe-pipe" in cases:
+        rows["recipe-pipe"] = recipe_pipe_benchmark(entry, work, repeats, helpers["run"])
     if "render-process-starts" in cases:
         rows["render-process-starts"] = render_process_starts(entry, work, repeats)
     if "codec-waits" in cases:
@@ -874,6 +927,7 @@ def benchmark(entry, repeats, work, cases):
                  "held-overlay.video.ts", "overlay.png", "overlay.svg",
                  "rotated-video-1080.video.ts", "rotated-video-2160.video.ts",
                  "watch-decodes.video.ts", "watch-source-queue.video.ts", "preview-4k.mp4", "preview-tone.wav",
+                 "recipe-passthrough.py", "recipe-pipe.mjs",
                  "asset-probes.video.ts", "source-00.mp4",
                  "authoring.video.ts", "local.ts", "maximum.video.ts", "embedded.mp4"):
         file = work / name
@@ -897,7 +951,7 @@ def main():
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--case", action="append", choices=(*CASES, "timeline-samples", "live-timeline", "watch-idle", "watch-decodes", "watch-source-queue",
                         "render-process-starts", "render-cancellation", "held-transform", "held-overlay",
-                        "portrait-render", "codec-waits", "asset-probes", "rotated-video"),
+                        "portrait-render", "codec-waits", "asset-probes", "rotated-video", "recipe-pipe"),
                         help="Select a workload. Repeat to run several (default: core workloads).")
     args = parser.parse_args()
     if args.runs < 1:

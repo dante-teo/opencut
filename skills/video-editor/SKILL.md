@@ -79,6 +79,8 @@ For an ordinary footage edit, follow the media workflow below.
    Use `superResolution` for AI upscaling and `denoise` on supported hardware.
    Preserve authored quality; never silently downsize a source or substitute a
    lighter model to satisfy an unsupported processor.
+   Wait for cancellation to finish before retrying a recipe. OpenCut stops the
+   running recipe pipeline and keeps previously verified cache entries.
    Check [AI recipe support and scene boundaries](references/video-definitions.md#media-recipes).
 2. Set canvas size, frame rate, ordered tracks, and clip ranges. Use integer
    frame positions or exact rationals as documented. Give new tracks, clips

@@ -12,15 +12,23 @@ use opencut_process_memory::resident_bytes;
 
 struct Job {
     cancelled: bool,
-    child: Option<Child>,
+    children: Vec<Child>,
 }
 
 static JOB: Mutex<Job> = Mutex::new(Job {
     cancelled: false,
-    child: None,
+    children: Vec::new(),
 });
 
 pub fn start(command: &mut Command) -> io::Result<Option<ChildStdout>> {
+    start_child(command, 1)
+}
+
+pub fn start_pipeline_child(mut command: Command) -> io::Result<Option<ChildStdout>> {
+    start_child(&mut command, 3)
+}
+
+fn start_child(command: &mut Command, limit: usize) -> io::Result<Option<ChildStdout>> {
     let mut job = JOB.lock().unwrap();
     if job.cancelled {
         return Err(io::Error::new(
@@ -28,18 +36,36 @@ pub fn start(command: &mut Command) -> io::Result<Option<ChildStdout>> {
             "Media owner closed.",
         ));
     }
-    if job.child.is_some() {
-        return Err(io::Error::other("A media codec is already running."));
+    if job.children.len() >= limit {
+        return Err(io::Error::other(
+            "Media codec capacity is already reserved.",
+        ));
     }
     let mut child = command.spawn()?;
     let output = child.stdout.take();
-    job.child = Some(child);
+    job.children.push(child);
     Ok(output)
 }
 
 pub fn stop() {
-    if let Some(child) = &mut JOB.lock().unwrap().child {
+    kill_children(&mut JOB.lock().unwrap().children);
+}
+
+fn kill_children(children: &mut [Child]) {
+    for child in children {
         let _ = child.kill();
+    }
+}
+
+pub fn stop_and_reap() {
+    let mut job = JOB.lock().unwrap();
+    reap_stopped(&mut job.children);
+}
+
+fn reap_stopped(children: &mut Vec<Child>) {
+    kill_children(children);
+    for mut child in children.drain(..) {
+        let _ = child.wait();
     }
 }
 
@@ -106,8 +132,8 @@ pub fn wait() -> Result<ExitStatus> {
     let pid = JOB
         .lock()
         .unwrap()
-        .child
-        .as_ref()
+        .children
+        .first()
         .expect("an admitted media codec")
         .id();
     let ready = wait_for_exit(pid);
@@ -115,12 +141,8 @@ pub fn wait() -> Result<ExitStatus> {
         stop();
     }
     let mut job = JOB.lock().unwrap();
-    let status = job
-        .child
-        .as_mut()
-        .expect("an admitted media codec")
-        .wait()?;
-    job.child = None;
+    let status = job.children[0].wait()?;
+    job.children.clear();
     ready?;
     Ok(status)
 }
@@ -134,32 +156,71 @@ pub fn wait_with_limits(limits: Limits) -> Result<ExitStatus> {
     let start = Instant::now();
     let mut next_sample = start;
     let mut failure = None;
+    let mut failed_exit = None;
     loop {
         {
             let mut job = JOB.lock().unwrap();
-            let child = job.child.as_mut().expect("an admitted media codec");
-            if let Some(status) = child.try_wait()? {
-                job.child = None;
+            let now = Instant::now();
+            let sample = failure.is_none() && failed_exit.is_none() && now >= next_sample;
+            let (mut remaining, mut status, mut unsuccessful) = (0, None, None);
+            let mut memory = Ok(0u64);
+            for child in &mut job.children {
+                let exit = match child.try_wait() {
+                    Ok(exit) => exit,
+                    Err(error) => {
+                        reap_stopped(&mut job.children);
+                        return Err(error.into());
+                    }
+                };
+                match exit {
+                    Some(exit) => {
+                        status = Some(exit);
+                        if !exit.success() {
+                            unsuccessful = Some(exit);
+                        }
+                    }
+                    None => {
+                        remaining += 1;
+                        if sample {
+                            memory = memory.and_then(|sum| {
+                                resident_bytes(child.id()).map(|bytes| sum.saturating_add(bytes))
+                            });
+                        }
+                    }
+                }
+            }
+            if remaining == 0 {
+                // Match the pipeline's rightmost failure, if any.
+                let status = failed_exit
+                    .or(unsuccessful)
+                    .or(status)
+                    .expect("an admitted media codec");
+                job.children.clear();
                 return failure.map_or(Ok(status), |error: LimitError| Err(error.into()));
             }
-            let now = Instant::now();
-            if failure.is_none() && now.duration_since(start) >= limits.timeout {
+            if failed_exit.is_none() && unsuccessful.is_some() && failure.is_none() {
+                failed_exit = unsuccessful;
+                kill_children(&mut job.children);
+            } else if failed_exit.is_none()
+                && failure.is_none()
+                && now.duration_since(start) >= limits.timeout
+            {
                 failure = Some(LimitError::Deadline);
-                let _ = child.kill();
-            } else if failure.is_none() && now >= next_sample {
+                kill_children(&mut job.children);
+            } else if sample {
                 next_sample = now + Duration::from_millis(50);
-                failure = match resident_bytes(child.id()) {
+                failure = match memory {
                     Ok(bytes) if bytes > limits.resident_bytes => Some(LimitError::Memory),
                     Ok(_) => None,
                     Err(error) => Some(LimitError::Sample(error)),
                 };
                 if failure.is_some() {
-                    let _ = child.kill();
+                    kill_children(&mut job.children);
                 }
             }
         }
         // Leave the child handle available to the owner-pipe thread while
-        // the codec is running. The thread can kill only the active child.
+        // the codecs are running. The thread can stop the admitted children.
         thread::sleep(Duration::from_millis(5));
     }
 }
@@ -177,9 +238,7 @@ fn watch_owner_input(mut owner: impl Read + Send + 'static) -> Result<()> {
             {
                 let mut job = JOB.lock().unwrap();
                 job.cancelled = true;
-                if let Some(child) = &mut job.child {
-                    let _ = child.kill();
-                }
+                kill_children(&mut job.children);
             }
             // A codec or one of its descendants may keep a pipe open. Give
             // the job time to reap its codec before enforcing group shutdown.

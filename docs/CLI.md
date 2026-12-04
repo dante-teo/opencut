@@ -1498,6 +1498,10 @@ inside the generated workspace. Memory mappings and filesystem reflinks
 are outside those syscall byte counts.
 `--case codec-waits` counts media-engine child polls while exporting
 synthetic rotated footage with the same lossless intermediate path as a render.
+`--case recipe-pipe` uses a synthetic passthrough worker with real FFmpeg
+decoding, scene timing, and lossless encoding. It records wall time,
+sampled process-tree RSS, and decoded frame hashes. Vendor model inference
+needs separate platform validation.
 `--case held-overlay` measures overlapping static SVG and transparent image
 layers at 1080p, including wall time, process-tree RSS, and decoded hashes.
 `--case rotated-video` measures a moving, cropped and rotated inset on 1080p

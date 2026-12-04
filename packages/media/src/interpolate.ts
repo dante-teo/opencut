@@ -257,7 +257,6 @@ export async function runInterpolation(
   await runRecipeProcess(
     {
       label: 'AI interpolation',
-      timingPipe: `${output}.frames`,
       decoder: decode,
       worker: { executable: worker, args: native },
       encoder: encode,

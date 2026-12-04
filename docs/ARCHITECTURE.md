@@ -137,13 +137,13 @@ resulting automation.
 Audio feature rows use little-endian float32 values with a 64 MiB response limit.
 The frame index carries integer PTS, duration, and relative presentation ticks
 with a 32 MiB limit. Node owns each completed response and retains it for the
-caller or existing cache. The Rust worker and its codec share a private process
+caller or existing cache. The Rust worker and its codec children share a private process
 group. Node enforces cancellation and timeouts, can sample that group's memory
 under the render budget, and keeps an owner pipe open. On Linux, Rust samples
 active process groups and standalone workers in one pass without starting a
 process. The sampling work runs off the Node event loop.
 On cancellation or parent exit, owner-pipe EOF makes the Rust worker stop
-and reap its codec. A watchdog terminates the private process group if
+and reap its children. A watchdog terminates the private process group if
 work fails to stop. Tool diagnostics remain on stderr.
 Ordinary codec jobs block until the child exits. The owner can still signal
 the child while waiting and keeps the PID reserved until reaping completes.
@@ -152,8 +152,11 @@ before closing the read pipe so the original result reaches the caller.
 A native memory budget failure stops all processes owned by that render,
 including work that started during the sample. The failed render rejects
 subsequent media operations and holds back the staged output.
-Software recipe jobs use this owner and enforce their deadline and process
-RSS limit in Rust. The codec receives the per-file byte limit directly.
+Software and vendor recipe jobs use this owner and enforce their deadline
+and combined child RSS limit in Rust. Vendor jobs connect the decoder, model
+worker, and encoder through frame pipes and a separate scene timing pipe. A
+startup error or failed stage stops and reaps the other stages. Recipe children
+inherit the lower of the recipe and enclosing render file limits.
 The renderer still meters cumulative scratch writes at the job level.
 Rust derives the default worker and memory limits from host capacity. On
 Linux it caps them at the CPU availability and the smallest visible cgroup
