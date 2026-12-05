@@ -2430,7 +2430,11 @@ export async function analyzeTimelineAudioMix(options: VideoTimelineOptions) {
 
 /** Lossless frame output from the same RGB compositor used by video exports. */
 export async function renderTimelineFrame(options: VideoTimelineOptions) {
-  const scratch = renderScratch(options.output, '.opencut-frame-');
+  const scratch = renderScratch(
+    options.output,
+    '.opencut-frame-',
+    options.scratchDirectory,
+  );
   try {
     const prepared = await prepareTimeline(options, 'png', scratch);
     await scratch.stage(prepared, options.signal);

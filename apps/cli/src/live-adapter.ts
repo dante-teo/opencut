@@ -36,7 +36,8 @@ const config = JSON.parse(options) as LiveOptions;
 // The compiler also canonicalizes media paths. Use the same root for snapshots
 // and for checking their ownership, including under a symlinked TMPDIR.
 const directory = await realpath(outputDirectory);
-const sources = join(directory, 'adapter', 'sources');
+const runtime = join(directory, 'adapter');
+const sources = join(runtime, 'sources');
 const derived = videoRecipeCacheDirectory(config.processing.cacheDirectory);
 const sourceLimit = Number(process.env.OPENCUT_LIVE_SOURCE_BYTES);
 const maxTemporaryBytes = Number(process.env.OPENCUT_LIVE_RENDER_BYTES);
@@ -320,7 +321,7 @@ async function execute(command: Command, signal: AbortSignal) {
     verifyInputs(handle);
     // Pixel-exact scenes and motion-blur surfaces keep their authored dimensions.
     handle.render = {
-      preview: previewPinnedVideo(video, pinnedPlan),
+      preview: previewPinnedVideo(video, pinnedPlan, runtime),
       quick: !plan.visualClips.some(
         ({ graphic }) =>
           graphic?.sampling === 'exact' || graphic?.motionBlur !== undefined,
@@ -349,6 +350,7 @@ async function execute(command: Command, signal: AbortSignal) {
   };
   const { preview, quick } = handle.render;
   try {
+    await mkdir(runtime, { recursive: true, mode: 0o700 });
     const result = await withDefaultRenderBudget<{
       width: number;
       height: number;
