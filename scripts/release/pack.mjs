@@ -90,15 +90,13 @@ async function createCliArchive() {
   writeFileSync(
     join(path, 'README.md'),
     '# OpenCut\n\n[Installation and requirements](docs/INSTALL.md)\n\n' +
-      '[Agent Skill](skills/video-editor/SKILL.md)\n\n' +
+      '[Install the agent skill](docs/INSTALL.md#install-the-agent-skill-in-a-project)\n\n' +
       '[CLI reference](docs/CLI.md) · [TypeScript SDK](docs/SDK.md)\n',
   );
   mkdirSync(join(path, 'docs'));
   for (const name of [
     'INSTALL',
-    'ARCHITECTURE',
     'EXPORT',
-    'PREVIEW_EXPORT_CONSISTENCY',
     'CLI',
     'SDK',
     'AUDIO_MIX',
@@ -110,7 +108,6 @@ async function createCliArchive() {
     copyFileSync(join(root, file), join(path, file));
   }
   for (const directory of [
-    'skills/video-editor',
     'examples/video',
     'examples/graphics',
     'examples/motion',

@@ -28,7 +28,7 @@ interface Layout {
   glyphs?: Bounds;
   outline?: Point[];
   reason?: string;
-  transitionHidden?: boolean;
+  hiddenByAnimation?: boolean;
 }
 
 const corners = ({ left, top, right, bottom }: Bounds): Point[] => [
@@ -97,9 +97,15 @@ async function resolveLayout(
       height,
     );
   if (rampGeometry?.alpha === 0)
-    return { bounds: null, transitionHidden: true };
+    return { bounds: null, hiddenByAnimation: true };
   if (visual.opacity === 0 || group?.opacity === 0)
-    return { bounds: null, reason: 'invisible' };
+    return {
+      bounds: null,
+      reason: 'invisible',
+      ...(visual.opacity === 0 &&
+        clip.animation?.keyframes.opacity?.length &&
+        group?.opacity !== 0 && { hiddenByAnimation: true }),
+    };
   if (group && (group.matte || group.blur))
     return { bounds: null, reason: 'unsupported-group-geometry' };
   function position(points: Point[], applyRamp = true) {
@@ -213,7 +219,7 @@ async function resolveLayout(
   if (rampGeometry) {
     const authored = position(fitted, false);
     if (authored.length >= 3 && visible(bounds(authored), width, height))
-      return { bounds: null, transitionHidden: true };
+      return { bounds: null, hiddenByAnimation: true };
   }
   return { bounds: null };
 }
@@ -467,7 +473,7 @@ export async function inspectVideoLayout(
         signal?.throwIfAborted();
         if (!active(clip, frame) && !transitionAt(clip, frame)) continue;
         const layout = await resolve(clip, frame);
-        if (layout.transitionHidden) continue;
+        if (layout.hiddenByAnimation) continue;
         const reference = references?.find(
           (clip) => active(clip, frame) || transitionAt(clip, frame),
         );

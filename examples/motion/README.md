@@ -19,5 +19,5 @@ opencut package examples/motion/relay.video.ts --root . -o relay-bundle
 ```
 
 Use the [graphics reference](../../docs/GRAPHICS.md) for the authoring
-contract and the [comparison specifications](../../tests/reference-motion/SPEC.md)
-for the fixed evaluation landmarks.
+contract. Run `python3 tests/reference-motion/compare.py --help` for the decoded
+comparison checks.

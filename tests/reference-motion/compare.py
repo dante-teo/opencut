@@ -1,6 +1,7 @@
 """Run independent checks against the decoded comparison videos."""
 
 import argparse
+import hashlib
 import json
 import math
 import statistics
@@ -16,6 +17,12 @@ SCENES = {
     "signal": ("Signal", 1920, 1080, 450, [0, 14, 15, 44, 45, 75, 134, 135, 255, 449]),
     "relay": ("Relay", 1920, 1080, 300, [0, 24, 74, 148, 149, 150, 189, 224, 274, 299]),
     "parallax": ("Parallax", 1920, 1080, 300, [0, 30, 65, 100, 150, 200, 230, 265, 299]),
+}
+
+
+VARIANTS = {
+    "waterline-alt": ("waterline", "WaterlineAlt", (35, 55, 65, 80)),
+    "signal-alt": ("signal", "SignalAlt", 880),
 }
 
 
@@ -45,7 +52,7 @@ def samples(path, indices, width=480, height=270):
     return [memoryview(rgb)[i*stride:(i+1)*stride] for i in range(len(indices))]
 
 
-def signal_sync(path):
+def signal_sync(path, pitch=220):
     pcm = array("f")
     pcm.frombytes(run("ffmpeg", "-v", "error", "-i", path, "-map", "0:a:0",
                       "-ar", 48000, "-ac", 1, "-f", "f32le", "pipe:1"))
@@ -55,7 +62,19 @@ def signal_sync(path):
         index = max(range(target-480,target+481), key=lambda i: abs(pcm[i]))
         assert abs(pcm[index]) > 0.32, (path, beat, pcm[index])
         peaks.append(round((index - target) / 48, 3))
-    return {"impulseOffsetMs": peaks}
+    segment = pcm[2 * 48000 : 5 * 48000 // 2]
+    assert len(segment) == 24000, (path, "Missing tone between impulses")
+
+    def amplitude(frequency):
+        phase = math.tau * frequency / 48000
+        real = math.fsum(sample * math.cos(index * phase) for index, sample in enumerate(segment))
+        imaginary = math.fsum(sample * math.sin(index * phase) for index, sample in enumerate(segment))
+        return 2 * math.hypot(real, imaginary) / len(segment)
+
+    expected = amplitude(pitch)
+    other = amplitude(880 if pitch == 220 else 220)
+    assert expected > max(0.03, 10 * other), (path, pitch, expected, other)
+    return {"impulseOffsetMs": peaks, "toneHz": pitch, "toneAmplitude": expected}
 
 
 def relay_motion(path):
@@ -74,7 +93,7 @@ def relay_motion(path):
     return {"beaconCentroidsQuarterSize": found}
 
 
-def bars(path):
+def bars(path, values=(24, 45, 72, 90)):
     pixels = samples(path,[560])[0]
     tops = []
     for x in [91,173,256,338]:
@@ -86,7 +105,7 @@ def bars(path):
                 matches.append(y)
         assert matches, (path,x)
         tops.append(min(matches))
-    expected = [(790-v*4.8)/4 for v in [24,45,72,90]]
+    expected = [(790 - value * 4.8) / 4 for value in values]
     assert all(abs(a-b)<6 for a,b in zip(tops,expected)), (path,tops,expected)
     return {"barTopQuarterSize":tops}
 
@@ -165,29 +184,33 @@ def sheet(path, target, indices):
 
 
 def main():
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--opencut", type=Path, default=BASE/"installed-outputs")
-    parser.add_argument("scenes", nargs="*")
+    parser.add_argument("scenes", nargs="*", metavar="SCENE",
+                        help="defaults to all base scenes; request waterline-alt or signal-alt after rendering the alternate variants")
     args = parser.parse_args()
     for key in args.scenes or SCENES:
-        if key not in SCENES:
+        scene, reference, variant = VARIANTS.get(key, (key, None, None))
+        if scene not in SCENES:
             parser.error(f"Unknown scene {key!r}")
-        name,w,h,count,indices = SCENES[key]
-        paths = [BASE/"remotion"/(name+".mp4"),args.opencut/(key+".mp4")]
+        name,w,h,count,indices = SCENES[scene]
+        paths = [BASE/"remotion"/((reference or name)+".mp4"),args.opencut/(key+".mp4")]
         findings = []
         for path in paths:
             frames(path,w,h,count)
             sheet(path,path.with_name(path.stem+"-review.png"),indices)
-            finding = {"path":str(path),"frames":count}
+            with path.open("rb") as artifact:
+                digest = hashlib.file_digest(artifact, "sha256").hexdigest()
+            finding = {"path":str(path),"frames":count,"sha256":digest}
             check = {
                 "signal": signal_sync,
                 "relay": relay_motion,
                 "waterline": bars,
                 "prism": prism_motion,
                 "parallax": parallax_occlusion,
-            }.get(key)
+            }.get(scene)
             if check:
-                finding.update(check(path))
+                finding.update(check(path, variant) if variant is not None else check(path))
             findings.append(finding)
         if key == "relay":
             a,b = [item["beaconCentroidsQuarterSize"] for item in findings]

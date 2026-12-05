@@ -26,8 +26,8 @@ Run the CLI from any directory. A trusted `.video.ts` definition can import
 resolves `@opencut/sdk` to its bundled copy when the project has no local SDK.
 Third-party imports resolve from the definition's project.
 
-The installed guides, examples, and [Agent Skill](../skills/video-editor/SKILL.md)
-are under `$(brew --prefix opencut)/libexec`. To try the bundled example, run
+The installed guides and examples are under `$(brew --prefix opencut)/libexec`.
+To try the bundled example, run
 these commands in your project directory.
 
 ```sh
@@ -45,14 +45,12 @@ agent that discovers project skills in `.agents/skills`.
 opencut skills install
 ```
 
-OpenCut copies the bundled `video-editor` skill and its references into
-`.agents/skills/video-editor` in the current directory. The skill is ready
-for the agent to discover when you open that project. Installation works
-offline. Links to extended OpenCut guides and examples open on GitHub.
+OpenCut creates `.agents/skills/video-editor/SKILL.md` for agent discovery
+in the current project. Installation works offline. The skill links to the
+definition reference and example on GitHub.
 
-Running the command again succeeds when the bundled files match. If they
-differ, move the existing skill folder aside and rerun the command to install
-the bundled version. Use `opencut skills install --json` to get the absolute
+Running the command again succeeds when the installed entry point matches.
+If it differs, move the existing skill folder aside and rerun the command. Use `opencut skills install --json` to get the absolute
 `path` and a `status` of `installed` or `already-installed`.
 
 ## Move from OpenCut Review

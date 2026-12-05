@@ -65,11 +65,10 @@ details.
 - [Video-as-Code reference and runnable examples](docs/VIDEO_DEFINITIONS.md)
 - [React, SVG, and Anime.js motion graphics](docs/GRAPHICS.md#animejs-motion-graphics)
 - [Media preprocessing recipes](docs/VIDEO_DEFINITIONS.md#media-preprocessing-recipes)
-- [Architecture and compatibility](docs/ARCHITECTURE.md)
 - [CLI reference](docs/CLI.md)
 - [Convert a legacy JSON project](docs/CLI.md#convert-a-legacy-definition)
 - [TypeScript SDK](docs/SDK.md)
-- [OpenCut Agent Skill](skills/video-editor/SKILL.md)
+- [Install the agent skill](docs/INSTALL.md#install-the-agent-skill-in-a-project)
 
 ## License
 

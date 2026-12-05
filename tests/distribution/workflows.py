@@ -364,15 +364,16 @@ def verify_package(test, package, files):
     example = Path("examples/video/opening-card.video.ts")
     for relative in (
         "docs/INSTALL.md", "docs/CLI.md", "docs/SDK.md",
-        "docs/VIDEO_DEFINITIONS.md", "skills/video-editor/SKILL.md",
-        "skills/video-editor/references/cli.md", "skills/video-editor/references/sdk.md",
-        "skills/video-editor/references/video-definitions.md",
-        "skills/video-editor/references/workflow.md", example,
+        "docs/VIDEO_DEFINITIONS.md", example,
     ):
         path = package / relative
         assert path.is_file() and path.stat().st_size > 0, f"Missing installed file {relative}"
-    # Follow the installed Skill. Node's TypeScript loader rejects definitions
-    # under node_modules, even when the definition ships in the package.
+    installed = test.run("install-skill", "skills", "install")
+    assert installed["status"] == "installed"
+    assert Path(installed["path"], "SKILL.md").read_text().startswith("---\nname: video-editor\n")
+    repeat = test.run("reinstall-skill", "skills", "install")
+    assert repeat["status"] == "already-installed"
+    # Node's TypeScript loader rejects definitions under node_modules.
     shutil.copyfile(package / example, test.project / example.name)
     test.render("opening", example.name)
     files["opening"] = test.probe("opening.mp4", 640, 360, 24, 48)

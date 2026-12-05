@@ -7,7 +7,7 @@ evaluator, compositor, and audio mixer.
 ## Run the example
 
 With the installed CLI, start with the [opening card](../examples/video/opening-card.video.ts)
-and follow the [headless review loop](../skills/video-editor/references/workflow.md).
+and see [how to inspect, preview and render it](#inspect-preview-and-render).
 The opening card needs no input media.
 
 ### Checkout examples

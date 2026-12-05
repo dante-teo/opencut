@@ -25,7 +25,6 @@ class Opencut < Formula
     skill = JSON.parse(shell_output("#{bin}/opencut skills install --json"))
     assert_equal "installed", skill.fetch("status")
     assert_path_exists testpath/".agents/skills/video-editor/SKILL.md"
-    assert_path_exists testpath/".agents/skills/video-editor/references/cli.md"
     doctor = JSON.parse(shell_output("#{bin}/opencut doctor --json"))
     assert doctor.fetch("media").fetch("ready")
     assert_equal "available", doctor.dig("media", "engine", "status")

@@ -47,8 +47,8 @@ stream metadata. The render still verifies decoded media before publication.
 
 Use `opencut subtitles export edit.video.ts --output captions.srt` for a
 sidecar. See the [definition format](VIDEO_DEFINITIONS.md) for supported
-effects and the [preview comparison](PREVIEW_EXPORT_CONSISTENCY.md) for
-sampling and playback limits.
+effects. Use the same `--quality` profile when comparing preview and export
+for AI-processed media.
 
 ## Preflight and delivery checks
 

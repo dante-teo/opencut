@@ -18,5 +18,35 @@ export default tseslint.config(
   js.configs.recommended,
   tseslint.configs.recommended,
   { files: ['**/*.js'], languageOptions: { sourceType: 'module' } },
+  {
+    files: ['packages/core/src/**/*.ts', 'packages/shared/src/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: [
+                '@opencut/cli',
+                '@opencut/cli/**',
+                '@opencut/graphics',
+                '@opencut/graphics/**',
+                'electron',
+                'electron/**',
+                'react',
+                'react/**',
+                'react-dom',
+                'react-dom/**',
+                '**/apps/**',
+                '**/graphics/src/**',
+              ],
+              message:
+                'Keep core and shared modules independent of application and graphics adapters.',
+            },
+          ],
+        },
+      ],
+    },
+  },
   prettier,
 );

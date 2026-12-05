@@ -33,6 +33,7 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Check and test
         run: |
+          test -z "$(git ls-files -- '*package-lock.json' '*npm-shrinkwrap.json' '*yarn.lock' '*bun.lock' '*bun.lockb')"
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo test --workspace --locked
@@ -43,6 +44,9 @@ jobs:
           pnpm test
       - name: Test source video and Live Preview
         run: |
+          test -z "$(git ls-files -- tests/fixtures/generated/)"
+          git check-ignore -q tests/fixtures/generated/fixture-check.mp4
+          pnpm test:fixtures
           mkdir -p tests/fixtures/generated
           fixtures_parent=$(mktemp -d tests/fixtures/generated/linux-fixtures.XXXXXX)
           export OPENCUT_TEST_FIXTURES="$PWD/$fixtures_parent/media"
@@ -56,7 +60,7 @@ jobs:
             tests/integration/media-engine.native.spec.ts
           node --import tsx --test --test-name-pattern='bounded quick preview|bounded readback preserves|fixed crop and zoom|held transformed title|held still overlays' \
             tests/integration/picture-backend.native.spec.ts
-          node --import tsx --test --test-name-pattern='throwing .*observer|unsupported HDR|BT.470BG and SMPTE|encoders used by the planned' \
+          node --import tsx --test --test-name-pattern='throwing .*observer|layout assertions|coverage assertions|unsupported HDR|BT.470BG and SMPTE|encoders used by the planned' \
             tests/integration/cli-render-qa.native.spec.ts
           node --import tsx --test --test-name-pattern='share a private copy|watch observes imports|cached revision evidence|source preparation reports|approved picture and audio use private inputs|stage change after MP4 verification' \
             tests/integration/video-build.native.spec.ts tests/integration/video-watch.native.spec.ts \

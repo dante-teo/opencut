@@ -1,70 +1,8 @@
-# Synthetic fixture contract
+# Synthetic test media
 
-[manifest.json](manifest.json) is the machine-readable source of expected metadata.
-Generated files live exclusively in `generated/` and are ignored by Git.
-
-| File             | Duration | Resolution | FPS / frames | Audio                                  |
-| ---------------- | -------- | ---------- | ------------ | -------------------------------------- |
-| video-short.mp4  | 2 s      | 320 × 180  | 24 / 48      | none                                   |
-| video-medium.mp4 | 3 s      | 640 × 360  | 30 / 90      | AAC, 48 kHz, mono, 1000 Hz pulses      |
-| video-long.mp4   | 5 s      | 320 × 240  | 25 / 125     | AAC, 48 kHz, stereo, 440 Hz pulses     |
-| audio-tone.wav   | 4 s      | —          | —            | PCM s16le, 48 kHz, stereo, 880 Hz tone |
-| still.png        | —        | 640 × 360  | one image    | none                                   |
-
-Videos are H.264/yuv420p moving test patterns. Their top-left 32 × 32 patch
-flashes white for approximately the first 0.1 seconds of each second. Video
-audio pulses use the same time rule, supporting later frame and A/V sync tests.
-Audio volume changes occur at audio-frame boundaries; the marker is approximate,
-not a sample-accurate synchronization reference. Inputs begin at timestamp zero.
-These fixtures cover media inspection, extraction, rendering, and preview.
-
-## Generate and validate
-
-Optional prerequisite: put `ffmpeg` (with libx264, AAC, PNG, PCM and lavfi) and
-`ffprobe` on PATH. Install them manually through your preferred platform package
-manager. The scripts never install or download them. Validation alone only needs
-`ffprobe`. Tested with FFmpeg/ffprobe 9.0.
-
-From the repository root:
-
-```sh
-pnpm fixtures:generate
-pnpm fixtures:validate
-```
-
-Generation automatically validates all five outputs. Validation checks stream
-counts, audio presence, codecs, dimensions, frame rate and decoded frame count, audio sample rate
-and channels, duration (±0.1 seconds), and stream starts (±0.05 seconds).
-Frame counts come from ffprobe decoding with `-count_frames`/`nb_read_frames`,
-not the container header. Decoder errors also fail validation, even if ffprobe exits 0.
-Missing files, unexpected metadata, or unavailable tools cause exit code 1.
-The scripts work from any current directory when invoked by their workspace commands.
-
-Run `pnpm test:fixtures` for the optional native regression test (FFmpeg + ffprobe).
-It creates synthetic media in an OS temporary directory, verifies an intact video,
-and rejects a truncated copy whose header still claims all frames exist. It cleans
-up its temporary files without touching generated fixtures. Ordinary `pnpm test`
-does not run this test or require native media tools.
-
-Run `pnpm test:media` with the five generated fixtures and FFmpeg/ffprobe. It
-covers probing and extraction, TypeScript rendering, compositing,
-audio and subtitle timing, preview recovery, and cancellation. Tests that
-create derived media use and clean up their own subdirectories under
-`generated/`.
-
-Run `pnpm test:consistency` for the focused preview and export checks.
-See [preview and export consistency](../../docs/PREVIEW_EXPORT_CONSISTENCY.md).
-
-The generator exclusively creates `generated/` and uses FFmpeg's no-overwrite
-mode. It refuses an existing directory or symlink. On failure, it removes only
-the output directory created by that invocation. To regenerate, review and
-explicitly remove **only** `tests/fixtures/generated/` yourself, then rerun.
-Do not place user media in this directory.
-
-Parameters, content and expected metadata are reproducible. Single-threaded
-encoding and bitexact flags reduce variability, but bytes are not guaranteed
-identical across FFmpeg or codec versions. Pin your toolchain for checksum-based
-tests. No generated binaries are required for `pnpm test`, build, or installation.
+Run `pnpm fixtures:generate` and `pnpm fixtures:validate` with FFmpeg and
+ffprobe on PATH. [manifest.json](manifest.json) is the expected metadata.
+Generated inputs go in the ignored `generated/` directory.
 
 ## Beauty development fixtures
 
@@ -80,29 +18,6 @@ The script does not run during normal unit tests.
   downscales it for the face-motion development fixture. It includes speech,
   blinks, facial changes and a textured background.
   [Source and attribution](https://commons.wikimedia.org/wiki/File:T-60_Seconds_with_Jessica_Meir.webm)
-
-`beauty-effects.py` synthesizes source pixels and known geometry, including a
-known background with a protected line. It checks the direction of eye and
-leg behavior, pixel changes for each control, protected areas, and background
-recovery where the original background is available. It also checks that a
-combined skin edit identifies an ineffective control and that a variable-rate
-comparison keeps a long final frame in a selected excerpt. The native suite
-checks runtime mismatch rejection and separate cache entries for different
-worker budgets. Configure the [pinned beauty runtime](../../docs/BEAUTY.md#set-up-the-cpu-backend)
-before running these checks. Run the fixture script separately with
-`--held-out`, `--portrait-geometry`, and `--acceptance-corpus` to enable the
-corresponding native cases.
-
-```sh
-pnpm build:packages
-pnpm --filter @opencut/cli build
-node --import tsx --test tests/integration/video-beauty.native.spec.ts
-```
-
-The footage above is the development set. Update a baseline only after
-reviewing full-speed comparison clips and paired crops for the affected effect.
-Record the source hash, parameter settings, model and worker hashes, quality
-profile, measured changes and reviewer findings with the baseline revision.
 
 Pass `--held-out` to prepare the two-second, 320×240 CDC half-squat
 excerpt. This public-domain excerpt has partial visibility and textured
