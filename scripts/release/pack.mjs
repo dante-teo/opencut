@@ -235,7 +235,7 @@ function auditNative(path) {
     if (run(file, ['--version']).trim() !== version)
       throw new Error('Native binary version does not match OpenCut: ' + file);
   }
-  if (run(binaries[0], ['--protocol']).trim() !== `${version} 9`)
+  if (run(binaries[0], ['--protocol']).trim() !== `${version} 10`)
     throw new Error('Native media engine protocol does not match OpenCut.');
   for (const file of [
     'live-adapter.js',

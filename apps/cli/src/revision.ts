@@ -6,6 +6,7 @@ import {
   deliveryReportPath,
   DeliveryPublicationError,
   fileFingerprintSchema,
+  findPictureTrimError,
   fingerprintFile,
   inspectVideoRevision,
   isVideoDefinitionPath,
@@ -823,7 +824,11 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
       }
     } catch (error) {
       signal.throwIfAborted();
-      if (findSourceChange(error) || findRenderDiskBudgetError(error))
+      if (
+        findSourceChange(error) ||
+        findRenderDiskBudgetError(error) ||
+        findPictureTrimError(error)
+      )
         throw error;
       const failedDuringRender = plan?.status === 'eligible';
       const reason = error instanceof Error ? error.message : String(error);

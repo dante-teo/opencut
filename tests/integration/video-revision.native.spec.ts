@@ -213,6 +213,21 @@ test('approved picture and audio use private inputs and reject a changed source 
     assert.equal(delivery.audioReuse?.passed, true);
     const previous = await readFile(output);
 
+    const delivery60 = await renderVideoTimeline({
+      ...options,
+      output: join(dir, 'delivery-60.mp4'),
+      frameRate: { numerator: 60, denominator: 1 },
+      frameCount: 60,
+      segments: [{ kind: 'gap', frameCount: 60 }],
+    });
+    assert.equal(delivery60.frameCount, 60);
+    assert.equal(delivery60.audioReuse?.content.passed, true);
+    assert.equal(delivery60.audioReuse?.timing?.passed, true);
+    const [track] = delivery60.audioReuse!.tracks;
+    assert.ok(track!.expectedPackets > 0);
+    assert.equal(track!.actualPackets, track!.expectedPackets);
+    assert.equal(track!.actualSha256, track!.expectedSha256);
+
     let edited = false;
     await assert.rejects(
       renderVideoTimeline({

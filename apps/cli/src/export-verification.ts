@@ -21,6 +21,8 @@ import type { ContactTimeline } from '@opencut/core/video';
 import {
   compareAudioPackets,
   compareExportFrames,
+  ExportFrameDecodeError,
+  findSourceChange,
   readMp4FrameIndex,
 } from '@opencut/media';
 import type { Mp4FrameIndex } from '@opencut/media';
@@ -41,6 +43,116 @@ import { withDefinitionConsole } from './video.js';
 
 const mp4 = (path: string) => extname(path).toLowerCase() === '.mp4';
 
+type BoundaryEvent = {
+  reason: string;
+  id?: string;
+  requestedTimeSeconds?: number;
+  projectFrame?: number;
+};
+
+type Check = {
+  status: 'passed' | 'failed' | 'review-required' | 'not-run' | 'not-requested';
+  message?: string;
+};
+
+const notRun = { status: 'not-run' } as const;
+const notRequested = { status: 'not-requested' } as const;
+const verdict = (passed: boolean): Check => ({
+  status: passed ? 'passed' : 'failed',
+});
+
+function checkFailure(error: unknown, signal: AbortSignal): Check {
+  signal.throwIfAborted();
+  if (findSourceChange(error)) throw error;
+  return {
+    status: 'failed',
+    message: error instanceof Error ? error.message : String(error),
+  };
+}
+
+async function checkAudio(
+  master: string | undefined,
+  delivered: string,
+  signal: AbortSignal,
+) {
+  if (!master)
+    return {
+      aacPayload: notRequested,
+      aacTiming: notRequested,
+      audio: undefined,
+    };
+  try {
+    const audio = await compareAudioPackets(
+      resolve(master),
+      delivered,
+      signal,
+      {
+        includeTiming: true,
+      },
+    );
+    return {
+      aacPayload: verdict(audio.content.passed),
+      aacTiming: verdict(audio.timing?.passed === true),
+      audio,
+    };
+  } catch (error) {
+    return {
+      aacPayload: checkFailure(error, signal),
+      aacTiming: notRun,
+      audio: undefined,
+    };
+  }
+}
+
+async function publishVerification<T extends Record<string, Check>>(
+  scratch: string,
+  output: string,
+  checks: T,
+  evidence: Record<string, unknown>,
+  jsonOnly: boolean | undefined,
+  signal: AbortSignal,
+) {
+  const failed = Object.keys(checks).filter(
+    (name) => checks[name]?.status === 'failed',
+  );
+  const status = failed.length
+    ? 'failed'
+    : checks.visual?.status === 'review-required'
+      ? 'review-required'
+      : 'passed';
+  const ok = status === 'passed';
+  const path = join(output, 'report.json');
+  const report = {
+    verificationVersion: 3,
+    ok,
+    status,
+    path,
+    checks,
+    ...evidence,
+  };
+  const json = JSON.stringify(report, null, 2) + '\n';
+  await writeFile(join(scratch, 'report.json'), json, { flag: 'wx', signal });
+  signal.throwIfAborted();
+  await mkdir(output);
+  try {
+    await rename(scratch, output);
+  } catch (error) {
+    await rmdir(output);
+    throw error;
+  }
+  process.stdout.write(json);
+  if (!ok) {
+    process.exitCode = 1;
+    if (!jsonOnly) {
+      const message =
+        status === 'review-required'
+          ? 'Visual review required. Decode, frame timing, geometry and any requested AAC checks passed. Inspect the flagged frame pairs.'
+          : `Verification failed on ${failed.join(', ')}.`;
+      process.stderr.write(`${message} Report: ${path}\n`);
+    }
+  }
+}
+
 function lumaTolerance(flag: string, input: string | undefined) {
   if (input === undefined) return 4;
   const value = Number(input);
@@ -53,7 +165,7 @@ function exportedBoundaries(
   report: Record<string, unknown>,
   length: number,
   at: (frame: number) => RationalTime,
-  add: (frame: number, reason: string) => void,
+  add: (frame: number, event: BoundaryEvent) => void,
   timeline: ContactTimeline | undefined,
 ) {
   const rate =
@@ -79,22 +191,26 @@ function exportedBoundaries(
   if (typeof start !== 'number' || !Number.isSafeInteger(start) || start < 0)
     throw new UsageError('Render report has no valid picture start frame.');
   const startFrame = start;
-  function addProjectFrame(frame: number, reason: string) {
+  function addProjectFrame(frame: number, event: BoundaryEvent) {
     if (frame <= startFrame) return;
     const time = frameTime(frame - startFrame, pictureRate);
     const boundary = findFrameBoundary(time, length, at);
-    if (boundary > 0 && boundary < length) add(boundary, reason);
+    if (boundary > 0 && boundary < length)
+      add(boundary, { ...event, projectFrame: frame });
   }
-  const addTime = (time: RationalTime, reason: string) =>
-    addProjectFrame(frameAtOrAfter(time, pictureRate), reason);
-  for (const { start, end } of timeline?.clips ?? []) {
-    addTime(start, 'clip-start');
-    addTime(end, 'clip-end');
+  const addTime = (time: RationalTime, reason: string, id?: string) =>
+    addProjectFrame(frameAtOrAfter(time, pictureRate), {
+      reason,
+      ...(id !== undefined && { id }),
+    });
+  for (const { id, start, end } of timeline?.clips ?? []) {
+    addTime(start, 'clip-start', id);
+    addTime(end, 'clip-end', id);
   }
   for (const cut of timeline?.cuts ?? []) addTime(cut, 'shot-cut');
-  for (const { start, end } of timeline?.captions ?? []) {
-    addTime(start, 'caption-start');
-    addTime(end, 'caption-end');
+  for (const { id, start, end } of timeline?.captions ?? []) {
+    addTime(start, 'caption-start', id);
+    addTime(end, 'caption-end', id);
   }
   const ranges = report.pictureRanges ?? [];
   if (!Array.isArray(ranges))
@@ -106,7 +222,7 @@ function exportedBoundaries(
       range.startFrame < 0
     )
       throw new UsageError('Invalid render-report picture boundary.');
-    addProjectFrame(range.startFrame, 'picture-range');
+    addProjectFrame(range.startFrame, { reason: 'picture-range' });
   }
 }
 
@@ -390,13 +506,60 @@ export async function runExportVerification(
   await withCommandCancellation(async (signal) => {
     if (await statIfPresent(output))
       throw new UsageError('Verification requires a new report directory.');
-    const [preview, delivered] = await Promise.all([
+    const [previewIndex, exportIndex] = await Promise.allSettled([
       readMp4FrameIndex(against, signal),
       readMp4FrameIndex(file, signal),
     ]);
     const reportPath =
       values['render-report'] ??
-      (values.definition ? deliveryReportPath(delivered.path) : undefined);
+      (values.definition ? deliveryReportPath(resolve(file)) : undefined);
+    const inputs = {
+      preview:
+        previewIndex.status === 'fulfilled'
+          ? verdict(true)
+          : checkFailure(previewIndex.reason, signal),
+      export:
+        exportIndex.status === 'fulfilled'
+          ? verdict(true)
+          : checkFailure(exportIndex.reason, signal),
+    };
+    const paths = {
+      preview: resolve(against),
+      export: resolve(file),
+      ...(reportPath && { renderReport: resolve(reportPath) }),
+    };
+    if (
+      previewIndex.status === 'rejected' ||
+      exportIndex.status === 'rejected'
+    ) {
+      const { audio, ...audioChecks } = await checkAudio(
+        audioMaster,
+        paths.export,
+        signal,
+      );
+      const scratch = await mkdtemp(join(dirname(output), '.opencut-verify-'));
+      try {
+        await publishVerification(
+          scratch,
+          output,
+          {
+            decode: { ...verdict(false), inputs },
+            frameTiming: notRun,
+            geometry: notRun,
+            ...audioChecks,
+            visual: notRun,
+          },
+          { ...paths, ...(audio && { audio }) },
+          values.json,
+          signal,
+        );
+      } finally {
+        await rm(scratch, { recursive: true, force: true });
+      }
+      return;
+    }
+    const { value: preview } = previewIndex;
+    const { value: delivered } = exportIndex;
     const renderReport = await readContactRenderReport(
       reportPath,
       delivered,
@@ -478,21 +641,24 @@ export async function runExportVerification(
         ? [...(requested ?? []), ...sampleRequests.keys()]
         : defaults(),
     );
-    const boundaryReasons = new Map<number, Set<string>>();
-    function addBoundary(frame: number, reason: string) {
+    const boundaryEvents = new Map<number, BoundaryEvent[]>();
+    function addBoundary(frame: number, event: BoundaryEvent) {
       if (frame <= 0 || frame >= length)
         throw new UsageError(
           `Boundary frame ${frame} needs both that frame and its predecessor in both MP4s.`,
         );
-      const reasons = boundaryReasons.get(frame) ?? new Set<string>();
-      reasons.add(reason);
-      boundaryReasons.set(frame, reasons);
+      const events = boundaryEvents.get(frame) ?? [];
+      events.push(event);
+      boundaryEvents.set(frame, events);
       frames.add(frame - 1);
       frames.add(frame);
     }
-    for (const frame of manual) addBoundary(frame, 'requested');
+    for (const frame of manual) addBoundary(frame, { reason: 'requested' });
     for (const time of manualTimes)
-      addBoundary(sample(time, true), 'requested-timestamp');
+      addBoundary(sample(time, true), {
+        reason: 'requested-timestamp',
+        requestedTimeSeconds: seconds(time),
+      });
     if (renderReport)
       exportedBoundaries(
         renderReport,
@@ -503,7 +669,7 @@ export async function runExportVerification(
       );
     if ([...frames].some((frame) => frame >= length))
       throw new UsageError(`Choose shared frame indices below ${length}.`);
-    const boundaries = [...boundaryReasons.keys()].sort((a, b) => a - b);
+    const boundaries = [...boundaryEvents.keys()].sort((a, b) => a - b);
     const orderedFrames = [...frames].sort((a, b) => a - b);
     const previewFrames = orderedFrames.map(
       (frame) =>
@@ -597,6 +763,7 @@ export async function runExportVerification(
     });
     const scratch = await mkdtemp(join(dirname(output), '.opencut-verify-'));
     try {
+      let visualFailure: Check | undefined;
       const picture = await compareExportFrames(
         preview,
         delivered,
@@ -613,57 +780,39 @@ export async function runExportVerification(
             after === undefined ? [] : [after],
           ),
         },
+      ).catch((error: unknown) => {
+        const failure = checkFailure(error, signal);
+        if (error instanceof ExportFrameDecodeError)
+          inputs[error.input] = failure;
+        else visualFailure = failure;
+        return undefined;
+      });
+      const { audio, ...audioChecks } = await checkAudio(
+        audioMaster,
+        delivered.path,
+        signal,
       );
-      const audio =
-        audioMaster &&
-        (await compareAudioPackets(
-          resolve(audioMaster),
-          delivered.path,
-          signal,
-          { includeTiming: true },
-        ));
       await Promise.all([preview.checkSource(), delivered.checkSource()]);
       recovered?.checkInputs?.();
-      const ok =
-        timing.passed &&
-        geometry.passed &&
-        (audio ? audio.passed : true) &&
-        picture.samples.every(({ passed }) => passed) &&
-        picture.boundaries.every(({ passed }) => passed);
-      const { previewEvidence, ...checks } = picture;
+      const { previewEvidence, ...pictureChecks } = picture ?? {};
       const evidence = new Map(
-        picture.samples.map(({ frame, image }) => [
+        picture?.samples.map(({ frame, image }) => [
           frame,
           frameEvidence(delivered, frame, image),
         ]),
       );
-      const report = {
-        verificationVersion: 2,
-        ok,
-        path: join(output, 'report.json'),
-        preview: preview.path,
-        export: delivered.path,
-        ...(reportPath && { renderReport: resolve(reportPath) }),
-        ...(recovered && {
-          definitionEvidence: {
-            status: recovered.status,
-            reason: recovered.reason,
-          },
-        }),
-        columns: ['approved-preview', 'decoded-export'],
-        timing,
-        geometry,
-        ...checks,
-        ...(audio && { audio }),
-        samples: picture.samples.map((sample, index) => {
+      const reasonsFor = (events: BoundaryEvent[]) =>
+        [...new Set(events.map(({ reason }) => reason))].sort();
+      const samples =
+        picture?.samples.map((sample, index) => {
           const { frame } = sample;
           const requestedTimesSeconds = sampleRequests.get(frame);
           const { before, after, relationship, clipId } = context[index]!;
           const nearbyBoundaries = [frame - 1, frame, frame + 1]
-            .filter((boundary) => boundaryReasons.has(boundary))
+            .filter((boundary) => boundaryEvents.has(boundary))
             .map((boundary) => ({
               frame: boundary,
-              reasons: [...boundaryReasons.get(boundary)!].sort(),
+              reasons: reasonsFor(boundaryEvents.get(boundary)!),
             }));
           const nearShotCut =
             timeline?.cuts === undefined
@@ -698,7 +847,7 @@ export async function runExportVerification(
                 followingPreview: frameEvidence(
                   preview,
                   after,
-                  previewEvidence.get(after),
+                  previewEvidence?.get(after),
                 ),
               }),
             },
@@ -706,31 +855,92 @@ export async function runExportVerification(
             nearSubtitleChange,
             nearbyBoundaries,
           };
-        }),
-        boundaries: picture.boundaries.map((check) => ({
-          ...check,
-          reasons: [...boundaryReasons.get(check.frame)!].sort(),
-          nearbyFrames: [
-            evidence.get(check.frame - 1),
-            evidence.get(check.frame),
-          ],
-        })),
-      };
-      const json = JSON.stringify(report, null, 2) + '\n';
-      await writeFile(join(scratch, 'report.json'), json, {
-        flag: 'wx',
+        }) ?? [];
+      const imageByFrame = new Map(
+        samples.map(({ frame, image }) => [frame, join(output, image)]),
+      );
+      const boundaryChecks =
+        picture?.boundaries.map((check) => {
+          const events = boundaryEvents.get(check.frame)!;
+          return {
+            ...check,
+            events,
+            reasons: reasonsFor(events),
+            nearbyFrames: [
+              evidence.get(check.frame - 1),
+              evidence.get(check.frame),
+            ],
+            imagePaths: [
+              imageByFrame.get(check.frame - 1)!,
+              imageByFrame.get(check.frame)!,
+            ],
+          };
+        }) ?? [];
+      const warnings = [
+        ...samples
+          .filter(({ passed }) => !passed)
+          .map((sample) => ({
+            frame: sample.frame,
+            timeSeconds: sample.timeSeconds,
+            metric: 'meanAbsoluteLumaError',
+            difference: sample.meanAbsoluteLumaError,
+            threshold: tolerance,
+            imagePaths: [imageByFrame.get(sample.frame)!],
+          })),
+        ...boundaryChecks
+          .filter(({ passed }) => !passed)
+          .map((boundary) => ({
+            frame: boundary.frame,
+            timeSeconds: boundary.timeSeconds,
+            metric: 'maxRegionLumaChangeError',
+            difference: boundary.maxRegionLumaChangeError,
+            threshold: boundaryTolerance,
+            imagePaths: boundary.imagePaths,
+            reasons: boundary.reasons,
+          })),
+      ].sort((a, b) => a.frame - b.frame);
+      await publishVerification(
+        scratch,
+        output,
+        {
+          decode: {
+            ...verdict(
+              inputs.preview.status === 'passed' &&
+                inputs.export.status === 'passed',
+            ),
+            inputs,
+          },
+          frameTiming: verdict(timing.passed),
+          geometry: verdict(geometry.passed),
+          ...audioChecks,
+          visual: visualFailure ?? {
+            status: !picture
+              ? 'not-run'
+              : warnings.length
+                ? 'review-required'
+                : 'passed',
+            warnings,
+          },
+        },
+        {
+          ...paths,
+          ...(recovered && {
+            definitionEvidence: {
+              status: recovered.status,
+              reason: recovered.reason,
+            },
+          }),
+          columns: ['approved-preview', 'decoded-export'],
+          timing,
+          geometry,
+          ...pictureChecks,
+          ...(audio && { audio }),
+          samples,
+          boundaries: boundaryChecks,
+        },
+        values.json,
         signal,
-      });
-      signal.throwIfAborted();
-      await mkdir(output);
-      try {
-        await rename(scratch, output);
-      } catch (error) {
-        await rmdir(output);
-        throw error;
-      }
-      process.stdout.write(json);
-      if (!ok) process.exitCode = 1;
+      );
     } finally {
       await rm(scratch, { recursive: true, force: true });
     }

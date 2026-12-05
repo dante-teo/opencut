@@ -24,7 +24,7 @@ export {
 } from './dialogue-model.js';
 export { inspectVideoToolboxWorkers } from './video-toolbox-workers.js';
 export { inspectRenderMemory } from './process-memory.js';
-export { inspectMediaEngine } from './media-engine.js';
+export { inspectMediaEngine, probePictureTrim } from './media-engine.js';
 export { localEnhancer } from './deepfilter.js';
 export { separateDialogue } from './dialogue.js';
 export {
@@ -91,6 +91,7 @@ export type { Mp4FrameIndex } from './media-frame-index.js';
 export {
   compareAudioPackets,
   compareExportFrames,
+  ExportFrameDecodeError,
 } from './export-verification.js';
 export type { AudioPacketComparison } from './export-verification.js';
 export { renderReviewAudio } from './review-audio.js';

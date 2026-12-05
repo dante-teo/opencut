@@ -223,9 +223,10 @@ try {
     await import('@opencut/media');
   const budget = findRenderDiskBudgetError(error);
   const source = findSourceChange(error);
-  const { findBeautyCoverageError, SourceCoverageError } =
+  const { findBeautyCoverageError, findPictureTrimError, SourceCoverageError } =
     await import('@opencut/core/video');
   const beauty = findBeautyCoverageError(error);
+  const trim = findPictureTrimError(error);
   const code =
     error instanceof Error && 'code' in error ? String(error.code) : '';
   const message = error instanceof Error ? error.message : String(error);
@@ -235,6 +236,7 @@ try {
     ? 'INVALID_ARGUMENTS'
     : budget?.code ||
       beauty?.code ||
+      trim?.code ||
       source?.code ||
       code ||
       (/Required executable|Install ELUATE/.test(message)
@@ -260,6 +262,7 @@ try {
           error: {
             code: errorCode,
             message,
+            ...(trim && { pictureTrim: trim.pictureTrim }),
             ...(error instanceof EncoderProbeError && {
               encoderProbe: error.encoderProbe,
             }),

@@ -17,6 +17,13 @@ interface PacketCheck {
     packet: number;
     expectedTimeSeconds: number | null;
     actualTimeSeconds: number | null;
+    field?:
+      | 'pts'
+      | 'dts'
+      | 'duration'
+      | 'skipSamples'
+      | 'discardPadding'
+      | 'unavailable';
   } | null;
 }
 
@@ -86,6 +93,15 @@ export interface ExportBoundaryCheck {
   passed: boolean;
 }
 
+export class ExportFrameDecodeError extends MediaError {
+  constructor(
+    readonly input: 'preview' | 'export',
+    cause: unknown,
+  ) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+  }
+}
+
 /** Save paired contact-sheet tiles and measure Rec. 709 luma on the same pixel grid. */
 export async function compareExportFrames(
   preview: Mp4FrameIndex,
@@ -111,7 +127,6 @@ export async function compareExportFrames(
 ) {
   if (
     !frames.length ||
-    frames.length > 2048 ||
     previewFrames.length !== frames.length ||
     previewFrames.some(
       (frame) =>
@@ -128,7 +143,7 @@ export async function compareExportFrames(
     )
   )
     throw new MediaError(
-      'Choose 1–2048 increasing export frame indices paired with approved preview frames.',
+      'Choose increasing export frame indices paired with approved preview frames.',
     );
   const displayWidth = preview.width * preview.sar;
   const scale = Math.min(1, size / Math.max(displayWidth, preview.height));
@@ -151,7 +166,9 @@ export async function compareExportFrames(
       width,
       height,
       signal,
-    );
+    ).catch((cause: unknown) => {
+      throw new ExportFrameDecodeError('preview', cause);
+    });
     const actual = await decodeMp4Tiles(
       delivered,
       frames,
@@ -159,7 +176,9 @@ export async function compareExportFrames(
       width,
       height,
       signal,
-    );
+    ).catch((cause: unknown) => {
+      throw new ExportFrameDecodeError('export', cause);
+    });
     const { default: sharp } = await import('sharp');
     const { compareLuma } = nativeKernels();
     const boundaryMetrics = new Map<number, ReturnType<typeof compareLuma>>();

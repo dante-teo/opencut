@@ -8,7 +8,7 @@ import {
   interpolationTiming,
   isStillImage,
   MediaError,
-  readVideoPresentationTicks,
+  probePictureTrim,
   recipeInputArguments,
   renderQualityProfiles,
   videoSourceDuration,
@@ -55,6 +55,7 @@ export type RecipeStep = {
   parameters: Step;
   format: RecipeFormat;
   media: RecipeMedia;
+  pictureTrim?: PictureTrimWindow['check'];
 };
 
 type ResolvedRecipeStep = RecipeStep & { interpolation?: InterpolationPlan };
@@ -62,6 +63,57 @@ type ResolvedRecipeStep = RecipeStep & { interpolation?: InterpolationPlan };
 export interface RecipeInput {
   input: IdentifiedMedia;
   inspection: VideoRecipeInspection;
+  clipIds: readonly string[];
+  sourceTrim?: { index: number; window: PictureTrimWindow };
+}
+
+type PictureTrimRange = {
+  assetId: string;
+  clipIds: readonly string[];
+  source: string;
+  step: number;
+  requestedRange: { startSeconds: number; endSeconds: number };
+  containerStartSeconds: number | null;
+  pictureStartSeconds: number | null;
+};
+
+export class PictureTrimError extends MediaError {
+  readonly code = 'PICTURE_TRIM_UNCOVERED';
+  constructor(
+    readonly pictureTrim: PictureTrimRange & {
+      firstDisplayedFrameSeconds: number | null;
+      nextAction: string;
+    },
+  ) {
+    const {
+      clipIds,
+      assetId,
+      source,
+      requestedRange,
+      containerStartSeconds,
+      pictureStartSeconds,
+      firstDisplayedFrameSeconds,
+      nextAction,
+    } = pictureTrim;
+    super(
+      `No video frame covers the picture-clock trim start for asset '${assetId}'` +
+        (clipIds.length
+          ? `, used by ${clipIds.map((id) => `'${id}'`).join(', ')}`
+          : '') +
+        `, in '${source}'. Requested [${requestedRange.startSeconds}, ${requestedRange.endSeconds}) s on the picture clock. ` +
+        `Container start ${containerStartSeconds ?? 'unknown'} s, picture start ${pictureStartSeconds ?? 'unknown'} s, ` +
+        `first displayed frame PTS ${firstDisplayedFrameSeconds ?? 'unknown'} s. ${nextAction}`,
+    );
+  }
+}
+
+export function findPictureTrimError(cause: unknown) {
+  const seen = new Set<Error>();
+  while (cause instanceof Error && !seen.has(cause)) {
+    seen.add(cause);
+    if (cause instanceof PictureTrimError) return cause;
+    cause = cause.cause;
+  }
 }
 
 export function recipeStepError(
@@ -462,12 +514,25 @@ function streamOverlap(
     : null;
 }
 
-async function pictureTrim(
+export async function preflightPictureTrim(
   input: MediaMetadata,
-  start: number,
-  end: number,
+  step: RecipeStep,
+  {
+    assetId,
+    clipIds,
+    source,
+    index,
+  }: {
+    assetId: string;
+    clipIds: readonly string[];
+    source: string;
+    index: number;
+  },
   signal?: AbortSignal,
 ) {
+  const { parameters } = step;
+  if (parameters.type !== 'trim' || parameters.clock !== 'picture') return;
+  const { start, end } = parameters;
   const video = input.video!;
   const [n = 0, d = 0] = video.timeBase?.split('/').map(Number) ?? [];
   if (!Number.isSafeInteger(n) || !Number.isSafeInteger(d) || n <= 0 || d <= 0)
@@ -488,27 +553,70 @@ async function pictureTrim(
     throw new MediaError(
       'A picture-clock trim requires at least one microsecond.',
     );
-  const ticks = await readVideoPresentationTicks(
-    input.path,
-    video.index,
-    Math.floor(toSeconds(coveringTick) * 1e6) / 1e6,
-    toSeconds(endTick) + 1,
+  // Seeking at the head of an edited MP4 can skip the random access packet
+  // needed to decode its first displayed frame. Read through preroll there.
+  const before = Math.floor(toSeconds(coveringTick) * 1e6) - 1_000_000;
+  const seekFromMicros = before > Math.round(origin * 1e6) ? before : null;
+  const {
+    coveringTick: first,
+    lastTick: last,
+    firstObservedTick,
+    seekFromMicros: observedSeek,
+  } = await probePictureTrim(
+    {
+      path: input.path,
+      stream: video.index,
+      coveringTick,
+      // The filter also trims on the microsecond output clock after rescaling.
+      endTick: Math.min(
+        endTick,
+        Math.ceil(toTicks((startUs + durationUs - 0.5) / 1e6)),
+      ),
+      seekFromMicros,
+      probeEndMicros: toMicroseconds(endTick) + 1_000_000,
+      inputArguments: recipeInputArguments(),
+    },
     signal,
-    recipeInputArguments(),
   );
-  let first = -Infinity;
-  let last = -Infinity;
-  for (const pts of ticks) {
-    if (pts <= coveringTick) first = Math.max(first, pts);
-    if (pts < endTick && toMicroseconds(pts) < startUs + durationUs)
-      last = Math.max(last, pts);
-  }
-  if (!Number.isSafeInteger(first) || last < first)
-    throw new MediaError('No video frame covers the picture-clock trim start.');
+  const range = {
+    assetId,
+    clipIds,
+    source,
+    step: index,
+    requestedRange: { startSeconds: start, endSeconds: end },
+    containerStartSeconds: input.startTimeSeconds,
+    pictureStartSeconds: video.startTimeSeconds,
+  };
+  const firstDisplayedFrameSeconds =
+    firstObservedTick === null ? null : toSeconds(firstObservedTick);
+  if (first === null || last === null || last < first)
+    throw new PictureTrimError({
+      ...range,
+      firstDisplayedFrameSeconds,
+      nextAction:
+        firstObservedTick === null
+          ? 'Check that the source video decodes across the requested range, then rerun recipes validate.'
+          : 'Check the approved in-point against the decoded first frame. If the source edit list is incorrect, use a corrected source with the approved picture and audio timing, then rerun recipes validate.',
+    });
   const lastUs = Math.max(0, toMicroseconds(last) - startUs);
-  const seek = Math.max(0, toSeconds(first) - origin - 0.000002);
+  const seek = observedSeek === null ? 0 : observedSeek / 1e6 - origin;
   return {
-    input: ['-copyts', ...(seek > 0 ? ['-ss', seek.toFixed(6)] : [])],
+    check: {
+      ...range,
+      strategy:
+        observedSeek !== null
+          ? ('seek' as const)
+          : seekFromMicros !== null
+            ? ('decode-from-start-after-seek' as const)
+            : ('decode-from-start' as const),
+      ...(observedSeek === null && { firstDisplayedFrameSeconds }),
+      firstRetainedFrameSeconds: toSeconds(first),
+      lastRetainedFrameSeconds: toSeconds(last),
+    },
+    input: [
+      '-copyts',
+      ...(seek > 0 ? ['-ss', seek.toFixed(6), '-noaccurate_seek'] : []),
+    ],
     // Retain the frame covering the cut. Its visible interval starts at zero;
     // later frames and audio retain their offsets from the requested in-point.
     video: [
@@ -529,19 +637,21 @@ async function pictureTrim(
   };
 }
 
-export async function recipeArguments(
+type PictureTrimWindow = NonNullable<
+  Awaited<ReturnType<typeof preflightPictureTrim>>
+>;
+
+export function recipeArguments(
   input: MediaMetadata,
   step: RecipeStep,
   output: string,
-  signal?: AbortSignal,
+  window?: PictureTrimWindow,
 ) {
   const { parameters, media, format } = step;
+  if (parameters.type === 'trim' && parameters.clock === 'picture' && !window)
+    throw new MediaError('Picture-clock trim requires a checked frame window.');
   const video = media.kind !== 'audio' ? input.video : null;
   const audio = media.hasAudio ? input.audio : null;
-  const window =
-    parameters.type === 'trim' && parameters.clock === 'picture'
-      ? await pictureTrim(input, parameters.start, parameters.end, signal)
-      : undefined;
   const args = [
     ...recipeInputArguments(),
     ...(window?.input ?? []),

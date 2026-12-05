@@ -253,6 +253,7 @@ export {
   sampleBeautyAnalysis,
 } from './beauty-analysis.js';
 export { findBeautyCoverageError } from './beauty-render.js';
+export { findPictureTrimError } from './video-recipe.js';
 export { validateBeautyRecipes } from './beauty-analysis.js';
 export {
   beautyReviewSchema,

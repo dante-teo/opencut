@@ -328,6 +328,12 @@ opencut render plan delivery.video.ts --output master.mp4 --source-samples --jso
 opencut render delivery.video.ts --output master.mp4
 ```
 
+Inspect `recipes[].pictureTrim` in the plan for the retained frame window.
+At the start of an edited MP4, OpenCut decodes through preroll before trimming
+on the picture clock. If it cannot find a frame at the in-point, the plan
+prints the affected clip, source, requested range and first displayed
+timestamp, along with the next action.
+
 The CLI writes `master.mp4.render.json` beside the MP4. Pass it to
 [export verification](CLI.md#post-export-verification) to sample both sides
 of timeline cuts when comparing the master with the approved preview.

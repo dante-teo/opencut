@@ -1319,6 +1319,9 @@ test('export verification pairs 30 and 60 fps by time and detects unsampled cloc
     clockReport.samples.every(({ passed }: { passed: boolean }) => passed),
   );
   assert.equal(clockReport.timing.passed, false);
+  assert.equal(clockReport.status, 'failed');
+  assert.equal(clockReport.checks.frameTiming.status, 'failed');
+  assert.equal(clockReport.checks.decode.status, 'passed');
   assert.ok([16, 17].includes(clockReport.timing.firstTimingMismatch));
 
   const shifted = join(directory, 'shifted-audio.mp4');
@@ -1343,6 +1346,10 @@ test('export verification pairs 30 and 60 fps by time and detects unsampled cloc
   assert.equal(audioReport.timing.passed, true);
   assert.equal(audioReport.audio.content.passed, true);
   assert.equal(audioReport.audio.timing.passed, false);
+  assert.equal(audioReport.status, 'failed');
+  assert.equal(audioReport.checks.frameTiming.status, 'passed');
+  assert.equal(audioReport.checks.aacPayload.status, 'passed');
+  assert.equal(audioReport.checks.aacTiming.status, 'failed');
   const mismatch = audioReport.audio.tracks[0].timing.firstMismatch;
   assert.equal(mismatch.packet, 0);
   assert.ok(
@@ -1350,6 +1357,263 @@ test('export verification pairs 30 and 60 fps by time and detects unsampled cloc
       mismatch.actualTimeSeconds - mismatch.expectedTimeSeconds - 0.125,
     ) < 0.002,
   );
+});
+
+test('export verification retains large sparse requests and overlapping report boundaries', async (t) => {
+  const directory = await mkdtemp(join(fixtureDirectory, 'verify-many-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const media = join(directory, 'media.mp4');
+  ffmpeg([
+    '-f',
+    'lavfi',
+    '-i',
+    'color=s=64x64:r=60:d=35',
+    '-c:v',
+    'libx264',
+    '-threads',
+    '2',
+    media,
+  ]);
+  const rate = { numerator: 60, denominator: 1 };
+  const at = (numerator: number) => ({ numerator, denominator: 60 });
+  const sidecar = join(directory, 'render.json');
+  const bytes = await readFile(media);
+  await writeFile(
+    sidecar,
+    JSON.stringify({
+      outputFingerprint: {
+        bytes: bytes.length,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+      },
+      frameCount: 2100,
+      frameRate: rate,
+      contactTimeline: {
+        frameRate: rate,
+        clips: [
+          { id: 'first-shot', start: at(0), end: at(2048) },
+          { id: 'last-shot', start: at(2048), end: at(2100) },
+        ],
+        captions: [{ id: 'cue', start: at(2048), end: at(2060) }],
+      },
+    }),
+  );
+  const frames = Array.from({ length: 1040 }, (_, i) => i * 2);
+  const output = join(directory, 'report');
+  const { data } = json(
+    'verify',
+    'export',
+    media,
+    '--against',
+    media,
+    '--size',
+    '64',
+    '--render-report',
+    sidecar,
+    '--timestamps',
+    [...frames.map((frame) => `${frame}/60`), '1/120', '0'].join(','),
+    '--boundary-timestamps',
+    '2048/60,2048/60',
+    '--output',
+    output,
+  );
+  assert.equal(data.status, 'passed');
+  assert.deepEqual(
+    data.samples.map(({ frame }: { frame: number }) => frame),
+    [...frames, 2047, 2059].sort((a, b) => a - b),
+  );
+  assert.deepEqual(data.samples[0].requestedTimesSeconds, [0, 1 / 120, 0]);
+  assert.deepEqual(
+    data.boundaries.map(({ frame }: { frame: number }) => frame),
+    [2048, 2060],
+  );
+  assert.deepEqual(data.boundaries[0].events, [
+    { reason: 'requested-timestamp', requestedTimeSeconds: 2048 / 60 },
+    { reason: 'requested-timestamp', requestedTimeSeconds: 2048 / 60 },
+    { reason: 'clip-end', id: 'first-shot', projectFrame: 2048 },
+    { reason: 'clip-start', id: 'last-shot', projectFrame: 2048 },
+    { reason: 'caption-start', id: 'cue', projectFrame: 2048 },
+  ]);
+  await Promise.all(
+    data.boundaries[0].imagePaths.map((image: string) => access(image)),
+  );
+});
+
+test('export verification flags intermediate motion for review at a correctly timed caption', async (t) => {
+  const directory = await mkdtemp(
+    join(fixtureDirectory, 'verify-caption-motion-'),
+  );
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const delivered = join(directory, 'delivery.mp4');
+  const box = (x: number, enable: string) =>
+    `drawbox=x=${x}:y=2:w=8:h=8:color=white:t=fill:enable='${enable}'`;
+  async function render(rate: 30 | 60, motion: string[]) {
+    const picture = `motion-${rate}.mp4`;
+    const definition = join(directory, `caption-${rate}.video.ts`);
+    const output = join(directory, `caption-${rate}.mp4`);
+    ffmpeg([
+      '-f',
+      'lavfi',
+      '-i',
+      `color=black:s=96x128:r=${rate}:d=1`,
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=frequency=440:sample_rate=48000:duration=1',
+      '-vf',
+      motion.join(','),
+      '-c:v',
+      'libx264',
+      '-c:a',
+      'aac',
+      join(directory, picture),
+    ]);
+    await writeFile(
+      definition,
+      'export default ' +
+        JSON.stringify({
+          canvas: {
+            width: 96,
+            height: 128,
+            frameRate: rate,
+            durationFrames: rate,
+          },
+          assets: { picture: { kind: 'video', path: picture } },
+          tracks: [
+            {
+              type: 'video',
+              clips: [{ at: 0, asset: 'picture', sourceOut: rate }],
+            },
+          ],
+          subtitles: {
+            style: { fontSize: 14, y: 40 },
+            cues: [
+              {
+                id: 'caption',
+                start: { numerator: 1, denominator: 2 },
+                end: { numerator: 1, denominator: 1 },
+                text: 'Approved',
+              },
+            ],
+          },
+        }),
+    );
+    json('render', definition, '--output', output, '--encoder', 'software');
+    return output;
+  }
+  const preview = await render(30, [box(0, 'lt(n,15)'), box(24, 'gte(n,15)')]);
+  const master = await render(60, [
+    box(0, 'lt(n,29)'),
+    box(12, 'eq(n,29)'),
+    box(24, 'gte(n,30)'),
+  ]);
+  ffmpeg([
+    '-i',
+    master,
+    '-i',
+    preview,
+    '-map',
+    '0:v',
+    '-map',
+    '1:a',
+    '-c',
+    'copy',
+    delivered,
+  ]);
+  const rendered = decodeFrames(delivered, [29, 30], 96, 128);
+  const approved = decodeFrames(preview, [14, 15], 96, 128);
+  for (const [frames, before, at] of [
+    [approved, 14, 15],
+    [rendered, 29, 30],
+  ] as const) {
+    assert.ok(
+      frames
+        .get(before)!
+        .subarray(98 * 96 * 3)
+        .every((value) => value < 16),
+    );
+    assert.ok(
+      frames
+        .get(at)!
+        .subarray(98 * 96 * 3)
+        .some((value) => value > 128),
+    );
+  }
+  const result = run(
+    'verify',
+    'export',
+    delivered,
+    '--against',
+    preview,
+    '--audio-master',
+    preview,
+    '--expect-fps',
+    '60',
+    '--timestamps',
+    '0.5',
+    '--boundary-timestamps',
+    '0.5',
+    '--output',
+    join(directory, 'report'),
+  );
+  assert.equal(result.status, 1, result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.status, 'review-required');
+  assert.equal(report.ok, false);
+  for (const check of [
+    'decode',
+    'frameTiming',
+    'geometry',
+    'aacPayload',
+    'aacTiming',
+  ])
+    assert.equal(report.checks[check].status, 'passed');
+  assert.equal(report.checks.visual.status, 'review-required');
+  const [warning] = report.checks.visual.warnings;
+  assert.equal(report.checks.visual.warnings.length, 1);
+  assert.equal(warning.metric, 'maxRegionLumaChangeError');
+  assert.equal(warning.timeSeconds, 0.5);
+  assert.equal(warning.threshold, 4);
+  assert.ok(warning.difference > warning.threshold);
+  assert.deepEqual(warning.imagePaths, [
+    join(directory, 'report', 'frame-000029.png'),
+    join(directory, 'report', 'frame-000030.png'),
+  ]);
+  await Promise.all(warning.imagePaths.map((image: string) => access(image)));
+  assert.deepEqual(JSON.parse(await readFile(report.path, 'utf8')), report);
+});
+
+test('export verification reports a decode failure independently of review', async (t) => {
+  const directory = await mkdtemp(join(fixtureDirectory, 'verify-decode-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const preview = join(directory, 'preview.mp4');
+  const damaged = join(directory, 'damaged.mp4');
+  ffmpeg([
+    '-f',
+    'lavfi',
+    '-i',
+    'color=s=64x64:r=30:d=0.1',
+    '-c:v',
+    'libx264',
+    preview,
+  ]);
+  await writeFile(damaged, (await readFile(preview)).subarray(0, 64));
+  const result = run(
+    'verify',
+    'export',
+    damaged,
+    '--against',
+    preview,
+    '--output',
+    join(directory, 'report'),
+  );
+  assert.equal(result.status, 1, result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.status, 'failed');
+  assert.equal(report.checks.decode.status, 'failed');
+  assert.equal(report.checks.decode.inputs.preview.status, 'passed');
+  assert.equal(report.checks.decode.inputs.export.status, 'failed');
+  assert.equal(report.checks.visual.status, 'not-run');
+  assert.equal(report.checks.frameTiming.status, 'not-run');
 });
 
 test('export verification accepts the renderer’s rounded delivery duration', async (t) => {
@@ -1555,6 +1819,226 @@ test('picture-clock trim keeps the covering frame and picture duration when audi
   const cutFrames = decodeFrames(trim, [0, 1], 96, 128);
   assert.deepEqual(cutFrames.get(0), sourceFrames.get(24));
   assert.deepEqual(cutFrames.get(1), sourceFrames.get(25));
+});
+
+test('4K60 preflight and trim retain MP4 edit-list preroll and the exclusive out-point', async (t) => {
+  const directory = await mkdtemp(join(fixtureDirectory, '4k60-edit-list-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const original = join(directory, 'original.mp4');
+  const source = join(directory, 'edited.mp4');
+  ffmpeg([
+    '-f',
+    'lavfi',
+    '-i',
+    'testsrc2=s=96x128:r=30:d=2',
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=frequency=440:sample_rate=48000:duration=2',
+    '-c:v',
+    'libx264',
+    '-threads:v',
+    '2',
+    '-g',
+    '12',
+    '-bf',
+    '3',
+    '-c:a',
+    'aac',
+    original,
+  ]);
+  ffmpeg([
+    '-ss',
+    '0.033333',
+    '-i',
+    original,
+    '-t',
+    '0.8',
+    '-c',
+    'copy',
+    '-use_editlist',
+    '1',
+    source,
+  ]);
+  assert.ok((await readFile(source)).includes(Buffer.from('elst')));
+  const { packets } = JSON.parse(
+    command('ffprobe', [
+      '-v',
+      'error',
+      '-select_streams',
+      'v:0',
+      '-show_entries',
+      'packet=dts_time,flags',
+      '-of',
+      'json',
+      source,
+    ]).toString(),
+  );
+  assert.ok(Number(packets[0].dts_time) < 0);
+  assert.ok(packets[0].flags.includes('D'));
+
+  const definition = join(directory, 'delivery.video.ts');
+  const portable = join(directory, 'portable.video.ts');
+  const preset = `import { create4K60Delivery } from '@opencut/sdk';
+const delivery = create4K60Delivery(${JSON.stringify({
+    canvas: { width: 72, height: 128, frameRate: 30, durationFrames: 9 },
+    assets: { camera: { path: 'edited.mp4', kind: 'video' } },
+    tracks: [
+      {
+        type: 'video',
+        clips: [
+          { asset: 'camera', id: 'preroll-shot', at: 0, sourceOut: 6 },
+          {
+            asset: 'camera',
+            id: 'next-shot',
+            at: 6,
+            sourceIn: 6,
+            sourceOut: 9,
+          },
+        ],
+      },
+    ],
+  })}, { interpolateShots: ['preroll-shot'] });\n`;
+  await writeFile(definition, preset + 'export default delivery;\n');
+  // Run the same trim and 60 fps timeline on Linux using frame repetition.
+  await writeFile(
+    portable,
+    preset +
+      `
+delivery.canvas.width = 72;
+delivery.canvas.height = 128;
+delivery.assets['camera-4k60'].recipe.pop();
+export default delivery;\n`,
+  );
+  const output = join(directory, 'master.mp4');
+  const cache = join(directory, 'cache');
+  const plan = json(
+    'render',
+    'plan',
+    definition,
+    '--output',
+    output,
+    '--recipe-cache',
+    cache,
+    '--skip-encoder-probe',
+  ).data;
+  assert.equal(plan.delivery.height, 3840);
+  assert.deepEqual(plan.delivery.frameRate, { numerator: 60, denominator: 1 });
+  assert.equal(plan.delivery.durationSeconds, 0.3);
+  assert.deepEqual(
+    plan.shots.map(
+      ({
+        clipId,
+        startFrame,
+        frameCount,
+      }: {
+        clipId: string;
+        startFrame: number;
+        frameCount: number;
+      }) => [clipId, startFrame, frameCount],
+    ),
+    [
+      ['preroll-shot', 0, 12],
+      ['next-shot', 12, 6],
+    ],
+  );
+  const preflight = plan.recipes[0].pictureTrim;
+  assert.deepEqual(preflight.clipIds, ['preroll-shot']);
+  assert.equal(preflight.source, source);
+  assert.deepEqual(preflight.requestedRange, {
+    startSeconds: 0,
+    endSeconds: 0.2,
+  });
+  assert.equal(preflight.strategy, 'decode-from-start');
+  assert.equal(preflight.containerStartSeconds, 0);
+  assert.equal(preflight.pictureStartSeconds, 0);
+  assert.equal(preflight.firstDisplayedFrameSeconds, 0);
+  assert.equal(preflight.firstRetainedFrameSeconds, 0);
+  assert.ok(Math.abs(preflight.lastRetainedFrameSeconds - 5 / 30) < 0.000001);
+  await assert.rejects(access(cache), { code: 'ENOENT' });
+
+  const { data } = json(
+    'render',
+    portable,
+    '--recipe-cache',
+    cache,
+    '--output',
+    output,
+  );
+  const trim = join(cache, data.recipeProcessing[0].key, 'media.mov');
+  const { video, audio } = await probeMedia(trim);
+  assert.equal(video?.frameCount, 6);
+  assert.equal(video?.startTimeSeconds, 0);
+  assert.equal(video?.durationSeconds, 0.2);
+  assert.ok(Math.abs(audio?.startTimeSeconds ?? Infinity) <= 1 / 48000);
+  assert.ok(Math.abs((audio?.durationSeconds ?? NaN) - 0.2) <= 1 / 48000);
+  const originalFrames = decodeFrames(source, [0, 5, 6], 96, 128);
+  const trimmedFrames = decodeFrames(trim, [0, 5], 96, 128);
+  assert.deepEqual(trimmedFrames.get(0), originalFrames.get(0));
+  assert.deepEqual(trimmedFrames.get(5), originalFrames.get(5));
+  assert.notDeepEqual(trimmedFrames.get(5), originalFrames.get(6));
+  const delivered = await probeMedia(output);
+  assert.equal(delivered.video?.frameRate, 60);
+  assert.equal(delivered.video?.frameCount, 18);
+  assert.equal(delivered.video?.durationSeconds, 0.3);
+  assert.equal(delivered.audio?.durationSeconds, 0.3);
+
+  await t.test('reports an uncovered in-point before processing', async () => {
+    const toolDirectory = join(directory, 'tools');
+    await mkdir(toolDirectory);
+    const ffprobePath = command('sh', ['-c', 'command -v ffprobe'])
+      .toString()
+      .trim();
+    // Model a source whose metadata still advertises zero but whose first
+    // displayed frame is absent. All other probes read the real fixture.
+    await writeFile(
+      join(toolDirectory, 'ffprobe'),
+      `#!/bin/sh
+for arg do
+  if [ "$arg" = "-read_intervals" ]; then
+    "$OPENCUT_TEST_FFPROBE" "$@" | sed '1d'
+    exit $?
+  fi
+done
+exec "$OPENCUT_TEST_FFPROBE" "$@"
+`,
+      { mode: 0o700 },
+    );
+    const blocked = runCli(
+      [
+        'render',
+        'plan',
+        definition,
+        '--output',
+        join(directory, 'blocked.mp4'),
+        '--recipe-cache',
+        cache,
+        '--skip-encoder-probe',
+      ],
+      {
+        OPENCUT_TEST_FFPROBE: ffprobePath,
+        PATH: toolDirectory + delimiter + process.env.PATH,
+      },
+    );
+    assert.equal(blocked.status, 1, blocked.stdout || blocked.stderr);
+    const { error } = JSON.parse(blocked.stderr);
+    assert.equal(error.code, 'PICTURE_TRIM_UNCOVERED');
+    assert.match(error.message, /preroll-shot.*Requested \[0, 0\.2\)/);
+    assert.deepEqual(error.pictureTrim.clipIds, ['preroll-shot']);
+    assert.equal(error.pictureTrim.assetId, 'camera-4k60');
+    assert.equal(error.pictureTrim.source, source);
+    assert.deepEqual(error.pictureTrim.requestedRange, {
+      startSeconds: 0,
+      endSeconds: 0.2,
+    });
+    assert.equal(error.pictureTrim.containerStartSeconds, 0);
+    assert.equal(error.pictureTrim.pictureStartSeconds, 0);
+    assert.ok(
+      Math.abs(error.pictureTrim.firstDisplayedFrameSeconds - 1 / 30) <
+        0.000001,
+    );
+    assert.match(error.pictureTrim.nextAction, /rerun recipes validate/);
+  });
 });
 
 test('4K60 delivery renders a scaled backdrop blur above 48 pixels', async (t) => {
