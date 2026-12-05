@@ -1,9 +1,10 @@
 import manifest from '../package.json' with { type: 'json' };
 import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { createOutputScratch } from '@opencut/media';
 export type OnlineMediaProvider = 'commons' | 'openverse';
 export type OnlineMediaKind = 'image' | 'audio' | 'video';
 export interface OnlineMediaSearch {
@@ -508,23 +509,27 @@ export class OnlineMediaLibrary {
       : deadline;
     signal.throwIfAborted();
     await mkdir(root, { recursive: true, mode: 0o700 });
-    const directory = await mkdtemp(join(root, 'asset-'));
-    const path = join(directory, `media${item.original.extension}`);
-    const discard = () => rm(directory, { recursive: true, force: true });
+    const scratch = await createOutputScratch(root, 'opencut-download-');
+    const filename = `media${item.original.extension}`;
+    const staged = join(scratch, filename);
+    let directory: string | undefined;
     try {
       signal.throwIfAborted();
       const { body } = await fetchMedia(item.original, signal);
       await pipeline(
         body,
-        createWriteStream(path, { flags: 'wx', mode: 0o600 }),
+        createWriteStream(staged, { flags: 'wx', mode: 0o600 }),
         {
           signal,
         },
       );
       signal.throwIfAborted();
+      const asset = (directory = await mkdtemp(join(root, 'asset-')));
+      const path = join(asset, filename);
+      await link(staged, path);
       return {
         path,
-        discard,
+        discard: () => rm(asset, { recursive: true, force: true }),
         title: item.title,
         kind: item.kind,
         provenance: {
@@ -536,13 +541,15 @@ export class OnlineMediaLibrary {
         },
       };
     } catch (error) {
-      await discard();
+      if (directory) await rm(directory, { recursive: true, force: true });
       callerSignal?.throwIfAborted();
       throw new OnlineMediaError(
         'PROCESSING_FAILED',
         error instanceof Error ? error.message : String(error),
         { cause: error },
       );
+    } finally {
+      await rm(scratch, { recursive: true, force: true });
     }
   }
 }

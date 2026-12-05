@@ -1,7 +1,7 @@
+import { createOutputScratch } from '@opencut/media';
 import {
   lstat,
   mkdir,
-  mkdtemp,
   realpath,
   rename,
   rm,
@@ -246,7 +246,7 @@ export async function packageVideo(
       `Package may require ${total} bytes for its files; there is insufficient free space at '${parent}'.`,
     );
 
-  const stage = await mkdtemp(join(parent, '.opencut-package-'));
+  const stage = await createOutputScratch(parent, 'opencut-package-');
   const directories = new Set([stage]);
   try {
     const files: VideoPackageManifest['files'] = [];

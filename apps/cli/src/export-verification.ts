@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, rename, rm, rmdir, writeFile } from 'node:fs/promises';
+import { createOutputScratch } from '@opencut/media';
+import { mkdir, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
 import {
   addTimes,
@@ -537,7 +538,10 @@ export async function runExportVerification(
         paths.export,
         signal,
       );
-      const scratch = await mkdtemp(join(dirname(output), '.opencut-verify-'));
+      const scratch = await createOutputScratch(
+        dirname(output),
+        'opencut-verify-',
+      );
       try {
         await publishVerification(
           scratch,
@@ -761,7 +765,10 @@ export async function runExportVerification(
         ...(inInterpolatedShot && shot && { clipId: shot[0]!.id }),
       };
     });
-    const scratch = await mkdtemp(join(dirname(output), '.opencut-verify-'));
+    const scratch = await createOutputScratch(
+      dirname(output),
+      'opencut-verify-',
+    );
     try {
       let visualFailure: Check | undefined;
       const picture = await compareExportFrames(

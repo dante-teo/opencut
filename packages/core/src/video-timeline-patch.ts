@@ -1,4 +1,5 @@
-import { link, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { createOutputScratch } from '@opencut/media';
+import { link, realpath, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { audioSourceDuration, videoSourceDuration } from '@opencut/media';
@@ -776,7 +777,7 @@ export async function patchVideoTimeline(
     throw new VideoDefinitionError(
       'Choose a new .video.ts file beside the input definition.',
     );
-  const stage = await mkdtemp(join(parent, '.opencut-patch-'));
+  const stage = await createOutputScratch(parent, 'opencut-patch-');
   try {
     const staged = join(stage, 'revision.video.ts');
     await writeFile(

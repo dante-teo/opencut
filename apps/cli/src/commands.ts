@@ -496,7 +496,11 @@ export function resolveCommand(positionals: string[], options: CommandOptions) {
     operands.some((operand) => !operand.trim())
   )
     throw new UsageError(`Usage: ${commandUsage(command)}`);
-  return { command, file: operands[0] ?? '' };
+  return {
+    command,
+    file: operands[0] ?? '',
+    usesRecipeCache: allowed.includes('recipe-cache'),
+  };
 }
 
 export function printHelp(positionals: string[], json: boolean | undefined) {

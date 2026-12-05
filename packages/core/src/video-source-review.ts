@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, rename, rm, rmdir, writeFile } from 'node:fs/promises';
+import { createOutputScratch } from '@opencut/media';
+import { mkdir, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import {
   MediaError,
@@ -289,7 +290,10 @@ export async function reviewSourcePicture(
       );
   };
   check();
-  const stage = await mkdtemp(join(dirname(output), '.opencut-source-review-'));
+  const stage = await createOutputScratch(
+    dirname(output),
+    'opencut-source-review-',
+  );
   let reserved = false;
   try {
     const scratch = join(stage, 'scratch');

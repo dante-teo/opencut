@@ -1,8 +1,8 @@
+import { createOutputScratch } from '@opencut/media';
 import { constants } from 'node:fs';
 import {
   copyFile,
   mkdir,
-  mkdtemp,
   readFile,
   rename,
   rm,
@@ -143,7 +143,10 @@ export async function createExportReview(
     return { name, ...range };
   });
   const output = resolve(options.output);
-  const stage = await mkdtemp(join(dirname(output), '.opencut-export-review-'));
+  const stage = await createOutputScratch(
+    dirname(output),
+    'opencut-export-review-',
+  );
   const file = 'export.mp4';
   const manifest = {
     version: 1,

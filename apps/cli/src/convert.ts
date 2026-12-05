@@ -1,5 +1,6 @@
+import { createOutputScratch } from '@opencut/media';
 import { constants } from 'node:fs';
-import { link, mkdtemp, open, realpath, rm, writeFile } from 'node:fs/promises';
+import { link, open, realpath, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import {
   convertJsonVideoDefinition,
@@ -60,7 +61,10 @@ export async function runConvert(file: string, json: boolean | undefined) {
     }
 
     const converted = convertJsonVideoDefinition(source);
-    const temporary = await mkdtemp(join(dirname(path), '.opencut-convert-'));
+    const temporary = await createOutputScratch(
+      dirname(path),
+      'opencut-convert-',
+    );
     try {
       const staged = join(temporary, 'definition');
       await writeFile(staged, converted, { flag: 'wx', signal, flush: true });

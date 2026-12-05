@@ -1,5 +1,6 @@
+import { createOutputScratch } from './output-scratch.js';
 import { execFile } from 'node:child_process';
-import { link, lstat, mkdir, mkdtemp, rm, rmdir } from 'node:fs/promises';
+import { link, lstat, mkdir, rm, rmdir } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { dialoguePython, inspectDialogueModel } from './dialogue-model.js';
@@ -57,7 +58,10 @@ export async function separateDialogue(
     })
   )
     throw new MediaError('Choose a new folder for the separated audio.');
-  const work = await mkdtemp(join(dirname(destination), '.opencut-dialogue-'));
+  const work = await createOutputScratch(
+    dirname(destination),
+    'opencut-dialogue-',
+  );
   const input = join(work, 'input.mp4');
   const speech = join(work, 'speech.wav');
   const dialogue = join(work, 'dialogue.wav');

@@ -20,6 +20,7 @@ import {
 } from './audio-graph.js';
 import type { AudioRenderClip } from './audio-graph.js';
 import { decodeStillFrame } from './frame.js';
+import { createOutputScratch } from './output-scratch.js';
 import {
   canvasColorPattern,
   opaqueCanvasColor,
@@ -2091,23 +2092,12 @@ export async function validateVideoTimeline(options: VideoTimelineOptions) {
   };
 }
 
-/** Stage generated overlays beside the temporary output, on the same filesystem. */
-function renderScratch(
-  output: string,
-  prefix: string,
-  directory = dirname(resolve(output)),
-) {
-  let temporary: string | undefined;
-  const open = async () => {
-    try {
-      return (temporary ??= await mkdtemp(join(directory, prefix)));
-    } catch (cause) {
-      throw new MediaError(
-        `Cannot create render output in '${directory}'; use an existing writable directory.`,
-        { cause },
-      );
-    }
-  };
+function renderScratch(output: string, prefix: string, directory?: string) {
+  let temporary: Promise<string> | undefined;
+  const open = () =>
+    (temporary ??= directory
+      ? mkdtemp(join(directory, prefix))
+      : createOutputScratch(dirname(resolve(output)), prefix));
   return {
     open,
     async stage(
@@ -2128,7 +2118,8 @@ function renderScratch(
       checkRenderSignal(signal);
     },
     async close() {
-      if (temporary) await rm(temporary, { recursive: true, force: true });
+      const path = await temporary?.catch(() => undefined);
+      if (path) await rm(path, { recursive: true, force: true });
     },
   };
 }

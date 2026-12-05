@@ -1,3 +1,4 @@
+import { createOutputScratch } from '@opencut/media';
 import { mkdir, mkdtemp, rename, rmdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
@@ -431,7 +432,7 @@ export async function reviewVideoRevisions(
     if (timestamp !== undefined) asTime(timestamp);
   }
   const output = resolve(options.output);
-  const stage = await mkdtemp(join(dirname(output), '.opencut-review-'));
+  const stage = await createOutputScratch(dirname(output), 'opencut-review-');
   const work = join(stage, 'scratch');
   async function renderSelection(
     version: Inspected,

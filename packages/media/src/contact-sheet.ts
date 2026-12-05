@@ -1,4 +1,5 @@
-import { link, lstat, mkdtemp, rm } from 'node:fs/promises';
+import { createOutputScratch } from './output-scratch.js';
+import { link, lstat, rm } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
 import { renderTimelineFrame } from './render.js';
 import type { VideoTimelineOptions } from './render.js';
@@ -155,14 +156,15 @@ async function assembleContactSheet(
       throw error;
   }
   checkRenderSignal(signal);
-  const temporary = await mkdtemp(join(dirname(path), '.opencut-sheet-')).catch(
-    (cause: unknown) => {
-      throw new MediaError(
-        'Cannot create contact sheet; use a new .png path in an existing writable directory.',
-        { cause },
-      );
-    },
-  );
+  const temporary = await createOutputScratch(
+    dirname(path),
+    'opencut-sheet-',
+  ).catch((cause: unknown) => {
+    throw new MediaError(
+      'Cannot create contact sheet; use a new .png path in an existing writable directory.',
+      { cause },
+    );
+  });
   try {
     const { default: sharp } = await import('sharp');
     const labelHeight = 32;

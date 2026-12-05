@@ -1,3 +1,4 @@
+import { createOutputScratch } from '@opencut/media';
 import { execFile } from 'node:child_process';
 import { link, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -93,7 +94,10 @@ async function publishTranscript(
   content: string,
   signal: AbortSignal,
 ) {
-  const stage = await mkdtemp(join(dirname(output), '.opencut-transcript-'));
+  const stage = await createOutputScratch(
+    dirname(output),
+    'opencut-transcript-',
+  );
   try {
     const file = join(stage, 'output');
     await writeFile(file, content, { signal });

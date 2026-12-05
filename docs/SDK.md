@@ -224,6 +224,10 @@ The SDK also exposes `probeMedia`, `extractFrame`, `OnlineMediaLibrary`,
 cancellation signals. Frame extraction requires a destination that supports
 hard links to publish the completed PNG atomically.
 
+`renderVideo` uses the [shared recipe cache limit](CLI.md#media-recipes) when
+it renders with the default cache. Set `OPENCUT_SCRATCH_DIR` when the output
+requires a different scratch filesystem.
+
 ## React and SVG graphics
 
 Use `describeMotionGraphics(video)` to list Anime.js assets, exposed

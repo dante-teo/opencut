@@ -1,5 +1,6 @@
+import { createOutputScratch } from './output-scratch.js';
 import { LRUCache } from 'lru-cache';
-import { link, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { link, rm, writeFile } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
 import { probeMedia } from './probe.js';
 import type { MediaMetadata } from './probe.js';
@@ -81,7 +82,7 @@ export async function extractFrame(
   signal?.throwIfAborted();
   let directory: string | undefined;
   try {
-    directory = await mkdtemp(join(dirname(path), '.opencut-frame-'));
+    directory = await createOutputScratch(dirname(path), 'opencut-frame-');
     const staged = join(directory, 'frame.png');
     await writeFile(staged, png, { flag: 'wx', signal });
     signal?.throwIfAborted();
