@@ -205,6 +205,17 @@ Each shot includes source in and out points and available handles in seconds.
 For 4K60 shots with a known camera-time mapping, `originalSource` accounts
 for picture-clock trims before and after interpolation.
 
+For a picture-clock trim whose input is available, `recipes[].pictureTrim`
+reports the source, clip IDs, requested range, stream starts, and first and
+last retained frame timestamps. OpenCut decodes from the container head for
+trims near the start, so MP4 edit lists can retain decoder preroll. A later
+trim normally seeks and can retry from the start if the seek misses the
+covering frame. The report records the strategy used. If the requested
+in-point is uncovered, `--json` returns `PICTURE_TRIM_UNCOVERED` with the
+trim details and next action in `error.pictureTrim`. For a
+trim after an uncached recipe step, the actual input becomes available when
+that step finishes.
+
 Add `--source-samples` to inspect up to two delivery frames at each end of a
 shot or transition layer. Each sample identifies its `outputFrame`,
 `compositionFrame`, and `sourceFrame`. `sourcePts` is an integer timestamp
@@ -444,6 +455,9 @@ delivery frames. The default samples up to eight positions across the shared
 duration. A fingerprinted render report adds pairs just before and at internal
 clip, caption, and picture-range boundaries. Add cut positions manually with
 `--boundaries 120,300` or `--boundary-timestamps 39.6`.
+Frame extraction uses bounded batches. Requests that land on the same frame
+share an image. All requested times are retained in `requestedTimesSeconds`,
+and overlapping boundaries retain their individual `events`.
 
 OpenCut checks every decoded delivery frame's presentation timestamp against
 the expected frame grid from time zero. It checks the preview start and
@@ -484,9 +498,21 @@ stream tags such as MP4 audio handler names. The report gives separate
 verdicts for packet content and timing, with the first differing
 packet and both presentation times in seconds. Timing compares presentation
 timestamps, decode timestamps, and packet durations as exact fractions.
-Matching packet bytes with shifted timestamps fail the timing check. A passing
-report returns exit 0. Failed checks still publish the JSON and images and
-return exit 1.
+It also compares decoder skip samples and discard padding. Matching packet
+bytes with shifted timestamps fail the timing check.
+
+The JSON `checks` object gives independent results for `decode`, `frameTiming`,
+`geometry`, `aacPayload`, `aacTiming` and `visual`. The overall `status` is
+`passed`, `review-required` when only visual thresholds are exceeded, or
+`failed` when a decode, timing, geometry or requested AAC check fails.
+Both review and failure return exit 1, with `ok: false`. A pass returns
+exit 0. AAC checks report `not-requested` when `--audio-master` is omitted.
+Checks blocked by an earlier failure report `not-run`. Visual warnings
+include the measured difference, threshold,
+presentation time, and absolute paths to the paired images. For a boundary,
+the paths point to the pairs immediately before and at the boundary. Check
+both pairs when an interpolation frame changes motion near a correctly
+timed caption.
 
 ## Reuse picture between exports
 
@@ -1271,7 +1297,10 @@ opencut render edit.video.ts --recipe-cache ./recipe-cache --recipe-workers 2 --
 ```
 
 `recipes inspect` and `recipes validate` check source streams and ordered
-steps without transcoding. The normal `validate`, `inspect`, and `render`
+steps without transcoding. For picture-clock trims on original inputs, they
+also check the decoded frame window. For later steps, use `render plan` with
+the cache for the upstream recipe artifacts.
+The normal `validate`, `inspect`, and `render`
 commands and all preview modes accept these processing options when compiling referenced
 recipes.
 

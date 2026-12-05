@@ -2,6 +2,7 @@ mod audio;
 mod audio_packets;
 mod dialogue;
 mod embedded_frames;
+mod frame_selection;
 mod owned_codec;
 mod packets;
 mod picture_render;
@@ -17,7 +18,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-const PROTOCOL: u32 = 9;
+const PROTOCOL: u32 = 10;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 #[derive(Deserialize)]
@@ -63,6 +64,12 @@ enum Job {
     FrameIndex {
         path: PathBuf,
         stream: u32,
+    },
+    FrameTiles {
+        request: frame_selection::Tiles,
+    },
+    PictureTrim {
+        request: frame_selection::Trim,
     },
     PicturePackets {
         path: PathBuf,
@@ -222,11 +229,11 @@ fn run() -> Result<()> {
                     let scan = |path: &std::path::Path| {
                         let mut command = media_tool("ffprobe", limit);
                         let entries = if include_timing {
-                            "packet=stream_index,size,data_hash,pts,dts,duration:stream=index,codec_name,time_base"
+                            "packet=stream_index,size,data_hash,pts,dts,duration:packet_side_data=skip_samples,discard_padding:stream=index,codec_name,time_base"
                         } else {
                             "packet=stream_index,size,data_hash:stream=index,codec_name"
                         };
-                        // Field selection alone keeps tags and side data out of compact records.
+                        // Keep stream tags and unrelated side data out of compact records.
                         command
                             .args([
                                 "-select_streams",
@@ -305,6 +312,8 @@ fn run() -> Result<()> {
                         .arg(path);
                     process_output(command, |frames| video::index(frames, &mut output))?;
                 }
+                Job::FrameTiles { request } => frame_selection::tiles(request, limit)?,
+                Job::PictureTrim { request } => frame_selection::trim(request, limit, &mut output)?,
                 Job::PicturePackets {
                     path,
                     time_base,

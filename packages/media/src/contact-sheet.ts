@@ -2,7 +2,8 @@ import { link, lstat, mkdtemp, rm } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
 import { renderTimelineFrame } from './render.js';
 import type { VideoTimelineOptions } from './render.js';
-import { runMediaTool, checkRenderSignal, MediaError } from './process.js';
+import { checkRenderSignal, MediaError } from './process.js';
+import { extractFrameTiles } from './media-engine.js';
 import type { Mp4FrameIndex } from './media-frame-index.js';
 
 /** Assemble only already-composited frames; sharp never renders project layers. */
@@ -96,40 +97,23 @@ export async function decodeMp4Tiles(
   height: number,
   signal?: AbortSignal,
 ) {
-  const select = frames.map((frame) => `eq(n,${frame})`).join('+');
   const stage = 'MP4 frame decoding';
-  await index.checkSource(stage);
-  await runMediaTool(
-    'ffmpeg',
-    [
-      '-v',
-      'error',
-      '-nostdin',
-      '-n',
-      '-threads',
-      '2',
-      '-i',
-      index.path,
-      '-map',
-      `0:${index.stream}`,
-      '-vf',
-      `select='${select}',scale=${width}:${height},setsar=1`,
-      '-frames:v',
-      String(frames.length),
-      '-fps_mode',
-      'passthrough',
-      '-c:v',
-      'png',
-      '-threads',
-      '1',
-      '-start_number',
-      '0',
-      join(directory, 'tile-%d.png'),
-    ],
-    undefined,
-    600_000,
-    { signal, writesFile: true, stage: 'decoding selected MP4 frames' },
-  ).finally(() => index.checkSource(stage));
+  const batchSize = 1024;
+  for (let offset = 0; offset < frames.length; offset += batchSize) {
+    await index.checkSource(stage);
+    await extractFrameTiles(
+      {
+        path: index.path,
+        stream: index.stream,
+        frames: frames.slice(offset, offset + batchSize),
+        directory,
+        width,
+        height,
+        offset,
+      },
+      signal,
+    ).finally(() => index.checkSource(stage));
+  }
   return {
     paths: frames.map((_, i) => join(directory, `tile-${i}.png`)),
     width,

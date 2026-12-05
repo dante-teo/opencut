@@ -691,6 +691,7 @@ async function buildProject(
     dirname(path),
     mediaAssets,
     clipAssets,
+    authoredAssetClipIds(sources.definition),
     options,
   );
   for (const [id, graphic] of graphics)
@@ -824,6 +825,27 @@ export function describeAuthoredClips(
 
 export function clipIdAt(trackId: string, start: RationalTime) {
   return stableId('clip', trackId, reduce(start));
+}
+
+export function authoredAssetClipIds(definition: ParsedVideoDefinition) {
+  const result = new Map<string, string[]>();
+  const occurrences = new Map<string, number>();
+  const rate =
+    typeof definition.canvas.frameRate === 'number'
+      ? { numerator: definition.canvas.frameRate, denominator: 1 }
+      : definition.canvas.frameRate;
+  for (const track of definition.tracks) {
+    const trackId = track.id ?? generatedTrackId(track, occurrences);
+    for (const clip of track.clips) {
+      if (!('asset' in clip)) continue;
+      const ids = result.get(clip.asset) ?? [];
+      const start =
+        typeof clip.at === 'number' ? frameTime(clip.at, rate) : clip.at;
+      ids.push(clip.id ?? clipIdAt(trackId, start));
+      result.set(clip.asset, ids);
+    }
+  }
+  return result;
 }
 
 async function compileClip(

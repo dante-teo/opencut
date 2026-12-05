@@ -39,6 +39,7 @@ import {
 } from './video-media-cache.js';
 import type { MediaEntry } from './video-media-cache.js';
 import {
+  preflightPictureTrim,
   recipeArguments,
   recipeMedia,
   recipeStepError,
@@ -46,6 +47,7 @@ import {
   validateRecipeOutput,
 } from './video-recipe.js';
 import type { RecipeInput, RecipeMedia } from './video-recipe.js';
+import type { RecipeStep } from './video-recipe.js';
 
 export interface VideoProcessingOptions {
   cacheDirectory?: string | undefined;
@@ -92,6 +94,7 @@ export interface RecipePlanStep {
     | 'upstream-step-needs-build';
   estimatedBytes?: number;
   observedBytes?: number;
+  pictureTrim?: NonNullable<RecipeStep['pictureTrim']>;
 }
 
 const MiB = 1024 * 1024;
@@ -238,7 +241,7 @@ export async function processVideoRecipes(
 }
 
 async function processRecipe(
-  { input, inspection }: RecipeInput,
+  { input, inspection, clipIds, sourceTrim }: RecipeInput,
   directory: string,
   backends: {
     ffmpeg: string;
@@ -279,6 +282,21 @@ async function processRecipe(
       const inputMedia = recipeMedia(source);
       inputMedia.frameRate = declaredCadence ?? inputMedia.frameRate;
       const step = resolveRecipeStep(inputMedia, parameters);
+      const trim =
+        sourceTrim?.index === index
+          ? sourceTrim.window
+          : await preflightPictureTrim(
+              source,
+              step,
+              {
+                assetId,
+                clipIds,
+                source: source.path,
+                index,
+              },
+              signal,
+            ).finally(() => assertCurrent(current));
+      if (trim) steps[index]!.pictureTrim = trim.check;
       const analysis =
         parameters.type === 'beauty'
           ? await validateBeautyBinding(
@@ -305,6 +323,7 @@ async function processRecipe(
         inputMedia,
         step.parameters,
         step.format,
+        ...(trim ? ['picture-trim-v2'] : []),
         ...(step.interpolation
           ? [
               step.interpolation,
@@ -352,6 +371,7 @@ async function processRecipe(
         if (!cached) {
           plan.steps.push({
             ...fields,
+            ...(trim && { pictureTrim: trim.check }),
             status: 'rebuild',
             reason: await mediaCacheMissReason(directory, key),
             estimatedBytes: estimateRecipeBytes(step.media),
@@ -369,6 +389,7 @@ async function processRecipe(
         }
         plan.steps.push({
           ...fields,
+          ...(trim && { pictureTrim: trim.check }),
           status: 'reuse',
           reason: 'verified-cache-entry',
           observedBytes: (await lstat(cached.entry.metadata.path)).size,
@@ -449,7 +470,7 @@ async function processRecipe(
               );
             else
               await runRecipeProcess(
-                await recipeArguments(source, step, output, signal),
+                recipeArguments(source, step, output, trim),
                 stageLimits,
                 signal,
                 progress,

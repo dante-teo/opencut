@@ -15,6 +15,7 @@ import {
 import { inspectAssetRecipes } from './video-assets.js';
 import { checkGraphicAudio } from './graphic-audio.js';
 import {
+  authoredAssetClipIds,
   compileDeclaredTimeline,
   compileDefinition,
 } from './video-compiler.js';
@@ -352,7 +353,8 @@ export async function inspectVideoRecipes(
   }: Pick<VideoCompileOptions, 'signal' | 'params' | 'quality'> = {},
 ) {
   const { path, value } = await readVideoInput(file, { signal, params });
-  const { assets = {} } = parseVideoDefinition(value);
+  const definition = parseVideoDefinition(value);
+  const { assets = {} } = definition;
   const recipes = await inspectAssetRecipes(
     dirname(path),
     Object.fromEntries(
@@ -360,6 +362,7 @@ export async function inspectVideoRecipes(
         asset.kind === 'graphic' ? [] : ([[id, asset]] as const),
       ),
     ),
+    authoredAssetClipIds(definition),
     signal,
     quality,
   );

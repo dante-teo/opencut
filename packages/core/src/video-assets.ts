@@ -15,7 +15,12 @@ import { VideoDefinitionError } from './video-definition.js';
 import type { VideoAssetDefinition } from './video-definition.js';
 import { identifyVideoInput, videoInputIdentity } from './video-input.js';
 import type { IdentifiedMedia, RecordVideoInput } from './video-input.js';
-import { inspectRecipe } from './video-recipe.js';
+import {
+  inspectRecipe,
+  preflightPictureTrim,
+  recipeStepError,
+} from './video-recipe.js';
+import { isActiveBeautyStep } from './beauty-schema.js';
 import { inheritsRenderQuality } from './video-recipe-schema.js';
 import type {
   RecipeMedia,
@@ -72,6 +77,7 @@ export async function compileVideoAssets(
   directory: string,
   definitions: Readonly<Record<string, VideoAssetDefinition>>,
   referenced: ReadonlySet<string>,
+  clipIds: ReadonlyMap<string, readonly string[]>,
   {
     signal,
     probes = new Map(),
@@ -102,6 +108,8 @@ export async function compileVideoAssets(
         quality,
       });
       if (pinned) recipe.inspection.source = path;
+      recipe.clipIds = clipIds.get(id) ?? [];
+      if (referenced.has(id)) await checkSourcePictureTrim(recipe, signal);
       return { id, definition, path: source, recipe };
     }
     const source = pinned ?? (inputs ? await inputs.snapshotMedia(path) : path);
@@ -238,6 +246,7 @@ function predictRecipeOutput(
 export async function inspectAssetRecipes(
   directory: string,
   definitions: Readonly<Record<string, VideoAssetDefinition>>,
+  clipIds: ReadonlyMap<string, readonly string[]>,
   signal?: AbortSignal,
   quality: RenderQuality = 'quality',
 ) {
@@ -245,16 +254,58 @@ export async function inspectAssetRecipes(
   for (const id of Object.keys(definitions).sort()) {
     const definition = definitions[id]!;
     if (!definition.recipe) continue;
-    const { inspection } = await readAssetRecipe(
+    const recipe = await readAssetRecipe(
       id,
       definition,
       resolve(directory, definition.path),
       { signal, quality },
     );
-    recipes.push(inspection);
+    recipe.clipIds = clipIds.get(id) ?? [];
+    await checkSourcePictureTrim(recipe, signal);
+    recipes.push(recipe.inspection);
   }
   signal?.throwIfAborted();
   return recipes;
+}
+
+async function checkSourcePictureTrim(
+  recipe: RecipeInput,
+  signal?: AbortSignal,
+) {
+  const { inspection, input, clipIds } = recipe;
+  const { assetId, source, steps } = inspection;
+  const index = steps.findIndex(
+    ({ parameters }) =>
+      parameters.type !== 'beauty' || isActiveBeautyStep(parameters),
+  );
+  const step = steps[index];
+  if (step?.parameters.type !== 'trim' || step.parameters.clock !== 'picture')
+    return;
+  try {
+    const window = await preflightPictureTrim(
+      input.metadata,
+      step,
+      { assetId, clipIds, source, index },
+      signal,
+    ).finally(() => {
+      signal?.throwIfAborted();
+      const observed = videoInputIdentity(input.metadata.path);
+      if (observed !== input.identity)
+        throw new SourceChangedError(
+          input.metadata.path,
+          'picture trim preflight',
+          input.identity,
+          observed,
+        );
+    });
+    if (window) {
+      step.pictureTrim = window.check;
+      recipe.sourceTrim = { index, window };
+    }
+  } catch (cause) {
+    signal?.throwIfAborted();
+    throw recipeStepError(assetId, index, cause);
+  }
 }
 
 async function readAssetRecipe(
@@ -270,6 +321,7 @@ async function readAssetRecipe(
   const input = await probeAsset(id, path, { ...options, recipe: true });
   return {
     input,
+    clipIds: [],
     inspection: inspectRecipe(
       id,
       input.metadata,

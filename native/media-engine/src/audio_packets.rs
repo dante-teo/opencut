@@ -32,7 +32,14 @@ impl TimeBase {
 
 struct Packet {
     hash: String,
-    timing: Option<[i64; 3]>,
+    timing: Option<Timing>,
+}
+
+#[derive(Clone, Copy)]
+struct Timing {
+    clock: [i64; 3],
+    skip_samples: u32,
+    discard_padding: u32,
 }
 
 pub struct Track {
@@ -56,7 +63,7 @@ impl Track {
     fn timecode(&self, packet: usize) -> Option<f64> {
         Some(
             self.time_base?
-                .seconds(self.packets.get(packet)?.timing?[0]),
+                .seconds(self.packets.get(packet)?.timing?.clock[0]),
         )
     }
 }
@@ -97,6 +104,7 @@ pub fn scan(source: impl Read, path: &str, include_timing: bool) -> Result<Vec<T
             Some("packet") => {
                 let (mut index, mut pts, mut dts, mut duration) = (None, None, None, None);
                 let (mut size, mut digest) = ("undefined", "");
+                let (mut skip_samples, mut discard_padding) = (0, 0);
                 for field in fields {
                     match field.split_once('=') {
                         Some(("stream_index", value)) => index = value.parse::<u32>().ok(),
@@ -105,6 +113,14 @@ pub fn scan(source: impl Read, path: &str, include_timing: bool) -> Result<Vec<T
                         Some(("pts", value)) => pts = safe_tick(value),
                         Some(("dts", value)) => dts = safe_tick(value),
                         Some(("duration", value)) => duration = safe_tick(value),
+                        Some((key, value)) if include_timing => {
+                            // FFprobe can namespace compact side-data keys.
+                            match key.rsplit(':').next() {
+                                Some("skip_samples") => skip_samples = value.parse()?,
+                                Some("discard_padding") => discard_padding = value.parse()?,
+                                _ => {}
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -116,13 +132,14 @@ pub fn scan(source: impl Read, path: &str, include_timing: bool) -> Result<Vec<T
                 let Some(index) = index.filter(|_| valid_hash) else {
                     return Err(format!("Unable to hash an audio packet in '{path}'.").into());
                 };
-                let timing = if include_timing {
-                    let (Some(pts), Some(dts), Some(duration)) = (pts, dts, duration) else {
-                        return Err(
-                            format!("Audio packet timing is unavailable in '{path}'.").into()
-                        );
-                    };
-                    Some([pts, dts, duration])
+                let timing = if let (true, Some(pts), Some(dts), Some(duration)) =
+                    (include_timing, pts, dts, duration)
+                {
+                    Some(Timing {
+                        clock: [pts, dts, duration],
+                        skip_samples,
+                        discard_padding,
+                    })
                 } else {
                     None
                 };
@@ -137,9 +154,6 @@ pub fn scan(source: impl Read, path: &str, include_timing: bool) -> Result<Vec<T
     let mut tracks = Vec::new();
     for (index, codec, time_base) in streams {
         let packets = indices.remove(&index).unwrap_or_default();
-        if include_timing && time_base.is_none() && !packets.is_empty() {
-            return Err(format!("Audio packet timing is unavailable in '{path}'.").into());
-        }
         tracks.push(Track {
             codec,
             time_base,
@@ -158,6 +172,8 @@ struct Mismatch {
     packet: usize,
     expected_time_seconds: Option<f64>,
     actual_time_seconds: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    field: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -189,20 +205,31 @@ struct TrackComparison<'a> {
     passed: bool,
 }
 
-type PacketTiming = Option<([i64; 3], TimeBase)>;
+type PacketTiming = Option<(Timing, TimeBase)>;
 
-fn equivalent(left: PacketTiming, right: PacketTiming) -> bool {
+fn timing_difference(left: PacketTiming, right: PacketTiming) -> Option<&'static str> {
     let (Some((left, a)), Some((right, b))) = (left, right) else {
-        return false;
+        return Some("unavailable");
     };
-    if a == b {
-        return left == right;
+    for (index, field) in ["pts", "dts", "duration"].into_iter().enumerate() {
+        let (left, right) = (left.clock[index], right.clock[index]);
+        let matches = if a == b {
+            left == right
+        } else {
+            BigInt::from(left) * a.numerator * b.denominator
+                == BigInt::from(right) * b.numerator * a.denominator
+        };
+        if !matches {
+            return Some(field);
+        }
     }
-    let left_scale = BigInt::from(a.numerator) * b.denominator;
-    let right_scale = BigInt::from(b.numerator) * a.denominator;
-    left.into_iter()
-        .zip(right)
-        .all(|(a, b)| a * &left_scale == b * &right_scale)
+    if left.skip_samples != right.skip_samples {
+        Some("skipSamples")
+    } else if left.discard_padding != right.discard_padding {
+        Some("discardPadding")
+    } else {
+        None
+    }
 }
 
 pub fn compare(
@@ -230,16 +257,19 @@ pub fn compare(
             let track = value?;
             Some((track.packets.get(i)?.timing?, track.time_base?))
         };
-        let timing_index = if include_timing {
-            (0..packet_count)
-                .find(|&i| !equivalent(timing_at(reference, i), timing_at(candidate, i)))
+        let timing_mismatch = if include_timing {
+            (0..packet_count).find_map(|i| {
+                timing_difference(timing_at(reference, i), timing_at(candidate, i))
+                    .map(|field| (i, field))
+            })
         } else {
             None
         };
-        let mismatch = |packet| Mismatch {
+        let mismatch = |packet, field| Mismatch {
             packet,
             expected_time_seconds: reference.and_then(|track| track.timecode(packet)),
             actual_time_seconds: candidate.and_then(|track| track.timecode(packet)),
+            field,
         };
         let expected_codec = reference.and_then(|track| track.codec.as_deref());
         let actual_codec = candidate.and_then(|track| track.codec.as_deref());
@@ -247,18 +277,21 @@ pub fn compare(
             passed: expected_packets > 0
                 && content_index.is_none()
                 && expected_codec == actual_codec,
-            first_mismatch: content_index.map(mismatch),
+            first_mismatch: content_index.map(|packet| mismatch(packet, None)),
         };
         let timing = include_timing.then(|| Check {
-            passed: expected_packets > 0 && timing_index.is_none(),
-            first_mismatch: timing_index.map(mismatch),
+            passed: expected_packets > 0 && timing_mismatch.is_none(),
+            first_mismatch: timing_mismatch.map(|(packet, field)| mismatch(packet, Some(field))),
         });
         let passed = content.passed && timing.as_ref().is_none_or(|check| check.passed);
         tracks.push(TrackComparison {
             track,
             expected_packets,
             actual_packets,
-            first_mismatch: content_index.into_iter().chain(timing_index).min(),
+            first_mismatch: content_index
+                .into_iter()
+                .chain(timing_mismatch.map(|(packet, _)| packet))
+                .min(),
             expected_codec,
             actual_codec,
             expected_sha256: reference.map(Track::digest),
@@ -343,5 +376,32 @@ mod tests {
             changed["tracks"][0]["content"]["firstMismatch"]["packet"],
             0
         );
+    }
+
+    #[test]
+    fn treats_priming_and_discard_padding_as_timing_even_with_identical_packets() {
+        let hash = "c".repeat(64);
+        let expected = format!(
+            "packet|stream_index=0|pts=-1024|dts=-1024|duration=1024|size=9|data_hash=SHA256:{hash}|side_datum/skip_samples:skip_samples=1024|side_datum/skip_samples:discard_padding=0\nstream|index=0|codec_name=aac|time_base=1/48000\n"
+        );
+        assert_eq!(result(&expected, &expected)["passed"], true);
+        for (actual, field) in [
+            (
+                expected.replace("skip_samples=1024", "skip_samples=0"),
+                "skipSamples",
+            ),
+            (
+                expected.replace("discard_padding=0", "discard_padding=7"),
+                "discardPadding",
+            ),
+        ] {
+            let checked = result(&expected, &actual);
+            assert_eq!(checked["content"]["passed"], true);
+            assert_eq!(checked["timing"]["passed"], false);
+            assert_eq!(
+                checked["tracks"][0]["timing"]["firstMismatch"]["field"],
+                field
+            );
+        }
     }
 }

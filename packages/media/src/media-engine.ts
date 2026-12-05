@@ -20,7 +20,7 @@ import {
   trackRenderProcess,
 } from './render-budget.js';
 
-const protocol = 9;
+const protocol = 10;
 const executable = new URL('../dist/opencut-media-engine', import.meta.url);
 const reinstall = 'Reinstall OpenCut or rebuild @opencut/media with Cargo.';
 const maxAudioBytes = 64 * 1024 * 1024;
@@ -41,6 +41,26 @@ type EmbeddedFrameWindow = {
   endTick: bigint;
   frames: { tick: bigint; png: Buffer }[];
   bytes: number;
+};
+
+type FrameTilesRequest = {
+  path: string;
+  stream: number;
+  frames: readonly number[];
+  directory: string;
+  width: number;
+  height: number;
+  offset: number;
+};
+
+type PictureTrimRequest = {
+  path: string;
+  stream: number;
+  coveringTick: number;
+  endTick: number;
+  seekFromMicros: number | null;
+  probeEndMicros: number;
+  inputArguments: string[];
 };
 
 type RecipeJob = {
@@ -85,6 +105,8 @@ type Job =
       samples: number;
     }
   | { kind: 'frameIndex'; path: string; stream: number }
+  | { kind: 'frameTiles'; request: FrameTilesRequest }
+  | { kind: 'pictureTrim'; request: PictureTrimRequest }
   | {
       kind: 'picturePackets';
       path: string;
@@ -487,6 +509,38 @@ export async function indexDecodedVideo(
     ticks.push(Number(result.readBigInt64LE(offset + 16)));
   }
   return { firstPts, ticks, frameClock };
+}
+
+export async function extractFrameTiles(
+  request: FrameTilesRequest,
+  signal?: AbortSignal,
+) {
+  await runMediaJob(
+    { kind: 'frameTiles', request },
+    `decoding selected MP4 frames in '${request.path}'`,
+    0,
+    signal,
+  );
+}
+
+export async function probePictureTrim(
+  request: PictureTrimRequest,
+  signal?: AbortSignal,
+) {
+  const response = await runMediaJob(
+    { kind: 'pictureTrim', request },
+    `checking the picture trim in '${request.path}'`,
+    1024,
+    signal,
+    undefined,
+    60_000,
+  );
+  return JSON.parse(response.toString()) as {
+    firstObservedTick: number | null;
+    coveringTick: number | null;
+    lastTick: number | null;
+    seekFromMicros: number | null;
+  };
 }
 
 export async function readEmbeddedFrameWindow(
