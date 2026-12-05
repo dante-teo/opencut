@@ -1443,53 +1443,79 @@ test('export verification flags intermediate motion for review at a correctly ti
     join(fixtureDirectory, 'verify-caption-motion-'),
   );
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const preview = join(directory, 'preview.mp4');
   const delivered = join(directory, 'delivery.mp4');
   const box = (x: number, enable: string) =>
     `drawbox=x=${x}:y=2:w=8:h=8:color=white:t=fill:enable='${enable}'`;
-  const font = fileURLToPath(
-    new URL('../../packages/media/fonts/NotoSansSC.ttf', import.meta.url),
-  );
-  const caption = (frame: number) =>
-    `drawtext=fontfile='${font}':text=Approved:x=8:y=98:fontsize=14:fontcolor=white:enable='gte(n,${frame})'`;
-  ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    'color=black:s=96x128:r=30:d=1',
-    '-f',
-    'lavfi',
-    '-i',
-    'sine=frequency=440:sample_rate=48000:duration=1',
-    '-vf',
-    [box(0, 'lt(n,15)'), box(24, 'gte(n,15)'), caption(15)].join(','),
-    '-c:v',
-    'libx264',
-    '-c:a',
-    'aac',
-    preview,
+  async function render(rate: 30 | 60, motion: string[]) {
+    const picture = `motion-${rate}.mp4`;
+    const definition = join(directory, `caption-${rate}.video.ts`);
+    const output = join(directory, `caption-${rate}.mp4`);
+    ffmpeg([
+      '-f',
+      'lavfi',
+      '-i',
+      `color=black:s=96x128:r=${rate}:d=1`,
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=frequency=440:sample_rate=48000:duration=1',
+      '-vf',
+      motion.join(','),
+      '-c:v',
+      'libx264',
+      '-c:a',
+      'aac',
+      join(directory, picture),
+    ]);
+    await writeFile(
+      definition,
+      'export default ' +
+        JSON.stringify({
+          canvas: {
+            width: 96,
+            height: 128,
+            frameRate: rate,
+            durationFrames: rate,
+          },
+          assets: { picture: { kind: 'video', path: picture } },
+          tracks: [
+            {
+              type: 'video',
+              clips: [{ at: 0, asset: 'picture', sourceOut: rate }],
+            },
+          ],
+          subtitles: {
+            style: { fontSize: 14, y: 40 },
+            cues: [
+              {
+                id: 'caption',
+                start: { numerator: 1, denominator: 2 },
+                end: { numerator: 1, denominator: 1 },
+                text: 'Approved',
+              },
+            ],
+          },
+        }),
+    );
+    json('render', definition, '--output', output, '--encoder', 'software');
+    return output;
+  }
+  const preview = await render(30, [box(0, 'lt(n,15)'), box(24, 'gte(n,15)')]);
+  const master = await render(60, [
+    box(0, 'lt(n,29)'),
+    box(12, 'eq(n,29)'),
+    box(24, 'gte(n,30)'),
   ]);
   ffmpeg([
-    '-f',
-    'lavfi',
     '-i',
-    'color=black:s=96x128:r=60:d=1',
+    master,
     '-i',
     preview,
     '-map',
     '0:v',
     '-map',
     '1:a',
-    '-vf',
-    [
-      box(0, 'lt(n,29)'),
-      box(12, 'eq(n,29)'),
-      box(24, 'gte(n,30)'),
-      caption(30),
-    ].join(','),
-    '-c:v',
-    'libx264',
-    '-c:a',
+    '-c',
     'copy',
     delivered,
   ]);
