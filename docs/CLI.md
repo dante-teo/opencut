@@ -25,7 +25,7 @@ subprocesses.
 ## Install the project agent skill
 
 Run `opencut skills install` from your project directory to install the
-bundled `video-editor` skill at `.agents/skills/video-editor`. See the
+`video-editor` skill at `.agents/skills/video-editor`. See the
 [installation guide](INSTALL.md#install-the-agent-skill-in-a-project) for
 agent discovery, repeat installs, and JSON output.
 

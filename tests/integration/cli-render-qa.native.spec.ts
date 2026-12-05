@@ -270,6 +270,100 @@ test('layout assertions check subtitle ink and panel placement and stop a failin
   await assert.rejects(readFile(output), { code: 'ENOENT' });
 });
 
+test('layout assertions measure visible title frames across an opacity fade', async (t) => {
+  const directory = await mkdtemp(join(fixtureDirectory, 'title-fade-layout-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const definition = join(directory, 'title.video.ts');
+  const sidecar = join(directory, 'captions.srt');
+  const caption = 'Québec · 今夜再见 Taipei';
+  const time = (frame: number) => ({ numerator: frame, denominator: 24 });
+  const key = (frame: number, value: number) => ({
+    time: time(frame),
+    value,
+    easing: 'linear',
+  });
+  const author = (positionAtFrameOne: number, finalOpacity: number) =>
+    writeFile(
+      definition,
+      'export default ' +
+        JSON.stringify({
+          canvas: { width: 360, height: 640, frameRate: 24, durationFrames: 3 },
+          tracks: [
+            {
+              type: 'text',
+              clips: [
+                {
+                  id: 'title',
+                  at: 0,
+                  duration: 3,
+                  text: { content: 'Opening', fontSize: 18 },
+                  keyframes: {
+                    opacity: [key(0, 0), key(1, finalOpacity)],
+                    x: [key(0, 300), key(1, positionAtFrameOne), key(2, 0)],
+                  },
+                },
+              ],
+            },
+          ],
+          subtitles: {
+            style: { fontSize: 12 },
+            cues: [
+              {
+                id: 'opening',
+                text: caption,
+                start: time(1),
+                end: time(2),
+              },
+            ],
+          },
+          layoutAssertions: [
+            {
+              id: 'safe-area',
+              kind: 'inside',
+              target: { clip: 'title' },
+              insets: { top: 24, left: 24, right: 24, bottom: 24 },
+            },
+            {
+              id: 'caption-safe-area',
+              kind: 'inside',
+              target: { subtitles: true },
+              insets: { top: 24, left: 24, right: 24, bottom: 24 },
+            },
+          ],
+        }),
+    );
+
+  await author(0, 1);
+  const { layout } = json('validate', definition).data;
+  assert.equal(layout.ok, true);
+  assert.equal(layout.checks[0].framesChecked, 2);
+  assert.equal(layout.checks[1].passed, true);
+  const exportResult = run(
+    'subtitles',
+    'export',
+    definition,
+    '--output',
+    sidecar,
+  );
+  assert.equal(exportResult.status, 0, exportResult.stderr);
+  assert.match(
+    await readFile(sidecar, 'utf8'),
+    /00:00:00,042 --> 00:00:00,083\r?\nQuébec · 今夜再见 Taipei\r?\n/u,
+  );
+
+  await author(300, 1);
+  const misplaced = run('validate', definition);
+  assert.equal(misplaced.status, 1);
+  assert.equal(JSON.parse(misplaced.stdout).layout.checks[0].frame, 1);
+
+  await author(0, 0);
+  const hidden = run('validate', definition);
+  assert.equal(hidden.status, 1);
+  const [check] = JSON.parse(hidden.stdout).layout.checks;
+  assert.equal(check.framesChecked, 0);
+  assert.equal(check.reason, 'no-matching-visible-segment');
+});
+
 test('coverage assertions report an animated shot off-canvas during a fade', async (t) => {
   const directory = await mkdtemp(join(fixtureDirectory, 'fade-coverage-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

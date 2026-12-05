@@ -237,24 +237,16 @@ describe('project agent skill installation', () => {
       path: destination,
       status: 'installed',
     });
-    const bundledReferences = new URL(
-      '../../skills/video-editor/references/',
-      import.meta.url,
-    );
-    expect(readdirSync(join(destination, 'references')).sort()).toEqual(
-      readdirSync(bundledReferences).sort(),
-    );
+    expect(readdirSync(destination)).toEqual(['SKILL.md']);
     const skill = readFileSync(join(destination, 'SKILL.md'), 'utf8');
-    expect(skill).toContain('name: video-editor');
-    expect(skill).toContain('](references/cli.md)');
+    expect(skill).toMatch(
+      /^---\nname: video-editor\ndescription: [^\n]+\n---\n/,
+    );
+    expect(skill).toContain('`opencut --help`');
     expect(skill).toContain(
-      '](https://github.com/dante-teo/opencut/blob/main/docs/INSTALL.md)',
+      '](https://github.com/dante-teo/opencut/blob/main/docs/VIDEO_DEFINITIONS.md)',
     );
-    expect(
-      readFileSync(join(destination, 'references', 'workflow.md'), 'utf8'),
-    ).toContain(
-      '](https://github.com/dante-teo/opencut/blob/main/examples/video/opening-card.video.ts)',
-    );
+    expect(runIn(project, '--help').status).toBe(0);
     const repeat = runIn(project, 'skills', 'install', '--json');
     expect(repeat.status, repeat.stderr).toBe(0);
     expect(JSON.parse(repeat.stdout).status).toBe('already-installed');
@@ -266,7 +258,7 @@ describe('project agent skill installation', () => {
   it('preserves a project skill with local edits', () => {
     const result = runIn(project, 'skills', 'install');
     expect(result.status, result.stderr).toBe(0);
-    const reference = join(destination, 'references', 'cli.md');
+    const reference = join(destination, 'SKILL.md');
     writeFileSync(reference, '# Project-specific instructions\n');
     const conflict = runIn(project, 'skills', 'install', '--json');
     expect(conflict.status).toBe(1);

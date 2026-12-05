@@ -4,21 +4,14 @@ use serde_json::json;
 use std::{env, error::Error, fs, io, path::Path, path::PathBuf, process};
 
 const SKILL: &str = "video-editor";
-const REPOSITORY: &str = "https://github.com/dante-teo/opencut/blob/main/";
+const ENTRY_POINT: &str = "SKILL.md";
+const SKILL_CONTENT: &str = r#"---
+name: video-editor
+description: Edit, preview, and render OpenCut .video.ts projects.
+---
 
-fn bundled_skill() -> io::Result<PathBuf> {
-    let exe = env::current_exe()?;
-    for directory in ["../skills/video-editor", "../../../skills/video-editor"] {
-        let path = exe.with_file_name(directory);
-        if path.join("SKILL.md").is_file() {
-            return Ok(path);
-        }
-    }
-    Err(io::Error::new(
-        io::ErrorKind::NotFound,
-        "OpenCut's bundled video-editor skill is missing. Reinstall or rebuild OpenCut.",
-    ))
-}
+Run `opencut --help` for available commands. See the [definition reference](https://github.com/dante-teo/opencut/blob/main/docs/VIDEO_DEFINITIONS.md) and [opening-card example](https://github.com/dante-teo/opencut/blob/main/examples/video/opening-card.video.ts).
+"#;
 
 fn ensure_directory(path: &Path) -> io::Result<()> {
     match fs::create_dir(path) {
@@ -35,65 +28,20 @@ fn ensure_directory(path: &Path) -> io::Result<()> {
     }
 }
 
-fn copy_skill(source: &Path, target: &Path, depth: usize) -> io::Result<()> {
-    fs::create_dir(target)?;
-    for entry in fs::read_dir(source)? {
-        let entry = entry?;
-        let kind = entry.file_type()?;
-        let source = entry.path();
-        let target = target.join(entry.file_name());
-        if kind.is_dir() {
-            copy_skill(&source, &target, depth + 1)?;
-        } else if kind.is_file() {
-            if source
-                .extension()
-                .is_some_and(|extension| extension == "md")
-            {
-                // Keep internal references relative and point links that leave the skill at OpenCut.
-                let prefix = "../".repeat(depth + 2);
-                let mut markdown = fs::read_to_string(&source)?;
-                for folder in ["docs", "examples"] {
-                    markdown = markdown.replace(
-                        &format!("]({prefix}{folder}/"),
-                        &format!("]({REPOSITORY}{folder}/"),
-                    );
-                }
-                fs::write(target, markdown)?;
-            } else {
-                fs::copy(source, target)?;
-            }
-        } else {
-            return Err(io::Error::other(format!(
-                "Unexpected entry in the bundled skill at '{}'.",
-                source.display()
-            )));
-        }
+fn matches_installation(target: &Path) -> io::Result<bool> {
+    if !fs::symlink_metadata(target)?.is_dir() {
+        return Ok(false);
     }
-    Ok(())
-}
-
-fn matches_bundle(bundle: &Path, installed: &Path) -> io::Result<bool> {
-    let installed_kind = match fs::symlink_metadata(installed) {
-        Ok(metadata) => metadata.file_type(),
+    let entry = target.join(ENTRY_POINT);
+    let metadata = match fs::symlink_metadata(&entry) {
+        Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error),
     };
-    if bundle.is_file() {
-        return Ok(installed_kind.is_file() && fs::read(installed)? == fs::read(bundle)?);
-    }
-    if !installed_kind.is_dir() {
-        return Ok(false);
-    }
-    for entry in fs::read_dir(bundle)? {
-        let entry = entry?;
-        if !matches_bundle(&entry.path(), &installed.join(entry.file_name()))? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+    Ok(metadata.is_file() && fs::read(entry)? == SKILL_CONTENT.as_bytes())
 }
 
-fn install(source: &Path, project: &Path) -> io::Result<(&'static str, PathBuf)> {
+fn install(project: &Path) -> io::Result<(&'static str, PathBuf)> {
     let agents = project.join(".agents");
     let skills = agents.join("skills");
     ensure_directory(&agents)?;
@@ -104,10 +52,11 @@ fn install(source: &Path, project: &Path) -> io::Result<(&'static str, PathBuf)>
         .prefix(".opencut-skill-")
         .tempdir_in(&skills)?;
     let bundle = staging.path().join(SKILL);
-    copy_skill(source, &bundle, 0)?;
+    fs::create_dir(&bundle)?;
+    fs::write(bundle.join(ENTRY_POINT), SKILL_CONTENT)?;
     match renameat_with(CWD, &bundle, CWD, &target, RenameFlags::NOREPLACE) {
         Ok(()) => Ok(("installed", target)),
-        Err(Errno::EXIST | Errno::NOTEMPTY) if matches_bundle(&bundle, &target)? => {
+        Err(Errno::EXIST | Errno::NOTEMPTY) if matches_installation(&target)? => {
             Ok(("already-installed", target))
         }
         Err(Errno::EXIST | Errno::NOTEMPTY) => Err(io::Error::new(
@@ -136,7 +85,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     if !args.is_empty() && !json_output {
         return Err("Run opencut skills install to install the bundled skill.".into());
     }
-    let (status, path) = install(&bundled_skill()?, &env::current_dir()?)?;
+    let (status, path) = install(&env::current_dir()?)?;
     if json_output {
         println!(
             "{}",
