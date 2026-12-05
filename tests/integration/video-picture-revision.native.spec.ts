@@ -459,7 +459,17 @@ test('HEVC revision moves a closed packet range past a 1.8 second insert', async
 test('a changed picture revision stage cannot be published after verification', async (t) => {
   await mkdir(fixtureDirectory, { recursive: true });
   const directory = await mkdtemp(join(fixtureDirectory, 'revision-stage-'));
+  const scratchRoot = await mkdtemp(
+    join(fixtureDirectory, 'revision-scratch-'),
+  );
+  const configuredScratch = process.env.OPENCUT_SCRATCH_DIR;
+  process.env.OPENCUT_SCRATCH_DIR = scratchRoot;
   t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(async () => {
+    if (configuredScratch === undefined) delete process.env.OPENCUT_SCRATCH_DIR;
+    else process.env.OPENCUT_SCRATCH_DIR = configuredScratch;
+    await rm(scratchRoot, { recursive: true, force: true });
+  });
   const edit = join(directory, 'edit.video.ts');
   const baseline = join(directory, 'approved.mp4');
   const output = join(directory, 'revision.mp4');
@@ -516,12 +526,12 @@ test('a changed picture revision stage cannot be published after verification', 
   await assert.rejects(
     renderPictureRevision(video, output, revisionEvidence, preflight, {
       async publishOutput(_result, commit) {
-        const scratch = (await readdir(directory)).find((name) =>
-          name.startsWith('.opencut-picture-revision-'),
+        const scratch = (await readdir(scratchRoot)).find((name) =>
+          name.startsWith('opencut-picture-revision-'),
         );
         assert.ok(scratch);
         await writeFile(
-          join(directory, scratch, 'delivery.mp4'),
+          join(scratchRoot, scratch, 'delivery.mp4'),
           'changed revision stage',
         );
         await commit();
@@ -645,7 +655,7 @@ process.stderr.write(result.stderr);
 if (result.status !== 0) process.exit(result.status ?? 1);
 const fault = process.env.OPENCUT_TEST_PROBE_FAULT ?? 'segment';
 const file = args.at(-1);
-const delivery = file.includes('/.opencut-picture-revision-') && file.endsWith('/render.mp4');
+const delivery = file.endsWith('/render.mp4');
 const metadata = args.includes('-show_format');
 const packets = args.includes('-show_packets');
 let output = result.stdout;
