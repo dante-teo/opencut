@@ -9,7 +9,11 @@ import {
 } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
-import { findSourceChange, SourceChangedError } from '@opencut/media';
+import {
+  findSourceChange,
+  outputScratchRoot,
+  SourceChangedError,
+} from '@opencut/media';
 import type { RenderQuality } from '@opencut/shared';
 import { VideoDefinitionError } from './video-definition.js';
 import { graphicBundleKeys } from './video-graphics.js';
@@ -95,7 +99,7 @@ type BuildInputs = Pick<
 };
 const errorMessage = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
-const scratchPrefix = '.opencut-build-render-';
+const scratchPrefix = 'opencut-build-render-';
 
 export function buildReceiptsDirectory(cache: string) {
   return join(cache, '.builds-v1');
@@ -411,6 +415,7 @@ async function renderCheckpoint<T extends object>(
   ) => Promise<T>,
 ) {
   const parent = await realpath(dirname(resolve(output)));
+  const scratchRoot = await outputScratchRoot(parent, dirname(build.path));
   const destination = join(parent, basename(output));
   const base = join(build.directory, `render-${hashJson(destination)}`);
   const release = await fileLease(base + '.sqlite', signal);
@@ -434,14 +439,18 @@ async function renderCheckpoint<T extends object>(
       const previousScratch = previous.data.scratch;
       if (
         previousScratch &&
-        dirname(previousScratch) === parent &&
-        new RegExp(`^${scratchPrefix}[a-zA-Z0-9]{6}$`).test(
-          basename(previousScratch),
-        )
+        ((dirname(previousScratch) === scratchRoot &&
+          /^opencut-build-render-[a-zA-Z0-9]{6}$/.test(
+            basename(previousScratch),
+          )) ||
+          (dirname(previousScratch) === parent &&
+            /^\.opencut-build-render-[a-zA-Z0-9]{6}$/.test(
+              basename(previousScratch),
+            )))
       )
         await rm(previousScratch, { recursive: true, force: true });
     }
-    const scratch = await mkdtemp(join(parent, scratchPrefix));
+    const scratch = await mkdtemp(join(scratchRoot, scratchPrefix));
     receipt.scratch = scratch;
     try {
       await writeCheckpoint(path, receipt);

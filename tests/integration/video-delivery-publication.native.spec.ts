@@ -7,10 +7,13 @@ import {
   readdir,
   rename,
   rm,
+  symlink,
+  utimes,
   writeFile,
 } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runTool } from '../../scripts/fixture-lib.js';
@@ -25,18 +28,19 @@ async function project(t: TestContext) {
   const directory = await mkdtemp(
     join(fixtureDirectory, 'delivery-publication-'),
   );
+  const scratch = await mkdtemp(join(fixtureDirectory, 'delivery-scratch-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
   const path = (name: string) => join(directory, name);
   const definition = path('film.video.ts');
   const output = path('film.mp4');
   const report = output + '.render.json';
-  const args = (command: string[]) => [
+  const args = (command: string[], useDefaultCache = false) => [
     ...command,
     definition,
     '-o',
     output,
-    '--recipe-cache',
-    path('recipes'),
+    ...(useDefaultCache ? [] : ['--recipe-cache', path('recipes')]),
     '--encoder',
     'software',
     '--quality',
@@ -53,7 +57,7 @@ async function project(t: TestContext) {
         }),
     );
   await edit(12);
-  return { directory, path, output, report, args, edit };
+  return { directory, scratch, path, output, report, args, edit };
 }
 
 function run(
@@ -137,9 +141,10 @@ if (args.includes('packet=pts,dts,duration,size,data_hash,pos,flags:stream=extra
 });
 
 test('report and MP4 publication failures preserve the previous delivery and permit a retry', async (t) => {
-  const { directory, output, report, edit, args } = await project(t);
+  const { directory, scratch, output, report, edit, args } = await project(t);
   const env = {
     ...process.env,
+    OPENCUT_SCRATCH_DIR: scratch,
     OPENCUT_TEST_OUTPUT: output,
     OPENCUT_TEST_REPORT: report,
   };
@@ -149,7 +154,9 @@ test('report and MP4 publication failures preserve the previous delivery and per
     const write = fs.writeFile;
     const rename = fs.rename;
     fs.writeFile = async (file, ...args) => {
-      if (typeof file === 'string' && /\\/.opencut-delivery-[^/]+\\/report.json$/.test(file)) {
+      if (typeof file === 'string' && /\\/opencut-delivery-[^/]+\\/report.json$/.test(file)) {
+        if (!file.startsWith(process.env.OPENCUT_SCRATCH_DIR + '/'))
+          throw new Error('Report was staged outside the configured scratch directory');
         if (process.env.OPENCUT_REPORT_FAULT === 'disk')
           throw Object.assign(new Error('Injected ENOSPC staging report'), { code: 'ENOSPC' });
         if (process.env.OPENCUT_REPORT_FAULT === 'collision')
@@ -195,10 +202,9 @@ test('report and MP4 publication failures preserve the previous delivery and per
     assert.match(fail(fault, '--overwrite').stderr, message);
     assert.deepEqual(await readFile(output), previousVideo);
     assert.deepEqual(await readFile(report), previousReport);
+    assert.deepEqual(await readdir(scratch), []);
     assert.ok(
-      !(await readdir(directory)).some((name) =>
-        name.startsWith('.opencut-delivery-'),
-      ),
+      !(await readdir(directory)).some((name) => name.startsWith('.opencut-')),
     );
   }
   const retry = JSON.parse(run([...args(['render']), '--overwrite']).stdout);
@@ -228,4 +234,46 @@ test('render plan checks orphaned reports and an explicit recipe cache works wit
     run([...args(['render']), '--overwrite'], { env }).stdout,
   );
   assert.deepEqual(approved, JSON.parse(await readFile(report, 'utf8')));
+});
+
+test('the default cache evicts the oldest owned entries when its last user leaves', async (t) => {
+  const { path, scratch, args } = await project(t);
+  const cacheHome = path('cache-home');
+  const cache = join(cacheHome, 'opencut', 'recipes-v3');
+  const old = join(cache, 'a'.repeat(64));
+  const recent = join(cache, 'b'.repeat(64));
+  const unknown = join(cache, 'c'.repeat(64));
+  const otherApp = join(cacheHome, 'other-app');
+  for (const directory of [old, recent, unknown, otherApp])
+    await mkdir(directory, { recursive: true });
+  for (const directory of [old, recent]) {
+    await writeFile(join(directory, 'media.mov'), Buffer.alloc(96 * 1024, 1));
+    await writeFile(join(directory, 'result.json'), '{}');
+  }
+  await utimes(old, new Date(1000), new Date(1000));
+  await writeFile(join(unknown, 'keep.txt'), 'user data');
+  await writeFile(join(otherApp, 'keep.txt'), 'other app');
+  await symlink(otherApp, join(cache, 'd'.repeat(64)));
+
+  const env = {
+    ...process.env,
+    XDG_CACHE_HOME: cacheHome,
+    OPENCUT_SCRATCH_DIR: scratch,
+    OPENCUT_CACHE_MAX_BYTES: String(160 * 1024),
+  };
+  const cacheReader = new DatabaseSync(join(cache, '.cleanup-v1.sqlite'));
+  try {
+    cacheReader.exec('BEGIN');
+    cacheReader.prepare('SELECT count(*) FROM sqlite_master').get();
+    run(args(['render'], true), { env });
+    assert.ok((await readdir(cache)).includes('a'.repeat(64)));
+  } finally {
+    cacheReader.close();
+  }
+  run([...args(['render'], true), '--overwrite'], { env });
+  await assert.rejects(readFile(join(old, 'media.mov')), { code: 'ENOENT' });
+  assert.equal((await readFile(join(recent, 'media.mov'))).length, 96 * 1024);
+  assert.equal(await readFile(join(unknown, 'keep.txt'), 'utf8'), 'user data');
+  assert.equal(await readFile(join(otherApp, 'keep.txt'), 'utf8'), 'other app');
+  assert.deepEqual(await readdir(scratch), []);
 });

@@ -1314,12 +1314,23 @@ recipes.
 | `--recipe-max-pixels`      | 8,847,360 pixels per input or output frame.                                                                                                                                                                                  |
 | `--recipe-timeout-ms`      | 1,800,000 milliseconds per step.                                                                                                                                                                                             |
 
-Processing limits apply to fresh recipe work. Cached media and composition
-outputs have their own disk usage. Matching inputs, effective AI profiles,
-algorithm settings, and backend fingerprints reuse completed entries. A change
-to the worker, encoder settings or system version can rebuild affected steps
-and their dependents on the next run. Older entries stay on disk until
-removed. Stop active builds before clearing the cache directory.
+Processing limits apply to fresh recipe work. Matching inputs, effective AI
+profiles, algorithm settings, and backend fingerprints reuse completed entries.
+A change to the worker, encoder settings or system version can rebuild affected
+steps and their dependents on the next run.
+
+The CLI defaults to 20 GiB for the shared recipe cache. Set
+`OPENCUT_CACHE_MAX_BYTES` to a positive whole number of bytes to override it.
+When a cache-using command finishes and the cache has no active users, the CLI
+evicts the oldest recipe and beauty analysis entries first, using modification
+time. Build receipts and unknown files are preserved. An explicit custom
+`--recipe-cache` and optional picture and audio mix caches have their own
+lifecycle. Stop active builds before manually clearing any cache directory.
+
+Export scratch defaults to the system temporary directory. Set
+`OPENCUT_SCRATCH_DIR` to an existing directory outside the project and output
+folders if you need a different location. Scratch and output must be on the
+same filesystem for atomic publication.
 
 Foreground rendering reports step starts, media time, completions, and cache
 hits on stderr. A successful `render --json` includes `recipeProcessing` when
@@ -1419,7 +1430,7 @@ is checked against its SHA-256 receipt before reuse. The key includes the
 source bytes, relevant probed inputs and step settings, upstream output,
 and the backend fingerprint. A layout-only edit can reuse the same media
 stages. An interrupted encoder starts over in new scratch space. A retry
-removes the old scratch for the same build and output. A verified MP4 is
+with the same scratch location removes the old scratch for that build and output. A verified MP4 is
 published atomically; a failed or interrupted overwrite leaves any previous
 output intact until a replacement is verified. If inspection finds the MP4
 was already published, use it, or choose a new output explicitly.

@@ -1,4 +1,5 @@
-import { link, lstat, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises';
+import { createOutputScratch } from '@opencut/media';
+import { link, lstat, rm, unlink, writeFile } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
 import {
   addTimes,
@@ -376,8 +377,9 @@ export async function runContactSheet(file: string, values: CommandOptions) {
       throw new UsageError(
         'Choose 1–16 unique samples and 1–sample-count columns. Use --from and --to to narrow a boundary scan.',
       );
-    const scratch = await mkdtemp(
-      join(dirname(output), '.opencut-sheet-output-'),
+    const scratch = await createOutputScratch(
+      dirname(output),
+      'opencut-sheet-output-',
     );
     try {
       const image = join(scratch, 'sheet.png');

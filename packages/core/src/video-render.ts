@@ -11,6 +11,7 @@ import {
 } from '@opencut/media';
 import type { RenderControls } from '@opencut/media';
 import { authoredInputs, checkpointRender } from './video-build.js';
+import { withDefaultVideoCacheRetention } from './video-cache-retention.js';
 import { withRenderSources } from './render-sources.js';
 import type { CompiledVideo } from './video-compiler.js';
 import type { VideoProcessingOptions } from './video-processing.js';
@@ -395,22 +396,28 @@ export async function renderVideo(
 ) {
   return withExportProgress(
     options.onProgress,
-    async (onProgress, signal) => {
-      const video = await compileVideo(file, {
+    (onProgress, signal) =>
+      withDefaultVideoCacheRetention(
+        processing?.cacheDirectory,
+        async () => {
+          const video = await compileVideo(file, {
+            signal,
+            preview: options.burnSubtitles === false,
+            processing,
+            quality: options.quality ?? 'quality',
+            params,
+            audioMixEdit,
+            musicSelection,
+          });
+          return renderCompiledVideo(
+            video,
+            output,
+            onProgress ? { ...options, onProgress, signal } : options,
+          );
+        },
+        (message) => process.emitWarning(message),
         signal,
-        preview: options.burnSubtitles === false,
-        processing,
-        quality: options.quality ?? 'quality',
-        params,
-        audioMixEdit,
-        musicSelection,
-      });
-      return renderCompiledVideo(
-        video,
-        output,
-        onProgress ? { ...options, onProgress, signal } : options,
-      );
-    },
+      ),
     options.signal,
   );
 }

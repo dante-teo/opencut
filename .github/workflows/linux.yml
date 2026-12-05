@@ -31,6 +31,9 @@ jobs:
         run: |
           bash scripts/setup-cloud.sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          # Keep atomic publication on the checkout mount inside the container.
+          scratch=$(mktemp -d "$(dirname "$GITHUB_WORKSPACE")/opencut-ci.XXXXXX")
+          echo "TMPDIR=$scratch" >> "$GITHUB_ENV"
       - name: Check and test
         run: |
           other_lockfiles=$(git -c "safe.directory=$PWD" ls-files -- '*package-lock.json' '*npm-shrinkwrap.json' '*yarn.lock' '*bun.lock' '*bun.lockb')

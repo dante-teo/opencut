@@ -153,3 +153,4 @@ export {
   beautyWorkerFiles,
   runBeautyWorker,
 } from './beauty.js';
+export { createOutputScratch, outputScratchRoot } from './output-scratch.js';

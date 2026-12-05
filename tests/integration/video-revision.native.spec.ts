@@ -143,8 +143,12 @@ exec "$OPENCUT_TEST_REAL_${tool.toUpperCase()}" "$@"
     }
   }));
 
-test('approved picture and audio use private inputs and reject a changed source before publication', () =>
+test('approved picture and audio use private inputs and reject a changed source before publication', (t) =>
   fixture(async (dir) => {
+    const scratchDirectory = await mkdtemp(
+      join(fixtureDirectory, 'revision-scratch-'),
+    );
+    t.after(() => rm(scratchDirectory, { recursive: true, force: true }));
     const definition = join(dir, 'edit.video.ts');
     const approved = join(dir, 'approved.mp4');
     const output = join(dir, 'delivery.mp4');
@@ -191,14 +195,15 @@ test('approved picture and audio use private inputs and reject a changed source 
       frameCount: 24,
       segments: [{ kind: 'gap' as const, frameCount: 24 }],
       output,
+      scratchDirectory,
       audioFrom: source,
       quality: 'fast' as const,
       encoder: 'software' as const,
     };
     const stagedExternalFiles = () =>
-      readdirSync(dir)
+      readdirSync(scratchDirectory)
         .filter((name) => name.startsWith('.opencut-render-'))
-        .flatMap((name) => readdirSync(join(dir, name)))
+        .flatMap((name) => readdirSync(join(scratchDirectory, name)))
         .filter((name) => name.startsWith('external-'));
     let shared: string[] | undefined;
     const delivery = await renderVideoTimeline({

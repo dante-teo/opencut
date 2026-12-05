@@ -1,3 +1,4 @@
+import { createOutputScratch } from '@opencut/media';
 import {
   animatedProperties,
   clampVisualValue,
@@ -12,7 +13,7 @@ import type {
   VisualKeyframes,
 } from '@opencut/shared';
 import { randomUUID } from 'node:crypto';
-import { link, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { link, realpath, rm, writeFile } from 'node:fs/promises';
 import {
   basename,
   dirname,
@@ -444,7 +445,7 @@ export async function saveMotionDefinition(
     { path: video.path, definition: revision, graphics },
     { preview: true, signal },
   );
-  const stage = await mkdtemp(join(parent, '.opencut-motion-'));
+  const stage = await createOutputScratch(parent, 'opencut-motion-');
   try {
     const staged = join(stage, 'revision.video.ts');
     await writeFile(

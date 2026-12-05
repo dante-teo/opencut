@@ -46,13 +46,19 @@ export function previewVideo(video: CompiledVideo) {
 export function previewPinnedVideo(
   video: CompiledVideo,
   pinnedPlan: Awaited<ReturnType<CompiledVideo['resolveRender']>>,
+  scratchDirectory: string,
 ) {
-  const { frame, clip } = createVideoPreview(video, false, pinnedPlan);
+  const { frame, clip } = createVideoPreview(
+    video,
+    false,
+    pinnedPlan,
+    scratchDirectory,
+  );
   return {
     frame,
     clip,
     full(output: string, options?: Parameters<typeof clip>[2]) {
-      return createVideoPreview(video, true, pinnedPlan).clip(
+      return createVideoPreview(video, true, pinnedPlan, scratchDirectory).clip(
         { startFrame: 0, endFrame: video.frameCount },
         output,
         options,
@@ -65,6 +71,7 @@ function createVideoPreview(
   video: CompiledVideo,
   fullPlayback: boolean,
   pinnedPlan?: Awaited<ReturnType<CompiledVideo['resolveRender']>>,
+  scratchDirectory?: string,
 ) {
   const { project, path, frameCount } = video;
   const { frameRate } = project.settings;
@@ -121,6 +128,7 @@ function createVideoPreview(
             audioComparison,
             quality,
             output,
+            ...(scratchDirectory && { scratchDirectory }),
             range: selection,
           }),
         {
@@ -283,6 +291,7 @@ function createVideoPreview(
             ...(audioMixCache && { audioMixCache }),
             quality,
             output,
+            ...(scratchDirectory && { scratchDirectory }),
             range: { startFrame, endFrame },
           }),
         {

@@ -140,6 +140,7 @@ interface Kernels {
     stage: string,
     files: { name: string; identity: string; bytes: number }[],
   ): { removedBytes: number; error?: string; retainedPath?: string };
+  trimRecipeCache(root: string, maxBytes: number): number;
   scalePreviewGroup(
     style: VisualGroup,
     projectWidth: number,

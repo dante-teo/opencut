@@ -1,5 +1,6 @@
+import { createOutputScratch } from '@opencut/media';
 import { nativeKernels } from '@opencut/media/native-kernels';
-import { link, lstat, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { link, lstat, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import {
   accountRenderBytes,
@@ -409,8 +410,9 @@ export async function renderPictureRevision(
     String(numerator),
   ];
   const clock = performance.now();
-  const scratch = await mkdtemp(
-    join(dirname(path), '.opencut-picture-revision-'),
+  const scratch = await createOutputScratch(
+    dirname(path),
+    'opencut-picture-revision-',
   );
   const run = async (args: string[], stage: string, writesFile = true) => {
     const result = await runMediaTool(

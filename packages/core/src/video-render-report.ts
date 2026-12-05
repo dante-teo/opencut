@@ -1,8 +1,8 @@
+import { createOutputScratch } from '@opencut/media';
 import {
   link,
   lstat,
   mkdir,
-  mkdtemp,
   readFile,
   realpath,
   rename,
@@ -275,7 +275,7 @@ async function publishDeliveryReport(
   publishVideo: () => Promise<void>,
   signal?: AbortSignal,
 ) {
-  const stage = await mkdtemp(join(parent, '.opencut-delivery-'));
+  const stage = await createOutputScratch(parent, 'opencut-delivery-');
   const file = join(stage, 'report.json');
   const backup = join(stage, 'previous.json');
   let keepBackup = false;

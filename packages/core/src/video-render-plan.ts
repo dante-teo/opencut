@@ -7,6 +7,7 @@ import {
   recipeBackendVersion,
   probeMedia,
   MediaError,
+  outputScratchRoot,
   SourceChangedError,
 } from '@opencut/media';
 import { usesLayerTransform } from '@opencut/shared';
@@ -269,9 +270,14 @@ export async function planVideoRender(
     );
   const recipeRoot = processingSettings(processing ?? {}).directory;
   const outputDirectory = dirname(resolve(output));
+  const scratchDirectory = await outputScratchRoot(
+    outputDirectory,
+    dirname(video.path),
+  );
   const requestedDirectories = [
     ...new Set([
       outputDirectory,
+      scratchDirectory,
       recipeRoot,
       ...(pictureCacheDirectory ? [resolve(pictureCacheDirectory)] : []),
       ...(audioMixCacheDirectory ? [resolve(audioMixCacheDirectory)] : []),
@@ -378,7 +384,7 @@ export async function planVideoRender(
   const stages = [
     {
       stage: 'source-snapshots',
-      directory: outputDirectory,
+      directory: scratchDirectory,
       estimatedBytes: sourceCopies,
       lifecycle: temporary,
       reclaim: 'automatic',
@@ -399,14 +405,14 @@ export async function planVideoRender(
     },
     {
       stage: 'layer-and-audio-intermediates',
-      directory: outputDirectory,
+      directory: scratchDirectory,
       estimatedBytes: transformIntermediates + audioIntermediates,
       lifecycle: temporary,
       reclaim: 'automatic',
     },
     {
       stage: 'picture-ranges',
-      directory: cache || outputDirectory,
+      directory: cache || scratchDirectory,
       estimatedBytes: pictureIntermediates,
       lifecycle: cache ? persistent : temporary,
       reclaim: cache ? 'manual-review' : 'automatic',
@@ -457,7 +463,7 @@ export async function planVideoRender(
       : []),
     {
       stage: 'delivery-staging',
-      directory: outputDirectory,
+      directory: scratchDirectory,
       estimatedBytes: delivery,
       lifecycle: temporary,
       reclaim: 'automatic',

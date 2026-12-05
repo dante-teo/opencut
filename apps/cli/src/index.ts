@@ -19,8 +19,11 @@ async function run(args: string[]) {
     return console.log(json ? JSON.stringify(info) : info.version);
   }
 
-  const { command, file } = resolveCommand(positionals, values);
-  const execute = async () => {
+  const { command, file, usesRecipeCache } = resolveCommand(
+    positionals,
+    values,
+  );
+  const executeCommandWithRetry = async () => {
     try {
       return await executeCommand(command, file, values);
     } catch (error) {
@@ -44,6 +47,33 @@ async function run(args: string[]) {
       );
       return executeCommand(command, file, values);
     }
+  };
+  const execute = async () => {
+    if (
+      !usesRecipeCache ||
+      command === 'inspect dependencies' ||
+      command === 'build inspect' ||
+      command === 'render plan' ||
+      command === 'recipes inspect' ||
+      command === 'recipes validate' ||
+      values['metadata-only'] ||
+      values.preflight
+    )
+      return executeCommandWithRetry();
+    const { withDefaultVideoCacheRetention } =
+      await import('@opencut/core/video');
+    return withDefaultVideoCacheRetention(
+      values['recipe-cache'],
+      executeCommandWithRetry,
+      (message) => {
+        process.stderr.write(
+          json
+            ? JSON.stringify({ event: 'cache-retention-warning', message }) +
+                '\n'
+            : `opencut: ${message}\n`,
+        );
+      },
+    );
   };
   if (command !== 'render') return execute();
   const maxTemporaryBytes = positiveIntegerOption(

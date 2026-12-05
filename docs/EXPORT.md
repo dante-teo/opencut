@@ -32,9 +32,12 @@ timeline to 60 fps to sample those new source frames. For an approved 16:9
 or 9:16 edit, the SDK's [4K60 delivery helper](SDK.md#4k60-delivery-variants)
 builds a 60 fps composition and applies interpolation to selected shots.
 
-Choose an output path in an existing directory. The renderer stages output
-beside the destination and publishes it after encoding and verification. An
-existing file is refused unless explicitly authorized with `--overwrite`.
+Choose an output path in an existing directory. The renderer stages output in
+the system temporary directory and publishes it after encoding and verification.
+If the output is on a different filesystem, set `OPENCUT_SCRATCH_DIR` to an
+existing scratch directory on that filesystem, outside the project and output
+folders. An existing file is refused unless explicitly authorized with
+`--overwrite`.
 With overwrite enabled, failure or cancellation before the MP4 commit leaves
 the prior MP4 in place. Sources are read only. Foreground cancellation uses
 SIGINT or SIGTERM in the CLI, or an AbortSignal in the SDK. Forced termination

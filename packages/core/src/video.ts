@@ -51,6 +51,7 @@ export {
   inspectVideoRecipes,
 } from './video-files.js';
 export { VideoDefinitionError } from './video-definition.js';
+export { withDefaultVideoCacheRetention } from './video-cache-retention.js';
 export { buildNarration } from './narration.js';
 export type { NarrationSegment } from './narration.js';
 export type { CompiledVideo } from './video-compiler.js';

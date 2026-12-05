@@ -4358,7 +4358,11 @@ test(
   { timeout: 30_000 },
   async (t) => {
     const directory = await mkdtemp(join(fixtureDirectory, 'scratch-cancel-'));
+    const scratch = await mkdtemp(
+      join(fixtureDirectory, 'scratch-cancel-system-'),
+    );
     t.after(() => rm(directory, { recursive: true, force: true }));
+    t.after(() => rm(scratch, { recursive: true, force: true }));
     const definition = join(directory, 'edit.video.ts');
     const output = join(directory, 'delivery.mp4');
     const cache = join(directory, 'recipes');
@@ -4407,6 +4411,7 @@ exec "$OPENCUT_TEST_FFMPEG" "$@"
         env: {
           ...process.env,
           PATH: directory + delimiter + process.env.PATH,
+          OPENCUT_SCRATCH_DIR: scratch,
           OPENCUT_TEST_ENCODING: marker,
           OPENCUT_TEST_FFMPEG: executable,
         },
@@ -4432,15 +4437,19 @@ exec "$OPENCUT_TEST_FFMPEG" "$@"
       await delay(40);
     }
     assert.ok(
-      (await readdir(directory)).some((name) =>
-        name.startsWith('.opencut-build-render-'),
+      (await readdir(scratch)).some((name) =>
+        name.startsWith('opencut-build-render-'),
       ),
+    );
+    assert.ok(
+      (await readdir(directory)).every((name) => !name.startsWith('.opencut-')),
     );
     child.kill('SIGINT');
     assert.deepEqual(await closed, [130, null], stderr);
     assert.match(stderr, /"status":"cancelled"/);
     assert.deepEqual(await readFile(output), picture);
     assert.deepEqual(await readFile(saved.renderReport), report);
+    assert.deepEqual(await readdir(scratch), []);
     assert.ok(
       (await readdir(directory)).every((name) => !name.startsWith('.opencut-')),
     );

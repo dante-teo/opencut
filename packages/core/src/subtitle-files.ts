@@ -1,5 +1,6 @@
+import { createOutputScratch } from '@opencut/media';
 import { constants } from 'node:fs';
-import { link, mkdtemp, open, rm, writeFile } from 'node:fs/promises';
+import { link, open, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import {
   parseSubtitles,
@@ -71,7 +72,10 @@ export async function writeSubtitleFile(
   const format = subtitleFormat(path);
   const data = serializeSubtitles(cues, format);
   signal?.throwIfAborted();
-  const temporary = await mkdtemp(join(dirname(path), '.opencut-subtitles-'));
+  const temporary = await createOutputScratch(
+    dirname(path),
+    'opencut-subtitles-',
+  );
   try {
     const staged = join(temporary, 'sidecar');
     await writeFile(staged, data, { flag: 'wx', signal });
