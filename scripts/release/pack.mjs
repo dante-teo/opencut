@@ -160,33 +160,34 @@ function stageRustLicenses(path) {
   );
   const output = join(path, 'licenses', 'rust');
   // Upstream MIT licenses for pinned crates with no license in the crates.io archive.
-  const missingCrateLicenses = new Map([
-    [
-      'https://github.com/napi-rs/napi-rs',
-      {
-        file: 'napi-rs.txt',
-        crates: new Set([
-          'napi@2.16.17',
-          'napi-build@2.1.3',
-          'napi-derive@2.16.13',
-          'napi-derive-backend@1.0.75',
-          'napi-sys@2.4.0',
-        ]),
-      },
-    ],
-    [
-      'https://github.com/madsmtm/objc2',
-      {
-        // All three published commits have the same upstream LICENSE.md blob.
-        file: 'objc2.txt',
-        crates: new Set([
-          'objc2@0.6.5',
-          'objc2-encode@4.1.0',
-          'objc2-foundation@0.3.2',
-        ]),
-      },
-    ],
-  ]);
+  const missingCrateLicenses = [
+    {
+      repository: 'https://github.com/napi-rs/napi-rs',
+      license: 'MIT',
+      file: 'napi-rs.txt',
+      crates: [
+        'napi@2.16.17',
+        'napi-build@2.1.3',
+        'napi-derive@2.16.13',
+        'napi-derive-backend@1.0.75',
+        'napi-sys@2.4.0',
+      ],
+    },
+    {
+      repository: 'https://github.com/madsmtm/objc2',
+      license: 'MIT',
+      // All three published commits have the same upstream LICENSE.md blob.
+      file: 'objc2.txt',
+      crates: ['objc2@0.6.5', 'objc2-encode@4.1.0', 'objc2-foundation@0.3.2'],
+    },
+    {
+      // Both published commits point to the same upstream notice. The core
+      // archive omits a repository field, so match the exact crate versions.
+      license: 'MIT OR Apache-2.0 OR Zlib',
+      file: 'zune-image.txt',
+      crates: ['zune-core@0.4.12', 'zune-jpeg@0.4.21'],
+    },
+  ];
   mkdirSync(output, { recursive: true });
   for (const dependency of packages.filter(({ source }) => source !== null)) {
     const source = dirname(dependency.manifest_path);
@@ -203,11 +204,13 @@ function stageRustLicenses(path) {
     );
     if (dependency.license_file) licenses.add(dependency.license_file);
     if (!licenses.size) {
-      const fallback = missingCrateLicenses.get(dependency.repository);
-      if (
-        dependency.license !== 'MIT' ||
-        !fallback?.crates.has(`${dependency.name}@${dependency.version}`)
-      )
+      const fallback = missingCrateLicenses.find(
+        ({ repository, license, crates }) =>
+          (!repository || repository === dependency.repository) &&
+          license === dependency.license &&
+          crates.includes(`${dependency.name}@${dependency.version}`),
+      );
+      if (!fallback)
         throw new Error('Missing Rust license files for ' + dependency.name);
       copyFileSync(
         join(import.meta.dirname, 'licenses', fallback.file),
