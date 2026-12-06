@@ -322,6 +322,7 @@ export async function decodeStillFrame(
   fullSize: boolean,
   signal?: AbortSignal,
   preserveSourcePixels = false,
+  maxDimension?: number,
 ): Promise<Buffer> {
   const video = source.video;
   const exact = typeof timestamp === 'number' ? undefined : timestamp;
@@ -405,8 +406,8 @@ export async function decodeStillFrame(
     video.height ?? 0,
     video.codec,
   );
-  const fullWidth = 'min(3840,iw*sar)';
-  const fullHeight = 'min(3840,ih)';
+  const fullWidth = `min(${maxDimension ?? 3840},iw*sar)`;
+  const fullHeight = `min(${maxDimension ?? 3840},ih)`;
   const png = await runMediaTool(
     'ffmpeg',
     [

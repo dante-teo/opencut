@@ -1,7 +1,17 @@
-import { createOutputScratch } from '@opencut/media';
-import { mkdir, rename, rm, rmdir, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
 import {
+  copyFile,
+  mkdir,
+  rename,
+  rm,
+  rmdir,
+  writeFile,
+} from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
+import {
+  createOutputScratch,
+  decodeStillFrame,
+  extractFrame,
+  isStillImage,
   MediaError,
   orientedSource,
   probeMedia,
@@ -10,7 +20,11 @@ import {
   resolveSourceWindow,
   sameFrameRate,
 } from '@opencut/media';
-import type { RenderProgress, VisualTimelineClip } from '@opencut/media';
+import type {
+  MediaMetadata,
+  RenderProgress,
+  VisualTimelineClip,
+} from '@opencut/media';
 import type { CompiledVideo } from './video-compiler.js';
 import { originalRecipeBounds, originalRecipeTime } from './video-recipe.js';
 import type { VideoRecipeInspection } from './video-recipe.js';
@@ -28,6 +42,7 @@ import type { RevisionEvidence } from './video-revision.js';
 import { clipSpeed, sourceOriginNanoseconds } from './clip-timing.js';
 import { previewVideo } from './video-preview.js';
 import { videoInputIdentity } from './video-input.js';
+import { resolvePictureFraming } from './timeline-framing.js';
 
 type Shot = Extract<VisualTimelineClip, { path: string }>;
 
@@ -82,6 +97,83 @@ const rows = [
   ['processed.mp4', 'Processed source'],
   ['delivered.mp4', 'Delivered picture'],
 ] as const;
+
+function escapeHtml(text: string) {
+  return text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+}
+
+async function stillPanels(
+  stage: string,
+  original: MediaMetadata & { video: NonNullable<MediaMetadata['video']> },
+  delivered: MediaMetadata,
+  composition: { width: number; height: number; backgroundColor: string },
+  framing: ReturnType<typeof resolvePictureFraming>,
+  projectTime: RationalTime,
+  deliveryTime: RationalTime,
+  deliveryFrame: number,
+  maxDimension: number,
+  signal?: AbortSignal,
+) {
+  const fileName = basename(original.path);
+  const extension = new Map([
+    ['mjpeg', 'jpg'],
+    ['png', 'png'],
+    ['webp', 'webp'],
+    ['gif', 'gif'],
+    ['apng', 'png'],
+  ]).get(original.video.codec ?? '');
+  const file = 'original.' + (extension ?? 'png');
+  const source = join(stage, file);
+  if (extension) await copyFile(original.path, source);
+  else await extractFrame(original.path, 0, source, signal);
+  const frame = await decodeStillFrame(
+    delivered,
+    {
+      numerator: BigInt(deliveryTime.numerator),
+      denominator: BigInt(deliveryTime.denominator),
+    },
+    true,
+    signal,
+    false,
+    maxDimension,
+  );
+  await writeFile(join(stage, 'delivered.png'), frame, { signal });
+  const { geometry: g, sourceWindow } = framing;
+  const { width, height, backgroundColor } = composition;
+  const deliveryWidth = frame.readUInt32BE(16);
+  const deliveryHeight = frame.readUInt32BE(20);
+  const canvasScaleY = (deliveryHeight * width) / (deliveryWidth * height);
+  const oriented = orientedSource(original.video);
+  const scaleX = g.scaledWidth / sourceWindow.width;
+  const scaleY = g.scaledHeight / sourceWindow.height;
+  const percent = (n: number, d: number) => `${(n / d) * 100}%`;
+  const { top = 0, right = 0, bottom = 0, left = 0 } = g.crop ?? {};
+  // Crop the original in the browser to retain the color-managed image.
+  const layer = `left:${percent(g.x, width)};top:${percent(g.y, height)};width:${percent(g.layerWidth, width)};height:${percent(g.layerHeight, height)};transform:rotate(${g.angle}rad);opacity:${g.opacity};clip-path:inset(${top * 100}% ${right * 100}% ${bottom * 100}% ${left * 100}%)`;
+  const image = `left:${percent(-sourceWindow.x * scaleX - g.cropX, g.layerWidth)};top:${percent(-sourceWindow.y * scaleY - g.cropY, g.layerHeight)};width:${percent(oriented.width * scaleX, g.layerWidth)};height:${percent(oriented.height * scaleY, g.layerHeight)}`;
+  const panels = [
+    { file, label: 'Full original' },
+    { file, label: 'Original at delivery crop', framing },
+    { file: 'delivered.png', label: 'Delivered frame' },
+  ];
+  return {
+    panels,
+    html: `<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenCut source comparison</title>
+<style>body{font:1rem system-ui;background:#161616;color:white;margin:24px}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:16px;align-items:start}figure{margin:0}img{display:block}.full,.delivered{width:100%;height:auto}.frame,.composition,.layer{position:relative;overflow:hidden}.composition{transform-origin:top left}.layer,.layer img{position:absolute}figcaption{margin-top:8px}</style>
+<h1>${escapeHtml(fileName)}</h1>
+<p>Timeline ${decimal(projectTime).toFixed(3)} s · MP4 ${decimal(deliveryTime).toFixed(3)} s · Frame ${deliveryFrame}</p>
+<main>
+<figure><img class="full" src="${file}" alt=""><figcaption>Full original</figcaption></figure>
+<figure><div class="frame" style="aspect-ratio:${deliveryWidth}/${deliveryHeight};background:${backgroundColor}"><div class="composition" style="aspect-ratio:${width}/${height};transform:scaleY(${canvasScaleY})"><div class="layer" style="${layer}"><img src="${file}" style="${image}" alt=""></div></div></div><figcaption>Original at delivery crop</figcaption></figure>
+<figure><img class="delivered" src="delivered.png" alt=""><figcaption>Delivered frame</figcaption></figure>
+</main></html>`,
+  };
+}
 
 export async function reviewSourcePicture(
   video: CompiledVideo,
@@ -173,7 +265,7 @@ export async function reviewSourcePicture(
     .inspectFrame(projectStart)
     .visualClips.filter(
       ({ kind, visible, id }) =>
-        kind === 'video' &&
+        (kind === 'image' || kind === 'video') &&
         visible &&
         (!(mapping?.clipId ?? options.clipId) ||
           id === (mapping?.clipId ?? options.clipId)),
@@ -206,12 +298,12 @@ export async function reviewSourcePicture(
     !clip ||
     !shot?.path ||
     !asset ||
-    asset.kind !== 'video' ||
+    (asset.kind !== 'video' && asset.kind !== 'image') ||
     projectStart < shot.timelineStartFrame ||
     projectEnd > shot.timelineStartFrame + shot.frameCount
   )
     throw new MediaError(
-      'Select a range within one visible video clip. Use --source-clip when more than one clip is visible.',
+      'Select a range within one visible video or still clip. Use --source-clip when more than one clip is visible.',
     );
   const originalPath = resolve(dirname(video.path), asset.path);
   const processed = plan.sourceMetadata.get(shot.path);
@@ -296,98 +388,94 @@ export async function reviewSourcePicture(
   );
   let reserved = false;
   try {
-    const scratch = join(stage, 'scratch');
-    await mkdir(scratch);
-    async function renderShot(
-      layer: Shot,
-      metadata: typeof original,
-      file: string,
-    ) {
-      return renderVideoTimeline({
-        width: plan.width,
-        height: plan.height,
-        frameRate,
-        frameCount: plan.frameCount,
-        backgroundColor: plan.backgroundColor,
-        visualClips: [layer],
-        sourceMetadata: new Map([[metadata.path, metadata]]),
-        boundSourceIdentity: video.sourceIdentity,
-        output: file,
-        maxDimension,
-        quality: 'fast',
-        range: { startFrame: projectStart, endFrame: projectEnd },
-        signal,
-        ...(onProgress && { onProgress }),
-      });
-    }
-    const rawPath = join(scratch, 'original.mp4');
-    const processedPath = join(scratch, 'processed.mp4');
-    const preview = await renderShot(
-      unprocessed,
-      {
-        ...original,
-        video: { ...original.video, sampleAspectRatio: adjustedSar },
-      },
-      rawPath,
-    );
-    await renderShot(shot, processed, processedPath);
-    for (const [i, [file, label]] of rows.entries()) {
-      const folder = join(scratch, String(i));
-      await mkdir(folder);
-      await renderReviewClip({
-        source: [rawPath, processedPath, deliveryPath][i]!,
-        output: join(folder, file),
-        startSeconds:
-          i === 2 ? decimal(frameTime(deliveryStart, frameRate)) : 0,
-        sourceFrame: i === 2 ? deliveryStart : projectStart,
-        duration,
-        frameCount: frames,
-        frameRate,
-        width: preview.width,
-        height: preview.height,
-        label,
-        signal,
-        onProgress,
-      });
-      await rename(join(folder, file), join(stage, file));
-    }
-    await rm(scratch, { recursive: true });
-    const result = {
-      version: 1,
-      output,
-      delivery: deliveryPath,
-      definition: video.path,
-      mapping: mapping
-        ? {
-            status: 'unverified',
-            reason: 'Editor-supplied mapping.',
-            ...mapping,
-          }
-        : {
-            status: 'verified',
-            clipId: clip.id,
-            projectStartFrame: projectStart,
-            deliveryStartFrame: deliveryStart,
-          },
-      frameCount: frames,
-      frameRate,
-      assetId: clip.assetId,
-      sourceTime: {
-        original: originalRecipeTime(clip.sourceTime, recipe),
-        processed: clip.sourceTime,
-      },
-      framing: { originalSourceWindow: raw.sourceWindow, visual: clip.visual },
-      sources: { original, processed, delivered },
-      panels: rows.map(([file, label]) => ({ file, label })),
-    };
-    await writeFile(
-      join(stage, 'index.json'),
-      JSON.stringify(result, null, 2) + '\n',
-      { signal },
-    );
-    await writeFile(
-      join(stage, 'index.html'),
-      `<!doctype html>
+    const still = isStillImage(original);
+    const timelineTime = frameTime(projectStart, frameRate);
+    const deliveryTime = frameTime(deliveryStart, frameRate);
+    const reviewedFraming = still
+      ? resolvePictureFraming(
+          plan.width,
+          plan.height,
+          { ...orientedSource(original.video), sar: raw.sar },
+          clip.id,
+          { ...clip.visual, sourceWindow: raw.sourceWindow },
+          !!shot.animation,
+        )
+      : undefined;
+    const review = reviewedFraming
+      ? await stillPanels(
+          stage,
+          { ...original, video: original.video },
+          delivered,
+          plan,
+          reviewedFraming,
+          timelineTime,
+          deliveryTime,
+          deliveryStart,
+          maxDimension,
+          signal,
+        )
+      : await motionPanels(shot);
+
+    async function motionPanels(layer: Shot) {
+      const scratch = join(stage, 'scratch');
+      await mkdir(scratch);
+      async function renderShot(
+        layer: Shot,
+        metadata: typeof original,
+        file: string,
+      ) {
+        return renderVideoTimeline({
+          width: plan.width,
+          height: plan.height,
+          frameRate,
+          frameCount: plan.frameCount,
+          backgroundColor: plan.backgroundColor,
+          visualClips: [layer],
+          sourceMetadata: new Map([[metadata.path, metadata]]),
+          boundSourceIdentity: video.sourceIdentity,
+          output: file,
+          maxDimension,
+          quality: 'fast',
+          range: { startFrame: projectStart, endFrame: projectEnd },
+          signal,
+          ...(onProgress && { onProgress }),
+        });
+      }
+      const rawPath = join(scratch, 'original.mp4');
+      const processedPath = join(scratch, 'processed.mp4');
+      const preview = await renderShot(
+        unprocessed,
+        {
+          ...original,
+          video: { ...original.video!, sampleAspectRatio: adjustedSar },
+        },
+        rawPath,
+      );
+      await renderShot(layer, processed!, processedPath);
+      for (const [i, [file, label]] of rows.entries()) {
+        const folder = join(scratch, String(i));
+        await mkdir(folder);
+        await renderReviewClip({
+          source: [rawPath, processedPath, deliveryPath][i]!,
+          output: join(folder, file),
+          startSeconds:
+            i === 2 ? decimal(frameTime(deliveryStart, frameRate)) : 0,
+          sourceFrame: i === 2 ? deliveryStart : projectStart,
+          duration,
+          frameCount: frames,
+          frameRate,
+          width: preview.width,
+          height: preview.height,
+          label,
+          signal,
+          onProgress,
+        });
+        await rename(join(folder, file), join(stage, file));
+      }
+      await rm(scratch, { recursive: true });
+      return {
+        panels: rows.map(([file, label]) => ({ file, label })),
+        html: `<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>OpenCut source comparison</title>
 <style>body{font:1rem system-ui;background:#161616;color:white;margin:24px}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}figure{margin:0}video{width:100%;max-height:75vh;background:black}button{margin-bottom:16px}</style>
@@ -410,8 +498,48 @@ document.querySelector('button').onclick = () => {
   }
 };
 </script></html>`,
+      };
+    }
+
+    const result = {
+      version: 1,
+      output,
+      delivery: deliveryPath,
+      definition: video.path,
+      mapping: mapping
+        ? {
+            status: 'unverified',
+            reason: 'Editor-supplied mapping.',
+            ...mapping,
+          }
+        : {
+            status: 'verified',
+            clipId: clip.id,
+            projectStartFrame: projectStart,
+            deliveryStartFrame: deliveryStart,
+          },
+      frameCount: still ? 1 : frames,
+      frameRate,
+      ...(still && {
+        sourceFilename: basename(originalPath),
+        timelineTime,
+        deliveryTime,
+      }),
+      assetId: clip.assetId,
+      sourceTime: {
+        original: originalRecipeTime(clip.sourceTime, recipe),
+        processed: clip.sourceTime,
+      },
+      framing: { originalSourceWindow: raw.sourceWindow, visual: clip.visual },
+      sources: { original, processed, delivered },
+      panels: review.panels,
+    };
+    await writeFile(
+      join(stage, 'index.json'),
+      JSON.stringify(result, null, 2) + '\n',
       { signal },
     );
+    await writeFile(join(stage, 'index.html'), review.html, { signal });
     check();
     await mkdir(output);
     reserved = true;

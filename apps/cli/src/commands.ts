@@ -68,6 +68,7 @@ const optionTypes = {
   'context-start': { type: 'string' },
   component: { type: 'string' },
   'render-report': { type: 'string' },
+  'render-report-dir': { type: 'string', multiple: true },
   'require-visual': { type: 'boolean' },
   against: { type: 'string' },
   boundaries: { type: 'string' },
@@ -142,7 +143,7 @@ const commands = {
     options: ['notes', 'against', 'candidate-report'],
   },
   review: {
-    args: `<definition.video.ts|export.mp4> (--source-comparison --definition <definition.video.ts> (--timestamp <time> | --from <frame> --to <frame>) [--source-clip <id>] [--source-mapping <mapping.json>] | --against <definition.video.ts|export.mp4>) --output <new-directory> [--marks <marks.json>] [--notes <notes.json>] [--candidate <definition.video.ts|export.mp4> ...] [--music-option <track-id> ...] [--against-music <track-id>] [--render-report <report.json>] [--candidate-report <report.json>] [--size <64..1920>] ${mixUsage} ${params}`,
+    args: `<definition.video.ts|export.mp4> (--source-comparison --definition <definition.video.ts> (--timestamp <time> | --from <frame> --to <frame>) [--source-clip <id>] [--source-mapping <mapping.json>] [--size <64..3840>] | --against <definition.video.ts|export.mp4> [--size <64..1920>]) --output <new-directory> [--marks <marks.json>] [--notes <notes.json>] [--candidate <definition.video.ts|export.mp4> ...] [--music-option <track-id> ...] [--against-music <track-id>] [--render-report <report.json>] [--candidate-report <report.json>] ${mixUsage} ${params}`,
     options: [
       'against',
       'source-comparison',
@@ -257,7 +258,7 @@ const commands = {
     ],
   },
   render: {
-    args: `${definition} --output <new.mp4> [--scratch-budget-bytes <bytes>] [--picture-cache <directory> [--picture-version <save|id>] [--picture-workers <1..4>]] [--retry-source-change] [--revision-evidence] [--picture-from <baseline.mp4> [--render-report <report.json>] [--preflight | --fallback]] ${qualityOption} ${mixUsage} ${params}`,
+    args: `${definition} --output <new.mp4> [--scratch-budget-bytes <bytes>] [--picture-cache <directory> [--picture-version <save|id>] [--picture-workers <1..4>]] [--retry-source-change] [--revision-evidence] [--picture-from <baseline.mp4> [--render-report <report.json> | --render-report-dir <directory> ...] [--preflight | --fallback]] ${qualityOption} ${mixUsage} ${params}`,
     options: [
       ...renderOptions,
       'retry-source-change',
@@ -265,6 +266,7 @@ const commands = {
       'fallback',
       'picture-from',
       'render-report',
+      'render-report-dir',
       'preflight',
       'scratch-budget-bytes',
     ],

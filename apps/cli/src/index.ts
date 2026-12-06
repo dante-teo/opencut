@@ -135,6 +135,7 @@ async function executeCommand(
         command === 'render' &&
         (values['picture-from'] !== undefined ||
           values['render-report'] !== undefined ||
+          values['render-report-dir'] !== undefined ||
           values.preflight ||
           values.fallback)
       ) {

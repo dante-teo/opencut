@@ -5,6 +5,7 @@ import {
 } from '@opencut/media';
 import { dirname, resolve } from 'node:path';
 import { visualGeometry } from '@opencut/shared';
+import type { VisualTransform } from '@opencut/shared';
 import type { CompiledVideo } from './video-compiler.js';
 import type { inspectTimeline } from './inspection.js';
 import { fingerprintFile } from './video-integrity.js';
@@ -72,6 +73,75 @@ export function fittedOutline(geometry: ReturnType<typeof visualGeometry>) {
   }));
 }
 
+export function resolvePictureFraming(
+  width: number,
+  height: number,
+  oriented: ReturnType<typeof orientedSource>,
+  clipId: string,
+  visual: VisualTransform,
+  animated: boolean,
+) {
+  const sourceWindow = resolveSourceWindow(
+    oriented,
+    clipId,
+    visual.sourceWindow,
+  );
+  const g = visualGeometry(
+    width,
+    height,
+    sourceWindow.width * oriented.sar,
+    sourceWindow.height,
+    visual,
+    animated ? 'subpixel' : 'even',
+  );
+  const cosine = Math.cos(g.angle);
+  const sine = Math.sin(g.angle);
+  const corners = fittedOutline(g);
+  const xs = corners.map(({ x }) => x);
+  const ys = corners.map(({ y }) => y);
+  const minX = Math.min(...xs);
+  const minY = Math.min(...ys);
+  const destinationBounds = {
+    x: round(minX),
+    y: round(minY),
+    width: round(Math.max(...xs) - minX),
+    height: round(Math.max(...ys) - minY),
+  };
+  const visible =
+    g.opacity > 0
+      ? clipPolygon(corners, {
+          left: 0,
+          top: 0,
+          right: width,
+          bottom: height,
+        })
+      : [];
+  const polygon = visible.map(({ x, y }) => {
+    const ux = g.centerX + (x - g.centerX) * cosine + (y - g.centerY) * sine;
+    const uy = g.centerY - (x - g.centerX) * sine + (y - g.centerY) * cosine;
+    return {
+      x: round(
+        sourceWindow.x +
+          (sourceWindow.width * (ux - g.x + g.cropX)) / g.scaledWidth,
+      ),
+      y: round(
+        sourceWindow.y +
+          (sourceWindow.height * (uy - g.y + g.cropY)) / g.scaledHeight,
+      ),
+    };
+  });
+  const area = polygon.reduce((sum, p, i) => {
+    const q = polygon[(i + 1) % polygon.length]!;
+    return sum + p.x * q.y - p.y * q.x;
+  }, 0);
+  return {
+    geometry: g,
+    sourceWindow,
+    destinationBounds,
+    visibleSourceRegion: { polygon: Math.abs(area) > 0 ? polygon : [] },
+  };
+}
+
 export async function inspectTimelineFraming(
   video: CompiledVideo,
   report: ReturnType<typeof inspectTimeline>,
@@ -88,69 +158,19 @@ export async function inspectTimelineFraming(
       if (!source) return [];
       const oriented = orientedSource(source);
       if (!oriented.width || !oriented.height) return [];
-      const sourceWindow = resolveSourceWindow(
-        oriented,
-        clip.id,
-        clip.visual.sourceWindow,
-      );
-      const g = visualGeometry(
-        width,
-        height,
-        sourceWindow.width * oriented.sar,
-        sourceWindow.height,
-        clip.visual,
-        clip.keyframes ? 'subpixel' : 'even',
-      );
-      const cosine = Math.cos(g.angle);
-      const sine = Math.sin(g.angle);
-      const corners = fittedOutline(g);
-      const xs = corners.map(({ x }) => x);
-      const ys = corners.map(({ y }) => y);
-      const minX = Math.min(...xs);
-      const minY = Math.min(...ys);
-      const destinationBounds = {
-        x: round(minX),
-        y: round(minY),
-        width: round(Math.max(...xs) - minX),
-        height: round(Math.max(...ys) - minY),
-      };
-      const visible =
-        g.opacity > 0
-          ? clipPolygon(corners, {
-              left: 0,
-              top: 0,
-              right: width,
-              bottom: height,
-            })
-          : [];
-      const polygon = visible.map(({ x, y }) => {
-        const ux =
-          g.centerX + (x - g.centerX) * cosine + (y - g.centerY) * sine;
-        const uy =
-          g.centerY - (x - g.centerX) * sine + (y - g.centerY) * cosine;
-        return {
-          x: round(
-            sourceWindow.x +
-              (sourceWindow.width * (ux - g.x + g.cropX)) / g.scaledWidth,
-          ),
-          y: round(
-            sourceWindow.y +
-              (sourceWindow.height * (uy - g.y + g.cropY)) / g.scaledHeight,
-          ),
-        };
-      });
-      const area = polygon.reduce((sum, p, i) => {
-        const q = polygon[(i + 1) % polygon.length]!;
-        return sum + p.x * q.y - p.y * q.x;
-      }, 0);
+      const { sourceWindow, destinationBounds, visibleSourceRegion } =
+        resolvePictureFraming(
+          width,
+          height,
+          oriented,
+          clip.id,
+          clip.visual,
+          !!clip.keyframes,
+        );
       return [
         [
           clip.id,
-          {
-            sourceWindow,
-            destinationBounds,
-            visibleSourceRegion: { polygon: Math.abs(area) > 0 ? polygon : [] },
-          },
+          { sourceWindow, destinationBounds, visibleSourceRegion },
         ] as const,
       ];
     }),

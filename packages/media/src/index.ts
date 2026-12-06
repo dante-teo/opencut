@@ -39,7 +39,7 @@ export {
   sourceIdentity,
   SourceChangedError,
 } from './source-integrity.js';
-export type { MediaMetadata, MediaStream } from './probe.js';
+export type { ImageIcc, MediaMetadata, MediaStream } from './probe.js';
 export type { FrameResult } from './frame.js';
 export {
   renderVideoTimeline,

@@ -201,6 +201,20 @@ frame rates can vary within a shot. For a fresh 4K60 composition with selected
 shot interpolation, use [`create4K60Delivery`](SDK.md#4k60-delivery-variants).
 Output overrides sample and scale the completed composition.
 
+`stills` lists each photo placement with its source dimensions, timeline
+position, and resolved framing. The source window and visible source polygon
+use oriented source pixels. `compositionScale` and `deliveryScale` give
+horizontal and vertical pixels per retained source pixel. For example, a
+1350 × 2400 source window filling a 2160 × 3840 output scales by 1.60 on both
+axes. Animated stills report the first and last placement frames.
+
+`probe --json` exposes `imageIcc` for stills separately from the decoder's
+`video.colorSpace`, `colorPrimaries`, and `colorTransfer`. JPEG, PNG, TIFF,
+and WebP profiles can report an embedded description and byte count.
+The still plan shows the effective BT.709 RGB assumption alongside these
+metadata and delivery tags. When it reports an embedded ICC profile, use
+a color-managed BT.709 SDR working copy to preserve the intended appearance.
+
 Each shot includes source in and out points and available handles in seconds.
 For 4K60 shots with a known camera-time mapping, `originalSource` accounts
 for picture-clock trims before and after interpolation.
@@ -601,7 +615,20 @@ reused. The new encoded picture covers the whole export.
 
 Choose the approved MP4 with `--picture-from`. OpenCut finds the adjacent
 `<export>.mp4.render.json` and inherits its delivery settings. You can
-also point to a saved report with `--render-report`. If the report contains
+also select a saved report with `--render-report`. Keep the MP4 and report
+together when copying a delivery. If you rename the pair, name the sidecar
+`<new-name>.mp4.render.json`.
+
+When the adjacent report is missing, OpenCut looks for a matching byte count
+and SHA-256 in `*.render.json` files beside the baseline MP4 and the revised
+definition. Repeat `--render-report-dir <directory>` to include other
+delivery directories. The search covers the named directories directly.
+`baselineReport` identifies the report and discovery method. The recorded
+output path can refer to the old location. All reuse checks still apply.
+Identical copies of the same evidence count as one match. Choose a report
+explicitly if matching reports contain different revision evidence.
+
+If the report contains
 `revisionEvidenceUnavailable`, run a full `render` from the revised definition
 to a new path.
 Set the frame rate in the definition and leave `--fps` unset when rendering
@@ -667,7 +694,7 @@ Run the revision with `--fallback` to allow a full picture render when
 local reuse is blocked or a splice fails verification. The report explains
 why the full render was needed. When the baseline fingerprint, timeline,
 and mix checks allow audio reuse, OpenCut copies the original AAC and
-verifies its payloads and timestamps. When the adjacent report is missing,
+verifies its payloads and timestamps. When no compatible report can be found,
 `--fallback` uses default delivery settings and renders the audio from the
 current definition. Every completed fallback writes a fresh report.
 
@@ -908,7 +935,14 @@ recipes only shift the source clock, the original panel keeps the
 authored rate and applies the trim offset before sampling. The
 JSON includes source stream dimensions, frame rate, codec and bitrate
 when available. Use `--from` and `--to` for an exclusive project-frame
-range within one shot, up to 20 seconds. When a report is missing or stale,
+range within one shot, up to 20 seconds. Still-image reviews show the entire
+original photo, the original at the matched crop and placement, and the
+actual decoded delivery frame at the timestamp or first frame of the range.
+The review labels the photo filename, timeline time, and MP4 frame. Open it
+in a color-managed browser to view an embedded profile on the source.
+Use `--size 3840` to retain the decoded frame's resolution on a 4K portrait
+delivery.
+When a report is missing or stale,
 supply `--source-mapping <mapping.json>` with `clipId`,
 `projectStartFrame`, and `deliveryStartFrame`. These reviews label the
 editor-supplied correspondence as unverified.
