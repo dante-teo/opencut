@@ -31,6 +31,7 @@ import type {
   RevisionRenderSettings,
 } from '@opencut/core/video';
 import { findRenderDiskBudgetError, findSourceChange } from '@opencut/media';
+import { nativeKernels } from '@opencut/media/native-kernels';
 import type { RenderProgress } from '@opencut/media';
 import { writeRenderProgress } from './render-progress.js';
 import { parseFrameIndex } from './contact-sheet.js';
@@ -61,10 +62,10 @@ function parseRevisionReport(report: unknown) {
   };
 }
 
-function reviewSize(size: string | undefined) {
+function reviewSize(size: string | undefined, maximum = 1920) {
   const maxDimension = positiveIntegerOption('size', size) ?? 640;
-  if (maxDimension < 64 || maxDimension > 1920)
-    throw new UsageError('--size must be 64–1920.');
+  if (maxDimension < 64 || maxDimension > maximum)
+    throw new UsageError(`--size must be 64–${maximum}.`);
   return maxDimension;
 }
 
@@ -340,7 +341,7 @@ async function runSourceComparison(file: string, values: CommandOptions) {
       : from !== undefined || to !== undefined)
   )
     throw new UsageError(commandUsage('review'));
-  const maxDimension = reviewSize(values.size);
+  const maxDimension = reviewSize(values.size, 3840);
   await withCommandCancellation(async (signal) => {
     const reportPath = values['render-report'];
     const report =
@@ -564,6 +565,79 @@ function hasOutputEntry(path: string) {
   }
 }
 
+function missingReport(error: unknown) {
+  return (
+    error instanceof UsageError &&
+    error.cause instanceof Error &&
+    'code' in error.cause &&
+    error.cause.code === 'ENOENT'
+  );
+}
+
+async function findBaselineReport(
+  baseline: string,
+  definition: string,
+  directories: string[],
+  signal: AbortSignal,
+) {
+  const searchedDirectories = [
+    ...new Set([
+      dirname(baseline),
+      dirname(resolve(definition)),
+      ...directories.map((path) => resolve(path)),
+    ]),
+  ];
+  const observed = await fingerprintFile(
+    baseline,
+    signal,
+    'checking picture revision baseline',
+    true,
+  );
+  const { examined, matches } = await nativeKernels().findDeliveryReports(
+    searchedDirectories,
+    observed.bytes,
+    observed.sha256,
+  );
+  signal.throwIfAborted();
+  const lookup = {
+    source: 'fingerprint' as const,
+    searchedDirectories,
+    examined,
+  };
+  const valid = [];
+  for (const path of matches) {
+    const report = await readJsonArgument('render-report', path, signal).catch(
+      () => undefined,
+    );
+    signal.throwIfAborted();
+    const { evidence, fingerprint } = parseRevisionReport(report);
+    if (evidence && fingerprint && matchesFingerprint(observed, fingerprint))
+      valid.push({ path, report });
+  }
+  if (valid.length === 1) {
+    const { path, report } = valid[0]!;
+    return {
+      lookup: { ...lookup, status: 'matched' as const, path },
+      report,
+      observed,
+    };
+  }
+  const reason =
+    valid.length > 1
+      ? 'Several compatible render reports match the baseline fingerprint. Select the original with --render-report.'
+      : `No compatible render report matched '${baseline}' in the searched directories. Supply the original sidecar with --render-report or run a full render.`;
+  const status =
+    valid.length > 1 ? 'ambiguous' : examined ? 'no-match' : 'missing';
+  return {
+    lookup: {
+      ...lookup,
+      status,
+      ...(valid.length > 1 && { matches: valid.map(({ path }) => path) }),
+    },
+    reason,
+  };
+}
+
 function fullRenderFallback(
   file: string,
   output: string,
@@ -634,7 +708,10 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
     throw new UsageError(commandUsage('render'));
   if (values.preflight && values.fallback)
     throw new UsageError('Choose --preflight or --fallback.');
-  const reportPath = values['render-report'] ?? deliveryReportPath(baseline);
+  const explicit = values['render-report'];
+  if (explicit && values['render-report-dir'])
+    throw new UsageError('Choose --render-report or --render-report-dir.');
+  const adjacent = deliveryReportPath(baseline);
   const incompatibleOptions = [
     ...(Object.keys(renderOptionTypes) as (keyof typeof renderOptionTypes)[]),
     'picture-cache',
@@ -648,7 +725,17 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
   await withCommandCancellation(async (signal) => {
     let settings: RevisionRenderSettings | undefined;
     let plan:
-      Awaited<ReturnType<typeof planPictureRevision>>['report'] | undefined;
+      | (Awaited<ReturnType<typeof planPictureRevision>>['report'] & {
+          baselineReport: object;
+        })
+      | undefined;
+    let baselineReport: object = {
+      source: explicit ? 'explicit' : 'adjacent',
+      path: explicit ? resolve(explicit) : adjacent,
+    };
+    let discoveryReason: string | undefined;
+    let reportPath = explicit ?? adjacent;
+    let observed: Awaited<ReturnType<typeof fingerprintFile>> | undefined;
     const fallback = () => fullRenderFallback(file, output, values, settings);
     try {
       const report = await readJsonArgument(
@@ -656,22 +743,22 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
         reportPath,
         signal,
       ).catch(async (error: unknown) => {
-        if (
-          !values.fallback ||
-          values['render-report'] !== undefined ||
-          !(error instanceof UsageError) ||
-          !(error.cause instanceof Error) ||
-          !('code' in error.cause) ||
-          error.cause.code !== 'ENOENT'
-        )
-          throw error;
-        // A legacy export can start a new baseline without a report.
-        await fingerprintFile(
-          baseline,
+        if (explicit || !missingReport(error)) throw error;
+        const found = await findBaselineReport(
+          resolve(baseline),
+          file,
+          values['render-report-dir'] ?? [],
           signal,
-          'checking picture revision baseline',
-          true,
         );
+        baselineReport = found.lookup;
+        if (!found.observed) {
+          discoveryReason = found.reason;
+          if (!values.fallback) throw new UsageError(found.reason);
+          return;
+        }
+        observed = found.observed;
+        reportPath = found.lookup.path;
+        return found.report;
       });
       const { evidence, fingerprint } = parseRevisionReport(report);
       settings = evidence?.settings;
@@ -679,6 +766,13 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
         throw new UsageError(
           `Render report '${reportPath}' has no compatible revision evidence. Supply a matching report or render a new baseline.`,
         );
+      if (
+        report &&
+        typeof report === 'object' &&
+        'path' in report &&
+        typeof report.path === 'string'
+      )
+        baselineReport = { ...baselineReport, recordedOutput: report.path };
       const {
         audioMixEdit,
         musicSelection,
@@ -719,9 +813,13 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
             evidence,
             fingerprint,
             signal,
+            observed,
           ),
         };
-      plan = revision?.preflight.report;
+      if (revision) {
+        plan = { ...revision.preflight.report, baselineReport };
+        revision.preflight.report = plan;
+      }
       if (
         plan &&
         (values.preflight || (plan.status === 'blocked' && !values.fallback))
@@ -749,7 +847,8 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
         async (publish) => {
           const preflight = revision?.preflight;
           let reasons = preflight?.report.reasons ?? [
-            `No delivery report was found at '${reportPath}'. Baseline settings and audio reuse could not be verified.`,
+            discoveryReason ??
+              `No delivery report was found at '${reportPath}'. Baseline settings and audio reuse could not be verified.`,
           ];
           if (revision?.preflight.report.status === 'eligible') {
             try {
@@ -787,6 +886,7 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
               revisionBaselineFingerprint: preflight.baselineFingerprint,
             }),
             revisionFallback: {
+              baselineReport,
               reasons,
               ...(preflight && { preflight: preflight.report }),
               audio: audioFrom ? ('reused' as const) : ('rendered' as const),
@@ -844,6 +944,7 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
         JSON.stringify(
           {
             baseline: resolve(baseline),
+            baselineReport,
             reasons: [reason],
             fallback: command,
             ...(failedDuringRender
@@ -859,7 +960,9 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
               : {
                   event: 'picture-revision-preflight',
                   status: 'blocked',
-                  checks: [],
+                  checks: [
+                    { check: 'baseline-delivery-report', status: 'failed' },
+                  ],
                   pendingChecks: [],
                   changedRanges: [],
                   affectedRanges: [],

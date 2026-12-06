@@ -4,6 +4,11 @@ import {
   MediaError,
   runMediaTool,
 } from './process.js';
+import { nativeKernels } from './native-kernels.js';
+
+export type ImageIcc =
+  | { status: 'embedded'; description?: string; bytes?: number }
+  | { status: 'absent' | 'unsupported-format' | 'unreadable' };
 
 export interface MediaStream {
   index: number;
@@ -40,6 +45,8 @@ export interface MediaStream {
 }
 
 export interface MediaMetadata {
+  /** Embedded still-image profile, independent of decoder stream color tags. */
+  imageIcc?: ImageIcc;
   path: string;
   formatName: string | null;
   startTimeSeconds: number | null;
@@ -308,7 +315,7 @@ async function probe(
   const durations = streams.flatMap((item) =>
     item.durationSeconds === null ? [] : [item.durationSeconds],
   );
-  return {
+  const media: MediaMetadata = {
     path,
     formatName: text(format.format_name),
     startTimeSeconds: finiteNumber(format.start_time, -Infinity),
@@ -321,4 +328,9 @@ async function probe(
     streams,
     ...(diagnostic && { diagnostic }),
   };
+  if (isStillImage(media)) {
+    media.imageIcc = await nativeKernels().inspectImageIcc(path);
+    checkRenderSignal(signal);
+  }
+  return media;
 }

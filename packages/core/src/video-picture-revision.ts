@@ -124,6 +124,7 @@ export async function planPictureRevision(
   evidence: RevisionEvidence,
   expected: FileFingerprint,
   signal?: AbortSignal,
+  observed?: Awaited<ReturnType<typeof fingerprintFile>>,
 ) {
   const settings = evidence.settings;
   const candidate = await inspectVideoRevision(video, output, settings, signal);
@@ -196,12 +197,14 @@ export async function planPictureRevision(
   );
 
   const baselinePath = resolve(baseline);
-  const fingerprint = await fingerprintFile(
-    baselinePath,
-    signal,
-    'checking picture revision baseline',
-    true,
-  );
+  const fingerprint =
+    observed ??
+    (await fingerprintFile(
+      baselinePath,
+      signal,
+      'checking picture revision baseline',
+      true,
+    ));
   const baselineMatches = matchesFingerprint(fingerprint, expected);
   check(
     'baseline-fingerprint',
@@ -212,7 +215,9 @@ export async function planPictureRevision(
   let access: number[] = [];
   let packetGrid: boolean | undefined;
   let randomAccess: boolean | undefined;
-  if (!reasons.length) {
+  const baselineStable =
+    fingerprint.identity === videoInputIdentity(baselinePath);
+  if (!reasons.length && baselineStable) {
     packetGrid = false;
     try {
       picture = await inspectPicturePackets(baselinePath, signal, true);
@@ -236,7 +241,7 @@ export async function planPictureRevision(
   check('baseline-packet-grid-and-identity', packetGrid);
   check('baseline-random-access', randomAccess);
   const baselineUnchanged =
-    fingerprint.identity === videoInputIdentity(baselinePath);
+    baselineStable && fingerprint.identity === videoInputIdentity(baselinePath);
   check(
     'baseline-unchanged',
     baselineUnchanged,

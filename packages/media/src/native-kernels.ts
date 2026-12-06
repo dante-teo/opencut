@@ -1,5 +1,6 @@
 import type { RenderTimeMapping, visualGeometry } from '@opencut/shared';
 import type { AudioRenderClip } from './audio-graph.js';
+import type { ImageIcc } from './probe.js';
 import type {
   DialogueActivity,
   DialogueInterval,
@@ -56,6 +57,12 @@ export interface AudioSampleWindow {
 }
 
 interface Kernels {
+  inspectImageIcc(path: string): Promise<ImageIcc>;
+  findDeliveryReports(
+    directories: string[],
+    bytes: number,
+    sha256: string,
+  ): Promise<{ examined: number; matches: string[] }>;
   sampleProcessMemory(
     pids: readonly number[],
     groups: readonly number[],

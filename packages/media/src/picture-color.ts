@@ -1,6 +1,6 @@
 import { sourceColorMatrix } from '@opencut/shared';
 import { nativeKernels } from './native-kernels.js';
-import type { MediaStream } from './probe.js';
+import type { ImageIcc, MediaStream } from './probe.js';
 
 export const pictureColor = Object.freeze({
   colorRange: 'tv',
@@ -18,7 +18,11 @@ export function pictureInputMatrix(
   return matrix === 'bt470bg' ? 'bt601' : matrix;
 }
 
-export function inspectPictureColor(path: string, video: MediaStream) {
+export function inspectPictureColor(
+  path: string,
+  video: MediaStream,
+  imageIcc?: ImageIcc,
+) {
   const issue = nativeKernels().pictureColorIssue(
     video.hasHdrMetadata ?? false,
     video.colorTransfer,
@@ -42,6 +46,20 @@ export function inspectPictureColor(path: string, video: MediaStream) {
           video.codec,
         ),
     ...(issue && { issue }),
+    ...(imageIcc && {
+      imageIcc,
+      stillColorHandling: issue
+        ? 'unsupported-stream-color'
+        : 'assumed-bt709-rgb',
+      ...(imageIcc.status === 'embedded' || imageIcc.status === 'unreadable'
+        ? {
+            diagnostic:
+              imageIcc.status === 'embedded'
+                ? `OpenCut does not apply the embedded ICC profile${imageIcc.description ? ` '${imageIcc.description}'` : ''} in '${path}'. Convert a working copy with a color-managed tool to BT.709 SDR and point the timeline to that copy.`
+                : `OpenCut could not read the embedded ICC metadata in '${path}'. Verify the source profile and convert a working copy to BT.709 SDR before rendering.`,
+          }
+        : {}),
+    }),
   };
 }
 

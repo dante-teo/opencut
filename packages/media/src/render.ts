@@ -944,10 +944,11 @@ async function prepareTimeline(
   }
   const sourceColors: TimelinePlan['color']['sources'] = [];
   for (const [path, clipId] of pictureSources) {
-    const { video } = await readSource({ path, clipId });
+    const { video, imageIcc } = await readSource({ path, clipId });
     if (!video) continue;
-    const color = inspectPictureColor(path, video);
+    const color = inspectPictureColor(path, video, imageIcc);
     sourceColors.push(color);
+    if (color.diagnostic) warnings.push(color.diagnostic);
     if (color.issue) {
       const diagnostic = pictureColorDiagnostic(color);
       if (!inspect) throw new MediaError(diagnostic);

@@ -20,6 +20,10 @@ P3 color tags. Convert
 these sources to BT.709 SDR before rendering. `render plan` reports the
 input tags and matrix, the SDR RGB working space, and the BT.709 delivery
 tags. Unknown tags use the existing SDR matrix heuristic.
+Still-image ICC profiles are reported independently of these stream tags.
+The SDR render assumes BT.709 RGB for the decoded photo. If the plan warns
+about an embedded profile, convert a working copy to BT.709 SDR with a
+color-managed tool before rendering.
 
 For 3:4 delivery at 2880 × 3840, compose on a 3:4 canvas such as
 1080 × 1440. OpenCut scales the finished canvas in the MP4 export and keeps

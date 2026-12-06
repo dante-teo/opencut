@@ -6,11 +6,13 @@ import {
   checkRenderEncoders,
   recipeBackendVersion,
   probeMedia,
+  isStillImage,
+  orientedSource,
   MediaError,
   outputScratchRoot,
   SourceChangedError,
 } from '@opencut/media';
-import { usesLayerTransform } from '@opencut/shared';
+import { evaluateVisual, usesLayerTransform } from '@opencut/shared';
 import { compileVideoInput } from './video-files.js';
 import { compiledExecutionPlan } from './video-compiler.js';
 import { findMediaEntry, mediaCacheMissReason } from './video-media-cache.js';
@@ -32,6 +34,8 @@ import { originalRecipeTime } from './video-recipe.js';
 import { buildReceiptsDirectory } from './video-build.js';
 import { deliveryReportPath } from './video-render-report.js';
 import { checkVideoSourceCoverage } from './video-source-coverage.js';
+import { resolvePictureFraming } from './timeline-framing.js';
+import { frameTime } from './time.js';
 
 async function freeSpace(directory: string) {
   let path = resolve(directory);
@@ -526,9 +530,60 @@ export async function planVideoRender(
     Awaited<ReturnType<typeof probeMedia>>
   >();
   const shots = [];
+  const stills = [];
   for (const layer of plan.visualClips) {
     if (!layer.path || layer.graphic || layer.freezeFrame) continue;
     const clip = clips.get(layer.clipId);
+    const media = plan.sourceMetadata.get(layer.path);
+    if (media?.video && isStillImage(media) && clip?.assetId) {
+      const oriented = orientedSource(media.video);
+      const frames = [layer.timelineStartFrame];
+      if (layer.animation && layer.frameCount > 1)
+        frames.push(layer.timelineStartFrame + layer.frameCount - 1);
+      const framing = frames.map((frame) => {
+        const { geometry, ...details } = resolvePictureFraming(
+          plan.width,
+          plan.height,
+          oriented,
+          layer.clipId,
+          evaluateVisual(
+            layer,
+            layer.animation?.keyframes,
+            frameTime(frame, plan.frameRate),
+            layer.animation?.start,
+          ),
+          !!layer.animation,
+        );
+        const x = geometry.scaledWidth / details.sourceWindow.width;
+        const y = geometry.scaledHeight / details.sourceWindow.height;
+        return {
+          frame,
+          ...details,
+          scaledSize: {
+            width: geometry.scaledWidth,
+            height: geometry.scaledHeight,
+          },
+          compositionScale: { x, y },
+          deliveryScale: {
+            x: x * (outputWidth / plan.width),
+            y: y * (outputHeight / plan.height),
+          },
+        };
+      });
+      stills.push({
+        clipId: layer.clipId,
+        assetId: clip.assetId,
+        path: layer.path,
+        startFrame: layer.timelineStartFrame,
+        frameCount: layer.frameCount,
+        startSeconds: layer.timelineStartFrame / compositionFps,
+        sourceSize: oriented,
+        color: timeline.color.sources.find(({ path }) => path === layer.path),
+        outputColor: timeline.color.delivery,
+        framing,
+      });
+      continue;
+    }
     if (
       !clip?.assetId ||
       video.definition.assets?.[clip.assetId]?.kind !== 'video'
@@ -569,7 +624,6 @@ export async function planVideoRender(
       playbackFps === null
         ? 'unknown'
         : (cadenceConversion(playbackFps, compositionFps) ?? recipeMethod);
-    const media = plan.sourceMetadata.get(layer.path);
     const source = sourceWindowReport(clip.sourceIn, clip.sourceOut, media);
     const firstStep = steps?.[0]?.parameters;
     let originalSource;
@@ -662,6 +716,7 @@ export async function planVideoRender(
     delivery: deliveryFormat,
     color: timeline.color,
     shots,
+    stills,
     ...(sourceCoverage && { sourceCoverage }),
     encoder,
     encoderReadiness: checkEncoders
