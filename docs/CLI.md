@@ -625,7 +625,8 @@ definition. Repeat `--render-report-dir <directory>` to include other
 delivery directories. The search covers the named directories directly.
 `baselineReport` identifies the report and discovery method. The recorded
 output path can refer to the old location. All reuse checks still apply.
-Choose a report explicitly if several compatible reports match.
+Identical copies of the same evidence count as one match. Choose a report
+explicitly if matching reports contain different revision evidence.
 
 If the report contains
 `revisionEvidenceUnavailable`, run a full `render` from the revised definition

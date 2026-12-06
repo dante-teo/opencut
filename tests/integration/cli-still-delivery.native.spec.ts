@@ -331,6 +331,17 @@ test('discovers a moved baseline by fingerprint and keeps revision reuse checks'
   assert.equal(discovered.audio, 'reuse');
   assert.equal(probe(moved, ['--render-report', report]).status, 'eligible');
 
+  const conflicting = path('conflicting.mp4.render.json');
+  const differentEvidence = JSON.parse(await readFile(report, 'utf8'));
+  differentEvidence.revisionEvidence.settings.keyframeInterval = 24;
+  await writeFile(conflicting, JSON.stringify(differentEvidence));
+  const ambiguous = probe(moved, [], 1);
+  assert.equal(ambiguous.baselineReport.status, 'ambiguous');
+  assert.deepEqual(ambiguous.baselineReport.matches, [report, conflicting]);
+  assert.equal(ambiguous.fullRenderRequired, true);
+  assert.equal(probe(moved, ['--render-report', report]).status, 'eligible');
+  await rm(conflicting);
+
   const modified = await readFile(moved);
   modified[modified.length - 1] = modified[modified.length - 1]! ^ 1;
   await writeFile(changed, modified);

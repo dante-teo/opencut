@@ -294,10 +294,10 @@ test('a caption revision ships a fresh delivery report and carries forward exact
     legacy,
     '-o',
     path('legacy-fresh.mp4'),
-    '--fallback',
   ]);
-  assert.equal(fresh.revisionFallback.audio, 'rendered');
-  assert.match(fresh.revisionFallback.reasons[0], /No delivery report/);
+  assert.equal(fresh.preflight.baselineReport.source, 'fingerprint');
+  assert.equal(fresh.preflight.baselineReport.path, baselineReport);
+  assert.equal(fresh.verification.audioIdentity.passed, true);
   assert.equal(
     JSON.parse(await readFile(fresh.renderReport, 'utf8')).outputFingerprint
       .sha256,

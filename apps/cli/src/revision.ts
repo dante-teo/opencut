@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import { basename, dirname, extname, join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import {
   compileCachedVideo,
   deliveryReportPath,
@@ -612,10 +613,17 @@ async function findBaselineReport(
     signal.throwIfAborted();
     const { evidence, fingerprint } = parseRevisionReport(report);
     if (evidence && fingerprint && matchesFingerprint(observed, fingerprint))
-      valid.push({ path, report });
+      valid.push({ path, report, evidence });
   }
-  if (valid.length === 1) {
-    const { path, report } = valid[0]!;
+  const first = valid[0];
+  if (
+    first &&
+    valid.every(({ evidence }) => isDeepStrictEqual(evidence, first.evidence))
+  ) {
+    const { path, report } =
+      valid.find(
+        ({ path, report }) => recordedReportPath(report, path) === path,
+      ) ?? first;
     return {
       lookup: { ...lookup, status: 'matched' as const, path },
       report,
@@ -636,6 +644,16 @@ async function findBaselineReport(
     },
     reason,
   };
+}
+
+function recordedReportPath(report: unknown, path: string) {
+  if (
+    report &&
+    typeof report === 'object' &&
+    'path' in report &&
+    typeof report.path === 'string'
+  )
+    return deliveryReportPath(resolve(dirname(path), report.path));
 }
 
 function fullRenderFallback(
