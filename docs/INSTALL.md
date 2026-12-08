@@ -38,6 +38,10 @@ opencut render opening-card.video.ts -o final.mp4
 
 ## Install the agent skill in a project
 
+Agents can read the bundled `video-editor` skill from any directory with
+`opencut skills show`. Use `opencut skills show --reference references/cli.md`
+to read the bundled CLI guide. Both commands work offline.
+
 Run this from the project directory you want to use with Codex or another
 agent that discovers project skills in `.agents/skills`.
 

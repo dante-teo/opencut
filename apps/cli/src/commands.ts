@@ -80,6 +80,7 @@ const optionTypes = {
   closeout: { type: 'boolean' },
   'apply-cleanup': { type: 'string' },
   compact: { type: 'boolean' },
+  reference: { type: 'string' },
   frame: { type: 'string' },
   from: { type: 'string' },
   to: { type: 'string' },
@@ -442,6 +443,7 @@ const commands = {
     options: ['output'],
   },
   'skills install': { args: '', options: [] },
+  'skills show': { args: '', options: ['reference'] },
   doctor: { args: '', options: ['compact'] },
   'models inspect': { args: '', options: [] },
   'models install': { args: '<bandit-v2>', options: [] },
@@ -469,6 +471,8 @@ function isSubcommand(name: Command, group: string) {
 export function commandUsage(command: Command) {
   if (command === 'preview') return 'opencut preview ' + commands.preview.args;
   if (command === 'doctor') return 'opencut doctor [--json [--compact]]';
+  if (command === 'skills show')
+    return 'opencut skills show [--reference <path>] [--json]';
   const { args } = commands[command];
   return `opencut ${command}${args ? ' ' + args : ''} [--json]`;
 }
@@ -558,6 +562,12 @@ export function printHelp(positionals: string[], json: boolean | undefined) {
     ...(['skills', 'skills install'].includes(scope)
       ? [
           '  Install the video-editor skill into .agents/skills/ in the current directory.',
+        ]
+      : []),
+    ...(['skills', 'skills show'].includes(scope)
+      ? [
+          '  Print the bundled video-editor skill. Use --reference with a bundled guide path.',
+          '  Guides in references/: cli.md, sdk.md, workflow.md, video-definitions.md, beauty.md.',
         ]
       : []),
   ].join('\n');

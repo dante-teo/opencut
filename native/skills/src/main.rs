@@ -1,7 +1,15 @@
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use rustix::io::Errno;
 use serde_json::json;
-use std::{env, error::Error, fs, io, path::Path, path::PathBuf, process};
+use std::{
+    env,
+    error::Error,
+    ffi::OsStr,
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+    process,
+};
 
 const SKILL: &str = "video-editor";
 const ENTRY_POINT: &str = "SKILL.md";
@@ -14,6 +22,55 @@ Run `opencut --help` for available commands. See the [definition reference](http
 
 Use `opencut render plan --json` for picture-clock trim evidence and `opencut verify export --json` for frame, audio, and visual checks. Read `status` when verification exits 1 and open the paired images for `review-required`. See the [CLI verification reference](https://github.com/dante-teo/opencut/blob/main/docs/CLI.md#post-export-verification).
 "#;
+
+fn read_reference(reference: &OsStr) -> io::Result<(PathBuf, String)> {
+    let filename = match reference.to_str() {
+        Some("references/cli.md") => "CLI.md",
+        Some("references/beauty.md") => "BEAUTY.md",
+        Some("references/sdk.md") => "SDK.md",
+        Some("references/video-definitions.md") => "VIDEO_DEFINITIONS.md",
+        Some("references/workflow.md") => "README.md",
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "'{}' is not a bundled skill reference. Run opencut skills show --help.",
+                    reference.to_string_lossy()
+                ),
+            ));
+        }
+    };
+    let exe = env::current_exe()?;
+    for directory in ["../docs", "../../../docs"] {
+        let path = exe.with_file_name(directory).join(filename);
+        if path.is_file() {
+            let path = path.canonicalize()?;
+            let content = fs::read_to_string(&path)?;
+            return Ok((path, content));
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        format!("OpenCut's bundled {filename} is missing. Reinstall or rebuild OpenCut."),
+    ))
+}
+
+fn show_skill(reference: Option<&OsStr>, json_output: bool) -> io::Result<()> {
+    let (path, content) = match reference {
+        Some(reference) => read_reference(reference)?,
+        None => (PathBuf::from(ENTRY_POINT), SKILL_CONTENT.to_owned()),
+    };
+    let mut output = io::stdout().lock();
+    if json_output {
+        writeln!(
+            output,
+            "{}",
+            json!({"ok": true, "name": SKILL, "path": path.display().to_string(), "content": content})
+        )
+    } else {
+        output.write_all(content.as_bytes())
+    }
+}
 
 fn ensure_directory(path: &Path) -> io::Result<()> {
     match fs::create_dir(path) {
@@ -83,9 +140,17 @@ fn run() -> Result<(), Box<dyn Error>> {
         );
         return Ok(());
     }
-    let json_output = args == ["--json"];
-    if !args.is_empty() && !json_output {
-        return Err("Run opencut skills install to install the bundled skill.".into());
+    let (json_output, args) = match args.split_last() {
+        Some((flag, args)) if flag == "--json" => (true, args),
+        _ => (false, args.as_slice()),
+    };
+    match args {
+        [] => {}
+        [command] if command == "show" => return show_skill(None, json_output).map_err(Into::into),
+        [command, option, reference] if command == "show" && option == "--reference" => {
+            return show_skill(Some(reference), json_output).map_err(Into::into);
+        }
+        _ => return Err("Run opencut skills --help for usage.".into()),
     }
     let (status, path) = install(&env::current_dir()?)?;
     if json_output {
