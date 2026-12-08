@@ -19,6 +19,13 @@ on:
         description: Publish the GitHub release assets for Homebrew
         type: boolean
         default: false
+      runner:
+        description: Apple Silicon build image
+        type: choice
+        default: macos-26
+        options:
+          - macos-26
+          - macos-15
 
 permissions:
   contents: read
@@ -28,12 +35,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
   HOMEBREW_NO_AUTO_UPDATE: '1'
 
 jobs:
   prepare:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_${{ inputs.runner == 'macos-15' && '26.3' || '26.6' }}.app/Contents/Developer
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -52,6 +60,8 @@ jobs:
             test "$GITHUB_REF" = "refs/tags/v$version"
           fi
           xcodebuild -version
+          sdk_version="$(xcrun --sdk macosx --show-sdk-version)"
+          test "${sdk_version%%.*}" -ge 26
       - name: Install locked build dependencies
         run: |
           corepack enable pnpm
