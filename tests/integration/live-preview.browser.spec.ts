@@ -120,6 +120,17 @@ test(
     t.after(() => browser.close());
     const page = await browser.newPage();
     await page.goto(url);
+    const iconPath = await page
+      .locator('link[rel="icon"]')
+      .getAttribute('href');
+    assert.ok(iconPath);
+    const icon = await fetch(new URL(iconPath, url));
+    assert.equal(icon.status, 200);
+    assert.equal(icon.headers.get('content-type'), 'image/png');
+    await icon.body?.cancel();
+    await page
+      .locator('.brand img')
+      .evaluate((image: HTMLImageElement) => image.decode());
     const displayed = (state: Awaited<ReturnType<typeof status>>) =>
       state.viewers[0]?.displayedFrame;
     const initial = await waitForStatus(

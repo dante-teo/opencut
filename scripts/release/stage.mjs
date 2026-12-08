@@ -12,6 +12,7 @@ import { join } from 'node:path';
 export const liveWebFiles = [
   'index.html',
   'style.css',
+  'opencut-icon.png',
   'app.js',
   'protocol.js',
   'timeline.js',

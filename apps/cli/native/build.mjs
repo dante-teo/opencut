@@ -72,7 +72,7 @@ const web = spawnSync(
 if (web.error) throw web.error;
 if (web.status !== 0)
   throw new Error('Could not build Live Preview browser assets.');
-for (const file of ['index.html', 'style.css'])
+for (const file of ['index.html', 'style.css', 'opencut-icon.png'])
   copyFileSync(new URL(file, previewWeb), 'dist/live-web/' + file);
 
 const nativeBinaries = ['opencut-live-preview', 'opencut-skills'];

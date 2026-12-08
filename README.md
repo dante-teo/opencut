@@ -1,55 +1,137 @@
+<div align="center">
+
+<img src="apps/preview-web/opencut-icon.png" width="96" height="96" alt="OpenCut icon" />
+
 # OpenCut
 
-OpenCut is a local video editor and renderer driven by TypeScript. Cut footage,
-mix audio, add captions, and build motion graphics in a `.video.ts` file. As you
-or a coding agent save edits, Live Preview refreshes the picture and animates
-changes on a timeline with filmstrips and audio waveforms.
+[简体中文](docs/README.zh-CN.md) · [Quick start](#quick-start) · [Examples](#examples) · [CLI reference](docs/CLI.md)
 
-![Picture clips fly into an empty OpenCut timeline and split in bursts. Four audio tracks fly in and split next.](docs/media/live-preview-demo.gif)
+**Edit video in TypeScript. See the cut change as you save.**
 
-_From a blank project to a layered cut in OpenCut Live Preview. Real edits, shown at 2× speed._
+</div>
 
-## Install
+OpenCut is a local, open-source video editor and renderer. Cut footage, mix
+audio, add captions, and build motion graphics in a `.video.ts` file you can
+review in Git. Edit it yourself or work with a coding agent, then preview the
+timeline in your browser and export an MP4 from the terminal.
+
+![OpenCut Live Preview shows video clips entering the timeline and splitting, followed by four audio tracks with waveforms.](docs/media/live-preview-demo.gif)
+
+_An edit grows from an empty timeline into a layered cut. Recorded in OpenCut Live Preview at 2× speed._
+
+## Quick start
+
+### Ask an agent to set it up
+
+Paste this into Codex or another coding agent that can run commands on your computer.
+
+```text
+Please set up OpenCut for me using https://github.com/dante-teo/opencut.
+Follow the setup guide for my computer and verify that OpenCut works.
+Create a folder for my first video project. Run `opencut skills install`
+from that folder, then read and use the installed `video-editor` skill.
+Show me the opening-card example in Live Preview or export a sample MP4
+I can open. Tell me where my project is in plain language.
+```
+
+### Set it up yourself
+
+Install on an Apple Silicon Mac running macOS 15 or later. The bundled
+opening card needs no source footage.
 
 ```sh
 brew install dante-teo/tap/opencut
+cp -n "$(brew --prefix opencut)/libexec/examples/video/opening-card.video.ts" .
+opencut preview opening-card.video.ts --watch --ui
 ```
 
-See the [installation guide](docs/INSTALL.md) for system requirements,
-the bundled SDK, and optional AI model setup.
-
-To use OpenCut with a coding agent, run this from your project directory.
+Change the title in `opening-card.video.ts` and save. Live Preview updates the
+browser player and timeline. Press Ctrl+C to stop the preview, or keep it
+running and export from a second terminal in the same directory.
 
 ```sh
-opencut skills install
+opencut validate opening-card.video.ts
+opencut preview frame opening-card.video.ts --frame 24 --output review.png
+opencut render opening-card.video.ts --output final.mp4
 ```
 
-## Preview and render
+For the bundled SDK, optional React graphics browser, and local model setup,
+see the [installation guide](docs/INSTALL.md).
 
-Open a `.video.ts` project in the browser and keep editing while Live Preview
-watches for saves.
+## What an edit looks like
 
-```sh
-opencut preview my-video.video.ts --watch --ui
+Save this as `hello.video.ts`. At 24 fps, 48 frames make a two-second title card.
+
+```ts
+import { defineVideo } from '@opencut/sdk';
+
+export default defineVideo({
+  canvas: {
+    width: 1280,
+    height: 720,
+    frameRate: 24,
+    backgroundColor: '#182032',
+  },
+  tracks: [
+    {
+      type: 'text',
+      clips: [
+        {
+          at: 0,
+          duration: 48,
+          text: { content: 'Hello, OpenCut', fontSize: 96 },
+        },
+      ],
+    },
+  ],
+});
 ```
 
-Validate the edit, render an exact frame for review, or export the finished video.
+Run `opencut preview hello.video.ts --watch --ui` to see it. The same definition
+can add timed footage, audio fades, subtitles, transitions, and keyframes.
+The CLI and SDK use the same timeline evaluator and renderer.
+[Video-as-Code reference](docs/VIDEO_DEFINITIONS.md) · [TypeScript SDK](docs/SDK.md)
 
-```sh
-opencut validate my-video.video.ts
-opencut preview frame my-video.video.ts --frame 48 --output review.png
-opencut render my-video.video.ts --output final.mp4
-```
+## What you can do with it
 
-The CLI and TypeScript SDK share the timeline and renderer. Start with a sample
-project in the [quick start](docs/README.md).
+- **See exactly what changed.** Scrub the browser timeline with filmstrips and
+  waveforms. Splits, trims, and clips moving after a cut animate on save.
+  [Live Preview](docs/CLI.md#live-preview)
+- **Build motion graphics into the edit.** Layer React or SVG over footage and
+  drive animations with keyframes or Anime.js.
+  [Graphics guide](docs/GRAPHICS.md#animejs-motion-graphics)
+- **Render a whole set of deliverables.** Parameterize a definition and batch
+  render landscape, portrait, and square videos from the same source.
+  [Batch rendering](docs/CLI.md#batch-rendering)
+- **Review the frames that matter.** Export a specific frame or build a contact
+  sheet around cuts and captions. Mix dialogue and music, then deliver an MP4
+  and an SRT.
+  [Contact sheets](docs/CLI.md#frame-targeted-contact-sheets) · [Dialogue mix](docs/AUDIO_MIX.md) · [Export guide](docs/EXPORT.md)
 
-## Run from source
+## Edit with a coding agent
 
-On macOS, install Node.js 24.12 or later within the 24.x series, pnpm 11.20.0,
-Rust and Cargo 1.85 or later, and Apple’s Command Line Tools for Xcode or Xcode
-itself. The build compiles the Rust media engine and the macOS native helpers.
-Run from the repository root:
+If you set up OpenCut yourself, run `opencut skills install` in the folder
+where you keep your video project. The skill lives at
+`.agents/skills/video-editor` inside that folder.
+
+Try asking your agent to “trim the first two seconds, add a title, then show
+me the first frame after the cut.” Watch the timeline as it saves the
+definition and review the changes in Git.
+[Agent skill installation guide](docs/INSTALL.md#install-the-agent-skill-in-a-project)
+
+## Examples
+
+- [Opening card](examples/video/opening-card.video.ts) pairs an animated title with a Chinese subtitle and needs no source footage.
+- [Showcase](examples/video/showcase.video.ts) brings footage, audio, and captions together with the repository’s synthetic media. Follow the [showcase setup](docs/VIDEO_DEFINITIONS.md#run-the-example).
+- [Batch shorts](examples/video/short-batch.video.ts) generates multiple aspect ratios from one edit using a [variant manifest](examples/video/short-batch.variants.json).
+- [Motion gallery](examples/motion/README.md) includes parameterized compositions and examples using Lottie and Three.js.
+
+## Build from source
+
+Install Node.js 24.12+ within the 24.x series, pnpm 11.20.0, and Rust and
+Cargo 1.85+. On macOS, install Xcode or Apple’s Command Line Tools for Xcode
+for native helpers. VideoToolbox AI workers require the macOS 26 SDK.
+Install FFmpeg and ffprobe for rendered previews and video export.
 
 ```sh
 pnpm install
@@ -57,23 +139,15 @@ pnpm build
 pnpm cli --help
 ```
 
-Install FFmpeg and ffprobe for rendered previews and video export. See the [full quick start](docs/README.md) for
-details.
+[Source quick start](docs/README.md) · [Media preprocessing](docs/VIDEO_DEFINITIONS.md#media-preprocessing-recipes) · [Convert a legacy JSON project](docs/CLI.md#convert-a-legacy-definition)
 
-## Documentation
+## Support OpenCut
 
-- [Video-as-Code reference and runnable examples](docs/VIDEO_DEFINITIONS.md)
-- [React, SVG, and Anime.js motion graphics](docs/GRAPHICS.md#animejs-motion-graphics)
-- [Media preprocessing recipes](docs/VIDEO_DEFINITIONS.md#media-preprocessing-recipes)
-- [CLI reference](docs/CLI.md)
-- [Convert a legacy JSON project](docs/CLI.md#convert-a-legacy-definition)
-- [TypeScript SDK](docs/SDK.md)
-- [Install the agent skill](docs/INSTALL.md#install-the-agent-skill-in-a-project)
+If OpenCut fits the way you want to make video, give it a star on GitHub
+or share a video you made with it. [OpenCut on GitHub](https://github.com/dante-teo/opencut)
 
 ## License
 
-OpenCut is available under the [MIT License](LICENSE). The bundled fonts
-retain their own SIL Open Font License notices for
-[Noto Sans SC](packages/media/fonts/OFL.txt) and
-[Noto Emoji](packages/media/fonts/OFL-NotoEmoji.txt). See
-[Third-party notices](THIRD_PARTY_NOTICES) for the bundled Anime.js license.
+[MIT](LICENSE). The bundled [Noto Sans SC](packages/media/fonts/OFL.txt)
+and [Noto Emoji](packages/media/fonts/OFL-NotoEmoji.txt) fonts retain their SIL Open
+Font Licenses. See the [third-party notices](THIRD_PARTY_NOTICES) for Anime.js.
