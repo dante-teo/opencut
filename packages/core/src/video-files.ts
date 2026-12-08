@@ -43,7 +43,12 @@ import type { ScriptImport } from './video-script.js';
 
 export type VideoCompileOptions = Pick<
   CompilationOptions,
-  'signal' | 'preview' | 'processing' | 'quality' | 'musicSelection'
+  | 'signal'
+  | 'preview'
+  | 'processing'
+  | 'quality'
+  | 'musicSelection'
+  | 'delivery'
 > & {
   /** A JSON object validated by the definition. */
   params?: unknown;

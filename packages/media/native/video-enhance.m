@@ -141,7 +141,7 @@ static InputFrame *readFrame(FILE *timing, int64_t index, Options options, int64
 }
 
 API_AVAILABLE(macos(26.0))
-static void enhance(Options options) {
+static void enhance(Options options, const char *cutsPath) {
     id<VTFrameProcessorConfiguration> config = configuration(options);
     OSType format = options.mode == Video ? RGBAHalf : NV12;
     id formats = config.destinationPixelBufferAttributes[(__bridge NSString *)kCVPixelBufferPixelFormatTypeKey];
@@ -165,6 +165,8 @@ static void enhance(Options options) {
     if (![processor startSessionWithConfiguration:config error:&error])
         fail([NSString stringWithFormat:@"VideoToolbox could not initialize the enhancement model: %@", error]);
 
+    FILE *cuts = cutsPath ? fopen(cutsPath, "wx") : NULL;
+    if (cutsPath && !cuts) fail(@"Cannot record super-resolution shot boundaries.");
     FILE *timing = fdopen(3, "r");
     if (!timing) fail(@"Cannot open decoded enhancement timing pipe.");
     int width = (int)(options.width * options.scale), height = (int)(options.height * options.scale);
@@ -186,6 +188,8 @@ static void enhance(Options options) {
         if (!queue.count) break;
         InputFrame *input = queue.firstObject;
         if (input.cut) {
+            if (index && cuts && fprintf(cuts, "%lld\n", (long long)index) < 0)
+                fail(@"Cannot write a super-resolution shot boundary.");
             [past removeAllObjects];
             previousOutput = nil;
             reset = YES;
@@ -232,6 +236,7 @@ static void enhance(Options options) {
     if (!calls) fail(@"AI enhancement did not run inference on any frames. Temporal noise filtering needs at least two frames from the same shot.");
     if (fflush(stdout)) fail(@"Could not flush the enhanced video stream.");
     fclose(timing);
+    if (cuts && fclose(cuts)) fail(@"Cannot flush super-resolution shot boundaries.");
     free(scratch);
     [processor endSession];
     CFRelease(inputPool);
@@ -245,7 +250,7 @@ int main(int argc, const char **argv) {
     }
     @autoreleasepool {
         if (@available(macOS 26.0, *)) {
-            if (argc != 11) fail(@"Invalid enhancement worker arguments.");
+            if (argc != 11 && argc != 12) fail(@"Invalid enhancement worker arguments.");
             Mode mode;
             if (!strcmp(argv[1], "fast")) mode = Fast;
             else if (!strcmp(argv[1], "video")) mode = Video;
@@ -263,7 +268,7 @@ int main(int argc, const char **argv) {
                 .frameBudget = (int)integer(argv[10], 256),
                 .mode = mode,
             };
-            enhance(options);
+            enhance(options, argc == 12 ? argv[11] : NULL);
         } else fail(@"VideoToolbox AI enhancement requires macOS 26 or later.");
     }
     return EXIT_SUCCESS;

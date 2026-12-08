@@ -122,9 +122,13 @@ environment and Qwen model directories. Check `ai.transcription` in
 Build on Apple Silicon with the Node and pnpm versions pinned in the
 repository, Rust and Cargo 1.85 or later, and Xcode with the macOS 26 SDK.
 Only the build machine needs Rust, Cargo and Xcode. The release workflow
-selects Xcode 26.6 and uses the frozen pnpm lockfile. Run it on a branch with
-`publish` off to validate changes before tagging. A tag run or a publication
-request requires a tag matching the workspace version.
+uses the frozen pnpm lockfile and defaults to macOS 26 with Xcode 26.6.
+If the macOS 26 runner is unavailable, select `macos-15` when dispatching
+the workflow. This Apple Silicon image builds against the macOS 26 SDK
+using Xcode 26.3. VideoToolbox cases that require a newer runtime are
+reported as skipped. Run it on a branch with `publish` off to validate
+changes before tagging. A tag run or a publication request requires a
+tag matching the workspace version.
 
 ```sh
 pnpm install --frozen-lockfile

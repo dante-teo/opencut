@@ -35,6 +35,7 @@ import type { IdentifiedMedia } from './video-input.js';
 export type MediaEntry = IdentifiedMedia & {
   sha256: string;
   beauty?: BeautyRenderReport;
+  superResolutionFallbackShots?: number;
   interpolationSamples?: { bytes: number; sha256: string };
 };
 export const mediaStageDirectory = (directory: string, key: string) =>
@@ -48,6 +49,7 @@ const mediaCacheReceipt = z.strictObject({
   metadataSha256: z.string(),
   beauty: beautyReportSchema.optional(),
   beautySha256: z.string().optional(),
+  superResolutionFallbackShots: z.int().nonnegative().optional(),
   interpolationSamples: z
     .strictObject({
       bytes: z.int().positive(),
@@ -67,6 +69,7 @@ const mediaCacheReceipt = z.strictObject({
 type MediaReceipt = z.infer<typeof mediaCacheReceipt>;
 type ReceiptRequirements = {
   requiresBeauty?: boolean;
+  requiresTextureAudit?: boolean;
   requiresInterpolationSamples?: boolean;
 };
 type Fingerprint = Awaited<ReturnType<typeof fingerprintFile>>;
@@ -78,7 +81,13 @@ type CacheArtifact = Fingerprint & {
 };
 type VerifiedMediaEntry = MediaEntry & { artifacts: CacheArtifact[] };
 type EncodedMediaEntry = Omit<
-  Pick<MediaEntry, 'metadata' | 'beauty' | 'interpolationSamples'>,
+  Pick<
+    MediaEntry,
+    | 'metadata'
+    | 'beauty'
+    | 'interpolationSamples'
+    | 'superResolutionFallbackShots'
+  >,
   'interpolationSamples'
 > & {
   interpolationSamples?: Fingerprint;
@@ -207,6 +216,9 @@ export async function materializeMediaEntry(
   const owned = new Set(['result.json', filename]);
   if (requirements.requiresInterpolationSamples)
     owned.add(interpolationSamplePath(filename));
+  if (requirements.requiresTextureAudit)
+    for (const extension of ['.cuts', '.filter', '.fallback.mov'])
+      owned.add(filename + extension);
   let attempt: string | undefined;
   let complete = false;
   try {
@@ -277,7 +289,7 @@ export async function materializeMediaEntry(
     };
     delete metadata.path;
     const beauty = result.beauty;
-    const interpolationSamples = result.interpolationSamples;
+    const { interpolationSamples, superResolutionFallbackShots } = result;
     if (requirements.requiresBeauty && !beauty)
       throw new MediaError(
         'Beauty cache entry is missing its processing report.',
@@ -293,6 +305,9 @@ export async function materializeMediaEntry(
       sha256: media.sha256,
       metadataSha256: hashJson(metadata),
       metadata,
+      ...(superResolutionFallbackShots !== undefined && {
+        superResolutionFallbackShots,
+      }),
       ...(beauty && { beauty, beautySha256: hashJson(beauty) }),
       ...(interpolationSamples && {
         interpolationSamples: {
@@ -390,6 +405,7 @@ export async function readMediaEntry(
   signal?: AbortSignal,
   {
     requiresBeauty = false,
+    requiresTextureAudit = false,
     requiresInterpolationSamples = false,
     fingerprints,
   }: ReceiptRequirements & {
@@ -409,10 +425,16 @@ export async function readMediaEntry(
     const parsed = mediaCacheReceipt.safeParse(JSON.parse(raw));
     if (!parsed.success) return;
     const receipt = parsed.data;
-    const { metadata, beauty, interpolationSamples } = receipt;
+    const {
+      metadata,
+      beauty,
+      interpolationSamples,
+      superResolutionFallbackShots,
+    } = receipt;
     if (
       receipt.key !== key ||
       (requiresBeauty && !beauty) ||
+      (requiresTextureAudit && superResolutionFallbackShots === undefined) ||
       (requiresInterpolationSamples && !interpolationSamples) ||
       hashJson(metadata) !== receipt.metadataSha256 ||
       (beauty && hashJson(beauty) !== receipt.beautySha256)
@@ -455,6 +477,9 @@ export async function readMediaEntry(
       identity: media.identity,
       sha256: media.sha256,
       artifacts,
+      ...(superResolutionFallbackShots !== undefined && {
+        superResolutionFallbackShots,
+      }),
       ...(beauty && { beauty }),
       ...(interpolationSamples && { interpolationSamples }),
     };

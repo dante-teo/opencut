@@ -1416,7 +1416,9 @@ See [enhancement presets and limits](VIDEO_DEFINITIONS.md#ai-enhancement).
 For a comparison, make two definitions with the same clip trim, timeline
 placement, canvas and frame rate. Use the original asset in the comparison
 without interpolation. For upscale, use a `resize` recipe with `lanczos`
-at the same target dimensions as `superResolution`. Keep the timeline at
+at the same target dimensions as `superResolution`. Final renders sample
+local texture per shot and warn when a shot uses Lanczos because the AI
+output softened it. Keep the timeline at
 60 fps for a 30-to-60 fps interpolation comparison. A 30 fps timeline
 samples the composition on a 30 fps grid even if the export is set to 60.
 

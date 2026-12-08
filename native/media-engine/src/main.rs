@@ -8,6 +8,7 @@ mod packets;
 mod picture_render;
 mod probe_records;
 mod recipe_pipeline;
+mod super_resolution;
 mod video;
 
 use std::error::Error;
@@ -93,6 +94,9 @@ enum Job {
         max_file_bytes: u64,
         max_resident_bytes: u64,
         timeout_ms: u64,
+    },
+    AuditSuperResolution {
+        audit: super_resolution::Audit,
     },
     EmbeddedFrames {
         request: embedded_frames::SampleRequest,
@@ -378,6 +382,9 @@ fn run() -> Result<()> {
                         resident_bytes: max_resident_bytes,
                     },
                 )?,
+                Job::AuditSuperResolution { audit } => {
+                    super_resolution::run(audit, limit, &mut output)?;
+                }
                 Job::EmbeddedFrames { request } => {
                     embedded_frames::sample(request, limit, &mut output)?;
                 }

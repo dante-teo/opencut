@@ -451,6 +451,13 @@ limit applies to the frame reaching the step, after any explicit crop or
 resize. OpenCut reports unsupported dimensions and leaves any source resize
 to the recipe author.
 
+For final exports, OpenCut samples up to three frames per detected source shot
+and compares local luma texture with a Lanczos resize. Clear texture loss in
+multiple samples causes the whole shot to use Lanczos at the requested size.
+A one-frame shot is assessed from its single frame. Render warnings identify
+the asset, recipe step, and number of shots that used Lanczos. The export and
+preview use separate cached results for super-resolution.
+
 Temporal denoising may help with compression noise. Apple exposes no
 separate deblocking control here.
 

@@ -141,7 +141,7 @@ async function executeCompiledRender(
   }: CompiledVideoRenderOptions = {},
 ) {
   const { onProgress, signal, overwrite, ...settings } = options;
-  video = await video.forQuality(quality, !burnSubtitles, signal);
+  video = await video.forQuality(quality, !burnSubtitles, signal, true);
   const sourceCoverage = await inspectVideoSourceCoverage(video, {
     ...settings,
     signal,
@@ -278,6 +278,13 @@ async function executeCompiledRender(
           const describeDelivery = (result: VideoTimelineResult) => {
             const warnings = [
               ...(result.warnings ?? []),
+              ...video.recipes.flatMap(
+                ({ assetId, superResolutionFallbacks }) =>
+                  (superResolutionFallbacks ?? []).map(
+                    ({ step, shots }) =>
+                      `Asset '${assetId}' recipe step ${step} used Lanczos for ${shots} shot(s) after the texture check.`,
+                  ),
+              ),
               ...(maximumRecipeWarning
                 ? [
                     'Maximum uses the same AI interpolation and super-resolution settings as quality. Authored recipe overrides still apply.',
@@ -403,6 +410,7 @@ export async function renderVideo(
           const video = await compileVideo(file, {
             signal,
             preview: options.burnSubtitles === false,
+            delivery: true,
             processing,
             quality: options.quality ?? 'quality',
             params,

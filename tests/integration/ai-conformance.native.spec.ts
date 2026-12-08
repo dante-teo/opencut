@@ -341,9 +341,11 @@ test(
       second.completed.map(({ key }) => key),
       completed.map(({ key }) => key),
     );
-    const final = (
-      await renderCompiledVideo(compiled, run.path('ai-final.mp4'))
-    ).path;
+    const finalRender = await renderCompiledVideo(
+      compiled,
+      run.path('ai-final.mp4'),
+    );
+    const final = finalRender.path;
     const alternate = (
       await renderCompiledVideo(second.compiled, run.path('ai-ts.mp4'))
     ).path;
@@ -370,10 +372,18 @@ test(
       exportedRgb,
       repeatTolerance,
     );
-    const comparison = assertFramesMatch(
-      new Map(probes.map((frame) => [frame, previewRgb.get(frame - 3)!])),
-      exportedRgb,
-    );
+    const textureWarnings =
+      finalRender.warnings?.filter((warning) =>
+        warning.includes('after the texture check'),
+      ) ?? [];
+    // Preview uses the authored model. A delivery fallback deliberately
+    // changes the source picture, while the two final renders still match.
+    const comparison = textureWarnings.length
+      ? undefined
+      : assertFramesMatch(
+          new Map(probes.map((frame) => [frame, previewRgb.get(frame - 3)!])),
+          exportedRgb,
+        );
     const outputAudio = decodeAudio(final).samples;
     const alternateAudio = decodeAudio(alternate).samples;
     const previewAudio = decodeAudio(preview).samples;
@@ -387,6 +397,7 @@ test(
     assert.ok(toneAmplitude(outputAudio, 440, 0.65, 0.08) < 0.001);
     run.measure('combined composition', {
       comparison,
+      textureWarnings,
       parity,
       audio440Hz: levels,
       artifacts: await run.artifacts(final, preview),
@@ -445,7 +456,7 @@ test(
     const entries = (await readdir(cacheDirectory)).filter((name) =>
       /^[a-f0-9]{64}$/.test(name),
     );
-    assert.equal(entries.length, 4);
+    assert.equal(entries.length, 5);
     assert.deepEqual(
       (await readdir(cacheDirectory)).filter((name) => name.endsWith('.stage')),
       [],

@@ -46,6 +46,7 @@ export type VideoSourceProbes = Map<
 
 export interface VideoAssetOptions {
   quality?: RenderQuality | undefined;
+  delivery?: boolean | undefined;
   signal?: AbortSignal | undefined;
   probes?: VideoSourceProbes;
   processing?: VideoProcessingOptions | undefined;
@@ -87,6 +88,7 @@ export async function compileVideoAssets(
     recipePlan,
     pinnedSources,
     quality = 'quality',
+    delivery = false,
   }: VideoAssetOptions,
 ) {
   const ids = Object.keys(definitions).sort();
@@ -149,6 +151,7 @@ export async function compileVideoAssets(
     signal,
     recovery,
     recipePlan,
+    delivery,
   );
   const assets = new Map<string, CompiledVideoAsset>();
   const recipes: VideoRecipeInspection[] = [];
@@ -194,7 +197,12 @@ export async function compileVideoAssets(
   const qualitySensitive = required.some(({ inspection: { assetId } }) =>
     definitions[assetId]?.recipe?.some(inheritsRenderQuality),
   );
-  return { assets, recipes, qualitySensitive };
+  const deliverySensitive = required.some(({ inspection }) =>
+    inspection.steps.some(
+      ({ parameters }) => parameters.type === 'superResolution',
+    ),
+  );
+  return { assets, recipes, qualitySensitive, deliverySensitive };
 }
 
 /** Estimated streams for planning only. The renderer always requires probed artifacts. */
