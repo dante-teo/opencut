@@ -218,7 +218,7 @@ describe('standalone built CLI', () => {
   });
 });
 
-describe('project agent skill installation', () => {
+describe('bundled agent skill', () => {
   let project: string;
   let destination: string;
 
@@ -228,6 +228,74 @@ describe('project agent skill installation', () => {
   });
 
   afterEach(() => rmSync(project, { recursive: true, force: true }));
+
+  it('shows the embedded skill before creating any project files', () => {
+    const help = runIn(project, 'skills', '--help');
+    expect(help.stdout).toContain('opencut skills install [--json]');
+    expect(help.stdout).toContain(
+      'opencut skills show [--reference <path>] [--json]',
+    );
+    const shown = runIn(project, 'skills', 'show');
+    expect(shown.status, shown.stderr).toBe(0);
+    expect(shown.stdout).toContain('name: video-editor');
+    const json = runIn(project, 'skills', 'show', '--json');
+    expect(json.status, json.stderr).toBe(0);
+    expect(JSON.parse(json.stdout)).toEqual({
+      ok: true,
+      name: 'video-editor',
+      path: 'SKILL.md',
+      content: shown.stdout,
+    });
+    expect(readdirSync(project)).toEqual([]);
+
+    const install = runIn(project, 'skills', 'install');
+    expect(install.status, install.stderr).toBe(0);
+    expect(readFileSync(join(destination, 'SKILL.md'), 'utf8')).toBe(
+      shown.stdout,
+    );
+  });
+
+  it.each([
+    ['cli', 'CLI'],
+    ['sdk', 'SDK'],
+    ['workflow', 'README'],
+    ['video-definitions', 'VIDEO_DEFINITIONS'],
+    ['beauty', 'BEAUTY'],
+  ])('shows the bundled %s guide as JSON', (reference, filename) => {
+    const path = fileURLToPath(
+      new URL(`../../docs/${filename}.md`, import.meta.url),
+    );
+    const result = runIn(
+      project,
+      'skills',
+      'show',
+      '--reference',
+      `references/${reference}.md`,
+      '--json',
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      ok: true,
+      name: 'video-editor',
+      path: realpathSync(path),
+      content: readFileSync(path, 'utf8'),
+    });
+    expect(readdirSync(project)).toEqual([]);
+  });
+
+  it('rejects paths outside the set of bundled references', () => {
+    const result = runIn(
+      project,
+      'skills',
+      'show',
+      '--reference',
+      'references/../../../docs/INSTALL.md',
+    );
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('is not a bundled skill reference');
+    expect(readdirSync(project)).toEqual([]);
+  });
 
   it('installs the bundled skill and recognizes repeat installs', () => {
     const result = runIn(project, 'skills', 'install', '--json');

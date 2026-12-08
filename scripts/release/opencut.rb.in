@@ -22,9 +22,13 @@ class Opencut < Formula
 
   test do
     assert_equal version.to_s, shell_output("#{bin}/opencut --version").strip
+    shown = JSON.parse(shell_output("#{bin}/opencut skills show --json"))
+    assert_equal "video-editor", shown.fetch("name")
+    refute_predicate testpath/".agents", :exist?
+    assert_match "# OpenCut CLI", shell_output("#{bin}/opencut skills show --reference references/cli.md")
     skill = JSON.parse(shell_output("#{bin}/opencut skills install --json"))
     assert_equal "installed", skill.fetch("status")
-    assert_path_exists testpath/".agents/skills/video-editor/SKILL.md"
+    assert_equal shown.fetch("content"), (testpath/".agents/skills/video-editor/SKILL.md").read
     doctor = JSON.parse(shell_output("#{bin}/opencut doctor --json"))
     assert doctor.fetch("media").fetch("ready")
     assert_equal "available", doctor.dig("media", "engine", "status")

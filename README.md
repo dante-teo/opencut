@@ -28,8 +28,8 @@ Paste this into Codex or another coding agent that can run commands on your comp
 ```text
 Please set up OpenCut for me using https://github.com/dante-teo/opencut.
 Follow the setup guide for my computer and verify that OpenCut works.
-Create a folder for my first video project. Run `opencut skills install`
-from that folder, then read and use the installed `video-editor` skill.
+Create a folder for my first video project. Run `opencut skills show`
+to read and use the bundled `video-editor` skill.
 Show me the opening-card example in Live Preview or export a sample MP4
 I can open. Tell me where my project is in plain language.
 ```
@@ -110,8 +110,8 @@ The CLI and SDK use the same timeline evaluator and renderer.
 
 ## Edit with a coding agent
 
-If you set up OpenCut yourself, run `opencut skills install` in the folder
-where you keep your video project. The skill lives at
+Run `opencut skills show` to read the skill on demand. For automatic discovery,
+run `opencut skills install` in your project folder. The skill lives at
 `.agents/skills/video-editor` inside that folder.
 
 Try asking your agent to “trim the first two seconds, add a title, then show

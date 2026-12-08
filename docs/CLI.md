@@ -22,6 +22,22 @@ including when picture is cached. Use `--json` for machine output and SIGINT
 or SIGTERM to cancel foreground work. Render runs in the CLI with FFmpeg
 subprocesses.
 
+## Use the bundled agent skill
+
+Run `opencut skills show` to print the bundled `video-editor` skill as Markdown
+without installing it in a project. Pass a guide path to `--reference`.
+
+```sh
+opencut skills show
+opencut skills show --reference references/cli.md
+opencut skills show --json
+```
+
+The `references/` guide paths are `cli.md`, `sdk.md`, `workflow.md`,
+`video-definitions.md`, and `beauty.md`. With `--json`, the response includes
+the skill `name`, the Markdown `content`, and a `path` of `SKILL.md` for the
+embedded skill or the absolute path for a guide.
+
 ## Install the project agent skill
 
 Run `opencut skills install` from your project directory to install the

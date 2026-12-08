@@ -95,18 +95,28 @@ async function executeCommand(
 ) {
   const { json } = values;
   switch (command) {
-    case 'skills install': {
+    case 'skills install':
+    case 'skills show': {
       const { spawnSync } = await import('node:child_process');
       const { fileURLToPath } = await import('node:url');
       const binary = fileURLToPath(
         new URL('../dist/opencut-skills', import.meta.url),
       );
-      const result = spawnSync(binary, json ? ['--json'] : [], {
-        encoding: 'utf8',
-      });
+      const reference = values.reference;
+      const skillArgs = [
+        ...(command === 'skills show' ? ['show'] : []),
+        ...(reference === undefined ? [] : ['--reference', reference]),
+        ...(json ? ['--json'] : []),
+      ];
+      const result = spawnSync(binary, skillArgs, { encoding: 'utf8' });
       if (result.error) throw result.error;
       if (result.status !== 0)
-        throw new Error(result.stderr.trim() || 'Could not install the skill.');
+        throw new Error(
+          result.stderr.trim() ||
+            (command === 'skills show'
+              ? 'Could not show the skill.'
+              : 'Could not install the skill.'),
+        );
       process.stdout.write(result.stdout);
       return;
     }

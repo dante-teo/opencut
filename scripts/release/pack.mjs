@@ -95,6 +95,7 @@ async function createCliArchive() {
   );
   mkdirSync(join(path, 'docs'));
   for (const name of [
+    'README',
     'INSTALL',
     'EXPORT',
     'CLI',
