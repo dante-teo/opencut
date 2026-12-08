@@ -94,6 +94,7 @@ export async function planVideoRender(
     quality,
     signal,
     preview: !burnSubtitles,
+    delivery: true,
     authoredPaths,
     recipePlan: { steps: recipeSteps, pendingSources },
   });

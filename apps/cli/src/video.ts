@@ -196,6 +196,7 @@ async function executeVideoCommand(
       signal,
       params,
       preview: controls.burnSubtitles === false,
+      delivery: command === 'render',
       quality: controls.quality,
       processing,
       audioMixEdit,

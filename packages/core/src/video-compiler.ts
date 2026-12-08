@@ -141,6 +141,7 @@ export interface CompiledVideo {
     quality: RenderQuality,
     preview: boolean,
     signal?: AbortSignal,
+    delivery?: boolean,
   ): Promise<CompiledVideo>;
   /** Media identity recorded before probing, keyed by the bound source path. */
   sourceIdentity(path: string): string | undefined;
@@ -170,6 +171,7 @@ export async function compileDefinition(
     signal,
     preview = false,
     quality = preview ? 'fast' : 'quality',
+    delivery = false,
   } = options;
   signal?.throwIfAborted();
   if (!renderQualities.includes(quality))
@@ -210,9 +212,8 @@ export async function compileDefinition(
         );
     }
   };
-  const { project, assets, recipes, qualitySensitive } = await buildProject(
-    sources,
-    {
+  const { project, assets, recipes, qualitySensitive, deliverySensitive } =
+    await buildProject(sources, {
       ...options,
       quality,
       audioMixEdit,
@@ -229,9 +230,12 @@ export async function compileDefinition(
           },
         },
       }),
-    },
-  );
-  if (qualitySensitive && options.inputs && !pinnedSources) {
+    });
+  if (
+    (qualitySensitive || deliverySensitive) &&
+    options.inputs &&
+    !pinnedSources
+  ) {
     checkInputs(quality);
     const snapshots = new Map<string, string>();
     for (const [file, kind] of authoredFiles)
@@ -327,13 +331,16 @@ export async function compileDefinition(
       next: RenderQuality,
       preview: boolean,
       signal?: AbortSignal,
+      nextDelivery = false,
     ) {
       signal?.throwIfAborted();
       if (!renderQualities.includes(next))
         throw new VideoDefinitionError(
           'Choose fast, quality, or maximum render quality.',
         );
-      if (!qualitySensitive || (next === 'fast') === (quality === 'fast'))
+      const qualityChanged =
+        qualitySensitive && (next === 'fast') !== (quality === 'fast');
+      if (!qualityChanged && (!deliverySensitive || nextDelivery === delivery))
         return compiled;
       checkInputs(next);
       return checkpointQualityCompilation(
@@ -341,6 +348,7 @@ export async function compileDefinition(
         definition,
         next,
         preview,
+        nextDelivery,
         signal,
         async (recovery) => {
           const rebuilt = await compileDefinition(
@@ -348,6 +356,7 @@ export async function compileDefinition(
             {
               quality: next,
               preview,
+              delivery: nextDelivery,
               signal,
               processing,
               probes,

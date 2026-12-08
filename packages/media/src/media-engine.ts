@@ -79,7 +79,25 @@ type RecipeJob = {
     }
 );
 
+type SuperResolutionAudit = {
+  source: string;
+  candidate: string;
+  cuts: string;
+  graph: string;
+  sourceStream: number;
+  sourceWidth: number;
+  sourceHeight: number;
+  width: number;
+  height: number;
+  frames: number;
+  timeScale: number;
+  frameTicks: number;
+  videoOffsetTicks: number;
+  inputArgs: string[];
+};
+
 type Job =
+  | { kind: 'auditSuperResolution'; audit: SuperResolutionAudit }
   | {
       kind: 'graphicAudio';
       path: string;
@@ -429,6 +447,27 @@ async function runMediaJob(
   return destination
     ? destination.subarray(0, received)
     : Buffer.concat(chunks, received);
+}
+
+export async function auditSuperResolution(
+  audit: SuperResolutionAudit,
+  signal: AbortSignal,
+  timeoutMs: number,
+) {
+  const response = await runMediaJob(
+    { kind: 'auditSuperResolution', audit },
+    'checking super-resolution texture',
+    1024,
+    signal,
+    undefined,
+    timeoutMs,
+  );
+  const { fallbackShots } = JSON.parse(response.toString('utf8')) as {
+    fallbackShots: number;
+  };
+  if (!Number.isSafeInteger(fallbackShots) || fallbackShots < 0)
+    throw new MediaError('Invalid super-resolution texture report.');
+  return fallbackShots;
 }
 
 export async function analyzeGraphicAudio(

@@ -134,6 +134,7 @@ export interface VideoRecipeInspection {
   steps: RecipeStep[];
   beauty?: BeautyRenderReport;
   beautyArtifact?: string;
+  superResolutionFallbacks?: { step: number; shots: number }[];
   interpolationSamples?: {
     path: string;
     bytes: number;

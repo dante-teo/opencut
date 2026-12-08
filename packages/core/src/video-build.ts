@@ -65,6 +65,7 @@ const compileSchema = z.object({
   compositionSha256: sha256,
   params: z.record(z.string(), z.unknown()).optional(),
   preview: z.boolean(),
+  delivery: z.literal(true).optional(),
   state: z.enum(['compiling', 'compiled', 'failed']),
   inputs: z.array(z.object({ path: z.string(), sha256 })),
   steps: z.array(stageSchema),
@@ -90,7 +91,7 @@ type Stage = z.infer<typeof stageSchema>;
 type Fingerprint = Awaited<ReturnType<typeof fingerprintFile>>;
 type BuildInputs = Pick<
   CompileReceipt,
-  'compositionSha256' | 'params' | 'preview' | 'inputs'
+  'compositionSha256' | 'params' | 'preview' | 'inputs' | 'delivery'
 > & {
   cache: string;
   path: string;
@@ -140,7 +141,13 @@ export async function prepareVideoBuild(
     params?: VideoParameters | undefined;
     verified: ReadonlyMap<string, Fingerprint> | undefined;
   },
-  { processing, preview: previewOption, quality, signal }: CompilationOptions,
+  {
+    processing,
+    preview: previewOption,
+    quality,
+    signal,
+    delivery,
+  }: CompilationOptions,
 ) {
   const { directory: cache } = processingSettings(processing ?? {});
   const preview = previewOption ?? false;
@@ -217,6 +224,7 @@ export async function prepareVideoBuild(
       ),
       params,
       preview,
+      ...(delivery && { delivery: true as const }),
       inputs: orderedInputs,
       files,
       identities,
@@ -238,6 +246,14 @@ function locateBuild(
     build.params,
     build.preview,
     build.inputs,
+    ...(build.delivery &&
+    Object.values(definition.assets ?? {}).some(
+      (asset) =>
+        asset.kind !== 'graphic' &&
+        asset.recipe?.some(({ type }) => type === 'superResolution'),
+    )
+      ? ['delivery']
+      : []),
     ...(Object.values(definition.assets ?? {}).some(
       (asset) =>
         asset.kind !== 'graphic' && asset.recipe?.some(inheritsRenderQuality),
@@ -276,13 +292,18 @@ export function checkpointQualityCompilation(
   definition: ParsedVideoDefinition,
   quality: RenderQuality,
   preview: boolean,
+  delivery: boolean,
   signal: AbortSignal | undefined,
   compile: (recovery?: RecipeRecovery) => Promise<CompiledVideo>,
 ) {
   const previous = checkpoints.get(video);
   if (!previous) return compile();
   // Use the original recorded composition and input fingerprints.
-  const build = locateBuild({ ...previous, preview }, definition, quality);
+  const build = locateBuild(
+    { ...previous, preview, delivery: delivery ? true : undefined },
+    definition,
+    quality,
+  );
   return checkpointCompilation(build, signal, (record) =>
     compile({ record, sources: build.files }),
   );
@@ -324,6 +345,7 @@ async function compileCheckpoint(
     compositionSha256,
     params,
     preview,
+    delivery,
   } = build;
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const release = await fileLease(join(directory, 'compile.sqlite'), signal);
@@ -342,6 +364,7 @@ async function compileCheckpoint(
       compositionSha256,
       ...(params !== undefined && { params }),
       preview,
+      ...(delivery && { delivery }),
       inputs,
       steps: [...steps.values()],
       ...extra,

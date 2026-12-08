@@ -30,6 +30,7 @@ import type {
   VideoWatchRevision,
   VideoWatchStatus,
 } from '@opencut/sdk';
+import { auditSuperResolution } from '../../packages/media/src/media-engine.js';
 import { fixtureDirectory } from '../fixture-paths.js';
 
 const exec = promisify(execFile);
@@ -396,8 +397,148 @@ for (const {
   });
 }
 
+test('final super-resolution audit replaces a whole shot with softened fine strokes', async (t) => {
+  const dir = await scratch(t);
+  const source = join(dir, 'source.mov');
+  const lanczos = join(dir, 'lanczos.mov');
+  const softened = join(dir, 'softened.mov');
+  const merged = join(dir, 'merged.mov');
+  const cuts = join(dir, 'cuts.txt');
+  const graph = join(dir, 'scaler.filter');
+  const encode = [
+    '-c:v',
+    'libx264',
+    '-threads:v',
+    '1',
+    '-preset',
+    'ultrafast',
+    '-qp',
+    '0',
+    '-pix_fmt',
+    'yuv420p',
+  ];
+  const input = (path: string) => ['-threads', '1', '-i', path];
+  await ffmpeg(
+    '-filter_complex_threads',
+    '1',
+    '-f',
+    'lavfi',
+    '-i',
+    'testsrc2=s=192x112:r=24:d=0.5',
+    '-f',
+    'lavfi',
+    '-i',
+    'color=gray:s=48x24:r=24,drawgrid=w=4:h=24:t=2:c=white',
+    '-itsoffset',
+    '0.125',
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=r=48000:d=0.25',
+    '-filter_complex',
+    '[0:v][1:v]overlay=22:25,setsar=1[picture]',
+    '-map',
+    '[picture]',
+    '-map',
+    '2:a:0',
+    '-frames:v',
+    '12',
+    ...encode,
+    '-c:a',
+    'pcm_f32le',
+    source,
+  );
+  await ffmpeg(
+    ...input(source),
+    '-vf',
+    'scale=384:224:flags=lanczos+accurate_rnd',
+    ...encode,
+    '-c:a',
+    'copy',
+    lanczos,
+  );
+  await ffmpeg(
+    ...input(lanczos),
+    '-filter_complex_threads',
+    '1',
+    '-filter_complex',
+    "[0:v]split[base][region];[region]crop=92:44:46:52,gblur=sigma=3[blur];[base][blur]overlay=46:52:enable='gte(n,6)'[picture]",
+    '-map',
+    '[picture]',
+    '-map',
+    '0:a:0',
+    ...encode,
+    '-c:a',
+    'copy',
+    softened,
+  );
+  await writeFile(cuts, '6\n');
+  const audit = (candidate: string) =>
+    auditSuperResolution(
+      {
+        source,
+        candidate,
+        cuts,
+        graph,
+        sourceStream: 0,
+        sourceWidth: 192,
+        sourceHeight: 112,
+        width: 384,
+        height: 224,
+        frames: 12,
+        timeScale: 24,
+        frameTicks: 1,
+        videoOffsetTicks: 0,
+        inputArgs: ['-protocol_whitelist', 'file'],
+      },
+      new AbortController().signal,
+      30_000,
+    );
+  assert.equal(await audit(lanczos), 0);
+  assert.equal(await audit(softened), 1);
+  await ffmpeg(
+    '-copyts',
+    ...input(source),
+    ...input(softened),
+    '-filter_complex_threads',
+    '1',
+    '-/filter_complex',
+    graph,
+    '-map',
+    '[picture]',
+    '-map',
+    '1:a:0',
+    '-enc_time_base:v',
+    '1:24',
+    '-fps_mode',
+    'passthrough',
+    ...encode,
+    '-bsf:v',
+    'setts=duration=1',
+    '-video_track_timescale',
+    '24',
+    '-movie_timescale',
+    '24',
+    '-avoid_negative_ts',
+    'disabled',
+    '-c:a',
+    'copy',
+    merged,
+  );
+  const expected = await frameHashes(lanczos, 'null');
+  const degraded = await frameHashes(softened, 'null');
+  assert.notDeepEqual(degraded.slice(6), expected.slice(6));
+  assert.deepEqual(await frameHashes(merged, 'null'), [
+    ...degraded.slice(0, 6),
+    ...expected.slice(6),
+  ]);
+  assert.deepEqual(await videoPackets(merged), await videoPackets(softened));
+  assert.equal(await audioHash(merged), await audioHash(softened));
+  assert.equal((await probeMedia(merged)).audio?.startTimeSeconds, 0.125);
+});
+
 test(
-  'T50 uses real fast inference, retains sync and tags, and shares the recipe cache with preview and render',
+  'T50 uses real fast inference, retains sync and tags, and separates delivery and preview super-resolution caches',
   { timeout: 30_000 },
   async (t) => {
     if (!(await supportsFastPreset()))
@@ -449,9 +590,18 @@ test(
       ['cache-hit', 'cache-hit'],
     );
     const rendered = join(dir, 'rendered.mp4');
+    const delivery: VideoProcessingProgress[] = [];
     await renderVideo(file, rendered, {
-      processing: { cacheDirectory: cache },
+      processing: {
+        cacheDirectory: cache,
+        onProgress: (event) => delivery.push(event),
+      },
     });
+    const checked = delivery.find(
+      ({ step, status }) => step === 1 && status === 'completed',
+    );
+    assert.ok(checked);
+    assert.notEqual(checked.key, events.find(({ step }) => step === 1)?.key);
     assert.equal((await videoPackets(rendered)).length, 4);
     const { video: finalVideo } = await probeMedia(rendered);
     assert.deepEqual(
@@ -512,7 +662,7 @@ test(
       change.filter(({ status }) => status === 'completed').length,
       2,
     );
-    assert.equal((await published(cache)).length, highReady ? 5 : 4);
+    assert.equal((await published(cache)).length, highReady ? 6 : 5);
     assert.deepEqual(await readFile(source), bytes);
   },
 );

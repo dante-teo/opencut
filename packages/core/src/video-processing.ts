@@ -137,6 +137,7 @@ export async function processVideoRecipes(
   signal?: AbortSignal,
   recovery?: RecipeRecovery,
   plan?: RecipeCachePlan,
+  delivery = false,
 ) {
   const results = new Map<string, IdentifiedMedia>();
   signal?.throwIfAborted();
@@ -228,6 +229,7 @@ export async function processVideoRecipes(
             options.onProgress,
             recovery,
             plan,
+            delivery,
           );
           if (result) results.set(recipe.inspection.assetId, result);
         }
@@ -257,6 +259,7 @@ async function processRecipe(
   onProgress?: VideoProcessingOptions['onProgress'],
   recovery?: RecipeRecovery,
   plan?: RecipeCachePlan,
+  delivery = false,
 ) {
   const { assetId, steps } = inspection;
   let current = input;
@@ -273,6 +276,7 @@ async function processRecipe(
       // Old derived-media manifests predate the color and timing fields
       // needed by VideoToolbox. Refresh those inputs before planning the step.
       const enhancement = isEnhancementStep(parameters) ? parameters : null;
+      const protectDetail = delivery && parameters.type === 'superResolution';
       const source =
         (enhancement && current.metadata.video?.hasHdrMetadata === undefined) ||
         (isInterpolationStep(parameters) &&
@@ -331,6 +335,7 @@ async function processRecipe(
             ]
           : []),
         ...(enhancement ? await backends.enhancement() : []),
+        ...(protectDetail ? ['delivery-texture-v1'] : []),
         ...(analysis
           ? [analysis.identity.workerSha256, analysis.sha256, maxNativeBytes]
           : []),
@@ -343,6 +348,11 @@ async function processRecipe(
           inspection.beauty = entry.beauty;
           inspection.beautyArtifact = entry.metadata.path;
         }
+        if (entry.superResolutionFallbackShots)
+          (inspection.superResolutionFallbacks ??= []).push({
+            step: index,
+            shots: entry.superResolutionFallbackShots,
+          });
         if (entry.interpolationSamples)
           inspection.interpolationSamples = {
             ...entry.interpolationSamples,
@@ -358,6 +368,7 @@ async function processRecipe(
       };
       const requirements = {
         requiresBeauty: !!analysis,
+        requiresTextureAudit: protectDetail,
         requiresInterpolationSamples: !!step.interpolation,
       };
       if (plan) {
@@ -428,6 +439,7 @@ async function processRecipe(
               'Recipe step exceeds its decoded pixel limit.',
             );
           let beauty: BeautyRenderReport | undefined;
+          let fallbackShots = 0;
           const release = await admit(maxNativeBytes);
           try {
             report('started');
@@ -450,13 +462,14 @@ async function processRecipe(
                 progress,
               );
             else if (enhancement)
-              await runEnhancement(
+              fallbackShots = await runEnhancement(
                 source,
                 enhancement,
                 output,
                 stageLimits,
                 signal,
                 progress,
+                protectDetail,
               );
             else if (analysis && parameters.type === 'beauty')
               beauty = await runBeautyRecipe(
@@ -512,6 +525,9 @@ async function processRecipe(
           return {
             metadata,
             ...(beauty && { beauty }),
+            ...(protectDetail && {
+              superResolutionFallbackShots: fallbackShots,
+            }),
             ...(interpolationSamples && { interpolationSamples }),
           };
         },

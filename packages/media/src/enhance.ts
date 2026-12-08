@@ -1,7 +1,9 @@
+import { lstat, rename, rm } from 'node:fs/promises';
 import { availableParallelism, release } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { sourceColorMatrix } from '@opencut/shared';
 import { interpolationTiming } from './interpolate.js';
+import { auditSuperResolution } from './media-engine.js';
 import { recipeInputArguments, videoSourceDuration } from './probe.js';
 import type { MediaMetadata, MediaStream } from './probe.js';
 import { MediaError } from './process.js';
@@ -155,7 +157,9 @@ export async function runEnhancement(
   limits: RecipeProcessLimits,
   signal: AbortSignal,
   onTime: (seconds: number) => void,
+  protectDetail = false,
 ) {
+  const started = performance.now();
   const video = input.video!;
   if (
     video.hasAlpha ||
@@ -180,6 +184,10 @@ export async function runEnhancement(
   const width = (rotated ? video.height : video.width)!;
   const height = (rotated ? video.width : video.height)!;
   const upscale = operation.type === 'superResolution';
+  const audit = upscale && protectDetail;
+  const cuts = output + '.cuts';
+  const graph = output + '.filter';
+  const fallback = output + '.fallback.mov';
   const offline = upscale && operation.quality !== 'fast';
   const portrait = offline && width < height;
   const targetWidth = upscale ? operation.width : width;
@@ -266,128 +274,204 @@ export async function runEnhancement(
     'tv',
     ...tags.flatMap(({ field, value }) => [`-${colorFields[field]}`, value]),
   ];
-  await runRecipeProcess(
-    {
-      label: 'AI enhancement',
-      decoder: [
-        ...recipeInputArguments(),
-        '-i',
-        input.path,
-        '-map',
-        `0:${video.index}`,
-        '-vf',
-        decodeFilters.join(','),
-        '-fps_mode',
-        'passthrough',
-        '-threads:v',
-        '1',
-        '-f',
-        'rawvideo',
-        'pipe:1',
-      ],
-      worker: {
-        executable: worker,
-        args: [
-          offline ? 'video' : operation.type === 'denoise' ? 'noise' : 'fast',
-          String(nativeWidth),
-          String(nativeHeight),
-          String(nativeScale),
-          String(count),
-          String(scale),
-          String(frame),
-          String(tolerance),
-          String(
-            operation.type === 'denoise'
-              ? { light: 0.25, medium: 0.5, strong: 0.75 }[operation.strength]
-              : 0,
-          ),
-          String(limits.maxBufferedFrames),
+  const pictureOutput = [
+    '-enc_time_base:v',
+    `1:${scale}`,
+    '-fps_mode',
+    'passthrough',
+    '-c:v',
+    'libx264',
+    '-preset',
+    'ultrafast',
+    '-tune',
+    'zerolatency',
+    '-qp',
+    '0',
+    '-threads:v',
+    encodeThreads,
+    '-thread_type:v',
+    'slice',
+    '-pix_fmt',
+    'yuv420p',
+    ...colors,
+    '-bsf:v',
+    // H.264 can omit its range flag when all other color tags are unknown.
+    `h264_metadata=video_full_range_flag=0,setts=duration='if(eq(N,${count - 1}),${lastDuration},${frame})'`,
+    '-video_track_timescale',
+    String(scale),
+    '-movie_timescale',
+    String(scale),
+    '-movflags',
+    '+write_colr',
+    '-use_editlist',
+    '1',
+    '-avoid_negative_ts',
+    'disabled',
+    '-map_metadata',
+    '-1',
+    '-map_chapters',
+    '-1',
+    '-n',
+  ];
+  const remainingTime = () => {
+    const timeoutMs = Math.ceil(
+      limits.timeoutMs - (performance.now() - started),
+    );
+    if (timeoutMs <= 0)
+      throw new MediaError('Recipe step exceeded its time limit.');
+    return timeoutMs;
+  };
+  try {
+    await runRecipeProcess(
+      {
+        label: 'AI enhancement',
+        decoder: [
+          ...recipeInputArguments(),
+          '-i',
+          input.path,
+          '-map',
+          `0:${video.index}`,
+          '-vf',
+          decodeFilters.join(','),
+          '-fps_mode',
+          'passthrough',
+          '-threads:v',
+          '1',
+          '-f',
+          'rawvideo',
+          'pipe:1',
+        ],
+        worker: {
+          executable: worker,
+          args: [
+            offline ? 'video' : operation.type === 'denoise' ? 'noise' : 'fast',
+            String(nativeWidth),
+            String(nativeHeight),
+            String(nativeScale),
+            String(count),
+            String(scale),
+            String(frame),
+            String(tolerance),
+            String(
+              operation.type === 'denoise'
+                ? { light: 0.25, medium: 0.5, strong: 0.75 }[operation.strength]
+                : 0,
+            ),
+            String(limits.maxBufferedFrames),
+            ...(audit ? [cuts] : []),
+          ],
+        },
+        encoder: [
+          '-copyts',
+          ...(!offline ? colors : []),
+          // The internal scaler surface can be larger than the source or target.
+          '-max_pixels',
+          String(Math.max(limits.maxPixels, rawWidth * rawHeight)),
+          '-f',
+          'rawvideo',
+          '-pixel_format',
+          rawFormat,
+          '-video_size',
+          `${rawWidth}x${rawHeight}`,
+          '-framerate',
+          ratio,
+          '-i',
+          'pipe:0',
+          ...(audio
+            ? [
+                ...recipeInputArguments(),
+                '-itsoffset',
+                (-origin).toFixed(6),
+                '-i',
+                input.path,
+                '-map',
+                `1:${audio.index}`,
+                '-c:a',
+                'pcm_f32le',
+                '-threads:a',
+                '1',
+                ...(audioEnd === null
+                  ? []
+                  : ['-af', `atrim=end=${audioEnd.toFixed(6)}`]),
+              ]
+            : []),
+          '-map',
+          '0:v:0',
+          '-filter_threads',
+          encodeThreads,
+          '-vf',
+          encodeFilters.join(','),
+          ...pictureOutput,
+          output,
         ],
       },
-      encoder: [
-        '-copyts',
-        ...(!offline ? colors : []),
-        // The internal scaler surface can be larger than the source or target.
-        '-max_pixels',
-        String(Math.max(limits.maxPixels, rawWidth * rawHeight)),
-        '-f',
-        'rawvideo',
-        '-pixel_format',
-        rawFormat,
-        '-video_size',
-        `${rawWidth}x${rawHeight}`,
-        '-framerate',
-        ratio,
-        '-i',
-        'pipe:0',
-        ...(audio
-          ? [
-              ...recipeInputArguments(),
-              '-itsoffset',
-              (-origin).toFixed(6),
-              '-i',
-              input.path,
-              '-map',
-              `1:${audio.index}`,
-              '-c:a',
-              'pcm_f32le',
-              '-threads:a',
-              '1',
-              ...(audioEnd === null
-                ? []
-                : ['-af', `atrim=end=${audioEnd.toFixed(6)}`]),
-            ]
-          : []),
-        '-map',
-        '0:v:0',
-        '-filter_threads',
-        encodeThreads,
-        '-vf',
-        encodeFilters.join(','),
-        '-enc_time_base:v',
-        `1:${scale}`,
-        '-fps_mode',
-        'passthrough',
-        '-c:v',
-        'libx264',
-        '-preset',
-        'ultrafast',
-        '-tune',
-        'zerolatency',
-        '-qp',
-        '0',
-        '-threads:v',
-        encodeThreads,
-        '-thread_type:v',
-        'slice',
-        '-pix_fmt',
-        'yuv420p',
-        ...colors,
-        '-bsf:v',
-        // H.264 can omit its range flag when all other color tags are unknown.
-        `h264_metadata=video_full_range_flag=0,setts=duration='if(eq(N,${count - 1}),${lastDuration},${frame})'`,
-        '-video_track_timescale',
-        String(scale),
-        '-movie_timescale',
-        String(scale),
-        '-movflags',
-        '+write_colr',
-        '-use_editlist',
-        '1',
-        '-avoid_negative_ts',
-        'disabled',
-        '-map_metadata',
-        '-1',
-        '-map_chapters',
-        '-1',
-        '-n',
-        output,
-      ],
-    },
-    limits,
-    signal,
-    onTime,
-  );
+      limits,
+      signal,
+      onTime,
+    );
+    if (!audit) return 0;
+
+    const fallbackShots = await auditSuperResolution(
+      {
+        source: input.path,
+        candidate: output,
+        cuts,
+        graph,
+        sourceStream: video.index,
+        sourceWidth: width,
+        sourceHeight: height,
+        width: targetWidth,
+        height: targetHeight,
+        frames: count,
+        timeScale: scale,
+        frameTicks: frame,
+        videoOffsetTicks: offset,
+        inputArgs: recipeInputArguments(),
+      },
+      signal,
+      remainingTime(),
+    );
+    if (fallbackShots > 0) {
+      const maxTemporaryBytes =
+        limits.maxTemporaryBytes - (await lstat(output)).size;
+      if (maxTemporaryBytes <= 0)
+        throw new MediaError(
+          'Super-resolution fallback exceeded the temporary file limit.',
+        );
+      await runRecipeProcess(
+        [
+          '-copyts',
+          ...recipeInputArguments(),
+          '-i',
+          input.path,
+          ...recipeInputArguments(),
+          '-i',
+          output,
+          '-/filter_complex',
+          graph,
+          '-map',
+          '[picture]',
+          '-map',
+          '1:a:0?',
+          '-c:a',
+          'copy',
+          ...pictureOutput,
+          fallback,
+        ],
+        { ...limits, maxTemporaryBytes, timeoutMs: remainingTime() },
+        signal,
+        // Progress already reached the end of this step during AI encoding.
+        () => {},
+      );
+      await rename(fallback, output);
+    }
+    return fallbackShots;
+  } finally {
+    if (audit)
+      await Promise.all(
+        [cuts, graph, fallback].map((path) => rm(path, { force: true })),
+      );
+  }
 }
 
 export function validateEnhancementOutput(

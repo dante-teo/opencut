@@ -290,6 +290,7 @@ export async function batchRenderVideo(
         params: variant.params,
         signal,
         preview: render.burnSubtitles === false,
+        delivery: true,
         quality: render.quality ?? 'quality',
         processing: {
           ...processing,
