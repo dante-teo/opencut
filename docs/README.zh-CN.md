@@ -1,0 +1,129 @@
+<div align="center">
+
+<img src="../apps/preview-web/opencut-icon.png" width="96" height="96" alt="OpenCut 图标" />
+
+# OpenCut
+
+[English](../README.md) · [快速上手](#快速上手) · [示例](#示例) · [CLI 参考](CLI.md)
+
+**用 TypeScript 剪视频，保存就能看到剪辑变化。**
+
+</div>
+
+OpenCut 是一款在本地运行的开源视频剪辑和渲染工具。剪素材、混音、加字幕、做动态图形，都可以写在一个 `.video.ts` 文件里，用 Git 审阅每次改动。你可以自己动手，也可以和编程助手协作，在浏览器里预览时间线，再从终端导出 MP4。
+
+![OpenCut 实时预览中，视频片段进入时间线并被切分，随后加入四条带波形的音轨。](media/live-preview-demo.gif)
+
+_从空白时间线到多轨剪辑。画面录制自 OpenCut 实时预览，以 2 倍速播放。_
+
+## 快速上手
+
+### 让助手帮你安装
+
+把下面这段话复制到 Codex，或其他能在你的电脑上运行命令的编程助手。
+
+```text
+请参考 https://github.com/dante-teo/opencut 帮我装好 OpenCut。
+按适合我电脑的安装指南操作，并确认 OpenCut 可以正常使用。
+为我的第一个视频项目建一个文件夹，在里面运行 `opencut skills install`，
+然后阅读并使用安装好的 `video-editor` 技能。
+打开片头示例的实时预览给我看，或者导出一个我能打开的 MP4 示例。
+请用简单的话告诉我项目文件夹在哪里。
+```
+
+### 自己安装
+
+安装需要搭载 Apple 芯片且运行 macOS 15 或更新版本的 Mac。内置片头示例无需准备素材。
+
+```sh
+brew install dante-teo/tap/opencut
+cp -n "$(brew --prefix opencut)/libexec/examples/video/opening-card.video.ts" .
+opencut preview opening-card.video.ts --watch --ui
+```
+
+修改 `opening-card.video.ts` 里的标题并保存，浏览器中的播放器和时间线就会更新。按 Ctrl+C 停止预览。也可以让预览继续运行，另开一个终端，在同一目录中导出。
+
+```sh
+opencut validate opening-card.video.ts
+opencut preview frame opening-card.video.ts --frame 24 --output review.png
+opencut render opening-card.video.ts --output final.mp4
+```
+
+内置 SDK、React 图形所需的可选浏览器，以及本地模型的配置方法，见[安装指南](INSTALL.md)。
+
+## 剪辑代码长什么样
+
+把下面的代码保存为 `hello.video.ts`。在 24 fps 下，48 帧就是两秒。
+
+```ts
+import { defineVideo } from '@opencut/sdk';
+
+export default defineVideo({
+  canvas: {
+    width: 1280,
+    height: 720,
+    frameRate: 24,
+    backgroundColor: '#182032',
+  },
+  tracks: [
+    {
+      type: 'text',
+      clips: [
+        {
+          at: 0,
+          duration: 48,
+          text: { content: '你好，OpenCut', fontSize: 96 },
+        },
+      ],
+    },
+  ],
+});
+```
+
+运行 `opencut preview hello.video.ts --watch --ui` 就能看到这张标题卡。同一个定义文件里还可以安排视频片段、音频淡入淡出、字幕、转场和关键帧。CLI 和 SDK 共用同一套时间线求值和渲染逻辑。
+[视频即代码参考](VIDEO_DEFINITIONS.md) · [TypeScript SDK](SDK.md)
+
+## 可以拿它做什么
+
+- **看清每次改动。** 在浏览器时间线上拖动查看画面，浏览逐段缩略图和音频波形。保存后，切分、修剪和切点后的片段移动都会以动画呈现。
+  [实时预览](CLI.md#live-preview)
+- **把动态图形做进剪辑。** 在素材上叠加 React 或 SVG 图层，用关键帧或 Anime.js 驱动动画。
+  [图形指南](GRAPHICS.md#animejs-motion-graphics)
+- **一次剪辑，批量交付。** 给视频定义加上参数，从同一份源码批量渲染横版、竖版和方形视频。
+  [批量渲染](CLI.md#batch-rendering)
+- **逐帧检查关键画面。** 导出指定帧，或把切点和字幕前后的画面汇总成一张缩略图总览。混合对白和配乐，再交付 MP4 和 SRT 字幕。
+  [帧缩略图总览](CLI.md#frame-targeted-contact-sheets) · [对白混音](AUDIO_MIX.md) · [导出指南](EXPORT.md)
+
+## 和编程助手一起剪
+
+如果你是自己安装的 OpenCut，请在存放视频项目的文件夹里运行 `opencut skills install`。技能会安装到该文件夹下的 `.agents/skills/video-editor`。
+
+试着让助手剪掉开头两秒、加上标题，再给你看切点后的第一帧。助手保存定义文件时，你可以在时间线上查看变化，再用 Git 审阅本次修改。
+[编程助手技能安装指南](INSTALL.md#install-the-agent-skill-in-a-project)
+
+## 示例
+
+- [片头卡片](../examples/video/opening-card.video.ts)将动画标题与中文字幕叠在一起，无需准备素材。
+- [综合示例](../examples/video/showcase.video.ts)使用仓库生成的测试素材，把画面、音频和字幕剪到一起。参见[示例准备步骤](VIDEO_DEFINITIONS.md#run-the-example)。
+- [批量短视频](../examples/video/short-batch.video.ts)根据[版本清单](../examples/video/short-batch.variants.json)，从同一份剪辑生成多种宽高比的视频。
+- [动态图形示例集](../examples/motion/README.md)包含可参数化的作品，以及使用 Lottie 和 Three.js 的示例。
+
+## 从源码构建
+
+安装 Node.js 24.12 或更新的 24.x 版本、pnpm 11.20.0，以及 Rust 和 Cargo 1.85 或更新版本。在 macOS 上，构建原生辅助组件需要 Xcode 或 Apple 的 Xcode 命令行工具。VideoToolbox AI 组件需要 macOS 26 SDK。渲染预览和导出视频需要 FFmpeg 和 ffprobe。
+
+```sh
+pnpm install
+pnpm build
+pnpm cli --help
+```
+
+[源码快速上手](README.md) · [媒体预处理](VIDEO_DEFINITIONS.md#media-preprocessing-recipes) · [转换旧版 JSON 项目](CLI.md#convert-a-legacy-definition)
+
+## 支持 OpenCut
+
+如果 OpenCut 适合你的创作方式，欢迎在 GitHub 上点个 Star，或分享你用它做的视频。[OpenCut GitHub 仓库](https://github.com/dante-teo/opencut)
+
+## 许可证
+
+项目采用 [MIT 许可证](../LICENSE)。随附的 [Noto Sans SC](../packages/media/fonts/OFL.txt) 和 [Noto Emoji](../packages/media/fonts/OFL-NotoEmoji.txt) 字体沿用各自的 SIL 开放字体许可证。Anime.js 的许可信息见[第三方声明](../THIRD_PARTY_NOTICES)。

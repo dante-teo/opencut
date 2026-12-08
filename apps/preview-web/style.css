@@ -46,7 +46,10 @@ input[type='range'] {
 .top {
   height: 53px;
   display: grid;
-  grid-template-columns: 1fr minmax(0, 2fr) 1fr;
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, 2fr) minmax(
+      max-content,
+      1fr
+    );
   gap: 16px;
   align-items: center;
   padding: 0 22px;
@@ -54,6 +57,9 @@ input[type='range'] {
   background: #1a1d24;
 }
 .brand {
+  display: flex;
+  align-items: center;
+  gap: 7px;
   font-size: 17px;
   font-weight: 750;
   letter-spacing: -0.06em;
