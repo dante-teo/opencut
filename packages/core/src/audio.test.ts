@@ -5,6 +5,7 @@ import {
   planProjectRender,
   createProject,
   frameTime,
+  keyframeGain,
 } from './index.js';
 
 const rate = { numerator: 30, denominator: 1 };
@@ -98,6 +99,25 @@ describe('T35 audio envelope', () => {
     const project = faded();
     project.clips[0]!.fadeIn = { duration: at(23) };
     expect(() => planProjectRender(project)).toThrow(/without overlapping/);
+  });
+
+  it('interpolates between distinct volume keys that round to the same seconds', () => {
+    const project = example();
+    const clip = project.clips[0]!;
+    clip.sourceIn = clip.timelineStart = at(0);
+    clip.sourceOut = at(30);
+    const nearOne = (d: number) => ({ numerator: d - 1, denominator: d });
+    const d = Number.MAX_SAFE_INTEGER - 4;
+    clip.gainKeys = [
+      { time: nearOne(d), value: 0 },
+      { time: nearOne(d + 2), value: 1 },
+    ];
+    const query = nearOne(d + 1);
+    const expected = (d + 2) / (2 * (d + 1));
+    expect(keyframeGain(clip.gainKeys, query)).toBeCloseTo(expected, 15);
+    const sample = evaluateTimeline(project, query);
+    expect(sample.audioClips[0]!.effectiveVolume).toBeCloseTo(expected, 15);
+    expect(sample.mixingSources).toHaveLength(1);
   });
 
   it('evaluates a subframe release whose remaining time cannot be stored as a rational', () => {

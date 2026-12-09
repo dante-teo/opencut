@@ -9,18 +9,9 @@ import {
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 
-export const liveWebFiles = [
-  'index.html',
-  'style.css',
-  'opencut-icon.png',
-  'app.js',
-  'protocol.js',
-  'timeline.js',
-  'timeline-layout.js',
-  'timeline-media.js',
-  'timeline-motion.js',
-  'timeline-effects.js',
-];
+import previewAssets from '../../apps/preview-web/assets.json' with { type: 'json' };
+
+export const liveWebFiles = Object.keys(previewAssets);
 
 export function readManifest(directory) {
   return JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8'));
@@ -46,7 +37,8 @@ function copyBuild(from, to) {
   cpSync(join(from, 'dist'), join(to, 'dist'), {
     recursive: true,
     filter(path) {
-      if (path.endsWith('.map')) return false;
+      // Native builders publish <executable>.<pid>.build with a rename.
+      if (path.endsWith('.map') || /\.\d+\.build$/.test(path)) return false;
       if (path.startsWith(join(from, 'dist/live-web') + '/')) {
         const name = path.slice(join(from, 'dist/live-web').length + 1);
         return liveWebFiles.includes(name);
@@ -126,6 +118,12 @@ export function stageRuntime(root, destination, app, appManifest) {
     if (internal) {
       mkdirSync(target, { recursive: true });
       copyBuild(path, target);
+      // The Rust binding generator emits this public declaration directly into dist.
+      if (name === '@opencut/media')
+        cpSync(
+          join(path, 'dist/kernel-bindings.d.ts'),
+          join(target, 'dist/kernel-bindings.d.ts'),
+        );
       if (existsSync(join(path, 'fonts')))
         cpSync(join(path, 'fonts'), join(target, 'fonts'), { recursive: true });
       const pins = Object.fromEntries(

@@ -14,7 +14,8 @@ async function run(args: string[]) {
       Object.keys(values).some((key) => key !== 'version' && key !== 'json')
     )
       throw new UsageError('--version takes no operands.');
-    const { getApplicationInfo } = await import('@opencut/core');
+    const { getApplicationInfo } =
+      await import('@opencut/core/application-info');
     const info = getApplicationInfo();
     return console.log(json ? JSON.stringify(info) : info.version);
   }
@@ -77,8 +78,8 @@ async function run(args: string[]) {
   };
   if (command !== 'render') return execute();
   const maxTemporaryBytes = positiveIntegerOption(
+    values,
     'scratch-budget-bytes',
-    values['scratch-budget-bytes'],
   );
   if (values.preflight) return execute();
   const { withDefaultRenderBudget } = await import('@opencut/media');
@@ -94,6 +95,7 @@ async function executeCommand(
   values: CommandOptions,
 ) {
   const { json } = values;
+  const input = [file, values] as const;
   switch (command) {
     case 'skills install':
     case 'skills show': {
@@ -120,20 +122,17 @@ async function executeCommand(
       process.stdout.write(result.stdout);
       return;
     }
-    case 'convert': {
-      const { runConvert } = await import('./convert.js');
-      return runConvert(file, json);
-    }
+    case 'convert':
+      return (await import('./convert.js')).runConvert(file, json);
     case 'package':
     case 'package verify':
-    case 'build inspect': {
-      const { runBuildCommand } = await import('./video-build.js');
-      return runBuildCommand(command, file, values);
-    }
-    case 'inspect dependencies': {
-      const { runDependencies } = await import('./dependencies.js');
-      return runDependencies(file, values);
-    }
+    case 'build inspect':
+      return (await import('./video-build.js')).runBuildCommand(
+        command,
+        ...input,
+      );
+    case 'inspect dependencies':
+      return (await import('./dependencies.js')).runDependencies(...input);
     case 'recipes inspect':
     case 'recipes validate':
     case 'validate':
@@ -150,68 +149,60 @@ async function executeCommand(
           values.fallback)
       ) {
         const { runPictureRevision } = await import('./revision.js');
-        return runPictureRevision(file, values);
+        return runPictureRevision(...input);
       }
       const { runVideoCommand } = await import('./video.js');
-      return runVideoCommand(command, file, values);
+      return runVideoCommand(command, ...input);
     }
-    case 'batch': {
-      const { runBatch } = await import('./video-batch.js');
-      return runBatch(file, values);
-    }
+    case 'batch':
+      return (await import('./video-batch.js')).runBatch(...input);
     case 'review export':
-    case 'review notes': {
-      const { runExportReview } = await import('./export-review.js');
-      return runExportReview(command, file, values);
-    }
+    case 'review notes':
+      return (await import('./export-review.js')).runExportReview(
+        command,
+        ...input,
+      );
     case 'review':
     case 'remix': {
       const { runReview, runRemix } = await import('./revision.js');
-      return (command === 'review' ? runReview : runRemix)(file, values);
+      return (command === 'review' ? runReview : runRemix)(...input);
     }
-    case 'timeline patch': {
-      const { runTimelinePatch } = await import('./timeline-patch.js');
-      return runTimelinePatch(file, values);
-    }
-    case 'timeline edit-graphic': {
-      const { runMotionEdit } = await import('./motion-edit.js');
-      return runMotionEdit(file, values);
-    }
+    case 'timeline patch':
+    case 'timeline edit-graphic':
+      return (await import('./timeline-patch.js')).runTimelineEdit(
+        command,
+        ...input,
+      );
     case 'preview':
     case 'timeline inspect':
     case 'preview frame':
-    case 'preview clip': {
-      const { runInspectionCommand } = await import('./inspection.js');
-      return runInspectionCommand(command, file, values);
-    }
-    case 'preview contact-sheet': {
-      const { runContactSheet } = await import('./contact-sheet.js');
-      return runContactSheet(file, values);
-    }
-    case 'verify export': {
-      const { runExportVerification } =
-        await import('./export-verification.js');
-      return runExportVerification(file, values);
-    }
+    case 'preview clip':
+      return (await import('./inspection.js')).runInspectionCommand(
+        command,
+        ...input,
+      );
+    case 'preview contact-sheet':
+      return (await import('./contact-sheet.js')).runContactSheet(...input);
+    case 'verify export':
+      return (await import('./export-verification.js')).runExportVerification(
+        ...input,
+      );
     case 'probe':
     case 'extract-frame':
     case 'separate-dialogue':
     case 'subtitles export':
     case 'online search':
-    case 'online download': {
-      const { runDefinitionTool } = await import('./definition-tools.js');
-      return runDefinitionTool(command, file, values);
-    }
+    case 'online download':
+      return (await import('./definition-tools.js')).runDefinitionTool(
+        command,
+        ...input,
+      );
     case 'transcribe':
     case 'transcript align':
-    case 'transcript export': {
-      const { runTranscript } = await import('./transcript.js');
-      return runTranscript(command, file, values);
-    }
-    case 'doctor': {
-      const { runDoctor } = await import('./doctor.js');
-      return runDoctor(values);
-    }
+    case 'transcript export':
+      return (await import('./transcript.js')).runTranscript(command, ...input);
+    case 'doctor':
+      return (await import('./doctor.js')).runDoctor(values);
     case 'models inspect':
     case 'models install':
     case 'models remove': {
@@ -244,22 +235,23 @@ async function executeCommand(
     case 'beauty inspect':
     case 'beauty validate':
     case 'beauty evaluate':
-    case 'beauty remove': {
-      const { runBeautyCommand } = await import('./beauty.js');
-      return runBeautyCommand(command, file, values);
-    }
+    case 'beauty remove':
+      return (await import('./beauty.js')).runBeautyCommand(command, ...input);
     case 'system inspect': {
       const { inspectSystem, formatSystem } = await import('./system.js');
       const result = await inspectSystem();
       return console.log(json ? JSON.stringify(result) : formatSystem(result));
     }
+    default:
+      return command satisfies never;
   }
 }
 
-const args = process.argv.slice(2);
-try {
-  await run(args);
-} catch (error) {
+async function processingDiagnostic(
+  error: unknown,
+  code: string,
+  message: string,
+) {
   const { EncoderProbeError, findRenderDiskBudgetError, findSourceChange } =
     await import('@opencut/media');
   const budget = findRenderDiskBudgetError(error);
@@ -268,14 +260,9 @@ try {
     await import('@opencut/core/video');
   const beauty = findBeautyCoverageError(error);
   const trim = findPictureTrimError(error);
-  const code =
-    error instanceof Error && 'code' in error ? String(error.code) : '';
-  const message = error instanceof Error ? error.message : String(error);
-  const usage =
-    error instanceof UsageError || code.startsWith('ERR_PARSE_ARGS_');
-  const errorCode = usage
-    ? 'INVALID_ARGUMENTS'
-    : budget?.code ||
+  return {
+    code:
+      budget?.code ||
       beauty?.code ||
       trim?.code ||
       source?.code ||
@@ -284,7 +271,53 @@ try {
         ? 'MISSING_DEPENDENCY'
         : error instanceof Error && error.name === 'MediaError'
           ? 'PROCESSING_FAILED'
-          : 'COMMAND_FAILED');
+          : 'COMMAND_FAILED'),
+    context: {
+      ...(beauty && { beauty: beauty.beauty }),
+      ...(error instanceof SourceCoverageError && {
+        sourceCoverage: error.sourceCoverage,
+      }),
+      ...(code === 'LAYOUT_ASSERTION_FAILED' &&
+        error instanceof Error &&
+        'layout' in error && { layout: error.layout }),
+    },
+    details: {
+      ...(trim && { pictureTrim: trim.pictureTrim }),
+      ...(error instanceof EncoderProbeError && {
+        encoderProbe: error.encoderProbe,
+      }),
+      ...(budget && { storage: budget.storage }),
+      ...(source && {
+        sourceChange: source.change,
+        recovery: {
+          retry:
+            source.change.content === 'unchanged'
+              ? 'fresh-attempt'
+              : 'after-input-stabilizes',
+          ...(source.change.stage.startsWith('MP4')
+            ? {}
+            : {
+                checkRecipeCache: 'build inspect',
+                checkPictureCache: 'render plan',
+              }),
+        },
+      }),
+    },
+  };
+}
+
+const args = process.argv.slice(2);
+try {
+  await run(args);
+} catch (error) {
+  const code =
+    error instanceof Error && 'code' in error ? String(error.code) : '';
+  const message = error instanceof Error ? error.message : String(error);
+  const usage =
+    error instanceof UsageError || code.startsWith('ERR_PARSE_ARGS_');
+  const diagnostic = usage
+    ? { code: 'INVALID_ARGUMENTS', context: {}, details: {} }
+    : await processingDiagnostic(error, code, message);
   const separator = args.indexOf('--');
   const json = (separator === -1 ? args : args.slice(0, separator)).includes(
     '--json',
@@ -293,36 +326,11 @@ try {
     json
       ? JSON.stringify({
           ok: false,
-          ...(beauty && { beauty: beauty.beauty }),
-          ...(error instanceof SourceCoverageError && {
-            sourceCoverage: error.sourceCoverage,
-          }),
-          ...(code === 'LAYOUT_ASSERTION_FAILED' &&
-            error instanceof Error &&
-            'layout' in error && { layout: error.layout }),
+          ...diagnostic.context,
           error: {
-            code: errorCode,
+            code: diagnostic.code,
             message,
-            ...(trim && { pictureTrim: trim.pictureTrim }),
-            ...(error instanceof EncoderProbeError && {
-              encoderProbe: error.encoderProbe,
-            }),
-            ...(budget && { storage: budget.storage }),
-            ...(source && {
-              sourceChange: source.change,
-              recovery: {
-                retry:
-                  source.change.content === 'unchanged'
-                    ? 'fresh-attempt'
-                    : 'after-input-stabilizes',
-                ...(source.change.stage.startsWith('MP4')
-                  ? {}
-                  : {
-                      checkRecipeCache: 'build inspect',
-                      checkPictureCache: 'render plan',
-                    }),
-              },
-            }),
+            ...diagnostic.details,
             ...(usage && { hint: 'Run opencut --help for usage.' }),
           },
         }) + '\n'

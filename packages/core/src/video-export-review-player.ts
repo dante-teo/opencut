@@ -1,3 +1,4 @@
+import { embeddedReviewJson, reviewPageHeader } from './video-review-page.js';
 import type { ExportDialogue } from './video-export-dialogue.js';
 
 export function exportReviewPlayer(manifest: {
@@ -11,12 +12,8 @@ export function exportReviewPlayer(manifest: {
   durationSeconds: number;
   checkpoints: readonly { name: string; start: number; end: number }[];
 }) {
-  const data = JSON.stringify(manifest).replaceAll('<', '\\u003c');
-  return `<!doctype html>
-<html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OpenCut Export Review</title>
+  const data = embeddedReviewJson(manifest);
+  return `${reviewPageHeader('OpenCut Export Review')}
 <style>
   :root { color-scheme: dark; font: 16px/1.5 system-ui, sans-serif; background: #17191c; color: #f4f4f4; }
   * { box-sizing: border-box; }

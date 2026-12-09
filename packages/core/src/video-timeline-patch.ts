@@ -1,12 +1,8 @@
-import { createOutputScratch } from '@opencut/media';
-import { link, realpath, rm, writeFile } from 'node:fs/promises';
-import { basename, dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { audioSourceDuration, videoSourceDuration } from '@opencut/media';
 import type { MediaMetadata } from '@opencut/media';
 import { nativeKernels } from '@opencut/media/native-kernels';
-import { clipTimelineEnd } from './clip-timing.js';
-import { checkGraphicAudio } from './graphic-audio.js';
+import { clipTimelineEnd, exceedsSourceDuration } from './clip-timing.js';
 import { entityIdSchema } from './project.js';
 import type { Project } from './project.js';
 import { subtitleCueInputSchema } from './subtitles.js';
@@ -19,16 +15,16 @@ import {
 } from './time.js';
 import type { FrameRate, RationalTime } from './time.js';
 import { resolveTransition } from './transitions.js';
-import { compileDefinition } from './video-compiler.js';
 import type { CompiledVideo } from './video-compiler.js';
 import {
-  isVideoDefinitionPath,
   parseVideoDefinition,
   VideoDefinitionError,
 } from './video-definition.js';
-import { compileVideoGraphics } from './video-graphics.js';
 import { inspectVideoLayout, VideoLayoutError } from './video-layout.js';
-import { packageEntryName } from './video-package-format.js';
+import {
+  compileRevisionDefinition,
+  prepareRevisionOutput,
+} from './video-revision-output.js';
 
 const frame = z.int().nonnegative();
 const dialogueSource = z.strictObject({
@@ -266,19 +262,11 @@ export async function patchVideoTimeline(
   const insertedAssets = new Set<string>();
   async function compileRevision() {
     const revision = parseVideoDefinition(definition);
-    checkGraphicAudio(revision);
-    const graphics = await compileVideoGraphics(
-      video.path,
-      revision,
-      undefined,
-      signal,
-    );
     return {
       revision,
-      compiled: await compileDefinition(
-        { path: video.path, definition: revision, graphics },
-        { signal },
-      ),
+      compiled: await compileRevisionDefinition(video.path, revision, {
+        signal,
+      }),
     };
   }
   type Step = z.infer<typeof operation> & {
@@ -624,9 +612,7 @@ export async function patchVideoTimeline(
         : null;
     if (
       !clip.detachedAudio &&
-      (!duration ||
-        clip.sourceOut.numerator / clip.sourceOut.denominator >
-          duration + 0.000001)
+      (!duration || exceedsSourceDuration(clip.sourceOut, duration))
     )
       throw new VideoDefinitionError(
         sourceLimit === null
@@ -767,28 +753,6 @@ export async function patchVideoTimeline(
       : null,
   };
   if (!options.output) return report;
-  const path = resolve(options.output);
-  const parent = await realpath(dirname(path));
-  if (
-    parent !== dirname(video.path) ||
-    !isVideoDefinitionPath(path) ||
-    basename(path) === packageEntryName
-  )
-    throw new VideoDefinitionError(
-      'Choose a new .video.ts file beside the input definition.',
-    );
-  const stage = await createOutputScratch(parent, 'opencut-patch-');
-  try {
-    const staged = join(stage, 'revision.video.ts');
-    await writeFile(
-      staged,
-      'export default ' + JSON.stringify(revision, null, 2) + ';\n',
-      { signal },
-    );
-    signal?.throwIfAborted();
-    await link(staged, path);
-  } finally {
-    await rm(stage, { recursive: true, force: true });
-  }
-  return { ...report, path };
+  const publish = await prepareRevisionOutput(video.path, options.output);
+  return { ...report, path: await publish(revision, signal) };
 }

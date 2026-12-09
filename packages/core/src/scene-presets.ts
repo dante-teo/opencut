@@ -150,7 +150,11 @@ export function createPresetScene(
     ...(p.font && { font: p.font }),
   });
   const bg = rect('background', 0, 0, width, height);
-  let children: GraphicSceneNode[];
+  const scene = (...children: GraphicSceneNode[]): GraphicScene => ({
+    version: 1,
+    units: 'px',
+    children,
+  });
 
   switch (p.name) {
     case 'split-screen': {
@@ -158,7 +162,7 @@ export function createPresetScene(
       const gap = Math.max(2, Math.round(edge / 3));
       const w = portrait ? inner : (inner - gap) / 2;
       const h = portrait ? (height - 2 * edge - gap) / 2 : height - 2 * edge;
-      children = [
+      return scene(
         bg,
         ...[p.first, p.second].map((resource, i): GraphicSceneNode => ({
           type: 'image',
@@ -170,8 +174,7 @@ export function createPresetScene(
           width: w,
           height: h,
         })),
-      ];
-      break;
+      );
     }
     case 'callout': {
       const x = p.x * width;
@@ -181,7 +184,7 @@ export function createPresetScene(
         edge,
         Math.min(height - edge - size, y - min * 0.22),
       );
-      children = [
+      return scene(
         {
           type: 'path',
           id: 'leader',
@@ -199,12 +202,11 @@ export function createPresetScene(
           size * 1.2,
           size * 0.55,
         ),
-      ];
-      break;
+      );
     }
     case 'waveform':
     case 'spectrum':
-      children = [
+      return scene(
         bg,
         ...(p.title
           ? [text('audio-title', p.title, edge, edge, inner, size * 1.4)]
@@ -220,8 +222,7 @@ export function createPresetScene(
           color: accent,
           gain: p.gain,
         },
-      ];
-      break;
+      );
     case 'bar-chart':
     case 'line-chart': {
       const max = Math.max(1, ...p.rows.map(({ value }) => value));
@@ -279,13 +280,8 @@ export function createPresetScene(
           return [item, caption, number];
         },
       );
-      children = [
-        bg,
-        text('chart-title', p.title, edge, edge, inner, size * 1.5),
-        ...marks,
-      ];
       if (p.name === 'line-chart')
-        children.push({
+        marks.push({
           type: 'path',
           id: 'trend',
           d: plotted.map(([x, y], i) => `${i ? 'L' : 'M'}${x} ${y}`).join(' '),
@@ -293,7 +289,11 @@ export function createPresetScene(
           strokeWidth: Math.max(1, min * 0.004),
           draw: ramp(0, 1, frames),
         });
-      break;
+      return scene(
+        bg,
+        text('chart-title', p.title, edge, edge, inner, size * 1.5),
+        ...marks,
+      );
     }
     case 'statistic': {
       const number = text(
@@ -308,12 +308,11 @@ export function createPresetScene(
       );
       delete number.content;
       number.counter = { value: ramp(0, p.value, frames), suffix: p.unit };
-      children = [
+      return scene(
         bg,
         text('statistic-label', p.label, edge, edge, inner, size * 1.5),
         number,
-      ];
-      break;
+      );
     }
     default: {
       const y = p.name === 'lower-third' ? height * 0.68 : height * 0.35;
@@ -347,7 +346,7 @@ export function createPresetScene(
           origin: [inner * 0.5, height * 0.38],
           perspective: 1200,
         });
-      children = [
+      return scene(
         ...lead,
         rect(
           'accent',
@@ -372,8 +371,7 @@ export function createPresetScene(
               ),
             ]
           : []),
-      ];
+      );
     }
   }
-  return { version: 1, units: 'px', children };
 }

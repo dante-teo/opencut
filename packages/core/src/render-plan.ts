@@ -7,13 +7,18 @@ import type {
   TransitionRamp,
   VisualAnimation,
 } from '@opencut/shared';
-import type { VideoTimelineOptions } from '@opencut/media';
+import type { GraphicProps } from './video-graphics-contract.js';
+import type {
+  GraphicLayer,
+  VideoTimelineOptions,
+  VisualTimelineClip,
+} from '@opencut/media';
 import {
   clipSourceTime,
   clipSpeed,
   sourceOriginNanoseconds,
 } from './clip-timing.js';
-import { validateProject } from './project.js';
+import { requireProject } from './project.js';
 import type { Project, TimelineClip } from './project.js';
 import { continuesMediaRun, resolveValidatedTimeline } from './evaluation.js';
 import { stillAsset } from './transitions.js';
@@ -104,9 +109,7 @@ export function planProjectRender(
   project: Project,
   options?: { burnSubtitles?: boolean | undefined },
 ): ProjectRenderPlan {
-  const result = validateProject(project);
-  if (!result.success) throw result.error;
-  return planValidatedProjectRender(result.project, options);
+  return planValidatedProjectRender(requireProject(project), options);
 }
 
 export function planValidatedProjectRender(
@@ -166,7 +169,16 @@ export function planValidatedProjectRender(
     throw new RenderError(
       'Rendering supports at most 600 seconds. Shorten the timeline.',
     );
-  const sampledFrame = (time: RationalTime) => frameAtOrAfter(time, frameRate);
+  const sampledFrame = (time: RationalTime) => {
+    // Both fractions were validated. Use exact integer division locally when
+    // their products fit, and the native wide-integer clock for larger values.
+    const ticks = time.numerator * numerator;
+    const unit = time.denominator * denominator;
+    if (!Number.isSafeInteger(ticks) || !Number.isSafeInteger(unit))
+      return frameAtOrAfter(time, frameRate);
+    const remainder = ticks % unit;
+    return (ticks - remainder) / unit + Number(remainder !== 0);
+  };
   const totalFrames = sampledFrame(timeline.duration);
   if (BigInt(totalFrames) * BigInt(denominator) > 600n * BigInt(numerator))
     throw new RenderError(
@@ -381,5 +393,41 @@ export function planValidatedProjectRender(
       },
     }),
     ...(visualTransitions.length && { visualTransitions }),
+  };
+}
+
+/** Bind each timeline layer to the source selected by the project compiler. */
+export function bindRenderSources(
+  {
+    visualClips,
+    audioClips,
+    visualTransitions,
+    ...settings
+  }: ProjectRenderPlan,
+  resolveSource: (
+    assetId: string,
+    props?: GraphicProps,
+  ) => { path: string; graphic?: GraphicLayer },
+) {
+  return {
+    ...settings,
+    visualClips: visualClips.map<VisualTimelineClip>((clip) => {
+      if (clip.text) return clip;
+      const { graphicProps, ...layer } = clip;
+      return { ...layer, ...resolveSource(clip.assetId, graphicProps) };
+    }),
+    audioClips: audioClips.map<AudioRenderClip & { path: string }>((clip) => ({
+      ...clip,
+      path: resolveSource(clip.assetId).path,
+    })),
+    ...(visualTransitions?.length && {
+      visualTransitions: visualTransitions.map(({ afterClipId, layers }) => ({
+        afterClipId,
+        layers: layers.map((clip) => ({
+          ...clip,
+          ...resolveSource(clip.assetId, clip.graphicProps),
+        })),
+      })),
+    }),
   };
 }

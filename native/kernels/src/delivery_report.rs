@@ -83,7 +83,7 @@ impl Task for FindDeliveryReports {
     }
 }
 
-#[napi]
+#[napi(ts_return_type = "Promise<DeliveryReportCandidates>")]
 pub fn find_delivery_reports(
     directories: Vec<String>,
     bytes: f64,

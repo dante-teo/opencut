@@ -1,3 +1,4 @@
+import { formatJson } from './format-json.js';
 import { randomUUID } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import { basename, dirname, extname, join, resolve } from 'node:path';
@@ -35,21 +36,20 @@ import { findRenderDiskBudgetError, findSourceChange } from '@opencut/media';
 import { nativeKernels } from '@opencut/media/native-kernels';
 import type { RenderProgress } from '@opencut/media';
 import { writeRenderProgress } from './render-progress.js';
-import { parseFrameIndex } from './contact-sheet.js';
 import { withCommandCancellation } from './cancellation.js';
 import { commandUsage, mixOptions, type CommandOptions } from './commands.js';
 import { readJsonArgument, readParams } from './json-argument.js';
 import { readMixControls } from './mix-options.js';
 import {
   parseProcessingControls,
-  processingOptionTypes,
+  processingOptions,
 } from './recipe-options.js';
 import {
   parseRenderControls,
   parseRenderQuality,
   renderOptionTypes,
 } from './render-options.js';
-import { positiveIntegerOption, UsageError } from './usage.js';
+import { parseFrameIndex, positiveIntegerOption, UsageError } from './usage.js';
 import { loadVideo, withDefinitionConsole } from './video.js';
 
 function parseRevisionReport(report: unknown) {
@@ -63,8 +63,8 @@ function parseRevisionReport(report: unknown) {
   };
 }
 
-function reviewSize(size: string | undefined, maximum = 1920) {
-  const maxDimension = positiveIntegerOption('size', size) ?? 640;
+function reviewSize(values: CommandOptions, maximum = 1920) {
+  const maxDimension = positiveIntegerOption(values, 'size') ?? 640;
   if (maxDimension < 64 || maxDimension > maximum)
     throw new UsageError(`--size must be 64–${maximum}.`);
   return maxDimension;
@@ -93,7 +93,7 @@ export async function runReview(file: string, values: CommandOptions) {
   const candidateIsDefinition = isVideoDefinitionPath(file);
   if (!against || !output || !(candidateIsDefinition || /\.mp4$/i.test(file)))
     throw new UsageError(commandUsage('review'));
-  const maxDimension = reviewSize(values.size);
+  const maxDimension = reviewSize(values);
   await withCommandCancellation(async (signal) => {
     const params = await readParams(values.params, signal);
     const baselineParams = await readParams(values['against-params'], signal);
@@ -316,7 +316,7 @@ export async function runReview(file: string, values: CommandOptions) {
     });
     console.log(
       values.json
-        ? JSON.stringify(result, null, 2)
+        ? formatJson(result)
         : 'Review saved to ' + join(result.output, 'index.html'),
     );
   });
@@ -342,7 +342,7 @@ async function runSourceComparison(file: string, values: CommandOptions) {
       : from !== undefined || to !== undefined)
   )
     throw new UsageError(commandUsage('review'));
-  const maxDimension = reviewSize(values.size, 3840);
+  const maxDimension = reviewSize(values, 3840);
   await withCommandCancellation(async (signal) => {
     const reportPath = values['render-report'];
     const report =
@@ -436,7 +436,7 @@ async function runSourceComparison(file: string, values: CommandOptions) {
     });
     console.log(
       values.json
-        ? JSON.stringify(result, null, 2)
+        ? formatJson(result)
         : 'Source comparison saved to ' + join(result.output, 'index.html'),
     );
   });
@@ -455,18 +455,14 @@ export async function runRemix(file: string, values: CommandOptions) {
     const reportPath = values['render-report'] ?? deliveryReportPath(baseline);
     function blocked(reason: string) {
       console.log(
-        JSON.stringify(
-          {
-            event: 'picture-preflight',
-            baseline,
-            status: 'blocked',
-            checks: [],
-            reasons: [reason],
-            affectedRanges: [],
-          },
-          null,
-          2,
-        ),
+        formatJson({
+          event: 'picture-preflight',
+          baseline,
+          status: 'blocked',
+          checks: [],
+          reasons: [reason],
+          affectedRanges: [],
+        }),
       );
       process.exitCode = 1;
     }
@@ -523,7 +519,7 @@ export async function runRemix(file: string, values: CommandOptions) {
     );
     const preflight = { event: 'picture-preflight', ...decision };
     if (!pictureFrom || values.preflight) {
-      console.log(JSON.stringify(preflight, null, 2));
+      console.log(formatJson(preflight));
       if (!pictureFrom) process.exitCode = 1;
       return;
     }
@@ -547,7 +543,7 @@ export async function runRemix(file: string, values: CommandOptions) {
         preflight,
       }),
     );
-    if (values.json) console.log(JSON.stringify(result, null, 2));
+    if (values.json) console.log(formatJson(result));
     else {
       console.log(
         'Reused verified picture and saved the revised mix to ' + result.path,
@@ -672,13 +668,6 @@ function fullRenderFallback(
     destination =
       destination.slice(0, -ext.length) + `-full-${randomUUID()}` + ext;
   }
-  const args = [
-    'opencut',
-    'render',
-    quote(resolve(file)),
-    '--output',
-    quote(destination),
-  ];
   const options = {
     quality: settings?.quality,
     codec: settings?.codec,
@@ -700,20 +689,25 @@ function fullRenderFallback(
     'params',
     'scratch-budget-bytes',
     ...mixOptions.filter((key) => key !== 'mix-comparison'),
-    ...(Object.keys(
-      processingOptionTypes,
-    ) as (keyof typeof processingOptionTypes)[]),
+    ...processingOptions,
   ] as const;
-  for (const [key, value] of [
+  const optionsWithValues = [
     ...Object.entries(options),
     ...inputOptions.map((key) => [key, values[key]] as const),
-  ]) {
-    if (value !== undefined) args.push(`--${key}=${quote(String(value))}`);
-  }
-  if (settings?.burnSubtitles === false) args.push('--no-subtitles');
-  if (values['revision-evidence']) args.push('--revision-evidence');
-  if (values.json || values['revision-evidence']) args.push('--json');
-  return args.join(' ');
+  ];
+  return [
+    'opencut',
+    'render',
+    quote(resolve(file)),
+    '--output',
+    quote(destination),
+    ...optionsWithValues.flatMap(([key, value]) =>
+      value === undefined ? [] : [`--${key}=${quote(String(value))}`],
+    ),
+    ...(settings?.burnSubtitles === false ? ['--no-subtitles'] : []),
+    ...(values['revision-evidence'] ? ['--revision-evidence'] : []),
+    ...(values.json || values['revision-evidence'] ? ['--json'] : []),
+  ].join(' ');
 }
 
 export async function runPictureRevision(file: string, values: CommandOptions) {
@@ -844,11 +838,7 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
       ) {
         const blocked = plan.status === 'blocked';
         console.log(
-          JSON.stringify(
-            { ...plan, ...(blocked && { fallback: fallback() }) },
-            null,
-            2,
-          ),
+          formatJson({ ...plan, ...(blocked && { fallback: fallback() }) }),
         );
         if (blocked) process.exitCode = 1;
         return;
@@ -924,7 +914,7 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
           return { ...rendered, ...details };
         },
       );
-      if (values.json) console.log(JSON.stringify(result, null, 2));
+      if (values.json) console.log(formatJson(result));
       else {
         if ('revisionFallback' in result && result.revisionFallback) {
           const reason = result.revisionFallback.reasons.join(' ');
@@ -959,41 +949,37 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
         return;
       }
       console.log(
-        JSON.stringify(
-          {
-            baseline: resolve(baseline),
-            baselineReport,
-            reasons: [reason],
-            fallback: command,
-            ...(failedDuringRender
-              ? {
-                  event: 'picture-revision-failed',
-                  status: 'failed',
-                  fullRenderRequired: true,
-                  preflight: plan,
-                  ...(error instanceof PictureRevisionTimingError && {
-                    timing: error.details,
-                  }),
-                }
-              : {
-                  event: 'picture-revision-preflight',
-                  status: 'blocked',
-                  checks: [
-                    { check: 'baseline-delivery-report', status: 'failed' },
-                  ],
-                  pendingChecks: [],
-                  changedRanges: [],
-                  affectedRanges: [],
-                  encodeRanges: [],
-                  copyRanges: [],
-                  rangeEvidence: [],
-                  fullRenderRequired: true,
-                  audio: 'unavailable',
+        formatJson({
+          baseline: resolve(baseline),
+          baselineReport,
+          reasons: [reason],
+          fallback: command,
+          ...(failedDuringRender
+            ? {
+                event: 'picture-revision-failed',
+                status: 'failed',
+                fullRenderRequired: true,
+                preflight: plan,
+                ...(error instanceof PictureRevisionTimingError && {
+                  timing: error.details,
                 }),
-          },
-          null,
-          2,
-        ),
+              }
+            : {
+                event: 'picture-revision-preflight',
+                status: 'blocked',
+                checks: [
+                  { check: 'baseline-delivery-report', status: 'failed' },
+                ],
+                pendingChecks: [],
+                changedRanges: [],
+                affectedRanges: [],
+                encodeRanges: [],
+                copyRanges: [],
+                rangeEvidence: [],
+                fullRenderRequired: true,
+                audio: 'unavailable',
+              }),
+        }),
       );
     }
   });

@@ -303,7 +303,12 @@ impl PictureCompositor {
     }
 
     #[napi]
-    pub fn begin_group(&mut self, id: u32, style: GroupStyle, track: Option<String>) {
+    pub fn begin_group(
+        &mut self,
+        id: u32,
+        #[napi(ts_arg_type = "import('@opencut/shared').VisualGroup")] style: GroupStyle,
+        track: Option<String>,
+    ) {
         if self.group.is_none() {
             let content = format!("group{id}content");
             let matte = style.matte.as_ref().map(|_| format!("group{id}matte"));

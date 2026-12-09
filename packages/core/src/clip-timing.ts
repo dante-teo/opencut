@@ -9,6 +9,18 @@ import {
 } from './time.js';
 import type { FrameRate, RationalTime } from './time.js';
 
+/** FFprobe and saved source bounds have microsecond precision. */
+export function exceedsSourceDuration(
+  end: RationalTime,
+  duration: number | RationalTime,
+) {
+  const seconds =
+    typeof duration === 'number'
+      ? duration
+      : duration.numerator / duration.denominator;
+  return end.numerator / end.denominator > seconds + 0.000001;
+}
+
 export const clipSpeedSchema = frameRateSchema.refine(
   (speed) =>
     compareTimes(speed, { numerator: 1, denominator: 4 }) >= 0 &&
@@ -63,7 +75,7 @@ export function clipTimelineEnd(clip: ClipTiming): RationalTime {
 export function clipSourcePosition(
   clip: ClipTiming,
   timelineTime: RationalTime,
-) {
+): { numerator: bigint; denominator: bigint } {
   return mapPosition(
     timelineTime,
     clip.timelineStart,

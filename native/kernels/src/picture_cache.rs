@@ -7,6 +7,7 @@ use crate::{picture::FrameRange, timeline::Time};
 pub struct CachedRange {
     pub start_frame: i64,
     pub end_frame: i64,
+    #[napi(ts_type = "'reused' | 'rendered'")]
     pub status: String,
 }
 

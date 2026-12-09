@@ -45,48 +45,39 @@ export function transitionLayerGeometry(
 ) {
   const style = ramp.style;
   const incoming = ramp.direction === 'in';
-  let x = 0;
-  let y = 0;
-  let scale = 1;
-  let alpha = incoming ? progress : 1 - progress;
-  let clip = { left: 0, top: 0, right: width, bottom: height };
-  if (style?.kind === 'zoom')
-    scale += style.amount * (incoming ? 1 - progress : progress);
-  if (style?.kind === 'dip-to-color') alpha = Math.max(0, 2 * alpha - 1);
-  if (
-    style?.kind === 'push' ||
-    style?.kind === 'slide' ||
-    style?.kind === 'wipe'
-  ) {
-    const horizontal =
-      style.direction === 'left' || style.direction === 'right';
-    const positive = style.direction === 'right' || style.direction === 'down';
-    if (style.kind === 'push' || (style.kind === 'slide' && incoming)) {
-      const distance =
-        (positive ? 1 : -1) * (incoming ? progress - 1 : progress);
-      x = horizontal ? width * distance : 0;
-      y = horizontal ? 0 : height * distance;
-      alpha = 1;
-    } else {
-      const size = horizontal ? width : height;
-      const edge = Math.round(size * progress);
-      const boundary = positive ? edge : size - edge;
-      const takeFirst = positive === incoming;
-      clip = horizontal
-        ? {
-            left: takeFirst ? 0 : boundary,
-            top: 0,
-            right: takeFirst ? boundary : width,
-            bottom: height,
-          }
-        : {
-            left: 0,
-            top: takeFirst ? 0 : boundary,
-            right: width,
-            bottom: takeFirst ? boundary : height,
-          };
-      alpha = clip.right > clip.left && clip.bottom > clip.top ? 1 : 0;
-    }
+  const alpha = incoming ? progress : 1 - progress;
+  const canvas = { left: 0, top: 0, right: width, bottom: height };
+  const layer = { x: 0, y: 0, scale: 1, alpha, clip: canvas };
+  if (!style || style.kind === 'blur') return layer;
+  if (style.kind === 'zoom')
+    return {
+      ...layer,
+      scale: 1 + style.amount * (incoming ? 1 - progress : progress),
+    };
+  if (style.kind === 'dip-to-color')
+    return { ...layer, alpha: Math.max(0, 2 * alpha - 1) };
+
+  const horizontal = style.direction === 'left' || style.direction === 'right';
+  const positive = style.direction === 'right' || style.direction === 'down';
+  const size = horizontal ? width : height;
+  if (style.kind === 'push' || (style.kind === 'slide' && incoming)) {
+    const distance = (positive ? 1 : -1) * (incoming ? progress - 1 : progress);
+    return { ...layer, [horizontal ? 'x' : 'y']: size * distance, alpha: 1 };
   }
-  return { x, y, scale, alpha, clip };
+  const edge = Math.round(size * progress);
+  const boundary = positive ? edge : size - edge;
+  const side =
+    positive === incoming
+      ? horizontal
+        ? 'right'
+        : 'bottom'
+      : horizontal
+        ? 'left'
+        : 'top';
+  const clip = { ...canvas, [side]: boundary };
+  return {
+    ...layer,
+    clip,
+    alpha: clip.right > clip.left && clip.bottom > clip.top ? 1 : 0,
+  };
 }

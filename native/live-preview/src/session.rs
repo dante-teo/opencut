@@ -1,7 +1,7 @@
 use crate::{
     adapter::{self, Adapter, Event, Launch, Op, Output, Reply, Request},
     clip_decode::MediaAdmission,
-    model::{self, Failure, Kind, Media, PROTOCOL, Snapshot, Version},
+    model::{self, Failure, Kind, Media, PROTOCOL, PublishedSnapshot, Snapshot, Version},
     revision_diff,
 };
 use opencut_source_watch::{self as watch, FileWatch, Inputs};
@@ -247,7 +247,7 @@ enum AdapterState {
 pub struct Session {
     launch: Launch,
     snapshot: Snapshot,
-    updates: channel::Sender<Arc<Snapshot>>,
+    updates: channel::Sender<Arc<PublishedSnapshot>>,
     resources: Resources,
     admission: Arc<MediaAdmission>,
     background_after: Instant,
@@ -273,7 +273,7 @@ pub struct Session {
 }
 
 pub struct Service {
-    pub updates: channel::Receiver<Arc<Snapshot>>,
+    pub updates: channel::Receiver<Arc<PublishedSnapshot>>,
     pub resources: Resources,
     pub admission: Arc<MediaAdmission>,
     pub controls: mpsc::Sender<Control>,
@@ -314,7 +314,7 @@ impl Session {
             last_good: None,
             error: None,
         };
-        let (updates, _) = channel::channel(Arc::new(snapshot.clone()));
+        let (updates, _) = channel::channel(snapshot.publication());
         let (notify, changes) = mpsc::channel(1);
         let stamps = paths
             .into_iter()
@@ -412,7 +412,7 @@ impl Session {
     }
 
     fn publish(&self) {
-        self.updates.send_replace(Arc::new(self.snapshot.clone()));
+        self.updates.send_replace(self.snapshot.publication());
     }
 
     fn report(&mut self, generation: u64, message: String, retryable: bool) {
@@ -880,10 +880,13 @@ impl Session {
         let old = self.snapshot.last_good.as_ref();
         Version {
             generation,
-            diff: revision_diff::diff(old.map(|version| &version.timeline), &timeline),
+            diff: Arc::new(revision_diff::diff(
+                old.map(|version| version.timeline.as_ref()),
+                &timeline,
+            )),
             base_generation: old.map(|version| version.generation),
             revision,
-            timeline,
+            timeline: Arc::new(timeline),
             full: None,
         }
     }
@@ -1728,7 +1731,8 @@ mod tests {
         let (mut session, _) = Session::new(launch, vec![], "test".into()).unwrap();
         resolve_revision(&mut session, 1);
         let old = session.revisions.get_mut(&1).unwrap();
-        old.version.timeline.tracks.push(model::Track {
+        let timeline = Arc::make_mut(&mut old.version.timeline);
+        timeline.tracks.push(model::Track {
             id: "picture".into(),
             name: "Picture".into(),
             kind: "video".into(),

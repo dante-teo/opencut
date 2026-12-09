@@ -1,6 +1,5 @@
-import { createOutputScratch } from '@opencut/media';
-import { constants } from 'node:fs';
-import { link, open, realpath, rm, writeFile } from 'node:fs/promises';
+import { publishNewText, readBoundedFile } from '@opencut/media';
+import { realpath } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import {
   convertJsonVideoDefinition,
@@ -27,58 +26,31 @@ export async function runConvert(file: string, json: boolean | undefined) {
       dirname(input),
       filename === packageEntryName ? stem + '.converted' + suffix : filename,
     );
-    const handle = await open(input, constants.O_RDONLY | constants.O_NONBLOCK);
-    let source: string;
-    try {
-      const info = await handle.stat();
-      if (!info.isFile() || info.size > maxBytes)
-        throw new VideoDefinitionError(
-          'Choose a regular JSON file up to 8 MiB.',
-        );
-      const bytes = Buffer.alloc(info.size + 1);
-      let length = 0;
-      while (length < bytes.length) {
-        signal.throwIfAborted();
-        const { bytesRead } = await handle.read(bytes, {
-          offset: length,
-          position: length,
-        });
-        if (bytesRead === 0) break;
-        length += bytesRead;
-      }
-      if (
-        length !== info.size ||
-        (await handle.stat()).mtimeMs !== info.mtimeMs
-      )
-        throw new VideoDefinitionError(
+    const bytes = await readBoundedFile(input, {
+      maxBytes,
+      signal,
+      checkModificationTime: true,
+      invalidFile: () =>
+        new VideoDefinitionError('Choose a regular JSON file up to 8 MiB.'),
+      changedFile: () =>
+        new VideoDefinitionError(
           'The JSON file changed while reading. Retry the conversion.',
-        );
-      source = new TextDecoder('utf-8', { fatal: true }).decode(
-        bytes.subarray(0, length),
-      );
-    } finally {
-      await handle.close();
-    }
-
+        ),
+    });
+    const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     const converted = convertJsonVideoDefinition(source);
-    const temporary = await createOutputScratch(
-      dirname(path),
-      'opencut-convert-',
-    );
-    try {
-      const staged = join(temporary, 'definition');
-      await writeFile(staged, converted, { flag: 'wx', signal, flush: true });
-      signal.throwIfAborted();
-      await link(staged, path).catch((cause: NodeJS.ErrnoException) => {
-        if (cause.code !== 'EEXIST') throw cause;
-        throw new VideoDefinitionError(
-          `Conversion destination '${path}' already exists.`,
-          { cause },
-        );
-      });
-    } finally {
-      await rm(temporary, { recursive: true, force: true });
-    }
+    await publishNewText(path, converted, {
+      prefix: 'opencut-convert-',
+      signal,
+      flush: true,
+      linkError: (cause) =>
+        cause.code === 'EEXIST'
+          ? new VideoDefinitionError(
+              `Conversion destination '${path}' already exists.`,
+              { cause },
+            )
+          : cause,
+    });
 
     console.log(json ? JSON.stringify({ path }) : `Saved ${path}`);
   });

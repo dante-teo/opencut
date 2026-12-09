@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { professionalMixSchema } from './professional-mix.js';
-import type { Project } from './project.js';
+import type { MediaAsset, Project } from './project.js';
 
 const trackId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/);
 
@@ -45,9 +45,17 @@ export function describeMusicComparison(project: Project) {
   if (!musicComparison) return;
   const assets = new Map(project.assets.map((asset) => [asset.id, asset]));
   const uses = new Map<string, number>();
-  for (const { assetId } of project.clips) {
+  const sourcesByTrack = new Map(
+    musicComparison.candidates.map(
+      ({ trackId }) => [trackId, new Map<string, MediaAsset>()] as const,
+    ),
+  );
+  for (const { trackId, assetId } of project.clips) {
     const asset = assetId && assets.get(assetId);
-    if (asset) uses.set(asset.file.path, (uses.get(asset.file.path) ?? 0) + 1);
+    if (!asset) continue;
+    const path = asset.file.path;
+    uses.set(path, (uses.get(path) ?? 0) + 1);
+    sourcesByTrack.get(trackId)?.set(path, asset);
   }
   return {
     selected: musicComparison.selected,
@@ -55,15 +63,7 @@ export function describeMusicComparison(project: Project) {
     candidates: musicComparison.candidates.map(
       ({ trackId, previouslyUsedIn }) => {
         const track = project.tracks.find(({ id }) => id === trackId)!;
-        const sources = new Map<
-          string,
-          NonNullable<ReturnType<typeof assets.get>>
-        >();
-        for (const clip of project.clips) {
-          const asset = clip.assetId && assets.get(clip.assetId);
-          if (asset && clip.trackId === trackId)
-            sources.set(asset.file.path, asset);
-        }
+        const sources = sourcesByTrack.get(trackId)!;
         return {
           trackId,
           name: track.name,

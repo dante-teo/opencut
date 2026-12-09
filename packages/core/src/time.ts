@@ -1,4 +1,4 @@
-import { nativeKernels } from '@opencut/media/native-kernels';
+import { timeDifferenceNumerator } from '@opencut/shared';
 import { z } from 'zod';
 
 const natural = z.int().nonnegative();
@@ -18,11 +18,26 @@ export const frameRateSchema = z.strictObject({
 export type RationalTime = z.infer<typeof timeSchema>;
 export type FrameRate = z.infer<typeof frameRateSchema>;
 
+export function authoredFrameRate(rate: number | FrameRate): FrameRate {
+  return typeof rate === 'number' ? { numerator: rate, denominator: 1 } : rate;
+}
+
 /** Cross-multiply with wide integers to compare large rational components exactly. */
 export function compareTimes(a: RationalTime, b: RationalTime): -1 | 0 | 1 {
   timeSchema.parse(a);
   timeSchema.parse(b);
-  return nativeKernels().compareTimelineTimes(a, b);
+  return compareValidatedTimes(a, b);
+}
+
+export function compareValidatedTimes(
+  a: RationalTime,
+  b: RationalTime,
+): -1 | 0 | 1 {
+  const delta =
+    a.denominator === b.denominator
+      ? a.numerator - b.numerator
+      : timeDifferenceNumerator(a, b);
+  return delta < 0 ? -1 : delta > 0 ? 1 : 0;
 }
 
 /** Zero-based frame boundary in seconds, including fractional rates such as 30000/1001. */
@@ -70,9 +85,15 @@ export function addTimes(a: RationalTime, b: RationalTime): RationalTime {
 export function subtractTimes(a: RationalTime, b: RationalTime): RationalTime {
   timeSchema.parse(a);
   timeSchema.parse(b);
+  return subtractValidatedTimes(a, b);
+}
+
+export function subtractValidatedTimes(
+  a: RationalTime,
+  b: RationalTime,
+): RationalTime {
   return rationalTime(
-    BigInt(a.numerator) * BigInt(b.denominator) -
-      BigInt(b.numerator) * BigInt(a.denominator),
+    timeDifferenceNumerator(a, b),
     BigInt(a.denominator) * BigInt(b.denominator),
   );
 }

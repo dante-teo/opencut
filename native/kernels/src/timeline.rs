@@ -111,7 +111,7 @@ pub fn plan_clip_frames(
     })
 }
 
-#[napi]
+#[napi(ts_return_type = "-1 | 0 | 1")]
 pub fn compare_timeline_times(left: Time, right: Time) -> i32 {
     match left.compare(right) {
         std::cmp::Ordering::Less => -1,
@@ -177,11 +177,14 @@ pub struct ClipInterval {
 pub struct SubtitleTimingCheck {
     pub cue: u32,
     pub after_canvas: bool,
+    #[napi(ts_type = "'invalid_range' | 'time_overflow'")]
     pub problem: Option<String>,
     pub duration: Option<Time>,
 }
 
-#[napi]
+#[napi(
+    ts_args_type = "cues: readonly ClipInterval[], declaredEnd: Time | undefined, wordCues: readonly number[]"
+)]
 pub fn check_subtitle_timing(
     cues: Vec<ClipInterval>,
     declared_end: Option<Time>,
@@ -228,11 +231,8 @@ fn subtitle_duration(start: Time, end: Time) -> Option<Time> {
     let n = i128::from(end.numerator) * i128::from(start.denominator)
         - i128::from(start.numerator) * i128::from(end.denominator);
     let d = i128::from(start.denominator) * i128::from(end.denominator);
-    let (mut a, mut b) = (n, d);
-    while b != 0 {
-        (a, b) = (b, a % b);
-    }
-    let (n, d) = (n / a, d / a);
+    let divisor = num_integer::gcd(n, d);
+    let (n, d) = (n / divisor, d / divisor);
     (n <= MAX_SAFE && d <= MAX_SAFE).then_some(Time {
         numerator: n as i64,
         denominator: d as i64,
@@ -246,7 +246,7 @@ pub struct SubtitlePlacement {
     pub lane: u32,
 }
 
-#[napi]
+#[napi(ts_args_type = "cues: readonly ClipInterval[]")]
 pub fn place_subtitle_cues(cues: Vec<ClipInterval>) -> Result<Vec<SubtitlePlacement>> {
     subtitle_placements(&cues)
 }

@@ -1,5 +1,5 @@
-import { graphicNodeTime, sampleMotion } from '@opencut/shared';
-import type { AnimatedNumber, GraphicSceneNode } from '@opencut/shared';
+import { blendModes, graphicNodeTime, sceneNumberAt } from '@opencut/shared';
+import type { GraphicSceneNode } from '@opencut/shared';
 import { clipSourceTime } from './clip-timing.js';
 import { frameTime } from './time.js';
 import { transitionStyleSchema } from './transitions.js';
@@ -15,7 +15,7 @@ import {
   graphicTemplates,
 } from './video-graphics-contract.js';
 import { graphicFrameSamples } from './graphic-sampling.js';
-import type { CompiledVideo } from './video-compiler.js';
+import { compiledExecutionPlan, type CompiledVideo } from './video-compiler.js';
 
 export const videoGraphicsCapabilities = {
   version: 1,
@@ -70,7 +70,7 @@ export const videoGraphicsCapabilities = {
     scope: 'visual-track-group',
     maxGroups: 8,
     maxTracksPerGroup: 8,
-    blendModes: ['normal', 'multiply', 'screen', 'overlay'],
+    blendModes,
     matte: 'alpha',
     backdropBlur: true,
   },
@@ -124,35 +124,26 @@ function inspectNodeBounds(
   time: number,
   parent?: string,
 ): InspectedTextBox[] {
-  const result: InspectedTextBox[] = [];
-  for (const node of nodes) {
+  return nodes.flatMap((node) => {
     const local = graphicNodeTime(time, node.timing);
-    if (local === undefined) continue;
-    if (node.type === 'group') {
-      result.push(...inspectNodeBounds(node.children, local, node.id));
-      continue;
-    }
-    if (node.type !== 'text') continue;
-    const number = (value: AnimatedNumber, min: number, max: number) =>
-      Math.max(
-        min,
-        Math.min(
-          max,
-          typeof value === 'number' ? value : sampleMotion(value, local),
-        ),
-      );
-    result.push({
-      id: node.id,
-      ...(parent && { parent }),
-      time: local,
-      x: number(node.x ?? 0, -32768, 32768),
-      y: number(node.y ?? 0, -32768, 32768),
-      width: number(node.width, 0, 8192),
-      height: number(node.height, 0, 8192),
-      overflow: node.overflow ?? 'clip',
-    });
-  }
-  return result;
+    if (local === undefined) return [];
+    if (node.type === 'group')
+      return inspectNodeBounds(node.children, local, node.id);
+    if (node.type !== 'text') return [];
+    const number = sceneNumberAt(local);
+    return [
+      {
+        id: node.id,
+        ...(parent && { parent }),
+        time: local,
+        x: number(node.x ?? 0),
+        y: number(node.y ?? 0),
+        width: number(node.width, 0, 8192),
+        height: number(node.height, 0, 8192),
+        overflow: node.overflow ?? 'clip',
+      },
+    ];
+  });
 }
 
 /** Resolve graphic sources at a project frame without starting the renderer. */
@@ -161,7 +152,7 @@ export async function inspectGraphicFrames(
   frame: number,
 ) {
   const { frameRate, visualClips, visualTransitions } =
-    await video.resolveRender();
+    await compiledExecutionPlan(video);
   const active = ({
     timelineStartFrame,
     frameCount,
@@ -212,8 +203,10 @@ export async function inspectGraphicFrames(
         dependencyKey: graphic.key,
         width: graphic.width,
         height: graphic.height,
-        ...(graphic.motionBlur && { motionBlur: graphic.motionBlur }),
-        ...(graphic.audioAnalysis && { audioAnalysis: graphic.audioAnalysis }),
+        ...(graphic.motionBlur && { motionBlur: { ...graphic.motionBlur } }),
+        ...(graphic.audioAnalysis && {
+          audioAnalysis: structuredClone(graphic.audioAnalysis),
+        }),
         ...(graphic.mediaFrames && {
           mediaFrames: Object.keys(graphic.mediaFrames),
         }),

@@ -1,0 +1,12 @@
+{
+  "index.html": "text/html; charset=utf-8",
+  "style.css": "text/css; charset=utf-8",
+  "opencut-icon.png": "image/png",
+  "app.js": "text/javascript; charset=utf-8",
+  "protocol.js": "text/javascript; charset=utf-8",
+  "timeline.js": "text/javascript; charset=utf-8",
+  "timeline-layout.js": "text/javascript; charset=utf-8",
+  "timeline-media.js": "text/javascript; charset=utf-8",
+  "timeline-motion.js": "text/javascript; charset=utf-8",
+  "timeline-effects.js": "text/javascript; charset=utf-8"
+}

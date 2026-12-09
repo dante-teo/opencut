@@ -316,6 +316,36 @@ console.log(JSON.stringify(rows));
     return [json.loads(subprocess.check_output(["node", str(script)])) for _ in range(runs)]
 
 
+def layout_benchmark(entry, work, runs):
+    write_definition(work / "layout.video.ts", {
+        "canvas": {"width": 320, "height": 180, "frameRate": 60, "durationFrames": 36000},
+        "tracks": [{"type": "text", "clips": [
+            {"id": "title", "at": 0, "duration": 36000, "text": {"content": "OpenCut", "fontSize": 24}},
+        ]}],
+        "layoutAssertions": [{"id": "inside", "kind": "inside", "target": {"clip": "title"}}],
+    })
+    script = work / "layout.mjs"
+    script.write_text("""
+import assert from 'node:assert/strict';
+import { compileVideo, inspectVideoLayout } from """ + benchmark_module(entry, "sdk") + """;
+const video = await compileVideo('layout.video.ts');
+const samples = [];
+for (let i = 0; i < 11; i++) {
+  const start = performance.now();
+  const { ok, checks: [check] } = await inspectVideoLayout(video);
+  samples.push(performance.now() - start);
+  assert.ok(ok);
+  assert.deepEqual([check.frame, check.framesChecked, check.deviationPixels], [0, 36000, 0]);
+}
+console.log(JSON.stringify(samples));
+""", encoding="utf-8")
+    rows = []
+    for _ in range(runs):
+        samples = json.loads(subprocess.check_output(["node", str(script)]))
+        rows.append({"firstMs": samples[0], "warmMedianMs": statistics.median(samples[1:])})
+    return rows
+
+
 def timeline_sample_benchmark(entry, work, runs):
     make_maximum_timeline(work)
     script = work / "timeline-sample.mjs"
@@ -920,7 +950,7 @@ def benchmark(entry, repeats, work, cases):
                 raise RuntimeError(f"Render cancellation did not stop cleanly: {result}")
             rows.setdefault("render-cancellation", []).append(result)
     for case, measure in (("authoring", authoring_benchmark), ("planning", planning_benchmark),
-                          ("timeline-samples", timeline_sample_benchmark), ("live-timeline", live_timeline_benchmark),
+                          ("layout", layout_benchmark), ("timeline-samples", timeline_sample_benchmark), ("live-timeline", live_timeline_benchmark),
                           ("embedded", embedded_benchmark),
                           ("picture-selection", picture_selection_benchmark)):
         if case in cases:
@@ -949,7 +979,7 @@ def benchmark(entry, repeats, work, cases):
                  "watch-decodes.video.ts", "watch-source-queue.video.ts", "preview-4k.mp4", "preview-tone.wav",
                  "recipe-passthrough.py", "recipe-pipe.mjs",
                  "asset-probes.video.ts", "source-00.mp4",
-                 "authoring.video.ts", "local.ts", "maximum.video.ts", "embedded.mp4"):
+                 "authoring.video.ts", "local.ts", "maximum.video.ts", "layout.video.ts", "embedded.mp4"):
         file = work / name
         if file.is_file():
             with file.open("rb") as source:
@@ -969,7 +999,7 @@ def main():
     parser.add_argument("--cli", type=Path, default=ROOT / "apps/cli/dist/index.js")
     parser.add_argument("--source-revision", help="Git commit of a CLI built from a source archive.")
     parser.add_argument("--runs", type=int, default=3)
-    parser.add_argument("--case", action="append", choices=(*CASES, "timeline-samples", "live-timeline", "watch-idle", "watch-decodes", "watch-source-queue",
+    parser.add_argument("--case", action="append", choices=(*CASES, "layout", "timeline-samples", "live-timeline", "watch-idle", "watch-decodes", "watch-source-queue",
                         "render-process-starts", "render-cancellation", "held-transform", "held-overlay",
                         "portrait-render", "codec-waits", "asset-probes", "rotated-video", "animated-video", "recipe-pipe"),
                         help="Select a workload. Repeat to run several (default: core workloads).")

@@ -1,9 +1,11 @@
+import { concurrentMap } from './concurrent-map.js';
 import { lstat, mkdir, realpath } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import {
   MediaError,
   hostRenderResources,
+  ifPresent,
   sampleMemoryPressure,
   withRenderBudget,
 } from '@opencut/media';
@@ -239,24 +241,11 @@ export async function batchRenderVideo(
   const directory = signal.aborted
     ? await realpath(outputDirectory).catch(() => resolve(outputDirectory))
     : await realpath(outputDirectory);
-  const results: VideoVariantResult[] = [];
-  const jobs = plan.entries();
-  await Promise.all(
-    Array.from({ length: concurrency }, async () => {
-      for (const [index, variant] of jobs) {
-        const result = await withRenderBudget(limits, () =>
-          runVariant(variant),
-        );
-        results[index] = result;
-        emit({
-          id: result.id,
-          output: result.output,
-          status: 'finished',
-          result,
-        });
-      }
-    }),
-  );
+  const results = await concurrentMap(plan, concurrency, async (variant) => {
+    const result = await withRenderBudget(limits, () => runVariant(variant));
+    emit({ id: result.id, output: result.output, status: 'finished', result });
+    return result;
+  });
   if (progressError) throw progressError.cause;
   return {
     ok: results.every(({ status }) => status === 'completed'),
@@ -353,14 +342,8 @@ export async function batchRenderVideo(
 }
 
 async function checkOutput(output: string) {
-  try {
-    await lstat(output);
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
-      return;
-    throw error;
-  }
-  throw new MediaError(
-    `Refusing to overwrite existing batch output '${output}'.`,
-  );
+  if (await ifPresent(lstat(output)))
+    throw new MediaError(
+      `Refusing to overwrite existing batch output '${output}'.`,
+    );
 }

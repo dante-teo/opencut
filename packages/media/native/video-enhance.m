@@ -1,18 +1,10 @@
 #include "pixel-transfer.h"
-#include <stdio.h>
+#include "worker-input.h"
 #include <string.h>
-#import <Foundation/Foundation.h>
-#import <VideoToolbox/VideoToolbox.h>
-#import <VideoToolbox/VTFrameProcessor_LowLatencySuperResolutionScaler.h>
-#import <VideoToolbox/VTFrameProcessor_TemporalNoiseFilter.h>
+#import "video-toolbox.h"
 
-static void fail(NSString *message) __attribute__((noreturn));
-static void fail(NSString *message) {
-    fprintf(stderr, "%s\n", message.UTF8String);
-    exit(EXIT_FAILURE);
-}
+NSString *const workerName = @"enhancement";
 
-static const OSType NV12 = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
 static const OSType RGBAHalf = kCVPixelFormatType_64RGBAHalf;
 
 typedef NS_ENUM(int, Mode) { Fast, Video, Noise };
@@ -24,61 +16,24 @@ typedef struct {
     Mode mode;
 } Options;
 
-static int64_t integer(const char *text, int64_t maximum) {
-    char *end;
-    errno = 0;
-    long long value = strtoll(text, &end, 10);
-    if (errno || end == text || *end || value < 1 || value > maximum)
-        fail(@"Invalid enhancement worker integer.");
-    return value;
-}
-
-static double number(const char *text, double minimum, double maximum) {
-    char *end;
-    double value = strtod(text, &end);
-    if (end == text || *end || !isfinite(value) || value < minimum || value > maximum)
-        fail(@"Invalid enhancement worker number.");
-    return value;
-}
-
 API_AVAILABLE(macos(26.0))
 static id<VTFrameProcessorConfiguration> configuration(Options options) {
     int width = options.width, height = options.height;
-    switch (options.mode) {
-        case Fast:
-            if (!VTLowLatencySuperResolutionScalerConfiguration.isSupported)
-                fail(@"VideoToolbox low-latency super-resolution is unsupported on this Mac. Check opencut system inspect.");
-            if (![[VTLowLatencySuperResolutionScalerConfiguration supportedScaleFactorsForFrameWidth:width
-                frameHeight:height] containsObject:@(options.scale)])
-                fail([NSString stringWithFormat:@"VideoToolbox does not support %dx%d at %.1f× in the fast preset. Run opencut system inspect --json or explicitly select the quality profile.", width, height, options.scale]);
-            return [[VTLowLatencySuperResolutionScalerConfiguration alloc]
-                initWithFrameWidth:width frameHeight:height scaleFactor:options.scale];
-        case Video: {
-            if (!VTSuperResolutionScalerConfiguration.isSupported)
-                fail(@"VideoToolbox video super-resolution is unsupported on this Mac. Check opencut system inspect.");
-            VTSuperResolutionScalerConfiguration *config = [[VTSuperResolutionScalerConfiguration alloc]
-                initWithFrameWidth:width frameHeight:height scaleFactor:(NSInteger)options.scale
-                inputType:VTSuperResolutionScalerConfigurationInputTypeVideo usePrecomputedFlow:NO
-                qualityPrioritization:VTSuperResolutionScalerConfigurationQualityPrioritizationNormal
-                revision:VTSuperResolutionScalerConfigurationRevision1];
-            if (config) {
-                switch (config.configurationModelStatus) {
-                    case VTSuperResolutionScalerConfigurationModelStatusDownloadRequired:
-                        fail(@"The Apple video super-resolution model requires a download. Check model availability with opencut system inspect.");
-                    case VTSuperResolutionScalerConfigurationModelStatusDownloading:
-                        fail(@"The Apple video super-resolution model is still downloading. Retry when it is ready.");
-                    case VTSuperResolutionScalerConfigurationModelStatusReady:
-                        break;
-                }
-            }
-            return config;
-        }
-        case Noise:
-            if (!VTTemporalNoiseFilterConfiguration.isSupported)
-                fail(@"VideoToolbox temporal denoising is unsupported on this Mac. Check opencut system inspect.");
-            return [[VTTemporalNoiseFilterConfiguration alloc]
-                initWithFrameWidth:width frameHeight:height sourcePixelFormat:NV12];
+    NSString *effect = options.mode == Fast ? LLSR : options.mode == Video ? SR : TN;
+    if (!supports(effect)) {
+        NSString *name = options.mode == Fast ? @"low-latency super-resolution" :
+            options.mode == Video ? @"video super-resolution" : @"temporal denoising";
+        fail([NSString stringWithFormat:@"VideoToolbox %@ is unsupported on this Mac. Check opencut system inspect.", name]);
     }
+    if (options.mode == Fast && ![scales(effect, width, height) containsObject:@(options.scale)])
+        fail([NSString stringWithFormat:@"VideoToolbox does not support %dx%d at %.1f× in the fast preset. Run opencut system inspect --json or explicitly select the quality profile.", width, height, options.scale]);
+    id<VTFrameProcessorConfiguration> config = configure(effect, width, height, options.scale);
+    NSString *status = modelStatus(config);
+    if ([status isEqual:@"download-required"])
+        fail(@"The Apple video super-resolution model requires a download. Check model availability with opencut system inspect.");
+    if ([status isEqual:@"downloading"])
+        fail(@"The Apple video super-resolution model is still downloading. Retry when it is ready.");
+    return config;
 }
 
 API_AVAILABLE(macos(26.0))
@@ -118,23 +73,14 @@ static VTFrameProcessorFrame *makeFrame(CVPixelBufferPoolRef pool, CMTime pts) {
 API_AVAILABLE(macos(26.0))
 static InputFrame *readFrame(FILE *timing, int64_t index, Options options, int64_t *origin,
                              CVPixelBufferPoolRef pool, uint8_t *scratch) {
-    char line[256];
-    if (!fgets(line, sizeof(line), timing)) {
-        if (ferror(timing)) fail(@"Cannot read decoded enhancement frame timing.");
-        return nil;
-    }
-    long long frame, pts;
-    double score;
-    if (sscanf(line, "frame:%lld pts:%lld", &frame, &pts) != 2 || frame != index ||
-        !fgets(line, sizeof(line), timing) ||
-        sscanf(line, "lavfi.scd.score=%lf", &score) != 1 || !isfinite(score))
-        fail(@"Decoded enhancement frame timing or scene scores are missing.");
-    if (index == 0) *origin = pts;
+    FrameTiming decoded;
+    if (!readTiming(timing, index, &decoded, @" enhancement")) return nil;
+    if (index == 0) *origin = decoded.pts;
     double expected = (double)index * options.frameTicks * 1000000 / options.clock;
-    if (index >= options.count || fabs((double)pts - *origin - expected) > options.rounding)
+    if (index >= options.count || fabs((double)decoded.pts - *origin - expected) > options.rounding)
         fail(@"AI enhancement needs a constant frame cadence. Convert variable-rate input with a frameRate recipe first.");
     InputFrame *input = [InputFrame new];
-    input.cut = score >= 8;
+    input.cut = decoded.score >= 8;
     input.frame = makeFrame(pool, CMTimeMake(index * options.frameTicks, options.clock));
     transferPixels(stdin, input.frame.buffer, ReadPixels, scratch);
     return input;
@@ -257,15 +203,15 @@ int main(int argc, const char **argv) {
             else if (!strcmp(argv[1], "noise")) mode = Noise;
             else fail(@"Unknown VideoToolbox enhancement mode.");
             Options options = {
-                .width = (int)integer(argv[2], 16384),
-                .height = (int)integer(argv[3], 16384),
-                .scale = number(argv[4], 1, 4),
-                .count = integer(argv[5], INT64_MAX / 1000000),
-                .clock = (int)integer(argv[6], 1000000),
-                .frameTicks = (int)integer(argv[7], 1000000),
-                .rounding = number(argv[8], 1, 2001),
-                .strength = number(argv[9], 0, 1),
-                .frameBudget = (int)integer(argv[10], 256),
+                .width = (int)integer(argv[2], 1, 16384),
+                .height = (int)integer(argv[3], 1, 16384),
+                .scale = parseDecimal(argv[4], 1, 4),
+                .count = integer(argv[5], 1, INT64_MAX / 1000000),
+                .clock = (int)integer(argv[6], 1, 1000000),
+                .frameTicks = (int)integer(argv[7], 1, 1000000),
+                .rounding = parseDecimal(argv[8], 1, 2001),
+                .strength = parseDecimal(argv[9], 0, 1),
+                .frameBudget = (int)integer(argv[10], 1, 256),
                 .mode = mode,
             };
             enhance(options, argc == 12 ? argv[11] : NULL);

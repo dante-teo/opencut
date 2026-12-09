@@ -1,4 +1,4 @@
-import manifest from '../package.json' with { type: 'json' };
+export * from './application-info.js';
 export {
   ProjectFormatError,
   createProject,
@@ -36,16 +36,6 @@ export {
 export { resolveTransition, transitionOwner } from './transitions.js';
 export type { Transition, TransitionInput } from './transitions.js';
 export type { ClipSpeed } from './clip-timing.js';
-
-/** Shared application identity. */
-export interface ApplicationInfo {
-  readonly name: string;
-  readonly version: string;
-}
-
-export function getApplicationInfo(): ApplicationInfo {
-  return { name: 'OpenCut', version: manifest.version };
-}
 
 export type { TextLayer } from '@opencut/shared';
 
@@ -96,14 +86,8 @@ export {
   previewSheetSchema,
 } from './inspection.js';
 
-export {
-  SubtitleError,
-  parseSubtitles,
-  serializeSubtitles,
-  subtitleFormat,
-  parseSubtitleTime,
-} from './subtitle-formats.js';
-export type { SubtitleFormat } from './subtitle-formats.js';
+export * from './subtitle-formats.js';
+
 export {
   effectiveSubtitleStyle,
   sortSubtitleCues,

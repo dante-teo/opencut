@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { MediaError, renderDiskUsage } from '@opencut/media';
-import { getApplicationInfo } from './index.js';
+import { getApplicationInfo } from './application-info.js';
 import { describeProjectContactTimeline } from './contact-timeline.js';
 import type { CompiledVideo } from './video-compiler.js';
 import type { FileFingerprint } from './video-integrity.js';

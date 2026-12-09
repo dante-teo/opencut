@@ -34,7 +34,7 @@ import {
   syncPath,
   writeCheckpoint,
 } from './video-integrity.js';
-import { videoInputIdentity } from './video-input.js';
+import { assertSourceIdentity, videoInputIdentity } from './video-input.js';
 import type { VideoInput } from './video-input.js';
 import type {
   CompilationOptions,
@@ -385,14 +385,7 @@ async function compileCheckpoint(
         return checkpoint('compiling');
       });
       for (const [input, identity] of identities) {
-        const observed = videoInputIdentity(input);
-        if (observed !== identity)
-          throw new SourceChangedError(
-            input,
-            'compilation',
-            identity,
-            observed,
-          );
+        assertSourceIdentity(input, identity, 'compilation');
       }
       await checkpoint('compiled', { frameCount: video.frameCount });
       checkpoints.set(video, build);

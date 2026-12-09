@@ -1,7 +1,7 @@
 use napi::bindgen_prelude::{Buffer, Error, Result, Status};
 use napi_derive::napi;
 
-#[napi]
+#[napi(ts_return_type = "'hdr' | 'wide-gamut' | null")]
 pub fn picture_color_issue(
     has_hdr_metadata: bool,
     transfer: Option<String>,

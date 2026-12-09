@@ -1,6 +1,6 @@
 import { videoMixEditSchema } from '@opencut/core/video';
 import type { CommandOptions } from './commands.js';
-import { readJsonArgument } from './json-argument.js';
+import { optionalJsonReader } from './json-argument.js';
 import { UsageError } from './usage.js';
 
 export async function readMixControls(
@@ -27,15 +27,9 @@ export async function readMixControls(
     throw new UsageError('--music-loudness must be matched or authored.');
   if (audioMixCacheDirectory !== undefined && !audioMixCacheDirectory.trim())
     throw new UsageError('--mix-cache requires a directory.');
-  const path = values['mix-settings'];
-  const audioMixEdit =
-    path === undefined
-      ? undefined
-      : videoMixEditSchema.parse(
-          await readJsonArgument('mix-settings', path, signal),
-        );
+  const read = optionalJsonReader(values, signal);
   return {
-    audioMixEdit,
+    audioMixEdit: await read('mix-settings', videoMixEditSchema),
     musicSelection:
       candidate === undefined && loudness === undefined
         ? undefined

@@ -6,7 +6,6 @@ import {
   audioSourceDuration,
   orientedSource,
   resolveSourceWindow,
-  SourceChangedError,
   videoSourceDuration,
   validateEmbeddedFont,
   validateSubtitleBurnIn,
@@ -21,15 +20,17 @@ import { compileVideoAssets, readEmbeddedFont } from './video-assets.js';
 import type { CompiledVideoAsset, VideoAssetOptions } from './video-assets.js';
 import { validateDeclaredProject, validateProject } from './project.js';
 import type { MediaAsset, Project, TimelineClip } from './project.js';
-import { bindRenderSources } from './render-sources.js';
-import { planValidatedProjectRender } from './render-plan.js';
+import {
+  bindRenderSources,
+  planValidatedProjectRender,
+} from './render-plan.js';
 import {
   createResolvedTimelineEvaluator,
   evaluateTimeline,
   resolveValidatedTimeline,
 } from './evaluation.js';
-import { clipTimelineEnd } from './clip-timing.js';
-import { frameTime, rationalTime } from './time.js';
+import { clipTimelineEnd, exceedsSourceDuration } from './clip-timing.js';
+import { authoredFrameRate, frameTime, rationalTime } from './time.js';
 import type { FrameRate, RationalTime } from './time.js';
 import {
   definitionLoadError,
@@ -39,9 +40,13 @@ import type {
   ParsedVideoDefinition,
   VideoDefinition,
 } from './video-definition.js';
-import { identifyVideoInput, videoInputIdentity } from './video-input.js';
+import {
+  assertSourceIdentity,
+  identifyVideoInput,
+  videoInputIdentity,
+} from './video-input.js';
 import type { RecordVideoInput, VideoInput } from './video-input.js';
-import { graphicLayer } from './video-graphics.js';
+import { describeGraphicAsset, graphicLayer } from './video-graphics.js';
 import { graphicFrameIndex } from './video-graphics-contract.js';
 import type { CompiledGraphics } from './video-graphics.js';
 import type { VideoBuild } from './video-files.js';
@@ -202,14 +207,11 @@ export async function compileDefinition(
   );
   const checkInputs = (quality: RenderQuality) => {
     for (const [file, identity] of profileIdentities) {
-      const observed = videoInputIdentity(file);
-      if (observed !== identity)
-        throw new SourceChangedError(
-          file,
-          `input check for ${quality} compilation`,
-          identity,
-          observed,
-        );
+      assertSourceIdentity(
+        file,
+        identity,
+        `input check for ${quality} compilation`,
+      );
     }
   };
   const { project, assets, recipes, qualitySensitive, deliverySensitive } =
@@ -446,10 +448,7 @@ async function buildAuthoredTimeline(
       `Unknown music candidate '${musicComparison.selected}'.`,
     );
   const { frameRate: authoredRate, ...settings } = canvas;
-  const frameRate =
-    typeof authoredRate === 'number'
-      ? { numerator: authoredRate, denominator: 1 }
-      : authoredRate;
+  const frameRate = authoredFrameRate(authoredRate);
   const project: Project = {
     metadata: { name, id, createdAt, updatedAt },
     settings: { ...settings, frameRate },
@@ -497,11 +496,16 @@ async function buildAuthoredTimeline(
     };
   }
 
-  const occurrences = new Map<string, number>();
+  const resolveTrackId = trackIdResolver();
   const clipLocations: string[] = [];
   for (const [trackIndex, track] of tracks.entries()) {
-    const { id, name, type, clips, ...properties } = track;
-    const trackId = id ?? generatedTrackId(track, occurrences);
+    const {
+      id: trackId = resolveTrackId(track),
+      name,
+      type,
+      clips,
+      ...properties
+    } = track;
     const roles = audioMixEdit?.roles;
     const role =
       roles && Object.hasOwn(roles, trackId) ? roles[trackId] : undefined;
@@ -619,14 +623,16 @@ export async function compileDeclaredTimeline(
     options,
     true,
   );
-  project.assets = Object.entries(sources.definition.assets ?? {}).map(
+  const assets = Object.entries(sources.definition.assets ?? {}).map(
     ([id, source]): MediaAsset => {
-      const graphic = source.kind === 'graphic';
-      const kind = !graphic && source.freezeFrame ? 'image' : source.kind;
-      const duration =
-        graphic && 'durationFrames' in source
-          ? frameTime(source.durationFrames, project.settings.frameRate)
-          : undefined;
+      if (source.kind === 'graphic')
+        return describeGraphicAsset(
+          id,
+          source,
+          sources.path,
+          project.settings.frameRate,
+        );
+      const kind = source.freezeFrame ? 'image' : source.kind;
       return {
         id,
         name: source.name ?? id,
@@ -638,16 +644,12 @@ export async function compileDeclaredTimeline(
           kind === 'video'
             ? ['video', 'audio']
             : [kind === 'audio' ? 'audio' : 'video'],
-        ...(!graphic &&
-          source.freezeFrame && { freezeFrame: source.freezeFrame }),
-        ...(duration && { duration }),
-        ...((kind === 'image' || graphic) && {
+        ...(source.freezeFrame && { freezeFrame: source.freezeFrame }),
+        ...(kind === 'image' && {
           metadata: {
-            kind: graphic ? 'graphic' : 'image',
-            formatName: graphic ? source.renderer : null,
-            durationSeconds: duration
-              ? duration.numerator / duration.denominator
-              : null,
+            kind,
+            formatName: null,
+            durationSeconds: null,
             width: null,
             height: null,
             videoCodec: null,
@@ -661,7 +663,7 @@ export async function compileDeclaredTimeline(
     },
   );
   return validateAuthoredTimeline(
-    project,
+    { ...project, assets },
     clipLocations,
     validateDeclaredProject,
   );
@@ -733,7 +735,10 @@ function validateSourceBounds(
     const duration = audio
       ? audioSourceDuration(source)
       : videoSourceDuration(source);
-    if (!withinSource(clip.sourceOut, duration))
+    if (
+      !(duration !== null && duration > 0) ||
+      exceedsSourceDuration(clip.sourceOut, duration)
+    )
       throw new VideoDefinitionError(
         `${clipLocations[index]}.sourceOut: Out point exceeds the duration of '${clip.assetId}' or its duration is unknown.`,
       );
@@ -792,25 +797,27 @@ async function loadFonts(
   };
 }
 
-export function generatedTrackId(
-  track: AuthoredTrack,
-  occurrences: Map<string, number>,
-) {
-  const key = stableId('track', track);
-  const count = (occurrences.get(key) ?? 0) + 1;
-  occurrences.set(key, count);
-  return count === 1 ? key : `${key}-${count}`;
+/** Resolve IDs in authoring order, counting only identical anonymous tracks. */
+export function trackIdResolver() {
+  const occurrences = new Map<string, number>();
+  return (track: AuthoredTrack) => {
+    if (track.id !== undefined) return track.id;
+    const key = stableId('track', track);
+    const count = (occurrences.get(key) ?? 0) + 1;
+    occurrences.set(key, count);
+    return count === 1 ? key : `${key}-${count}`;
+  };
 }
 
 export function describeAuthoredClips(
   definition: ParsedVideoDefinition,
   rate: FrameRate,
 ) {
-  const occurrences = new Map<string, number>();
+  const resolveTrackId = trackIdResolver();
   const time = (value: AuthoredTime) =>
     typeof value === 'number' ? frameTime(value, rate) : value;
   return definition.tracks.flatMap((track) => {
-    const trackId = track.id ?? generatedTrackId(track, occurrences);
+    const trackId = resolveTrackId(track);
     if (track.type === 'audio') return [];
     return track.clips.map((clip) => {
       const start = time(clip.at);
@@ -838,13 +845,10 @@ export function clipIdAt(trackId: string, start: RationalTime) {
 
 export function authoredAssetClipIds(definition: ParsedVideoDefinition) {
   const result = new Map<string, string[]>();
-  const occurrences = new Map<string, number>();
-  const rate =
-    typeof definition.canvas.frameRate === 'number'
-      ? { numerator: definition.canvas.frameRate, denominator: 1 }
-      : definition.canvas.frameRate;
+  const resolveTrackId = trackIdResolver();
+  const rate = authoredFrameRate(definition.canvas.frameRate);
   for (const track of definition.tracks) {
-    const trackId = track.id ?? generatedTrackId(track, occurrences);
+    const trackId = resolveTrackId(track);
     for (const clip of track.clips) {
       if (!('asset' in clip)) continue;
       const ids = result.get(clip.asset) ?? [];
@@ -931,14 +935,4 @@ async function compileClip(
     ...timing,
     text: await resolveFont(text, `${location}.text`),
   };
-}
-
-function withinSource(sourceOut: RationalTime, seconds: number | null) {
-  // FFprobe reports decimal seconds. Match the compositing preflight's 1 µs
-  // tolerance when comparing an exact authored frame against that measurement.
-  return (
-    seconds !== null &&
-    seconds > 0 &&
-    sourceOut.numerator / sourceOut.denominator <= seconds + 0.000001
-  );
 }

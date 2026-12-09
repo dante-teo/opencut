@@ -8,6 +8,7 @@ const frameRate = {
   numerator: z.int().positive().max(120000),
   denominator: z.int().positive().max(120000).default(1),
 };
+const dimensions = { width: pixels, height: pixels };
 const enhancementBackend = z.literal('videotoolbox').default('videotoolbox');
 const interpolation = {
   ...frameRate,
@@ -16,63 +17,53 @@ const interpolation = {
   sceneCuts: z.array(z.number().positive()).max(4096).default([]),
 };
 
+function recipeStep<T extends string, S extends z.ZodRawShape>(
+  type: T,
+  fields: S,
+) {
+  return z.strictObject({ type: z.literal(type), ...fields });
+}
+
 export const videoRecipeSchema = z
   .array(
     z.discriminatedUnion('type', [
       beautyRecipeSchema,
-      z.strictObject({
-        type: z.literal('trim'),
+      recipeStep('trim', {
         start: z.number().nonnegative(),
         end: z.number().positive(),
         clock: z.literal('picture').optional(),
       }),
-      z.strictObject({
-        type: z.literal('crop'),
+      recipeStep('crop', {
         x: z.int().nonnegative().max(16384),
         y: z.int().nonnegative().max(16384),
-        width: pixels,
-        height: pixels,
+        ...dimensions,
       }),
-      z.strictObject({
-        type: z.literal('resize'),
-        width: pixels,
-        height: pixels,
+      recipeStep('resize', {
+        ...dimensions,
         method: z
           .enum(['bicubic', 'bilinear', 'lanczos', 'nearest'])
           .default('bicubic'),
       }),
-      z.strictObject({
-        type: z.literal('frameRate'),
-        ...frameRate,
-      }),
-      z.strictObject({
-        type: z.literal('interpolateFrames'),
-        ...interpolation,
-      }),
-      z.strictObject({
-        type: z.literal('smoothSlowMotion'),
+      recipeStep('frameRate', frameRate),
+      recipeStep('interpolateFrames', interpolation),
+      recipeStep('smoothSlowMotion', {
         ...interpolation,
         speed: z.number().min(0.125).lt(1),
       }),
-      z.strictObject({
-        type: z.literal('superResolution'),
+      recipeStep('superResolution', {
         backend: enhancementBackend,
-        width: pixels,
-        height: pixels,
+        ...dimensions,
         quality: z.enum(renderQualities).optional(),
       }),
-      z.strictObject({
-        type: z.literal('denoise'),
+      recipeStep('denoise', {
         backend: enhancementBackend,
         strength: z.enum(['light', 'medium', 'strong']).default('medium'),
       }),
-      z.strictObject({ type: z.literal('extractAudio') }),
-      z.strictObject({
-        type: z.literal('normalizeAudio'),
+      recipeStep('extractAudio', {}),
+      recipeStep('normalizeAudio', {
         targetLufs: z.number().min(-40).max(-10).default(-16),
       }),
-      z.strictObject({
-        type: z.literal('convert'),
+      recipeStep('convert', {
         format: recipeFormatSchema,
       }),
     ]),

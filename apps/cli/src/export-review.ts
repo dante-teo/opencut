@@ -1,3 +1,4 @@
+import { formatJson } from './format-json.js';
 import {
   createExportReview,
   exportReviewMarksSchema,
@@ -8,7 +9,11 @@ import {
 import { join } from 'node:path';
 import { withCommandCancellation } from './cancellation.js';
 import { commandUsage, type CommandOptions } from './commands.js';
-import { readJsonArgument, readParams } from './json-argument.js';
+import {
+  optionalJsonReader,
+  readJsonArgument,
+  readParams,
+} from './json-argument.js';
 import { readMixControls } from './mix-options.js';
 import { parseProcessingControls } from './recipe-options.js';
 import { loadVideo } from './video.js';
@@ -19,21 +24,17 @@ export async function runExportReview(
   file: string,
   values: CommandOptions,
 ) {
-  const { output, marks, notes, against, json } = values;
+  const { output, notes, against, json } = values;
   return withCommandCancellation(async (signal) => {
     if (command === 'review export') {
       const { definition, 'source-mapping': sourceMapping } = values;
       if (!output?.trim() || (sourceMapping !== undefined && !definition))
         throw new UsageError(commandUsage(command));
+      const read = optionalJsonReader(values, signal);
       const result = await createExportReview(file, {
         output,
         renderReport: values['render-report'],
-        mapping:
-          sourceMapping === undefined
-            ? undefined
-            : exportSourceMappingSchema.parse(
-                await readJsonArgument('source-mapping', sourceMapping, signal),
-              ),
+        mapping: await read('source-mapping', exportSourceMappingSchema),
         loadVideo: definition
           ? async (report) => {
               const { audioMixEdit, musicSelection } = await readMixControls(
@@ -52,18 +53,11 @@ export async function runExportReview(
               });
             }
           : undefined,
-        marks:
-          marks === undefined
-            ? undefined
-            : exportReviewMarksSchema.parse(
-                await readJsonArgument('marks', marks, signal),
-              ),
+        marks: await read('marks', exportReviewMarksSchema),
         signal,
       });
       console.log(
-        json
-          ? JSON.stringify(result, null, 2)
-          : 'Open ' + join(result.output, 'index.html'),
+        json ? formatJson(result) : 'Open ' + join(result.output, 'index.html'),
       );
       return;
     }
@@ -78,7 +72,7 @@ export async function runExportReview(
       candidateReport,
       signal,
     });
-    if (json) console.log(JSON.stringify(result, null, 2));
+    if (json) console.log(formatJson(result));
     else {
       console.log(
         `Verified ${result.notes.length} notes for '${result.path}'.`,

@@ -1,15 +1,7 @@
-import { createOutputScratch } from '@opencut/media';
+import { publishReview } from './video-review-output.js';
 import { constants } from 'node:fs';
-import {
-  copyFile,
-  mkdir,
-  readFile,
-  rename,
-  rm,
-  rmdir,
-  writeFile,
-} from 'node:fs/promises';
-import { basename, dirname, join, resolve } from 'node:path';
+import { copyFile, readFile } from 'node:fs/promises';
+import { basename, join, resolve } from 'node:path';
 import { compareAudioPackets, MediaError, probeMedia } from '@opencut/media';
 import { z } from 'zod';
 import { parseSubtitleTime } from './subtitle-formats.js';
@@ -143,10 +135,6 @@ export async function createExportReview(
     return { name, ...range };
   });
   const output = resolve(options.output);
-  const stage = await createOutputScratch(
-    dirname(output),
-    'opencut-export-review-',
-  );
   const file = 'export.mp4';
   const manifest = {
     version: 1,
@@ -160,59 +148,47 @@ export async function createExportReview(
     listening: 'pending',
     viewing: 'pending',
   };
-  let reserved = false;
-  try {
-    await mkdir(output);
-    reserved = true;
-    const copy = join(stage, file);
-    await copyFile(
-      source.source,
-      copy,
-      constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL,
-    );
-    const copied = await fingerprintFile(copy, signal);
-    if (!matchesFingerprint(copied, fingerprint))
-      throw new MediaError('Review copy does not match the exact export.');
-    const report = await readExportDialogueReport(
-      source.source,
-      fingerprint,
-      options.renderReport,
-      signal,
-    );
-    const dialogue =
-      options.loadVideo &&
-      (await prepareExportDialogue(
-        await options.loadVideo(report),
-        stage,
-        durationSeconds,
-        report,
-        options.mapping,
+  return publishReview(
+    output,
+    'opencut-export-review-',
+    signal,
+    async (stage) => {
+      const copy = join(stage, file);
+      await copyFile(
+        source.source,
+        copy,
+        constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL,
+      );
+      const copied = await fingerprintFile(copy, signal);
+      if (!matchesFingerprint(copied, fingerprint))
+        throw new MediaError('Review copy does not match the exact export.');
+      const report = await readExportDialogueReport(
+        source.source,
+        fingerprint,
+        options.renderReport,
         signal,
-      ));
-    const result = {
-      ...manifest,
-      subtitles: dialogue ? dialogue.subtitles : exportReviewCaptions(report),
-      timelineOffsetSeconds:
-        dialogue?.timelineOffsetSeconds ?? exportReviewTimelineOffset(report),
-      ...(dialogue && { dialogue }),
-    };
-    source.check();
-    await writeFile(
-      join(stage, 'index.json'),
-      JSON.stringify(result, null, 2) + '\n',
-      { signal },
-    );
-    await writeFile(join(stage, 'index.html'), exportReviewPlayer(result), {
-      signal,
-    });
-    signal?.throwIfAborted();
-    await rename(stage, output);
-    reserved = false;
-    return { ...result, output };
-  } finally {
-    await rm(stage, { recursive: true, force: true });
-    if (reserved) await rmdir(output);
-  }
+      );
+      const dialogue =
+        options.loadVideo &&
+        (await prepareExportDialogue(
+          await options.loadVideo(report),
+          stage,
+          durationSeconds,
+          report,
+          options.mapping,
+          signal,
+        ));
+      const result = {
+        ...manifest,
+        subtitles: dialogue ? dialogue.subtitles : exportReviewCaptions(report),
+        timelineOffsetSeconds:
+          dialogue?.timelineOffsetSeconds ?? exportReviewTimelineOffset(report),
+        ...(dialogue && { dialogue }),
+      };
+      source.check();
+      return { manifest: result, html: exportReviewPlayer(result) };
+    },
+  );
 }
 
 const frames = z

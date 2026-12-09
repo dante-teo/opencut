@@ -1,8 +1,12 @@
-import { mkdir, rename, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { compareEncodedAudio } from './media-engine.js';
 import { nativeKernels } from './native-kernels.js';
-import { decodeMp4Tiles } from './contact-sheet.js';
+import {
+  decodeMp4Tiles,
+  increasingFrameIndices,
+  tileDimensions,
+} from './media-frame-index.js';
 import type { Mp4FrameIndex } from './media-frame-index.js';
 import {
   checkRenderSignal,
@@ -134,58 +138,46 @@ export async function compareExportFrames(
         frame < 0 ||
         frame >= preview.ticks.length,
     ) ||
-    frames.some(
-      (frame, index) =>
-        !Number.isSafeInteger(frame) ||
-        frame < 0 ||
-        frame >= delivered.ticks.length ||
-        (index > 0 && frame <= frames[index - 1]!),
-    )
+    !increasingFrameIndices(frames, delivered.ticks.length)
   )
     throw new MediaError(
       'Choose increasing export frame indices paired with approved preview frames.',
     );
-  const displayWidth = preview.width * preview.sar;
-  const scale = Math.min(1, size / Math.max(displayWidth, preview.height));
-  const width = Math.max(1, Math.round(displayWidth * scale));
-  const height = Math.max(1, Math.round(preview.height * scale));
-  const expectedDirectory = join(directory, '.preview');
-  const actualDirectory = join(directory, '.export');
-  await mkdir(expectedDirectory);
-  await mkdir(actualDirectory);
+  const { width, height } = tileDimensions(preview, size);
+  const scratch = await mkdtemp(join(directory, '.frames-'));
   const samples: ExportFrameSample[] = [];
   const checks: ExportBoundaryCheck[] = [];
   try {
     const referenceIndices = [
       ...new Set([...previewFrames, ...followingPreviewFrames]),
     ].sort((a, b) => a - b);
-    const expected = await decodeMp4Tiles(
-      preview,
-      referenceIndices,
-      expectedDirectory,
-      width,
-      height,
-      signal,
-    ).catch((cause: unknown) => {
-      throw new ExportFrameDecodeError('preview', cause);
-    });
-    const actual = await decodeMp4Tiles(
-      delivered,
-      frames,
-      actualDirectory,
-      width,
-      height,
-      signal,
-    ).catch((cause: unknown) => {
-      throw new ExportFrameDecodeError('export', cause);
-    });
+    async function decode(input: 'preview' | 'export', indices: number[]) {
+      const destination = join(scratch, input);
+      await mkdir(destination);
+      try {
+        const { paths } = await decodeMp4Tiles(
+          input === 'preview' ? preview : delivered,
+          indices,
+          destination,
+          width,
+          height,
+          signal,
+        );
+        return new Map(indices.map((frame, i) => [frame, paths[i]!]));
+      } catch (cause) {
+        throw new ExportFrameDecodeError(input, cause);
+      }
+    }
+    const references = await decode('preview', referenceIndices);
+    const missing =
+      preview === delivered
+        ? frames.filter((frame) => !references.has(frame))
+        : frames;
+    const actual = missing.length ? await decode('export', missing) : undefined;
     const { default: sharp } = await import('sharp');
     const { compareLuma } = nativeKernels();
     const boundaryMetrics = new Map<number, ReturnType<typeof compareLuma>>();
     const needed = new Set(boundaries.flatMap((frame) => [frame - 1, frame]));
-    const references = new Map(
-      referenceIndices.map((frame, i) => [frame, expected.paths[i]!]),
-    );
     const previewEvidence = new Map<number, string>();
     for (const frame of new Set(followingPreviewFrames)) {
       checkRenderSignal(signal);
@@ -200,7 +192,10 @@ export async function compareExportFrames(
     for (const [index, frame] of frames.entries()) {
       checkRenderSignal(signal);
       const previewFrame = previewFrames[index]!;
-      const files = [references.get(previewFrame)!, actual.paths[index]!];
+      const files = [
+        references.get(previewFrame)!,
+        actual?.get(frame) ?? references.get(frame)!,
+      ];
       const [before, after] = await Promise.all(
         files.map((file) =>
           sharp(file).toColourspace('srgb').removeAlpha().raw().toBuffer(),
@@ -274,7 +269,6 @@ export async function compareExportFrames(
       boundaries: checks,
     };
   } finally {
-    await rm(expectedDirectory, { recursive: true, force: true });
-    await rm(actualDirectory, { recursive: true, force: true });
+    await rm(scratch, { recursive: true, force: true });
   }
 }

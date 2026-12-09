@@ -7,6 +7,7 @@ import type { RationalTime } from './time.js';
 import {
   interpolationTiming,
   isStillImage,
+  findErrorCause,
   MediaError,
   probePictureTrim,
   recipeInputArguments,
@@ -108,12 +109,7 @@ export class PictureTrimError extends MediaError {
 }
 
 export function findPictureTrimError(cause: unknown) {
-  const seen = new Set<Error>();
-  while (cause instanceof Error && !seen.has(cause)) {
-    seen.add(cause);
-    if (cause instanceof PictureTrimError) return cause;
-    cause = cause.cause;
-  }
+  return findErrorCause(cause, (error) => error instanceof PictureTrimError);
 }
 
 export function recipeStepError(
@@ -230,12 +226,19 @@ export function resolveRecipeStep(
   input: RecipeMedia,
   parameters: Step,
 ): ResolvedRecipeStep {
-  const media = { ...input };
-  let output: RecipeFormat =
+  const defaultFormat: RecipeFormat =
     input.kind === 'image' ? 'png' : input.kind === 'audio' ? 'wav' : 'mov';
+  const result = (
+    changes: Partial<RecipeMedia> = {},
+    format: RecipeFormat = defaultFormat,
+  ): ResolvedRecipeStep => ({
+    parameters,
+    format,
+    media: { ...input, ...changes },
+  });
   switch (parameters.type) {
     case 'beauty':
-      break;
+      return result();
     case 'trim': {
       const { clock, start, end } = parameters;
       const origin = clock === 'picture' ? input.videoStartSeconds : 0;
@@ -251,7 +254,7 @@ export function resolveRecipeStep(
         );
       return {
         parameters,
-        format: output,
+        format: defaultFormat,
         media: trimRecipeMedia(input, start + origin, end + origin),
       };
     }
@@ -263,23 +266,18 @@ export function resolveRecipeStep(
         parameters.y + parameters.height > input.height
       )
         throw new Error('Crop rectangle must fit inside the current image.');
-      media.width = parameters.width;
-      media.height = parameters.height;
-      break;
+      return result({ width: parameters.width, height: parameters.height });
     case 'resize':
       if (input.kind === 'audio')
         throw new Error('Resize requires a visual stream.');
-      media.width = parameters.width;
-      media.height = parameters.height;
-      break;
+      return result({ width: parameters.width, height: parameters.height });
     case 'frameRate': {
       const fps = parameters.numerator / parameters.denominator;
       if (input.kind !== 'video' || fps < 1 || fps > 120)
         throw new Error(
           'Frame rate conversion requires video and a rate between 1 and 120 fps.',
         );
-      media.frameRate = fps;
-      break;
+      return result({ frameRate: fps });
     }
     case 'interpolateFrames':
     case 'smoothSlowMotion':
@@ -290,23 +288,24 @@ export function resolveRecipeStep(
     case 'extractAudio':
       if (!input.hasAudio)
         throw new Error('Audio extraction requires an audio stream.');
-      Object.assign(media, {
-        kind: 'audio',
-        width: null,
-        height: null,
-        frameRate: null,
-        durationSeconds: input.audioDurationSeconds,
-        videoStartSeconds: null,
-        audioStartSeconds: 0,
-      });
-      output = 'wav';
-      break;
+      return result(
+        {
+          kind: 'audio',
+          width: null,
+          height: null,
+          frameRate: null,
+          durationSeconds: input.audioDurationSeconds,
+          videoStartSeconds: null,
+          audioStartSeconds: 0,
+        },
+        'wav',
+      );
     case 'normalizeAudio':
       if (!input.hasAudio)
         throw new Error('Audio normalization requires an audio stream.');
-      break;
-    case 'convert':
-      output = parameters.format;
+      return result();
+    case 'convert': {
+      const output = parameters.format;
       if (
         ((output === 'mp4' || output === 'mov') && input.kind !== 'video') ||
         (output === 'png' && input.kind !== 'image') ||
@@ -323,9 +322,9 @@ export function resolveRecipeStep(
           input.height % 2)
       )
         throw new Error('MP4 conversion requires even dimensions.');
-      break;
+      return result({}, output);
+    }
   }
-  return { parameters, format: output, media };
 }
 
 function resolveEnhancement(
@@ -642,6 +641,17 @@ type PictureTrimWindow = NonNullable<
   Awaited<ReturnType<typeof preflightPictureTrim>>
 >;
 
+function recipeVideoFilter(step: Step) {
+  switch (step.type) {
+    case 'crop':
+      return `crop=${step.width}:${step.height}:${step.x}:${step.y}:exact=1`;
+    case 'resize':
+      return `scale=${step.width}:${step.height}:flags=${step.method === 'nearest' ? 'neighbor' : step.method},setsar=1`;
+    case 'frameRate':
+      return `fps=${step.numerator}/${step.denominator}:round=near`;
+  }
+}
+
 export function recipeArguments(
   input: MediaMetadata,
   step: RecipeStep,
@@ -671,26 +681,8 @@ export function recipeArguments(
     if (media.kind === 'image') args.push('-frames:v', '1');
     else args.push('-fps_mode', 'passthrough', '-enc_time_base:v', 'filter');
     if (window) args.push(...window.video);
-    switch (parameters.type) {
-      case 'crop':
-        args.push(
-          '-vf',
-          `crop=${parameters.width}:${parameters.height}:${parameters.x}:${parameters.y}:exact=1`,
-        );
-        break;
-      case 'resize':
-        args.push(
-          '-vf',
-          `scale=${parameters.width}:${parameters.height}:flags=${parameters.method === 'nearest' ? 'neighbor' : parameters.method},setsar=1`,
-        );
-        break;
-      case 'frameRate':
-        args.push(
-          '-vf',
-          `fps=${parameters.numerator}/${parameters.denominator}:round=near`,
-        );
-        break;
-    }
+    const filter = recipeVideoFilter(parameters);
+    if (filter) args.push('-vf', filter);
   }
   if (audio) {
     args.push('-map', `0:${audio.index}`, '-threads:a', '1');

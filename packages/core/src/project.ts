@@ -1,5 +1,4 @@
 import { visualGroupsSchema } from './visual-groups.js';
-import { nativeKernels } from '@opencut/media/native-kernels';
 import { z } from 'zod';
 import { transitionSchema, validateTransitions } from './transitions.js';
 import { canvasColorPattern } from '@opencut/shared';
@@ -12,7 +11,7 @@ import { musicComparisonSchema } from './music-comparison.js';
 import { clipAudioShape, resolveAudioFade, trackAudioShape } from './audio.js';
 import {
   addTimes,
-  compareTimes,
+  compareValidatedTimes as compareTimes,
   frameRateSchema,
   frameTime,
   subtractTimes,
@@ -285,25 +284,22 @@ function collectSemanticIssues(
     }
   }
   const ids = new Set([project.metadata.id]);
+  function registerId(id: string, path: string, suffix = '.') {
+    if (ids.has(id))
+      add(path, 'duplicate_id', `ID '${id}' is already in use${suffix}`);
+    ids.add(id);
+  }
   for (const collection of ['assets', 'tracks', 'clips'] as const) {
-    project[collection].forEach((entity, index) => {
-      if (ids.has(entity.id))
-        add(
-          `/${collection}/${index}/id`,
-          'duplicate_id',
-          `ID '${entity.id}' is already in use; every entity needs a unique stable ID.`,
-        );
-      ids.add(entity.id);
-    });
+    project[collection].forEach(({ id }, index) =>
+      registerId(
+        id,
+        `/${collection}/${index}/id`,
+        '; every entity needs a unique stable ID.',
+      ),
+    );
   }
   project.markers?.forEach((marker, index) => {
-    if (ids.has(marker.id))
-      add(
-        `/markers/${index}/id`,
-        'duplicate_id',
-        `ID '${marker.id}' is already in use.`,
-      );
-    ids.add(marker.id);
+    registerId(marker.id, `/markers/${index}/id`);
     try {
       frameTime(marker.frame, project.settings.frameRate);
     } catch {
@@ -314,45 +310,45 @@ function collectSemanticIssues(
       );
     }
   });
-  const cues = project.subtitles?.cues ?? [];
-  const wordCues: number[] = [];
-  for (const [index, cue] of cues.entries())
-    if (cue.words?.length) wordCues.push(index);
-  const timing = cues.length
-    ? nativeKernels().checkSubtitleTiming(cues, declaredEnd, wordCues)
-    : [];
-  let checked = 0;
-  cues.forEach((cue, index) => {
+  project.subtitles?.cues.forEach((cue, index) => {
     const location = `/subtitles/cues/${index}`;
-    if (ids.has(cue.id))
-      add(
-        location + '/id',
-        'duplicate_id',
-        `ID '${cue.id}' is already in use.`,
-      );
-    ids.add(cue.id);
-    const check = timing[checked];
-    if (check?.cue !== index) return;
-    checked++;
-    if (check.afterCanvas)
+    registerId(cue.id, location + '/id');
+    if (declaredEnd && compareTimes(cue.end, declaredEnd) > 0)
       add(
         location + '/end',
         'timeline_bounds',
         'Subtitle ends after the declared canvas duration.',
       );
-    if (check.problem === 'invalid_range')
+    if (compareTimes(cue.start, cue.end) >= 0) {
       add(
         location + '/end',
         'invalid_range',
         'Subtitle end must be later than start.',
       );
-    else if (check.problem === 'time_overflow')
+      return;
+    }
+    // For a positive duration the larger cross product bounds its numerator.
+    // If both components already fit, reducing the fraction cannot overflow.
+    if (
+      !cue.words?.length &&
+      (cue.start.denominator === cue.end.denominator ||
+        (Number.isSafeInteger(cue.end.numerator * cue.start.denominator) &&
+          Number.isSafeInteger(cue.end.denominator * cue.start.denominator)))
+    )
+      return;
+    let duration: RationalTime;
+    try {
+      duration = subtractTimes(cue.end, cue.start);
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
       add(
         location + '/end',
         'time_overflow',
         'Subtitle duration exceeds the supported time range.',
       );
-    else if (check.duration && !validSubtitleWords(cue, check.duration))
+      return;
+    }
+    if (cue.words?.length && !validSubtitleWords(cue, duration))
       add(
         location + '/words',
         'invalid_range',
@@ -375,8 +371,16 @@ function collectSemanticIssues(
   const references = new Set(Object.keys(mix?.automation?.dialogue ?? {}));
   const reference = mix?.matching?.referenceClip;
   if (reference) references.add(reference);
+  const referencedClips = new Map<string, TimelineClip>();
+  if (references.size) {
+    for (const clip of project.clips) {
+      if (references.has(clip.id) && !referencedClips.has(clip.id))
+        referencedClips.set(clip.id, clip);
+      if (referencedClips.size === references.size) break;
+    }
+  }
   for (const id of references) {
-    const clip = project.clips.find((clip) => clip.id === id);
+    const clip = referencedClips.get(id);
     if (
       !clip ||
       tracks.get(clip.trackId)?.audioRole !== 'dialogue' ||
@@ -525,7 +529,8 @@ function collectSemanticIssues(
           'Text has no clip audio or media fitting mode.',
         );
     }
-    if (compareTimes(clip.sourceOut, clip.sourceIn) <= 0)
+    const validRange = compareTimes(clip.sourceOut, clip.sourceIn) > 0;
+    if (!validRange)
       add(
         `${location}/sourceOut`,
         'invalid_range',
@@ -537,7 +542,7 @@ function collectSemanticIssues(
         'source_bounds',
         `sourceOut exceeds the known duration of asset '${asset.id}'.`,
       );
-    if (compareTimes(clip.sourceOut, clip.sourceIn) > 0) {
+    if (validRange) {
       try {
         const duration = clipDuration(clip);
         if (clip.gainKeys?.some((key) => compareTimes(key.time, duration) > 0))
@@ -741,7 +746,7 @@ function validateSnapshot(
     : { success: true, project: parsed.data };
 }
 
-function requireProject(value: unknown): Project {
+export function requireProject(value: unknown): Project {
   const result = validateProject(value);
   if (!result.success) throw result.error;
   return result.project;

@@ -165,6 +165,15 @@ test('report and MP4 publication failures preserve the previous delivery and per
       return write(file, ...args);
     };
     fs.rename = async (source, target) => {
+      if (process.env.OPENCUT_REPORT_FAULT === 'commit-and-rollback') {
+        if (target === process.env.OPENCUT_TEST_OUTPUT)
+          throw Object.assign(new Error('Injected scratch budget failure'), {
+            code: 'SCRATCH_BUDGET_EXCEEDED',
+            storage: { limitBytes: 8, accountedBytes: 8, remainingBytes: 0 },
+          });
+        if (target === process.env.OPENCUT_TEST_REPORT && source.endsWith('/previous.json'))
+          throw new Error('Injected rollback failure');
+      }
       if (target === process.env.OPENCUT_TEST_OUTPUT && process.env.OPENCUT_REPORT_FAULT === 'commit') {
         const report = JSON.parse(await fs.readFile(process.env.OPENCUT_TEST_REPORT, 'utf8'));
         if (report.frameCount !== 24) throw new Error('Expected the new report before MP4 commit');
@@ -210,6 +219,16 @@ test('report and MP4 publication failures preserve the previous delivery and per
   const retry = JSON.parse(run([...args(['render']), '--overwrite']).stdout);
   assert.equal(retry.frameCount, 24);
   assert.deepEqual(retry, JSON.parse(await readFile(report, 'utf8')));
+
+  const failed = fail('commit-and-rollback', '--overwrite');
+  const diagnostic = JSON.parse(failed.stderr.trim().split('\n').at(-1)!);
+  assert.match(diagnostic.error.message, /Could not restore the render report/);
+  assert.equal(diagnostic.error.code, 'SCRATCH_BUDGET_EXCEEDED');
+  assert.deepEqual(diagnostic.error.storage, {
+    limitBytes: 8,
+    accountedBytes: 8,
+    remainingBytes: 0,
+  });
 });
 
 test('render plan checks orphaned reports and an explicit recipe cache works with an unusable default', async (t) => {

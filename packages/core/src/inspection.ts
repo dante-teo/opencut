@@ -1,9 +1,14 @@
 import { z } from 'zod';
 import { renderQualities } from '@opencut/shared';
-import { snapshotSchema, clipSchema, clipVisualSchema } from './project.js';
+import {
+  requireProject,
+  snapshotSchema,
+  clipSchema,
+  clipVisualSchema,
+} from './project.js';
 import type { Project } from './project.js';
 import { evaluateTimelineFrame } from './evaluation.js';
-import { listTimeline } from './timeline-view.js';
+import { listValidatedTimeline } from './timeline-view.js';
 import { frameRateSchema, frameTime, timeSchema } from './time.js';
 import type { FrameRate, RationalTime } from './time.js';
 import type { TimelineEvaluation } from './evaluation.js';
@@ -55,11 +60,14 @@ const resolvedClip = clipSchema.extend({
   effectiveVolume: z.number(),
   transitionId: z.string().optional(),
 });
-export const projectInspectionSchema = snapshotSchema.extend({
+const inspectionDetails = z.strictObject({
   inspectionVersion: version,
   path: z.string(),
   duration: timeSchema,
 });
+export const projectInspectionSchema = snapshotSchema.extend(
+  inspectionDetails.shape,
+);
 export const timelineInspectionSchema = z.strictObject({
   inspectionVersion: version,
   path: z.string(),
@@ -122,12 +130,16 @@ export const previewSheetSchema = previewBase.extend({
 });
 /** A detached view of the compiled snapshot. */
 export function inspectProject(project: Project, path: string) {
-  return projectInspectionSchema.parse({
-    ...project,
-    inspectionVersion: 1,
-    path,
-    duration: listTimeline(project).duration,
-  });
+  const snapshot = requireProject(project);
+  const { durationFrames, frameRate } = snapshot.settings;
+  const duration =
+    durationFrames === undefined
+      ? listValidatedTimeline(snapshot).duration
+      : frameTime(durationFrames, frameRate);
+  return {
+    ...snapshot,
+    ...inspectionDetails.parse({ inspectionVersion: 1, path, duration }),
+  };
 }
 
 /** Point inspection uses the exact evaluator consumed by the Project viewer. */

@@ -1,6 +1,11 @@
 use crate::revision_diff::Diff;
+use axum::body::Bytes;
 use serde::{Deserialize, Serialize, Serializer};
-use std::{cmp::Ordering, path::PathBuf};
+use std::{
+    cmp::Ordering,
+    path::PathBuf,
+    sync::{Arc, OnceLock},
+};
 
 pub const PROTOCOL: u8 = 1;
 
@@ -26,16 +31,11 @@ impl Rate {
     }
 
     pub(crate) fn duration_since(&self, start: &Self) -> (u128, u128) {
-        let (mut n, mut d) = (
-            (u128::from(self.numerator) * u128::from(start.denominator))
-                .saturating_sub(u128::from(start.numerator) * u128::from(self.denominator)),
-            u128::from(self.denominator) * u128::from(start.denominator),
-        );
-        let (numerator, denominator) = (n, d);
-        while d != 0 {
-            (n, d) = (d, n % d);
-        }
-        (numerator / n.max(1), denominator / n.max(1))
+        let numerator = (u128::from(self.numerator) * u128::from(start.denominator))
+            .saturating_sub(u128::from(start.numerator) * u128::from(self.denominator));
+        let denominator = u128::from(self.denominator) * u128::from(start.denominator);
+        let divisor = num_integer::gcd(numerator, denominator).max(1);
+        (numerator / divisor, denominator / divisor)
     }
 
     fn seconds(&self) -> f64 {
@@ -167,13 +167,10 @@ pub struct ThumbnailTime {
 
 impl ThumbnailTime {
     fn reduced(numerator: u128, denominator: u128) -> Self {
-        let (mut a, mut b) = (numerator, denominator);
-        while b != 0 {
-            (a, b) = (b, a % b);
-        }
+        let divisor = num_integer::gcd(numerator, denominator);
         Self {
-            numerator: numerator / a,
-            denominator: denominator / a,
+            numerator: numerator / divisor,
+            denominator: denominator / divisor,
         }
     }
 }
@@ -276,10 +273,10 @@ pub struct Settings {
 #[serde(rename_all = "camelCase")]
 pub struct Version {
     pub generation: u64,
-    pub timeline: Timeline,
+    pub timeline: Arc<Timeline>,
     pub revision: Option<String>,
     pub base_generation: Option<u64>,
-    pub diff: Diff,
+    pub diff: Arc<Diff>,
     pub full: Option<Media>,
 }
 
@@ -292,6 +289,29 @@ pub struct Snapshot {
     pub candidate: Option<Version>,
     pub last_good: Option<Version>,
     pub error: Option<Failure>,
+}
+
+/// One immutable publication shared by snapshot and event subscribers.
+pub struct PublishedSnapshot {
+    snapshot: Snapshot,
+    json: OnceLock<serde_json::Result<Bytes>>,
+}
+
+impl Snapshot {
+    pub fn publication(&self) -> Arc<PublishedSnapshot> {
+        Arc::new(PublishedSnapshot {
+            snapshot: self.clone(),
+            json: OnceLock::new(),
+        })
+    }
+}
+
+impl PublishedSnapshot {
+    pub fn json(&self) -> Result<&Bytes, &serde_json::Error> {
+        self.json
+            .get_or_init(|| serde_json::to_vec(&self.snapshot).map(Bytes::from))
+            .as_ref()
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -364,13 +384,14 @@ mod tests {
     fn clip_preview_ranges_keep_sources_private() {
         let mut last_good = Version {
             generation: 3,
-            timeline: timeline(),
+            timeline: Arc::new(timeline()),
             revision: Some("resolved".into()),
             base_generation: Some(2),
-            diff: Diff::default(),
+            diff: Arc::default(),
             full: None,
         };
-        let item = &mut last_good.timeline.tracks[0].items[0];
+        let timeline = Arc::make_mut(&mut last_good.timeline);
+        let item = &mut timeline.tracks[0].items[0];
         item.source = Some(ClipSource {
             asset: "media".into(),
             identity: None,
@@ -408,7 +429,7 @@ mod tests {
             stream: 2,
             seek_offset: 0.5,
         });
-        last_good.timeline.tracks.push(Track {
+        timeline.tracks.push(Track {
             id: "audio".into(),
             name: "Sound".into(),
             kind: "audio".into(),

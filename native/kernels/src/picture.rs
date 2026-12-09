@@ -122,6 +122,7 @@ pub struct Dependency {
     pub id: String,
     pub key: String,
     pub kind: String,
+    #[napi(ts_type = "string | undefined")]
     pub alignment_key: Option<String>,
 }
 
@@ -138,6 +139,7 @@ pub struct RevisionTimeline {
 pub struct ChangedRange {
     pub start_frame: i64,
     pub end_frame: i64,
+    #[napi(ts_type = "'picture' | 'audio' | 'both'")]
     pub affects: String,
     pub reasons: Vec<String>,
 }
@@ -274,6 +276,7 @@ pub fn compare_revision_ranges(
 pub struct SpliceSegment {
     pub start_frame: i64,
     pub end_frame: i64,
+    #[napi(ts_type = "'copy' | 'encode'")]
     pub action: String,
     pub source_start_frame: Option<i64>,
 }

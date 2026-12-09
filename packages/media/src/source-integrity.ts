@@ -3,7 +3,7 @@ import { constants, statSync } from 'node:fs';
 import type { BigIntStats } from 'node:fs';
 import { copyFile, open } from 'node:fs/promises';
 import type { PictureRange } from './picture-cache.js';
-import { MediaError } from './media-error.js';
+import { findErrorCause, MediaError } from './media-error.js';
 
 export function fileIdentity(info: BigIntStats) {
   return info.isFile()
@@ -19,6 +19,17 @@ export function sourceIdentity(path: string) {
   }
 }
 
+/** Require the pathname to have the same identity, including an expected absence. */
+export function assertSourceIdentity(
+  path: string,
+  identity: string | null,
+  stage: string,
+) {
+  const observed = sourceIdentity(path);
+  if (observed !== identity)
+    throw new SourceChangedError(path, stage, identity, observed);
+}
+
 /** Keep the caller's private copy stable across edits of the source path. */
 export async function copyVerifiedSource(
   path: string,
@@ -29,9 +40,7 @@ export async function copyVerifiedSource(
 ) {
   const check = () => {
     signal?.throwIfAborted();
-    const observed = sourceIdentity(path);
-    if (observed !== identity)
-      throw new SourceChangedError(path, stage, identity, observed);
+    assertSourceIdentity(path, identity, stage);
   };
   check();
   try {
@@ -98,17 +107,7 @@ export class SourceChangedError extends MediaError {
 }
 
 export function findSourceChange(error: unknown) {
-  const seen = new Set<Error>();
-  const pending = [error];
-  while (pending.length) {
-    const current = pending.pop();
-    if (!(current instanceof Error) || seen.has(current)) continue;
-    if (current instanceof SourceChangedError) return current;
-    seen.add(current);
-    if (current instanceof AggregateError)
-      for (const detail of current.errors) pending.push(detail);
-    pending.push(current.cause);
-  }
+  return findErrorCause(error, (cause) => cause instanceof SourceChangedError);
 }
 
 /** Hash through a single descriptor and require its identity to stay stable. */
@@ -132,8 +131,7 @@ export async function fingerprintSourceFile(
     signal?.throwIfAborted();
     const identity = fileIdentity(info);
     if (!identity) throw new MediaError(`Expected a regular file: '${path}'.`);
-    if (sourceIdentity(path) !== identity)
-      throw new SourceChangedError(path, stage, identity);
+    assertSourceIdentity(path, identity, stage);
     const hash = createHash('sha256');
     for await (const bytes of file.createReadStream({
       signal,

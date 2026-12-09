@@ -1,3 +1,4 @@
+import { concurrentMap } from './concurrent-map.js';
 import { open, realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import {
@@ -13,7 +14,11 @@ import type { MediaMetadata, RenderQuality } from '@opencut/media';
 import type { MediaAsset } from './project.js';
 import { VideoDefinitionError } from './video-definition.js';
 import type { VideoAssetDefinition } from './video-definition.js';
-import { identifyVideoInput, videoInputIdentity } from './video-input.js';
+import {
+  assertSourceIdentity,
+  identifyVideoInput,
+  videoInputIdentity,
+} from './video-input.js';
 import type { IdentifiedMedia, RecordVideoInput } from './video-input.js';
 import {
   inspectRecipe,
@@ -92,9 +97,6 @@ export async function compileVideoAssets(
   }: VideoAssetOptions,
 ) {
   const ids = Object.keys(definitions).sort();
-  const prepared = new Array<PreparedAsset>(ids.length);
-  let next = 0;
-  const failures: { index: number; error: unknown }[] = [];
   const prepare = async (id: string): Promise<PreparedAsset> => {
     signal?.throwIfAborted();
     const definition = definitions[id]!;
@@ -119,29 +121,13 @@ export async function compileVideoAssets(
     return { id, compiled: compileProbedAsset(id, definition, media) };
   };
 
-  const worker = async () => {
-    while (!failures.length && next < ids.length) {
-      const index = next++;
-      try {
-        prepared[index] = await prepare(ids[index]!);
-      } catch (error) {
-        failures.push({ index, error });
-      }
-    }
-  };
   const available = ids.length > 1 ? hostRenderResources().recipeWorkers : 1;
   const requested = processing?.concurrency;
   const limit =
     requested !== undefined && Number.isSafeInteger(requested) && requested > 0
       ? Math.min(requested, available)
       : available;
-  // Drain admitted source probes before returning a failure. Keep the first
-  // error in asset order even when a later probe finishes earlier.
-  await Promise.all(
-    Array.from({ length: Math.min(ids.length, limit) }, worker),
-  );
-  const [failure] = failures.sort((a, b) => a.index - b.index);
-  if (failure) throw failure.error;
+  const prepared = await concurrentMap(ids, limit, prepare);
   const required = prepared.flatMap((asset) =>
     'recipe' in asset && referenced.has(asset.id) ? [asset.recipe] : [],
   );
@@ -378,9 +364,7 @@ async function probeAsset(
     }
   } catch (cause) {
     signal?.throwIfAborted();
-    const observed = videoInputIdentity(path);
-    if (identity && observed !== identity)
-      throw new SourceChangedError(path, 'media probe', identity, observed);
+    if (identity) assertSourceIdentity(path, identity, 'media probe');
     throw new VideoDefinitionError(
       `assets.${id}.path: Cannot probe '${path}': ${cause instanceof Error ? cause.message : String(cause)}`,
       { cause },
@@ -389,9 +373,7 @@ async function probeAsset(
   const stage = recipe ? 'recipe inspection' : 'media probe';
   if (!identity) throw new SourceChangedError(path, stage, identity);
   for (const input of new Set([path, metadata.path])) {
-    const observed = videoInputIdentity(input);
-    if (observed !== identity)
-      throw new SourceChangedError(input, stage, identity, observed);
+    assertSourceIdentity(input, identity, stage);
   }
   return { metadata, identity };
 }
@@ -403,14 +385,7 @@ async function pinDerivedAsset(
 ): Promise<IdentifiedMedia> {
   const path = await snapshotMedia(metadata.path);
   const snapshotIdentity = videoInputIdentity(path);
-  const observed = videoInputIdentity(metadata.path);
-  if (observed !== identity)
-    throw new SourceChangedError(
-      metadata.path,
-      'recipe snapshot',
-      identity,
-      observed,
-    );
+  assertSourceIdentity(metadata.path, identity, 'recipe snapshot');
   if (!snapshotIdentity)
     throw new VideoDefinitionError(`assets.${id}: Recipe snapshot is missing.`);
   return { metadata: { ...metadata, path }, identity: snapshotIdentity };

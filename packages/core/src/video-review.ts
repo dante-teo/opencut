@@ -1,6 +1,7 @@
-import { createOutputScratch } from '@opencut/media';
-import { mkdir, mkdtemp, rename, rmdir, rm, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { embeddedReviewJson, reviewPageHeader } from './video-review-page.js';
+import { publishReview } from './video-review-output.js';
+import { mkdir, mkdtemp, rename, rmdir, rm } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import {
   inspectEncodedPicture,
@@ -288,9 +289,7 @@ function selectRanges(before: Inspected, after: Inspected, marks?: Mark[]) {
 }
 
 function reviewPlayer(json: unknown) {
-  return `<!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>OpenCut revision review</title>
+  return `${reviewPageHeader('OpenCut revision review')}
 <style>
 body{margin:2rem auto;padding:0 1rem;max-width:70rem;background:#131418;color:#f2f2f2;font:16px system-ui}
 article{margin:2rem 0;padding-bottom:2rem;border-bottom:1px solid #444}
@@ -300,7 +299,7 @@ button,select,input{font:inherit;margin:.75rem .5rem 0 0}input{width:min(18rem,4
 a{color:#acc8ff}p{color:#d0d0d0}output{display:block;font-variant-numeric:tabular-nums}
 </style><h1>OpenCut revision review</h1>
 <p><a href="index.json">Review index and notes</a></p><main></main>
-<script type="application/json" id="review">${JSON.stringify(json).replaceAll('<', '\\u003c')}</script>
+<script type="application/json" id="review">${embeddedReviewJson(json)}</script>
 <script>
 const data = JSON.parse(document.querySelector('#review').textContent);
 const main = document.querySelector('main');
@@ -403,7 +402,7 @@ export async function reviewVideoRevisions(
 ) {
   const { signal } = options;
   const before = await inspectVersion(baseline, signal);
-  const after = [];
+  const after: Inspected[] = [];
   for (const version of candidates)
     after.push(await inspectVersion(version, signal));
   const marks = options.marks;
@@ -432,68 +431,64 @@ export async function reviewVideoRevisions(
     if (timestamp !== undefined) asTime(timestamp);
   }
   const output = resolve(options.output);
-  const stage = await createOutputScratch(dirname(output), 'opencut-review-');
-  const work = join(stage, 'scratch');
-  async function renderSelection(
-    version: Inspected,
-    range: Selection,
-    { width, height }: { width: number; height: number },
-    file: string,
-    label: string,
-  ) {
-    signal?.throwIfAborted();
-    const folder = await mkdtemp(join(work, 'clip-'));
-    const raw = join(folder, 'preview.mp4');
-    const preview = version.video
-      ? await previewVideo(version.video).clip(range, raw, options)
-      : undefined;
-    await renderReviewClip({
-      source: preview?.path ?? version.path,
-      output: join(folder, file),
-      width,
-      height,
-      signal,
-      label,
-      startSeconds: version.video
-        ? 0
-        : seconds(range.startFrame, version.frameRate),
-      duration: seconds(range.endFrame - range.startFrame, version.frameRate),
-      sourceFrame: range.startFrame,
-      frameCount: range.endFrame - range.startFrame,
-      frameRate: version.frameRate,
-      onProgress: options.onProgress,
-    });
-    if (
-      version.identity &&
-      version.identity !== videoInputIdentity(version.path)
-    )
-      throw new SourceChangedError(
-        version.path,
-        'rendering review selection',
-        version.identity,
-      );
-    await rename(join(folder, file), join(stage, file));
-    await rm(folder, { recursive: true });
-    return {
-      file,
-      label: version.label,
-      ...range,
-      frameRate: version.frameRate,
-      startTime: frameTime(range.startFrame, version.frameRate),
-      endTime: frameTime(range.endFrame, version.frameRate),
-      ...(preview?.musicLoudness && { musicLoudness: preview.musicLoudness }),
-      ...(preview?.audioMix && { audioMix: preview.audioMix }),
-      ...(preview?.warnings && { warnings: preview.warnings }),
-    };
-  }
-  const baselineClips = new Map<
-    string,
-    Awaited<ReturnType<typeof renderSelection>>
-  >();
-  let reserved = false;
-  try {
-    await mkdir(output);
-    reserved = true;
+  return publishReview(output, 'opencut-review-', signal, async (stage) => {
+    const work = join(stage, 'scratch');
+    async function renderSelection(
+      version: Inspected,
+      range: Selection,
+      { width, height }: { width: number; height: number },
+      file: string,
+      label: string,
+    ) {
+      signal?.throwIfAborted();
+      const folder = await mkdtemp(join(work, 'clip-'));
+      const raw = join(folder, 'preview.mp4');
+      const preview = version.video
+        ? await previewVideo(version.video).clip(range, raw, options)
+        : undefined;
+      await renderReviewClip({
+        source: preview?.path ?? version.path,
+        output: join(folder, file),
+        width,
+        height,
+        signal,
+        label,
+        startSeconds: version.video
+          ? 0
+          : seconds(range.startFrame, version.frameRate),
+        duration: seconds(range.endFrame - range.startFrame, version.frameRate),
+        sourceFrame: range.startFrame,
+        frameCount: range.endFrame - range.startFrame,
+        frameRate: version.frameRate,
+        onProgress: options.onProgress,
+      });
+      if (
+        version.identity &&
+        version.identity !== videoInputIdentity(version.path)
+      )
+        throw new SourceChangedError(
+          version.path,
+          'rendering review selection',
+          version.identity,
+        );
+      await rename(join(folder, file), join(stage, file));
+      await rm(folder, { recursive: true });
+      return {
+        file,
+        label: version.label,
+        ...range,
+        frameRate: version.frameRate,
+        startTime: frameTime(range.startFrame, version.frameRate),
+        endTime: frameTime(range.endFrame, version.frameRate),
+        ...(preview?.musicLoudness && { musicLoudness: preview.musicLoudness }),
+        ...(preview?.audioMix && { audioMix: preview.audioMix }),
+        ...(preview?.warnings && { warnings: preview.warnings }),
+      };
+    }
+    const baselineClips = new Map<
+      string,
+      Awaited<ReturnType<typeof renderSelection>>
+    >();
     await mkdir(work);
     const entries = [];
     for (const [index, candidate] of after.entries()) {
@@ -581,20 +576,6 @@ export async function reviewVideoRevisions(
       notes: options.notes ?? [],
     };
     await rmdir(work);
-    await writeFile(
-      join(stage, 'index.json'),
-      JSON.stringify(result, null, 2) + '\n',
-      { signal },
-    );
-    await writeFile(join(stage, 'index.html'), reviewPlayer(result), {
-      signal,
-    });
-    signal?.throwIfAborted();
-    await rename(stage, output);
-    reserved = false;
-    return { ...result, output };
-  } finally {
-    await rm(stage, { recursive: true, force: true });
-    if (reserved) await rmdir(output);
-  }
+    return { manifest: result, html: reviewPlayer(result) };
+  });
 }

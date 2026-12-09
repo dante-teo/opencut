@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { cpus, release, version } from 'node:os';
 import { MediaError, checkRenderSignal, runMediaTool } from './process.js';
-import { runRecipeCodec } from './media-engine.js';
+import { runRecipeCodec, type RecipePipeline } from './media-engine.js';
 import { renderDiskBudgetError, renderFileLimit } from './render-budget.js';
 
 export interface RecipeProcessLimits {
@@ -19,13 +19,10 @@ const nativeMemoryLimitMessage =
 const failedPacketAllocation =
   /^(?:\[[^\]\r\n]+\][ \t]+)*Failed to allocate packet of size (\d+)\r?$/gm;
 
-type NativeRecipePipeline = {
+type NativeRecipePipeline = RecipePipeline & {
   label: string;
   /** @deprecated The native owner now creates an anonymous scene timing pipe. */
   timingPipe?: string;
-  decoder: string[];
-  worker: { executable: string; args: string[] };
-  encoder: string[];
 };
 
 function ffmpegLimits(limits: RecipeProcessLimits) {

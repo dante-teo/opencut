@@ -1,28 +1,20 @@
+import { LRUCache } from 'lru-cache';
+import type {
+  DialogueWindow,
+  Activity as DialogueActivity,
+  Interval as DialogueInterval,
+  Ducking,
+} from '@opencut/media/kernel-bindings';
 import type { MixGainPoint } from '@opencut/shared';
 import { analyzeDialogueProfile } from './media-engine.js';
 import { nativeKernels } from './native-kernels.js';
 
-const analysisCache = new Map<string, DialogueProfile>();
+const analysisCache = new LRUCache<string, DialogueProfile>({ max: 96 });
 
-export interface DialogueWindow {
-  from: number;
-  to: number;
-  level: number;
-  tone: number;
-}
-
+export type { DialogueWindow, DialogueActivity, DialogueInterval };
 export interface DialogueProfile {
   windows: DialogueWindow[];
   floor: number;
-}
-export interface DialogueInterval {
-  from: number;
-  to: number;
-}
-export interface DialogueActivity {
-  phrases: DialogueInterval[];
-  level: number;
-  tone: number;
 }
 
 export const clamp = (value: number, lo: number, hi: number) =>
@@ -35,15 +27,9 @@ export async function profileDialogue(
   signal?: AbortSignal,
 ): Promise<DialogueProfile> {
   const cached = analysisCache.get(key);
-  if (cached) {
-    analysisCache.delete(key);
-    analysisCache.set(key, cached);
-    return cached;
-  }
+  if (cached) return cached;
   const profile = await analyzeDialogueProfile(path, signal);
   analysisCache.set(key, profile);
-  if (analysisCache.size > 96)
-    analysisCache.delete(analysisCache.keys().next().value!);
   return profile;
 }
 
@@ -75,12 +61,7 @@ export function dialogueCurve(
 
 export function musicCurve(
   activity: DialogueInterval[],
-  settings: {
-    depthDb: number;
-    attackMs: number;
-    holdMs: number;
-    releaseMs: number;
-  },
+  settings: Ducking,
   length: number,
 ): MixGainPoint[] {
   return nativeKernels().musicCurve(activity, settings, length);

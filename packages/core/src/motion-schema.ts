@@ -1,6 +1,19 @@
 import { keyframeEasings } from '@opencut/shared';
 import { z } from 'zod';
 
+export const bounded = (min: number, max: number) =>
+  z.number().min(min).max(max);
+export const motionTime = bounded(0, 1_000_000);
+export const motionCycle = z.strictObject({
+  mode: z.enum(['loop', 'ping-pong']),
+  duration: motionTime.min(1 / 1024),
+});
+
+export function animatedNumber(min: number, max: number) {
+  const scalar = bounded(min, max);
+  return z.union([scalar, motionChannelSchema(scalar)]);
+}
+
 const unit = z.number().min(0).max(1);
 const bezierY = z.number().min(-4).max(4);
 
@@ -28,12 +41,11 @@ export const motionEasingSchema = z.union([
 const extrapolation = z.enum(['clamp', 'extend', 'identity']);
 
 export function motionChannelSchema(value: z.ZodNumber) {
-  const time = z.number().min(0).max(1_000_000);
   return z.strictObject({
     keys: z
       .array(
         z.strictObject({
-          at: time,
+          at: motionTime,
           value,
           easing: motionEasingSchema.optional(),
         }),
@@ -44,18 +56,13 @@ export function motionChannelSchema(value: z.ZodNumber) {
         (keys) => keys.every((key, i) => i === 0 || keys[i - 1]!.at < key.at),
         'Keyframe times must strictly increase.',
       ),
-    delay: time.optional(),
+    delay: motionTime.optional(),
     speed: z
       .number()
       .min(1 / 64)
       .max(64)
       .optional(),
-    cycle: z
-      .strictObject({
-        mode: z.enum(['loop', 'ping-pong']),
-        duration: time.min(1 / 1024),
-      })
-      .optional(),
+    cycle: motionCycle.optional(),
     before: extrapolation.optional(),
     after: extrapolation.optional(),
   });

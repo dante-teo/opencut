@@ -1,9 +1,9 @@
+import { recipeColorSpace } from './recipe-encoding.js';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { MediaError, runMediaTool } from './process.js';
 import type { MediaMetadata } from './probe.js';
 import { isStillImage, videoSourceDuration } from './probe.js';
-import { sourceColorMatrix } from '@opencut/shared';
 import { orientedSource } from './source-window.js';
 
 export const beautyModels = [
@@ -77,18 +77,7 @@ export function beautySource(media: MediaMetadata) {
       'Beauty cannot preserve this source time base in a MOV.',
     );
   const pixelFormat = video.pixelFormat ?? '';
-  const matrix =
-    (!video.colorSpace || ['unknown', 'unspecified'].includes(video.colorSpace)
-      ? null
-      : video.colorSpace) ??
-    (sourceColorMatrix(
-      null,
-      video.width ?? width,
-      video.height ?? height,
-      video.codec,
-    ) === 'bt709'
-      ? 'bt709'
-      : 'smpte170m');
+  const matrix = recipeColorSpace(video);
   if (
     !/^(yuvj?(420|422|444)p|rgb24|bgr24)$/.test(pixelFormat) ||
     video.hasHdrMetadata ||

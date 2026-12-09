@@ -96,7 +96,8 @@ static void run(NSString *effect, int w, int h, int fps, double scale, int cut, 
     BOOL videoSR = [effect isEqual:SR], denoise = [effect isEqual:TN];
     BOOL scaled = videoSR || [effect isEqual:LLSR];
     if (!scaled && scale != 1) fail(@"This mode requires scale 1");
-    id<VTFrameProcessorConfiguration> config = configure(effect, w, h, scale);
+    id<VTFrameProcessorConfiguration> config = (scaled &&
+        ![scales(effect, w, h) containsObject:@(scale)]) ? nil : configure(effect, w, h, scale);
     if (!config) fail(@"Configuration rejected for this size, scale or pixel format");
     NSString *model = modelStatus(config);
     if (videoSR && ![model isEqual:@"ready"]) fail([@"Video super-resolution model: " stringByAppendingString:model]);

@@ -270,6 +270,38 @@ test('layout assertions check subtitle ink and panel placement and stop a failin
   await assert.rejects(readFile(output), { code: 'ENOENT' });
 });
 
+test('layout checks count the frames after a static reference disappears', async (t) => {
+  const directory = await mkdtemp(join(fixtureDirectory, 'relative-layout-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const definition = join(directory, 'relative.video.ts');
+  const track = (id: string, duration: number) => ({
+    type: 'text',
+    clips: [{ id, at: 0, duration, text: { content: 'Title' } }],
+  });
+  await writeFile(
+    definition,
+    'export default ' +
+      JSON.stringify({
+        canvas: { width: 320, height: 180, frameRate: 60, durationFrames: 180 },
+        tracks: [track('title', 180), track('reference', 90)],
+        layoutAssertions: [
+          {
+            id: 'center',
+            kind: 'centered',
+            target: { clip: 'title' },
+            against: 'reference',
+            required: false,
+          },
+        ],
+      }),
+  );
+  const [check] = json('validate', definition).data.layout.checks;
+  assert.equal(check.frame, 90);
+  assert.equal(check.framesChecked, 180);
+  assert.equal(check.passed, false);
+  assert.equal(check.reason, 'reference-not-visible');
+});
+
 test('layout assertions measure visible title frames across an opacity fade', async (t) => {
   const directory = await mkdtemp(join(fixtureDirectory, 'title-fade-layout-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

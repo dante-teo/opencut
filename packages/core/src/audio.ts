@@ -1,5 +1,6 @@
+import { keyframeProgress, timeDifferenceNumerator } from '@opencut/shared';
 import { z } from 'zod';
-import { compareTimes, timeSchema } from './time.js';
+import { compareTimes, compareValidatedTimes, timeSchema } from './time.js';
 import type { RationalTime } from './time.js';
 
 const gain = z.number().finite().min(0).max(1);
@@ -62,14 +63,32 @@ export const clipAudioShape = {
 export type GainKeys = NonNullable<z.infer<typeof clipAudioShape.gainKeys>>;
 export function keyframeGain(keys: GainKeys, time: RationalTime): number {
   const i = keys.findIndex((key) => compareTimes(key.time, time) >= 0);
-  if (i < 0) return keys.at(-1)!.value;
-  const right = keys[i]!;
-  if (i === 0 || compareTimes(right.time, time) === 0) return right.value;
+  return gainAtIndex(keys, time, i < 0 ? keys.length : i);
+}
+
+// Timeline compilation has already validated that these keys increase strictly.
+export function validatedKeyframeGain(keys: GainKeys, time: RationalTime) {
+  let lo = 0;
+  let hi = keys.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (compareValidatedTimes(keys[mid]!.time, time) < 0) lo = mid + 1;
+    else hi = mid;
+  }
+  return gainAtIndex(keys, time, lo);
+}
+
+function gainAtIndex(keys: GainKeys, time: RationalTime, i: number) {
+  const right = keys[i];
+  if (!right) return keys.at(-1)!.value;
+  if (i === 0 || compareValidatedTimes(right.time, time) === 0)
+    return right.value;
   const left = keys[i - 1]!;
-  const ratio =
-    (timeSeconds(time) - timeSeconds(left.time)) /
-    (timeSeconds(right.time) - timeSeconds(left.time));
-  return linearFadeGain(left.value, right.value, ratio);
+  return linearFadeGain(
+    left.value,
+    right.value,
+    keyframeProgress(time, left.time, right.time),
+  );
 }
 
 export type AudioFade = z.infer<typeof fadeSchema>;
@@ -117,9 +136,7 @@ export function audioFadeGain(
     // The query and duration may both be representable while their difference
     // is too precise for the persisted rational format. Keep it in bigint
     // until converting the final interpolation ratio.
-    const remaining =
-      BigInt(duration.numerator) * BigInt(offset.denominator) -
-      BigInt(offset.numerator) * BigInt(duration.denominator);
+    const remaining = timeDifferenceNumerator(duration, offset);
     const scale = BigInt(duration.denominator) * BigInt(offset.denominator);
     const progress =
       Number(remaining * BigInt(release.denominator)) /

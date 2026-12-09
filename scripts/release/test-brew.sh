@@ -97,7 +97,7 @@ cp smoke.video.ts title.ts package.json "$work/sdk/"
 (
   cd "$work/sdk"
   "$node_bin" "$prefix/libexec/node_modules/typescript/lib/tsc.js" --noEmit \
-    --module NodeNext --skipLibCheck --allowImportingTsExtensions --strict smoke.video.ts
+    --module NodeNext --skipLibCheck false --allowImportingTsExtensions --strict smoke.video.ts
   "$node_bin" --input-type=module -e 'import { defineVideo } from "@opencut/sdk"; if (typeof defineVideo !== "function") process.exit(1)'
 )
 

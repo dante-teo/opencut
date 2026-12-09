@@ -1,6 +1,10 @@
 import { nativeKernels } from '@opencut/media/native-kernels';
 import { z } from 'zod';
-import { clipTimelineEnd, clipSourceTime } from './clip-timing.js';
+import {
+  clipTimelineEnd,
+  clipSourceTime,
+  exceedsSourceDuration,
+} from './clip-timing.js';
 import { cubicBezier } from './motion-schema.js';
 import type { Project, TimelineClip } from './project.js';
 import { compareTimes, frameTime } from './time.js';
@@ -137,14 +141,6 @@ export function resolveTransition<Clip extends TimelineClip>(
   };
 }
 
-// Match export's allowance for ffprobe's decimal seconds and saved microsecond bounds.
-function exceedsVideoDuration(sourceOut: RationalTime, duration: RationalTime) {
-  return (
-    sourceOut.numerator / sourceOut.denominator >
-    duration.numerator / duration.denominator + 0.000001
-  );
-}
-
 export function stillAsset(asset: Project['assets'][number] | undefined) {
   return (
     asset?.metadata?.kind === 'image' ||
@@ -200,7 +196,7 @@ export function validateTransitions(
         const videoDuration = asset.metadata?.videoDuration;
         if (
           videoDuration &&
-          exceedsVideoDuration(clip.sourceOut, videoDuration)
+          exceedsSourceDuration(clip.sourceOut, videoDuration)
         )
           throw new RangeError(
             'The clip out point exceeds the known video stream duration.',
@@ -221,7 +217,7 @@ export function validateTransitions(
             const sourceOut = clipSourceTime(from, end);
             if (
               videoDuration
-                ? exceedsVideoDuration(sourceOut, videoDuration)
+                ? exceedsSourceDuration(sourceOut, videoDuration)
                 : compareTimes(sourceOut, limit) > 0
             )
               throw new RangeError(

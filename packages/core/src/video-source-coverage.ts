@@ -10,7 +10,7 @@ import {
   pictureSampleWindow,
 } from './render-source-sampling.js';
 import { videoInputIdentity } from './video-input.js';
-import type { CompiledVideo } from './video-compiler.js';
+import { compiledExecutionPlan, type CompiledVideo } from './video-compiler.js';
 
 type BoundPlan = Awaited<ReturnType<CompiledVideo['resolveRender']>>;
 type Placement = Parameters<
@@ -49,7 +49,7 @@ export async function checkVideoSourceCoverage(
   );
   if (!assertions.length) return;
 
-  const plan = boundPlan ?? (await video.resolveRender());
+  const plan = boundPlan ?? (await compiledExecutionPlan(video));
   const rate = outputFrameRate ?? plan.frameRate;
   if (
     ![rate.numerator, rate.denominator].every(

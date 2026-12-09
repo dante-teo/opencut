@@ -13,7 +13,7 @@ import {
   isVideoDefinitionPath,
   VideoDefinitionError,
 } from './video-definition.js';
-import type { CompiledVideo } from './video-compiler.js';
+import { compiledExecutionPlan, type CompiledVideo } from './video-compiler.js';
 import type { VideoSourceProbes } from './video-assets.js';
 import {
   copyVideoInput,
@@ -287,7 +287,7 @@ export async function watchVideo(file: string, options: VideoWatchOptions) {
       }
       const sourceRevision = hash.digest('hex');
       const dialogueMixRevision = mixHash?.digest('hex') ?? sourceRevision;
-      const plan = await video.resolveRender();
+      const plan = await compiledExecutionPlan(video);
       if (!isCurrent(next, inputs)) return;
 
       // The bound paths identify immutable media copies. Edits that leave

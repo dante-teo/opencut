@@ -18,7 +18,8 @@ import {
 const axis = 3840;
 const pixels = 3840 * 2160;
 const dimension = z.int().positive().max(axis);
-const name = entityNameSchema.optional();
+const graphicPath = (extension: RegExp, message: string) =>
+  relativeMediaPathSchema.refine((path) => extension.test(path), message);
 
 const motionBlur = z.strictObject({
   samples: z.int().min(2).max(12),
@@ -34,7 +35,7 @@ const graphicLocation = z.strictObject({
   recipe: z.never().optional(),
   freezeFrame: z.never().optional(),
   provenance: z.never().optional(),
-  name,
+  name: entityNameSchema.optional(),
   width: dimension.optional(),
   height: dimension.optional(),
 });
@@ -93,10 +94,7 @@ export function validateAnimationProps(
 const reactGraphic = graphicLocation
   .extend({
     renderer: z.literal('react'),
-    path: relativeMediaPathSchema.refine(
-      (path) => /\.[jt]sx$/i.test(path),
-      'Expected a TSX or JSX component.',
-    ),
+    path: graphicPath(/\.[jt]sx$/i, 'Expected a TSX or JSX component.'),
     durationFrames,
     props: graphicPropsSchema.optional(),
     resources,
@@ -106,11 +104,9 @@ const reactGraphic = graphicLocation
     audioAnalysis: audioAnalysisSchema.optional(),
   })
   .superRefine((asset, context) => {
-    if (!asset.staticRanges) return;
-    let previousEnd = 0;
-    for (const [i, { startFrame, endFrame }] of asset.staticRanges.entries()) {
+    asset.staticRanges?.forEach(({ startFrame, endFrame }, i, ranges) => {
       if (
-        startFrame < previousEnd ||
+        startFrame < (ranges[i - 1]?.endFrame ?? 0) ||
         startFrame >= endFrame ||
         endFrame > asset.durationFrames
       )
@@ -120,8 +116,7 @@ const reactGraphic = graphicLocation
           message:
             'Use ordered, non-overlapping, nonempty source frame ranges within the graphic duration.',
         });
-      previousEnd = endFrame;
-    }
+    });
   });
 
 export const graphicAssetSchema = z.discriminatedUnion('renderer', [
@@ -130,20 +125,14 @@ export const graphicAssetSchema = z.discriminatedUnion('renderer', [
     fonts: z
       .record(
         entityIdSchema,
-        relativeMediaPathSchema.refine(
-          (path) => /\.(ttf|otf)$/i.test(path),
-          'Expected a TTF or OTF font.',
-        ),
+        graphicPath(/\.(ttf|otf)$/i, 'Expected a TTF or OTF font.'),
       )
       .refine(
         (fonts) => Object.keys(fonts).length <= 8,
         'Choose at most eight SVG font aliases.',
       )
       .optional(),
-    path: relativeMediaPathSchema.refine(
-      (path) => /\.svg$/i.test(path),
-      'Expected an SVG file.',
-    ),
+    path: graphicPath(/\.svg$/i, 'Expected an SVG file.'),
   }),
   reactGraphic,
   animatedGraphic.extend({
@@ -174,21 +163,16 @@ export const graphicAssetSchema = z.discriminatedUnion('renderer', [
   }),
   animatedGraphic.extend({
     renderer: z.literal('lottie'),
-    path: relativeMediaPathSchema.refine(
-      (path) => /\.json$/i.test(path),
-      'Expected a Lottie JSON file.',
-    ),
+    path: graphicPath(/\.json$/i, 'Expected a Lottie JSON file.'),
     outOfRange: intrinsicRangeSchema.optional(),
     ...fixedSampling,
   }),
   animatedGraphic.extend({
     renderer: z.literal('three'),
-    path: relativeMediaPathSchema
-      .refine(
-        (path) => /\.glb$/i.test(path),
-        'Expected a self-contained GLB file.',
-      )
-      .optional(),
+    path: graphicPath(
+      /\.glb$/i,
+      'Expected a self-contained GLB file.',
+    ).optional(),
     scene: threeSceneSchema,
     ...fixedSampling,
   }),

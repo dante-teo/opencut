@@ -1,4 +1,4 @@
-import { roomEchoes } from '@opencut/shared';
+import { roomEchoes, timeDifferenceNumerator } from '@opencut/shared';
 import type {
   AudioRole,
   MixGainPoint,
@@ -140,13 +140,6 @@ function seconds(time: Rational): number {
   return time.numerator / time.denominator;
 }
 
-function timeDifference(a: Rational, b: Rational): bigint {
-  return (
-    BigInt(a.numerator) * BigInt(b.denominator) -
-    BigInt(b.numerator) * BigInt(a.denominator)
-  );
-}
-
 function gainExpression(keys: { sample: number; value: number }[]) {
   const first = keys[0]!;
   const intervals = [{ end: first.sample, value: String(first.value) }];
@@ -215,13 +208,16 @@ export function groupAudioRuns(
       clip.musicGainDb === previous.musicGainDb &&
       JSON.stringify(clip.effects ?? []) ===
         JSON.stringify(previous.effects ?? []) &&
-      timeDifference(
+      timeDifferenceNumerator(
         previous.retiming.timelineEnd,
         clip.retiming.timelineStart,
       ) === 0n &&
-      timeDifference(previous.retiming.sourceOut, clip.retiming.sourceIn) ===
-        0n &&
-      timeDifference(previous.retiming.speed, clip.retiming.speed) === 0n
+      timeDifferenceNumerator(
+        previous.retiming.sourceOut,
+        clip.retiming.sourceIn,
+      ) === 0n &&
+      timeDifferenceNumerator(previous.retiming.speed, clip.retiming.speed) ===
+        0n
     )
       run.push(clip);
     else runs.push([clip]);

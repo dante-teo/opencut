@@ -6,26 +6,26 @@ const seconds = z.number().min(0).max(86_400);
 const id = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/);
 export const beautyAnalysisId = z.string().regex(/^[a-f0-9]{64}$/);
 
-export const beautyParameterSchema = z.strictObject({
-  faceSlim: strength.optional(),
-  headReduce: strength.optional(),
-  eyeEnlarge: strength.optional(),
-  bodySlim: strength.optional(),
-  waistSlim: strength.optional(),
-  legSlim: strength.optional(),
-  legLength: strength.optional(),
-  armSlim: strength.optional(),
-  armLength: strength.optional(),
-  skinSmooth: strength.optional(),
-  skinBrighten: strength.optional(),
-  warmth: signed.optional(),
-  tint: signed.optional(),
-  saturation: signed.optional(),
-  facialRedness: strength.optional(),
-});
-export const beautyParameters = Object.keys(
-  beautyParameterSchema.shape,
-) as Array<keyof typeof beautyParameterSchema.shape>;
+export const beautyParameterSchema = z
+  .strictObject({
+    faceSlim: strength,
+    headReduce: strength,
+    eyeEnlarge: strength,
+    bodySlim: strength,
+    waistSlim: strength,
+    legSlim: strength,
+    legLength: strength,
+    armSlim: strength,
+    armLength: strength,
+    skinSmooth: strength,
+    skinBrighten: strength,
+    warmth: signed,
+    tint: signed,
+    saturation: signed,
+    facialRedness: strength,
+  })
+  .partial();
+export const beautyParameters = beautyParameterSchema.keyof().options;
 const interval = z
   .strictObject({ start: seconds, end: seconds })
   .refine(({ start, end }) => end > start, {

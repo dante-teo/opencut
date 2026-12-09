@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import type { MediaMetadata, RecipeProcessLimits } from '@opencut/media';
 import {
   beautySource,
+  findErrorCause,
   MediaError,
   probeRecipeMedia,
   runBeautyWorker,
@@ -31,12 +32,7 @@ export class BeautyCoverageError extends MediaError {
 }
 
 export function findBeautyCoverageError(cause: unknown) {
-  const seen = new Set<Error>();
-  while (cause instanceof Error && !seen.has(cause)) {
-    seen.add(cause);
-    if (cause instanceof BeautyCoverageError) return cause;
-    cause = cause.cause;
-  }
+  return findErrorCause(cause, (error) => error instanceof BeautyCoverageError);
 }
 
 export async function runBeautyRecipe(

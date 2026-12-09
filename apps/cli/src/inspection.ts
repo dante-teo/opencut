@@ -1,3 +1,4 @@
+import { formatJson } from './format-json.js';
 import {
   isVideoDefinitionPath,
   beautyReports,
@@ -15,7 +16,7 @@ import {
 import { parseRenderQuality } from './render-options.js';
 import { parseProcessingControls } from './recipe-options.js';
 import { commandUsage, type CommandOptions } from './commands.js';
-import { UsageError } from './usage.js';
+import { parseFrameIndex, UsageError } from './usage.js';
 import { withCommandCancellation } from './cancellation.js';
 import { readParams } from './json-argument.js';
 import { readMixControls } from './mix-options.js';
@@ -111,18 +112,12 @@ export async function runInspectionCommand(
     )
   )
     throw new UsageError(`Usage: ${commandUsage(command)}`);
-  const integer = (key: 'frame' | 'from' | 'to' | 'size'): number => {
-    const value = values[key];
-    if (
-      value === undefined ||
-      !/^\d+$/.test(value) ||
-      !Number.isSafeInteger(Number(value))
-    )
-      throw new UsageError(
-        `--${key} requires a nonnegative safe integer project-frame index or count.`,
-      );
-    return Number(value);
-  };
+  const integer = (key: 'frame' | 'from' | 'to' | 'size') =>
+    parseFrameIndex(
+      key,
+      values[key],
+      `--${key} requires a nonnegative safe integer project-frame index or count.`,
+    );
   if (values.timestamp !== undefined && values.frame !== undefined)
     throw new UsageError('Choose either --timestamp or --frame.');
   let selectedFrame: ReturnType<typeof parseSubtitleTime> | number | undefined;
@@ -160,7 +155,7 @@ export async function runInspectionCommand(
       const report = await withDefinitionConsole(() =>
         inspectDeclaredTimeline(file, selectedFrame!, { params, signal }),
       );
-      console.log(JSON.stringify(report, null, 2));
+      console.log(formatJson(report));
       return;
     }
     const { audioMixEdit, musicSelection, ...mixControls } =
@@ -202,20 +197,16 @@ export async function runInspectionCommand(
       );
       const graphics = await inspectGraphicFrames(video, report.frame);
       console.log(
-        JSON.stringify(
-          {
-            ...report,
-            mode: 'resolved',
-            evidence: {
-              timeline: 'resolved',
-              media: 'resolved',
-              graphics: graphics.length ? 'resolved' : 'unavailable',
-            },
-            ...(graphics.length && { graphics }),
+        formatJson({
+          ...report,
+          mode: 'resolved',
+          evidence: {
+            timeline: 'resolved',
+            media: 'resolved',
+            graphics: graphics.length ? 'resolved' : 'unavailable',
           },
-          null,
-          2,
-        ),
+          ...(graphics.length && { graphics }),
+        }),
       );
       return;
     }
@@ -232,9 +223,7 @@ export async function runInspectionCommand(
               writeRenderProgress(progress, values.json),
           });
     const beauty = beautyReports(video.recipes);
-    console.log(
-      JSON.stringify({ ...result, ...(beauty.length && { beauty }) }, null, 2),
-    );
+    console.log(formatJson({ ...result, ...(beauty.length && { beauty }) }));
   }).catch((error: unknown) => {
     if (error instanceof VideoPreviewRangeError)
       throw new UsageError(error.message);

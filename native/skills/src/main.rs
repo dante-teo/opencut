@@ -1,3 +1,6 @@
+#[path = "../../application_version.rs"]
+mod release;
+
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use rustix::io::Errno;
 use serde_json::json;
@@ -132,12 +135,7 @@ fn install(project: &Path) -> io::Result<(&'static str, PathBuf)> {
 fn run() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     if args == ["--version"] {
-        let manifest: serde_json::Value =
-            serde_json::from_str(include_str!("../../../package.json"))?;
-        println!(
-            "{}",
-            manifest["version"].as_str().ok_or("Missing version.")?
-        );
+        println!("{}", release::version()?);
         return Ok(());
     }
     let (json_output, args) = match args.split_last() {

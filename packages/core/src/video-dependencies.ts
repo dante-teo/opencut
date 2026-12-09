@@ -1,3 +1,4 @@
+import { authoredFrameRate } from './time.js';
 import {
   lstat,
   mkdtemp,
@@ -154,10 +155,7 @@ export async function inspectVideoDependencies(
       tracks,
     } = parseVideoDefinition(value);
     const { frameRate, ...settings } = canvas;
-    const rate =
-      typeof frameRate === 'number'
-        ? { numerator: frameRate, denominator: 1 }
-        : frameRate;
+    const rate = authoredFrameRate(frameRate);
     const authored = (file: string) => resolve(root, file);
     for (const [id, asset] of Object.entries(assets)) {
       signal?.throwIfAborted();

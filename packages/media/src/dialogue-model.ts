@@ -1,8 +1,8 @@
-import { createOutputScratch } from './output-scratch.js';
+import { withOutputScratch } from './output-scratch.js';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { link, lstat, mkdir, rm, unlink } from 'node:fs/promises';
+import { link, lstat, mkdir, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Transform } from 'node:stream';
@@ -122,8 +122,7 @@ export async function installDialogueModel(signal?: AbortSignal) {
     );
   const directory = dirname(path);
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  const work = await createOutputScratch(directory, 'opencut-model-');
-  try {
+  return withOutputScratch(directory, 'opencut-model-', async (work) => {
     const deadline = AbortSignal.timeout(15 * 60_000);
     const download = signal ? AbortSignal.any([signal, deadline]) : deadline;
     const response = await fetch(model.source, {
@@ -166,9 +165,7 @@ export async function installDialogueModel(signal?: AbortSignal) {
       )
         throw error;
     }
-  } finally {
-    await rm(work, { recursive: true, force: true });
-  }
+  });
 }
 
 export async function removeDialogueModel() {

@@ -1,4 +1,3 @@
-import { createOutputScratch } from '@opencut/media';
 import {
   animatedProperties,
   clampVisualValue,
@@ -13,16 +12,8 @@ import type {
   VisualKeyframes,
 } from '@opencut/shared';
 import { randomUUID } from 'node:crypto';
-import { link, realpath, rm, writeFile } from 'node:fs/promises';
-import {
-  basename,
-  dirname,
-  isAbsolute,
-  join,
-  relative,
-  resolve,
-  sep,
-} from 'node:path';
+import { realpath } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, relative, sep } from 'node:path';
 import { z } from 'zod';
 import {
   entityIdSchema,
@@ -31,24 +22,23 @@ import {
 } from './project.js';
 import type { Project } from './project.js';
 import { resolveTransition } from './transitions.js';
-import { compareTimes, frameTime, subtractTimes } from './time.js';
+import { compareValidatedTimes, frameTime, subtractTimes } from './time.js';
 import type { RationalTime } from './time.js';
 import {
-  isVideoDefinitionPath,
   parseVideoDefinition,
   VideoDefinitionError,
 } from './video-definition.js';
-import { packageEntryName } from './video-package-format.js';
+import {
+  compileRevisionDefinition,
+  prepareRevisionOutput,
+} from './video-revision-output.js';
 import {
   graphicAnimationSchema,
   graphicFrameIndex,
   resolveGraphicProps,
   validateAnimationProps,
 } from './video-graphics-contract.js';
-import { compileDefinition } from './video-compiler.js';
 import type { CompiledVideo } from './video-compiler.js';
-import { compileVideoGraphics } from './video-graphics.js';
-import { checkGraphicAudio } from './graphic-audio.js';
 
 const frame = z.int().nonnegative();
 const clip = entityIdSchema;
@@ -177,15 +167,17 @@ function sliceKeys(
   from: RationalTime,
   to: RationalTime,
 ) {
-  const positions = [
-    from,
-    ...keys
-      .map(({ time }) => time)
-      .filter(
-        (time) => compareTimes(time, from) > 0 && compareTimes(time, to) < 0,
-      ),
-    to,
-  ];
+  // Every interior position is the next original key, in timeline order.
+  const first = keys.findLastIndex(
+    ({ time }) => compareValidatedTimes(time, from) <= 0,
+  );
+  const positions = [from];
+  for (let i = first + 1; i < keys.length; i++) {
+    const { time } = keys[i]!;
+    if (compareValidatedTimes(time, to) >= 0) break;
+    positions.push(time);
+  }
+  positions.push(to);
   return positions.map((time, i): VisualKeyframe => {
     const raw = sampleKeyframes(keys, time);
     const value = clampVisualValue(property, raw);
@@ -197,11 +189,8 @@ function sliceKeys(
     };
     const next = positions[i + 1];
     if (!next) return key;
-    const index = keys.findLastIndex(
-      (edge) => compareTimes(edge.time, time) <= 0,
-    );
-    const left = keys[index];
-    const right = keys[index + 1];
+    const left = keys[first + i];
+    const right = keys[first + i + 1];
     if (!left || !right) return key;
     const [start, end] = left.curve ?? [0, 1];
     const a = lerp(start, end, keyframeProgress(time, left.time, right.time));
@@ -245,82 +234,118 @@ export function editMotionDefinition(
   source?: { path: string; name: string },
 ) {
   const edit = motionEditSchema.parse(input);
-  const definition = structuredClone(video.definition);
-  const { project } = video;
+  const { definition, project } = video;
   const rate = project.settings.frameRate;
-  let index = 0;
-  for (const [trackIndex, track] of definition.tracks.entries()) {
-    track.id ??= project.tracks[trackIndex]!.id;
-    for (const clip of track.clips) {
-      clip.id ??= project.clips[index]!.id;
-      index++;
-    }
-  }
-  const assets = (definition.assets ??= {});
+  const compiledClips = Map.groupBy(project.clips, (clip) => clip.trackId);
+  const tracks = definition.tracks.map((track, i) => {
+    const id = track.id ?? project.tracks[i]!.id;
+    const clips = compiledClips.get(id);
+    return {
+      ...track,
+      id,
+      clips: track.clips.map((clip, j) => ({
+        ...clip,
+        id: clip.id ?? clips![j]!.id,
+      })),
+    };
+  });
+  const assets = definition.assets ?? {};
   if (edit.operation === 'import' || edit.operation === 'add') {
     const assetId = edit.operation === 'add' ? edit.asset : newId + '-asset';
-    if (edit.operation === 'import') {
-      if (!source) throw new Error('Choose a TSX composition source.');
-      assets[assetId] = {
-        kind: 'graphic',
-        renderer: 'react',
-        name: source.name,
-        path: source.path,
-        durationFrames: edit.duration,
-        animation: { version: 1, ...edit.options },
-        props: edit.props,
-        resources: edit.resources,
-      };
-      if (definition.version === 1) definition.version = 2;
-    }
-    const graphic = animeAsset(assets[assetId]);
+    if (edit.operation === 'import' && !source)
+      throw new Error('Choose a TSX composition source.');
+    const graphic =
+      edit.operation === 'import' && source
+        ? {
+            kind: 'graphic' as const,
+            renderer: 'react' as const,
+            name: source.name,
+            path: source.path,
+            durationFrames: edit.duration,
+            animation: { version: 1 as const, ...edit.options },
+            props: edit.props,
+            resources: edit.resources,
+          }
+        : animeAsset(assets[assetId]);
     if (!graphic) throw new Error('Choose a registered Anime.js composition.');
     validateAnimationProps(
       graphic.animation?.parameters ?? {},
       graphic.props ?? {},
     );
-    definition.tracks.push({
-      type: 'video',
-      id: newId + '-track',
-      name: graphic.name ?? assetId,
-      clips: [
+    return parseVideoDefinition({
+      ...definition,
+      ...(edit.operation === 'import' &&
+        definition.version === 1 && { version: 2 }),
+      assets:
+        edit.operation === 'import'
+          ? { ...assets, [assetId]: graphic }
+          : assets,
+      tracks: [
+        ...tracks,
         {
-          id: newId,
-          asset: assetId,
-          at: edit.at,
-          sourceOut: graphic.durationFrames,
+          type: 'video',
+          id: newId + '-track',
+          name: graphic.name ?? assetId,
+          clips: [
+            {
+              id: newId,
+              asset: assetId,
+              at: edit.at,
+              sourceOut: graphic.durationFrames,
+            },
+          ],
         },
       ],
     });
-  } else {
-    const track = definition.tracks.find((track) =>
-      track.clips.some(({ id }) => id === edit.clip),
-    );
-    if (track?.type !== 'video')
-      throw new Error('Choose an Anime.js clip on the timeline.');
-    const position = track.clips.findIndex(({ id }) => id === edit.clip);
-    const item = track.clips[position];
-    const graphic =
-      item && 'asset' in item ? animeAsset(assets[item.asset]) : undefined;
-    if (!item || !('asset' in item) || !graphic || item.sourceOut === undefined)
-      throw new Error('Choose an Anime.js clip on the timeline.');
-    const start = graphicFrameIndex(item.at, rate);
-    const first = graphicFrameIndex(item.sourceIn ?? 0, rate);
-    const end = graphicFrameIndex(item.sourceOut, rate);
-    if (edit.operation === 'change') {
-      if (
-        edit.sourceIn < first ||
-        edit.sourceOut > end ||
-        edit.sourceIn >= edit.sourceOut
-      )
-        throw new Error(
-          'Choose a nonempty trim inside the current source range.',
-        );
-      validateAnimationProps(
-        graphic.animation?.parameters ?? {},
-        resolveGraphicProps(graphic.props, edit.props),
+  }
+
+  const trackIndex = tracks.findIndex((track) =>
+    track.clips.some(({ id }) => id === edit.clip),
+  );
+  const track = tracks[trackIndex];
+  const position = track?.clips.findIndex(({ id }) => id === edit.clip) ?? -1;
+  const item = track?.clips[position];
+  const graphic =
+    item && 'asset' in item ? animeAsset(assets[item.asset]) : undefined;
+  if (
+    track?.type !== 'video' ||
+    !item ||
+    !('asset' in item) ||
+    !graphic ||
+    item.sourceOut === undefined
+  )
+    throw new Error('Choose an Anime.js clip on the timeline.');
+
+  const start = graphicFrameIndex(item.at, rate);
+  const first = graphicFrameIndex(item.sourceIn ?? 0, rate);
+  const end = graphicFrameIndex(item.sourceOut, rate);
+  const withClips = (
+    clips: typeof track.clips,
+    transitions = definition.transitions,
+  ) =>
+    parseVideoDefinition({
+      ...definition,
+      assets,
+      tracks: tracks.with(trackIndex, { ...track, clips }),
+      ...(transitions && { transitions }),
+    });
+  if (edit.operation === 'duplicate')
+    return withClips([...track.clips, { ...item, id: newId, at: edit.at }]);
+  if (edit.operation === 'change') {
+    if (
+      edit.sourceIn < first ||
+      edit.sourceOut > end ||
+      edit.sourceIn >= edit.sourceOut
+    )
+      throw new Error(
+        'Choose a nonempty trim inside the current source range.',
       );
-      track.clips[position] = {
+    validateAnimationProps(
+      graphic.animation?.parameters ?? {},
+      resolveGraphicProps(graphic.props, edit.props),
+    );
+    return withClips(
+      track.clips.with(position, {
         ...item,
         at: edit.at,
         sourceIn: edit.sourceIn,
@@ -334,50 +359,43 @@ export function editMotionDefinition(
                 frameTime(edit.sourceIn - first, rate),
                 frameTime(edit.sourceOut - first, rate),
               ),
-      };
-    } else if (edit.operation === 'duplicate') {
-      track.clips.push({ ...item, id: newId, at: edit.at });
-    } else {
-      const split = first + edit.at - start;
-      if (split <= first || split >= end)
-        throw new Error('Split inside the visible clip range.');
-      validateMotionSplit(video, edit.clip, edit.at);
-      const offset = frameTime(split - first, rate);
-      track.clips.splice(
-        position,
-        1,
-        {
-          ...item,
-          sourceOut: split,
-          keyframes: sliceKeyframes(item.keyframes, zero, offset),
-        },
-        {
-          ...item,
-          id: newId,
-          at: edit.at,
-          sourceIn: split,
-          keyframes: sliceKeyframes(
-            item.keyframes,
-            offset,
-            frameTime(end - first, rate),
-          ),
-        },
-      );
-      for (const transition of definition.transitions ?? []) {
-        if (
-          transition.kind === 'cross-dissolve' &&
-          transition.from === edit.clip
-        )
-          transition.from = newId;
-        else if (
-          transition.kind === 'fade-out' &&
-          transition.clipId === edit.clip
-        )
-          transition.clipId = newId;
-      }
-    }
+      }),
+    );
   }
-  return parseVideoDefinition(definition);
+  const split = first + edit.at - start;
+  if (split <= first || split >= end)
+    throw new Error('Split inside the visible clip range.');
+  validateMotionSplit(video, edit.clip, edit.at);
+  const offset = frameTime(split - first, rate);
+  return withClips(
+    track.clips.toSpliced(
+      position,
+      1,
+      {
+        ...item,
+        sourceOut: split,
+        keyframes: sliceKeyframes(item.keyframes, zero, offset),
+      },
+      {
+        ...item,
+        id: newId,
+        at: edit.at,
+        sourceIn: split,
+        keyframes: sliceKeyframes(
+          item.keyframes,
+          offset,
+          frameTime(end - first, rate),
+        ),
+      },
+    ),
+    definition.transitions?.map((transition) => {
+      if (transition.kind === 'cross-dissolve' && transition.from === edit.clip)
+        return { ...transition, from: newId };
+      if (transition.kind === 'fade-out' && transition.clipId === edit.clip)
+        return { ...transition, clipId: newId };
+      return transition;
+    }),
+  );
 }
 
 /** Save a resolved revision alongside its input so local asset paths still resolve. */
@@ -391,17 +409,8 @@ export async function saveMotionDefinition(
   }: { component?: string | undefined; signal?: AbortSignal } = {},
 ) {
   signal?.throwIfAborted();
-  const path = resolve(output);
+  const publish = await prepareRevisionOutput(video.path, output);
   const folder = dirname(video.path);
-  const parent = await realpath(dirname(path));
-  if (
-    !isVideoDefinitionPath(path) ||
-    basename(path) === packageEntryName ||
-    parent !== folder
-  )
-    throw new VideoDefinitionError(
-      'Choose a new .video.ts file beside the open definition.',
-    );
   let source: { path: string; name: string } | undefined;
   if (component) {
     const physical = await realpath(component);
@@ -434,29 +443,9 @@ export async function saveMotionDefinition(
       { cause },
     );
   }
-  checkGraphicAudio(revision);
-  const graphics = await compileVideoGraphics(
-    video.path,
-    revision,
-    undefined,
+  await compileRevisionDefinition(video.path, revision, {
+    preview: true,
     signal,
-  );
-  await compileDefinition(
-    { path: video.path, definition: revision, graphics },
-    { preview: true, signal },
-  );
-  const stage = await createOutputScratch(parent, 'opencut-motion-');
-  try {
-    const staged = join(stage, 'revision.video.ts');
-    await writeFile(
-      staged,
-      'export default ' + JSON.stringify(revision, null, 2) + ';\n',
-      { signal },
-    );
-    signal?.throwIfAborted();
-    await link(staged, path);
-  } finally {
-    await rm(stage, { recursive: true, force: true });
-  }
-  return path;
+  });
+  return publish(revision, signal);
 }

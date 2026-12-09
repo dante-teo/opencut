@@ -1,3 +1,8 @@
+import { ifPresent } from './file-status.js';
+import {
+  validateRenderOptions,
+  indexRenderTransitions,
+} from './render-validation.js';
 import {
   schedulePictureDecode,
   visiblePictureRegion,
@@ -12,22 +17,18 @@ import { verifyStagedDelivery } from './delivery-verification.js';
 import { prepareProfessionalMix } from './professional-mix.js';
 import type { AudioMixCache } from './professional-mix.js';
 import type { AudioMixReport } from './audio-mastering.js';
-import {
-  audioSampleAtFrame,
-  buildAudioGraph,
-  centeredChannelWarnings,
-  planAudioSamples,
-} from './audio-graph.js';
+import { prepareTimelineAudio } from './timeline-audio.js';
+import { audioSampleAtFrame } from './audio-graph.js';
 import type { AudioRenderClip } from './audio-graph.js';
 import { decodeStillFrame } from './frame.js';
 import { createOutputScratch } from './output-scratch.js';
 import {
-  canvasColorPattern,
   opaqueCanvasColor,
   visualGeometry,
   usesLayerTransform,
-  maximumVisualScale,
   DEFAULT_TEXT_SIZE,
+  scaleTextStyle,
+  scalePositionKeys,
 } from '@opencut/shared';
 import type {
   RenderTimeMapping,
@@ -63,8 +64,7 @@ import { checkRenderSignal, MediaError, runMediaTool } from './process.js';
 import {
   copyVerifiedSource,
   findSourceChange,
-  sourceIdentity,
-  SourceChangedError,
+  assertSourceIdentity,
 } from './source-integrity.js';
 import {
   accountRenderBytes,
@@ -134,7 +134,7 @@ import {
   indexPictureInputs,
   maxPictureInputs,
 } from './bounded-picture.js';
-import { maxRenderedSubtitleCues, maxTimelineClips } from '@opencut/shared';
+import { maxRenderedSubtitleCues } from '@opencut/shared';
 
 interface VisualTimelineProperties {
   trackId?: string;
@@ -179,7 +179,7 @@ export type VisualTimelineClip = VisualTimelineProperties &
 type TransitionLayer = Extract<VisualTimelineClip, { path: string }> & {
   ramp: TransitionRamp;
 };
-interface VisualTransition {
+export interface VisualTransition {
   afterClipId: string;
   layers: TransitionLayer[];
 }
@@ -337,92 +337,6 @@ export interface VideoTimelineResult {
   };
 }
 
-function validateOptions(options: VideoTimelineOptions): void {
-  const { width, height, frameCount } = options;
-  const segments = options.segments ?? [];
-  if (
-    !nativeKernels().validRenderCanvas(options) ||
-    (options.backgroundColor !== undefined &&
-      !canvasColorPattern.test(options.backgroundColor)) ||
-    (options.visualClips !== undefined && options.segments !== undefined) ||
-    (options.visualClips === undefined &&
-      (segments.length === 0 ||
-        segments.length > 128 ||
-        segments.some(
-          (s) =>
-            !Number.isSafeInteger(s.frameCount) ||
-            s.frameCount <= 0 ||
-            (s.kind !== 'gap' &&
-              (s.kind !== 'clip' ||
-                !Number.isSafeInteger(s.sourceStartFrame) ||
-                s.sourceStartFrame < 0 ||
-                !Number.isSafeInteger(s.sourceStartFrame + s.frameCount))),
-        ) ||
-        segments.reduce((sum, s) => sum + s.frameCount, 0) !== frameCount)) ||
-    (options.visualClips !== undefined &&
-      (options.visualClips.filter((clip) => !clip.subtitle).length >
-        maxTimelineClips ||
-        options.visualClips.some(
-          (clip) =>
-            !Number.isSafeInteger(clip.timelineStartFrame) ||
-            clip.timelineStartFrame < 0 ||
-            !Number.isSafeInteger(clip.sourceStartFrame) ||
-            clip.sourceStartFrame < 0 ||
-            !Number.isSafeInteger(clip.frameCount) ||
-            clip.frameCount <= 0 ||
-            (clip.retiming !== undefined &&
-              (!clip.retiming || !validSourceOrigin(clip.retiming))) ||
-            !Number.isSafeInteger(clip.sourceStartFrame + clip.frameCount) ||
-            !Number.isSafeInteger(clip.timelineStartFrame + clip.frameCount) ||
-            clip.timelineStartFrame + clip.frameCount > frameCount ||
-            (clip.sourceWindow !== undefined &&
-              (clip.fit === undefined || !!clip.text || !!clip.graphic)) ||
-            !Number.isFinite(clip.x ?? 0) ||
-            Math.abs(clip.x ?? 0) > 32768 ||
-            !Number.isFinite(clip.y ?? 0) ||
-            Math.abs(clip.y ?? 0) > 32768 ||
-            !Number.isFinite(clip.scale ?? 1) ||
-            (clip.scale ?? 1) < 0.01 ||
-            (clip.scale ?? 1) > 4 ||
-            !Number.isFinite(clip.rotation ?? 0) ||
-            Math.abs(clip.rotation ?? 0) > 36000 ||
-            (!clip.text &&
-              Math.max(width, height) *
-                maximumVisualScale(clip, clip.animation?.keyframes) >
-                8192) ||
-            !Number.isFinite(clip.opacity ?? 1) ||
-            (clip.opacity ?? 1) < 0 ||
-            (clip.opacity ?? 1) > 1 ||
-            !['contain', 'cover', 'stretch'].includes(clip.fit ?? 'contain'),
-        ))) ||
-    (options.audioClips?.length ?? 0) > maxTimelineClips ||
-    options.audioClips?.some(
-      (clip) =>
-        !Number.isSafeInteger(clip.timelineStartFrame) ||
-        clip.timelineStartFrame < 0 ||
-        !Number.isSafeInteger(clip.sourceStartFrame) ||
-        clip.sourceStartFrame < 0 ||
-        !Number.isSafeInteger(clip.frameCount) ||
-        clip.frameCount < (clip.retiming ? 0 : 1) ||
-        clip.retiming === null ||
-        clip.fadeIn === null ||
-        clip.fadeOut === null ||
-        !Number.isSafeInteger(clip.sourceStartFrame + clip.frameCount) ||
-        clip.timelineStartFrame + clip.frameCount > frameCount ||
-        !Number.isFinite(clip.volume) ||
-        clip.volume < 0 ||
-        clip.volume > 1 ||
-        typeof clip.muted !== 'boolean' ||
-        typeof clip.required !== 'boolean' ||
-        (clip.channelMode !== undefined && clip.channelMode !== 'mono-center'),
-    ) ||
-    !validTimelineClocks(options)
-  )
-    throw new MediaError(
-      'Invalid video render plan: use positive integer frame counts, even sides up to 3840 (at most 3840x2160 pixels), 1–120 fps, at most 128 non-subtitle visual or audio clips (or 128 legacy segments), valid transforms and #RRGGBB[AA]/transparent background, and 600 seconds.',
-    );
-}
-
 type Rational = RenderTimeMapping['sourceIn'];
 
 function validRational(time: Rational | undefined): time is Rational {
@@ -437,42 +351,6 @@ function validRational(time: Rational | undefined): time is Rational {
 
 function seconds(time: Rational): number {
   return time.numerator / time.denominator;
-}
-
-function validSourceOrigin(
-  retiming: NonNullable<VisualTimelineClip['retiming']>,
-) {
-  return (
-    Number.isSafeInteger(retiming.sourceOriginNs) &&
-    (retiming.localSourceOriginNs === undefined ||
-      Number.isSafeInteger(retiming.localSourceOriginNs))
-  );
-}
-
-function validTimelineClocks(options: VideoTimelineOptions) {
-  const picture: RenderTimeMapping[] = [];
-  for (const clip of options.visualClips ?? [])
-    if (clip.retiming) picture.push(clip.retiming);
-  const audio = (options.audioClips ?? []).filter(
-    ({ retiming, fadeIn, fadeOut }) =>
-      retiming !== undefined || fadeIn !== undefined || fadeOut !== undefined,
-  );
-  return validateRenderClocks(picture, audio, options.frameRate);
-}
-
-function validateRenderClocks(
-  picture: RenderTimeMapping[],
-  audio: AudioRenderClip[],
-  rate: VideoTimelineOptions['frameRate'],
-) {
-  if (!picture.length && !audio.length) return true;
-  try {
-    return nativeKernels().validRenderClocks(picture, audio, rate);
-  } catch {
-    // Preserve the render-plan diagnostic for malformed objects at the
-    // JavaScript boundary, including a missing rational member.
-    return false;
-  }
 }
 
 interface StagedInput {
@@ -499,21 +377,11 @@ export function validateSubtitleBurnIn(
   }
 }
 
-async function existingOutput(path: string) {
-  return lstat(path).catch((error: unknown) => {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
-      return null;
-    throw error;
-  });
-}
-
 function checkExternalSource(
   { path, identity }: { path: string; identity: string },
   stage: 'audio reuse' | 'picture reuse',
 ) {
-  const current = sourceIdentity(path);
-  if (current !== identity)
-    throw new SourceChangedError(path, stage, identity, current);
+  assertSourceIdentity(path, identity, stage);
 }
 
 async function pinReusedSource(
@@ -540,7 +408,7 @@ async function pinReusedSource(
 
 async function protectSourceFiles(
   options: VideoTimelineOptions,
-  destination: Stats | null,
+  destination: Stats | undefined,
   cachedPicture?: string,
 ) {
   if (!options.overwrite || !destination) return;
@@ -553,11 +421,7 @@ async function protectSourceFiles(
   for (const clip of options.audioClips ?? []) paths.add(clip.path);
   for (const path of paths) {
     checkRenderSignal(options.signal);
-    const source = await stat(path).catch((error: unknown) => {
-      if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
-        return null;
-      throw error;
-    });
+    const source = await ifPresent(stat(path));
     if (source?.dev === destination.dev && source.ino === destination.ino)
       throw new MediaError(
         `Render output must not replace source media '${path}'.`,
@@ -609,48 +473,37 @@ function scalePreviewLayer<T extends VisualTimelineClip>(
   clip: T,
   scale: number,
 ): T {
-  const scaled = { ...clip };
-  const pixels = (value: number | undefined) =>
-    value === undefined ? undefined : value * scale;
-  if (scaled.x !== undefined) scaled.x *= scale;
-  if (scaled.y !== undefined) scaled.y *= scale;
-  if (clip.text) {
-    const text = structuredClone(clip.text);
-    text.fontSize = Math.max(1, (text.fontSize ?? DEFAULT_TEXT_SIZE) * scale);
-    if (text.wrapWidth != null) text.wrapWidth *= scale;
-    if (text.stroke) text.stroke.width *= scale;
-    if (text.background) text.background.padding *= scale;
-    if (text.shadow) {
-      text.shadow.x *= scale;
-      text.shadow.y *= scale;
-      text.shadow.blur *= scale;
-    }
-    scaled.text = text;
-  }
-  if (clip.animation) {
-    const keyframes = { ...clip.animation.keyframes };
-    for (const axis of ['x', 'y'] as const)
-      keyframes[axis] = keyframes[axis]?.map((key) => ({
-        ...key,
-        value: key.value * scale,
-        curveValue: pixels(key.curveValue),
-        curveAmplitude: pixels(key.curveAmplitude),
-      }));
-    scaled.animation = { ...clip.animation, keyframes };
-  }
-  return scaled;
+  const { x, y, animation } = clip;
+  const text = clip.text && scaleTextStyle(clip.text, scale);
+  return {
+    ...clip,
+    ...(x !== undefined && { x: x * scale }),
+    ...(y !== undefined && { y: y * scale }),
+    ...(text && {
+      text: {
+        ...text,
+        fontSize: Math.max(1, text.fontSize ?? DEFAULT_TEXT_SIZE * scale),
+      },
+    }),
+    ...(animation && {
+      animation: {
+        ...animation,
+        keyframes: scalePositionKeys(animation.keyframes, scale),
+      },
+    }),
+  };
 }
 
 /** Prepare filters and stage unique held frames when executing a render. */
 async function prepareTimeline(
   options: VideoTimelineOptions,
   mode: 'mp4' | 'png' | 'picture' = 'mp4',
-  scratch?: ReturnType<typeof renderScratch>,
+  scratch?: RenderScratch,
   { checkPictureSeek, inspect, onCompositionRange }: TimelinePreparation = {},
 ) {
   const png = mode === 'png';
   checkRenderSignal(options.signal);
-  validateOptions(options);
+  validateRenderOptions(options);
   const codec = options.codec ?? 'h264';
   const quality = options.quality ?? 'quality';
   const resolution = options.resolution ?? 'project';
@@ -733,7 +586,7 @@ async function prepareTimeline(
     throw new MediaError(
       `Render output must have a ${png ? '.png' : '.mp4'} extension.`,
     );
-  const existing = await existingOutput(path);
+  const existing = await ifPresent(lstat(path));
   if (existing && (!options.overwrite || !existing.isFile()))
     throw new MediaError(
       `Refusing to overwrite existing output '${path}'. Use --overwrite for a regular file.`,
@@ -872,49 +725,12 @@ async function prepareTimeline(
                 : layer.ramp,
           })),
         }));
-  const byOwner = new Map<string, VisualTransition[]>();
-  const windows = new Map<string, TransitionRamp[]>();
-  const transitionTimings: RenderTimeMapping[] = [];
-  for (const transition of transitions) {
-    const [first, second] = transition.layers;
-    const ramp = first?.ramp;
-    if (
-      !ramp ||
-      transition.layers.length > 2 ||
-      transition.layers.at(-1)?.clipId !== transition.afterClipId ||
-      (second &&
-        (ramp.direction !== 'out' ||
-          second.ramp.direction !== 'in' ||
-          first.clipId === second.clipId)) ||
-      !Number.isSafeInteger(ramp.startFrame) ||
-      !Number.isSafeInteger(ramp.endFrame) ||
-      ramp.startFrame < 0 ||
-      ramp.endFrame > frameCount ||
-      ramp.endFrame - ramp.startFrame < 2 ||
-      transition.layers.some(
-        (layer) =>
-          !visualClips.some(({ clipId }) => clipId === layer.clipId) ||
-          (layer.retiming && !validSourceOrigin(layer.retiming)) ||
-          layer.timelineStartFrame !== ramp.startFrame ||
-          layer.frameCount !== ramp.endFrame - ramp.startFrame ||
-          layer.ramp.startFrame !== ramp.startFrame ||
-          layer.ramp.endFrame !== ramp.endFrame ||
-          !['in', 'out'].includes(layer.ramp.direction),
-      )
-    )
-      throw new MediaError('Invalid video transition render plan.');
-    const owned = byOwner.get(transition.afterClipId) ?? [];
-    owned.push(transition);
-    byOwner.set(transition.afterClipId, owned);
-    for (const layer of transition.layers) {
-      if (layer.retiming) transitionTimings.push(layer.retiming);
-      const ranges = windows.get(layer.clipId) ?? [];
-      ranges.push(ramp);
-      windows.set(layer.clipId, ranges);
-    }
-  }
-  if (!validateRenderClocks(transitionTimings, [], frameRate))
-    throw new MediaError('Invalid video transition render plan.');
+  const { byOwner, windows } = indexRenderTransitions(
+    transitions,
+    visualClips,
+    frameCount,
+    frameRate,
+  );
   let input = 0;
   const inputStart = args.length;
   const registerInput = (filename: string, write: StagedInput['write']) => {
@@ -1541,21 +1357,14 @@ async function prepareTimeline(
     inputs.clear();
     input = 0;
     const backdrop = registerInput('backdrop.nut', async (destination) => {
-      const staging = renderScratch(
-        options.output,
-        '.opencut-stack-',
-        options.scratchDirectory,
-      );
-      try {
+      return withRenderScratch(options, '.opencut-stack-', async (staging) => {
         await staging.stage(pass, options.signal);
         await runPictureCommand([...pass.args, destination], {
           signal: options.signal,
           writesFile: true,
         });
         await accountRenderFile(destination);
-      } finally {
-        await staging.close();
-      }
+      });
     });
     compositor.resumeBackdrop(backdrop);
   }
@@ -1707,44 +1516,41 @@ async function prepareTimeline(
         frameRate,
         options.signal,
         async (startFrame, endFrame, destination, signal) => {
-          const staging = renderScratch(
-            options.output,
+          return withRenderScratch(
+            options,
             '.opencut-picture-',
-            options.scratchDirectory,
-          );
-          try {
-            const segment = await prepareTimeline(
-              {
-                ...segmentOptions,
-                signal,
-                ...(selectInputs ??= indexPictureInputs(
-                  authoredVisuals,
-                  authoredTransitions,
-                ))({ startFrame, endFrame }),
-                range: { startFrame, endFrame },
-                outputFrameRate: undefined,
-              },
-              'picture',
-              staging,
-              { checkPictureSeek: (checkSeek ??= pictureSeekCheck(signal)) },
-            );
-            await staging.stage(segment, signal);
-            const count = endFrame - startFrame;
-            const rangeProgress =
-              onCompositionRange &&
-              renderProgress(count, ({ processedFrames }) =>
-                onCompositionRange({ startFrame, endFrame, processedFrames }),
+            async (staging) => {
+              const segment = await prepareTimeline(
+                {
+                  ...segmentOptions,
+                  signal,
+                  ...(selectInputs ??= indexPictureInputs(
+                    authoredVisuals,
+                    authoredTransitions,
+                  ))({ startFrame, endFrame }),
+                  range: { startFrame, endFrame },
+                  outputFrameRate: undefined,
+                },
+                'picture',
+                staging,
+                { checkPictureSeek: (checkSeek ??= pictureSeekCheck(signal)) },
               );
-            rangeProgress?.start();
-            await runPictureCommand([...segment.args, destination], {
-              signal,
-              ...(rangeProgress && { onStdout: rangeProgress.chunk }),
-              writesFile: true,
-              stage: `compositing picture range [${startFrame}, ${endFrame})`,
-            });
-          } finally {
-            await staging.close();
-          }
+              await staging.stage(segment, signal);
+              const count = endFrame - startFrame;
+              const rangeProgress =
+                onCompositionRange &&
+                renderProgress(count, ({ processedFrames }) =>
+                  onCompositionRange({ startFrame, endFrame, processedFrames }),
+                );
+              rangeProgress?.start();
+              await runPictureCommand([...segment.args, destination], {
+                signal,
+                ...(rangeProgress && { onStdout: rangeProgress.chunk }),
+                writesFile: true,
+                stage: `compositing picture range [${startFrame}, ${endFrame})`,
+              });
+            },
+          );
         },
         (range) => {
           if (options.pictureCache) persisted.push(range);
@@ -1835,31 +1641,7 @@ async function prepareTimeline(
       );
     return prepared;
   }
-  const from = audioSampleAtFrame(startFrame, frameRate);
-  const to = options.range
-    ? from + audioSampleAtFrame(outputFrameCount, outputRate)
-    : audioSampleAtFrame(outputFrameCount, outputRate);
-  const { professionalMix: mix, snapshotSource } = options;
   const reusedAudio = scratch && options.audioFrom;
-  const master = !reusedAudio && scratch && mix && mix.enabled !== false;
-  const matchMusic =
-    !reusedAudio && scratch && options.musicComparison?.matchLoudness;
-  const analyzeChannels =
-    !reusedAudio &&
-    scratch &&
-    options.audioClips?.some(
-      ({ channelMode, muted, volume }) =>
-        channelMode === 'mono-center' && !muted && volume > 0,
-    );
-  const analysis =
-    master || matchMusic || analyzeChannels
-      ? renderProgress(outputFrameCount, options.onProgress, {
-          stage: 'audio-analysis',
-        })
-      : undefined;
-  let audioStage = analysis ? 'audio analysis' : 'audio source snapshot';
-  const snapshotAudio =
-    snapshotSource && ((path: string) => snapshotSource(path, audioStage));
   let audioMap = '[audio]';
   try {
     if (reusedAudio) {
@@ -1887,69 +1669,23 @@ async function prepareTimeline(
         audioMap = `${input++}:a:0`;
       }
     } else {
-      analysis?.start();
-      const music = await prepareMusicComparison(
-        { ...options, ...(snapshotAudio && { snapshotSource: snapshotAudio }) },
+      const audio = await prepareTimelineAudio(options, geometry, {
+        scratch: scratch?.open,
+        filters,
+        warnings,
         readSource,
-        matchMusic ? await scratch.open() : undefined,
-      );
-      prepared.musicLoudness = music.musicLoudness;
-      if (music.warnings) warnings.push(...music.warnings);
-      if (master) {
-        const mastering = renderProgress(outputFrameCount, options.onProgress, {
-          stage: 'audio-mastering',
-        });
-        const result = await prepareProfessionalMix(
-          music.options,
-          mix,
-          await scratch.open(),
-          readSource,
-          { base: audioSampleAtFrame(frameCount, frameRate), from, to },
-          () => {
-            analysis?.update(outputFrameCount);
-            audioStage = 'audio mastering';
-            mastering.start();
-          },
-        );
-        mastering.update(outputFrameCount);
-        prepared.audioMix = result.report;
-        warnings.push(...result.report.warnings);
-        args.push('-i', result.path);
+        openInput(clip, path) {
+          const existing = inputs.get(clip.clipId);
+          if (existing !== undefined) return existing;
+          args.push('-threads', '1', '-i', path);
+          return input++;
+        },
+      });
+      prepared.musicLoudness = audio.musicLoudness;
+      if (audio.mastered) {
+        prepared.audioMix = audio.mastered.report;
+        args.push('-i', audio.mastered.path);
         audioMap = `${input++}:a:0`;
-      } else {
-        const windows = planAudioSamples(music.options);
-        if (scratch)
-          warnings.push(
-            ...(await centeredChannelWarnings(
-              music.options,
-              readSource,
-              windows,
-            )),
-          );
-        analysis?.update(outputFrameCount);
-        audioStage = 'audio source snapshot';
-        await buildAudioGraph(
-          music.options,
-          {
-            filters,
-            readSource,
-            windows,
-            inputPathFor: snapshotAudio ?? inputPathFor,
-            openInput: (clip, path) => {
-              const existing = inputs.get(clip.clipId);
-              if (existing !== undefined) return existing;
-              args.push('-threads', '1', '-i', path);
-              return input++;
-            },
-          },
-          {
-            total: options.range
-              ? audioSampleAtFrame(frameCount, frameRate)
-              : audioSampleAtFrame(outputFrameCount, outputRate),
-            from,
-            to: options.range ? audioSampleAtFrame(endFrame, frameRate) : to,
-          },
-        );
       }
     }
   } catch (error) {
@@ -2093,36 +1829,46 @@ export async function validateVideoTimeline(options: VideoTimelineOptions) {
   };
 }
 
-function renderScratch(output: string, prefix: string, directory?: string) {
+interface RenderScratch {
+  open(): Promise<string>;
+  stage(
+    pass: { args: string[]; stagedInputs: StagedInput[] },
+    signal?: AbortSignal,
+  ): Promise<void>;
+}
+
+async function withRenderScratch<T>(
+  { output, scratchDirectory: directory }: VideoTimelineOptions,
+  prefix: string,
+  run: (scratch: RenderScratch) => Promise<T>,
+): Promise<T> {
   let temporary: Promise<string> | undefined;
   const open = () =>
     (temporary ??= directory
       ? mkdtemp(join(directory, prefix))
       : createOutputScratch(dirname(resolve(output)), prefix));
-  return {
-    open,
-    async stage(
-      { args, stagedInputs }: { args: string[]; stagedInputs: StagedInput[] },
-      signal?: AbortSignal,
-    ) {
-      for (const { filename, argumentIndex, write } of stagedInputs) {
-        checkRenderSignal(signal);
-        const destination = join(await open(), filename);
-        try {
-          await write(destination);
-        } catch (error) {
+  try {
+    return await run({
+      open,
+      async stage({ args, stagedInputs }, signal) {
+        for (const { filename, argumentIndex, write } of stagedInputs) {
           checkRenderSignal(signal);
-          throw error;
+          const destination = join(await open(), filename);
+          try {
+            await write(destination);
+          } catch (error) {
+            checkRenderSignal(signal);
+            throw error;
+          }
+          args[argumentIndex] = destination;
         }
-        args[argumentIndex] = destination;
-      }
-      checkRenderSignal(signal);
-    },
-    async close() {
-      const path = await temporary?.catch(() => undefined);
-      if (path) await rm(path, { recursive: true, force: true });
-    },
-  };
+        checkRenderSignal(signal);
+      },
+    });
+  } finally {
+    const path = await temporary?.catch(() => undefined);
+    if (path) await rm(path, { recursive: true, force: true });
+  }
 }
 
 /** Execute the shared headless pipeline and publish only a verified, complete file. */
@@ -2140,12 +1886,7 @@ export function renderVideoTimeline(options: VideoTimelineOptions) {
 async function executeVideoTimeline(
   options: VideoTimelineOptions,
 ): Promise<VideoTimelineResult> {
-  const scratch = renderScratch(
-    options.output,
-    '.opencut-render-',
-    options.scratchDirectory,
-  );
-  try {
+  return withRenderScratch(options, '.opencut-render-', async (scratch) => {
     checkRenderSignal(options.signal);
     const startFrame = options.range?.startFrame ?? 0;
     const prepared = await prepareTimeline(options, 'mp4', scratch, {
@@ -2356,7 +2097,7 @@ async function executeVideoTimeline(
         checkExternalSource(options.audioFrom, 'audio reuse');
       try {
         if (options.overwrite) {
-          const destination = await existingOutput(path);
+          const destination = await ifPresent(lstat(path));
           if (destination && !destination.isFile())
             throw new MediaError(
               `Refusing to overwrite non-regular output '${path}'.`,
@@ -2384,23 +2125,16 @@ async function executeVideoTimeline(
       stage: 'ready',
     }).update(frameCount);
     return result;
-  } finally {
-    await scratch.close();
-  }
+  });
 }
 
 /** Analyze and verify a mix without composing or encoding picture. */
 export async function analyzeTimelineAudioMix(options: VideoTimelineOptions) {
-  validateOptions(options);
+  validateRenderOptions(options);
   const mix = options.professionalMix;
   if (!mix || mix.enabled === false)
     throw new MediaError('Enable Professional Dialogue Mix before analyzing.');
-  const scratch = renderScratch(
-    options.output,
-    '.opencut-mix-',
-    options.scratchDirectory,
-  );
-  try {
+  return withRenderScratch(options, '.opencut-mix-', async (scratch) => {
     const base = audioSampleAtFrame(options.frameCount, options.frameRate);
     const sources = new Map(options.sourceMetadata);
     const readSource = async ({ path }: AudioRenderClip) => {
@@ -2424,19 +2158,12 @@ export async function analyzeTimelineAudioMix(options: VideoTimelineOptions) {
     );
     if (music.warnings) result.report.warnings.push(...music.warnings);
     return result.report;
-  } finally {
-    await scratch.close();
-  }
+  });
 }
 
 /** Lossless frame output from the same RGB compositor used by video exports. */
 export async function renderTimelineFrame(options: VideoTimelineOptions) {
-  const scratch = renderScratch(
-    options.output,
-    '.opencut-frame-',
-    options.scratchDirectory,
-  );
-  try {
+  return withRenderScratch(options, '.opencut-frame-', async (scratch) => {
     const prepared = await prepareTimeline(options, 'png', scratch);
     await scratch.stage(prepared, options.signal);
     const rendered = join(await scratch.open(), 'frame.png');
@@ -2468,7 +2195,5 @@ export async function renderTimelineFrame(options: VideoTimelineOptions) {
       width: prepared.outputWidth,
       height: prepared.outputHeight,
     };
-  } finally {
-    await scratch.close();
-  }
+  });
 }

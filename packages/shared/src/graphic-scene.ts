@@ -1,7 +1,19 @@
-import { cycleTime, sequenceTime } from './motion.js';
+import type { BlendMode } from './visual-group.js';
+import { cycleTime, sampleMotion, sequenceTime } from './motion.js';
 import type { MotionChannel, MotionCycle } from './motion.js';
 
 export type AnimatedNumber = number | MotionChannel;
+export function sceneNumberAt(time: number) {
+  return (value: AnimatedNumber, min = -32768, max = 32768) =>
+    Math.max(
+      min,
+      Math.min(
+        max,
+        typeof value === 'number' ? value : sampleMotion(value, time),
+      ),
+    );
+}
+
 export type SceneColor =
   string | { from: string; to: string; progress: AnimatedNumber };
 export type ScenePaint =
@@ -56,7 +68,7 @@ export interface GraphicSceneNodeBase {
   perspective?: number | undefined;
   origin?: readonly [number, number] | undefined;
   opacity?: AnimatedNumber | undefined;
-  blend?: 'normal' | 'multiply' | 'screen' | 'overlay' | undefined;
+  blend?: BlendMode | undefined;
   follow?:
     | {
         d: string;

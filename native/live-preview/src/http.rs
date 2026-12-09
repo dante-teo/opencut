@@ -28,8 +28,8 @@ use tokio_util::io::ReaderStream;
 pub struct Web {
     pub host: String,
     pub origin: String,
-    pub files: Arc<HashMap<&'static str, (&'static str, Vec<u8>)>>,
-    pub updates: watch::Receiver<Arc<crate::model::Snapshot>>,
+    pub files: Arc<HashMap<&'static str, (&'static str, Bytes)>>,
+    pub updates: watch::Receiver<Arc<crate::model::PublishedSnapshot>>,
     pub controls: mpsc::Sender<Control>,
     pub resources: Resources,
     pub streams: Arc<Semaphore>,
@@ -98,9 +98,13 @@ fn static_file(web: Web, name: &str) -> Response {
     let Some((mime, body)) = web.files.get(name) else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    file_response(mime, body)
+}
+
+fn file_response(mime: &'static str, body: &Bytes) -> Response {
     (
         [
-            (header::CONTENT_TYPE, *mime),
+            (header::CONTENT_TYPE, mime),
             (header::CACHE_CONTROL, "no-store"),
         ],
         body.clone(),
@@ -114,7 +118,7 @@ async fn events(State(web): State<Web>) -> Response {
             return None;
         }
         let value = updates.borrow_and_update().clone();
-        let event = Event::default().json_data(&*value).ok()?;
+        let event = Event::default().data(std::str::from_utf8(value.json().ok()?).ok()?);
         Some((Ok::<_, Infallible>(event), (updates, false)))
     });
     Sse::new(snapshots)
@@ -124,14 +128,27 @@ async fn events(State(web): State<Web>) -> Response {
 
 async fn snapshot(State(web): State<Web>) -> Response {
     let current = web.updates.borrow().clone();
-    ([(header::CACHE_CONTROL, "no-store")], Json(&*current)).into_response()
+    match current.json() {
+        Ok(body) => file_response("application/json", body),
+        Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response(),
+    }
+}
+
+impl Web {
+    fn submit<T>(
+        &self,
+        command: impl FnOnce(oneshot::Sender<T>) -> Control,
+    ) -> Option<oneshot::Receiver<T>> {
+        let (answer, receiver) = oneshot::channel();
+        self.controls.try_send(command(answer)).ok()?;
+        Some(receiver)
+    }
 }
 
 async fn status(State(web): State<Web>) -> Response {
-    let (sender, receiver) = oneshot::channel();
-    if web.controls.try_send(Control::Status(sender)).is_err() {
+    let Some(receiver) = web.submit(Control::Status) else {
         return busy();
-    }
+    };
     match receiver.await {
         Ok(result) => ([(header::CACHE_CONTROL, "no-store")], Json(result)).into_response(),
         Err(_) => busy(),
@@ -150,19 +167,14 @@ async fn waveform(State(web): State<Web>, Path((generation, id)): Path<(u64, Str
 }
 
 async fn clip_preview(web: Web, generation: u64, id: String, kind: ClipPreviewKind) -> Response {
-    let (answer, received) = oneshot::channel();
-    if web
-        .controls
-        .try_send(Control::ClipPreview {
-            generation,
-            id,
-            kind,
-            answer,
-        })
-        .is_err()
-    {
+    let Some(received) = web.submit(|answer| Control::ClipPreview {
+        generation,
+        id,
+        kind,
+        answer,
+    }) else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
-    }
+    };
     let lease = match received.await {
         Ok(Some(lease)) => lease,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
@@ -199,14 +211,9 @@ async fn clip_preview(web: Web, generation: u64, id: String, kind: ClipPreviewKi
 }
 
 async fn preview(State(web): State<Web>, Json(request): Json<PreviewRequest>) -> Response {
-    let (sender, receiver) = oneshot::channel();
-    if web
-        .controls
-        .try_send(Control::Preview(request, sender))
-        .is_err()
-    {
+    let Some(receiver) = web.submit(|answer| Control::Preview(request, answer)) else {
         return busy();
-    }
+    };
     match receiver.await {
         Ok(Ok(result)) => ([(header::CACHE_CONTROL, "no-store")], Json(result)).into_response(),
         Ok(Err(error)) => rejection(error),
@@ -215,14 +222,9 @@ async fn preview(State(web): State<Web>, Json(request): Json<PreviewRequest>) ->
 }
 
 async fn lease(State(web): State<Web>, Json(request): Json<LeaseRequest>) -> Response {
-    let (sender, receiver) = oneshot::channel();
-    if web
-        .controls
-        .try_send(Control::Lease(request, sender))
-        .is_err()
-    {
+    let Some(receiver) = web.submit(|answer| Control::Lease(request, answer)) else {
         return busy();
-    }
+    };
     match receiver.await {
         Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
         Ok(Err(error)) => rejection(error),

@@ -288,6 +288,25 @@ async function probe(
       },
     },
   );
+  const media = parseProbeOutput(
+    output.toString('utf8'),
+    path,
+    context,
+    diagnostic,
+  );
+  if (isStillImage(media)) {
+    media.imageIcc = await nativeKernels().inspectImageIcc(path);
+    checkRenderSignal(signal);
+  }
+  return media;
+}
+
+function parseProbeOutput(
+  output: string,
+  path: string,
+  context: string,
+  diagnostic?: string,
+): MediaMetadata {
   const invalidMetadata = (reason: string, cause?: unknown) =>
     new MediaError(
       `Error while ${context}. ffprobe exited with status 0 and returned ${reason}.`,
@@ -295,7 +314,7 @@ async function probe(
     );
   let data: Record<string, unknown>;
   try {
-    data = record(JSON.parse(output.toString('utf8')) as unknown);
+    data = record(JSON.parse(output) as unknown);
   } catch (error) {
     throw invalidMetadata('invalid JSON', error);
   }
@@ -315,7 +334,7 @@ async function probe(
   const durations = streams.flatMap((item) =>
     item.durationSeconds === null ? [] : [item.durationSeconds],
   );
-  const media: MediaMetadata = {
+  return {
     path,
     formatName: text(format.format_name),
     startTimeSeconds: finiteNumber(format.start_time, -Infinity),
@@ -328,9 +347,4 @@ async function probe(
     streams,
     ...(diagnostic && { diagnostic }),
   };
-  if (isStillImage(media)) {
-    media.imageIcc = await nativeKernels().inspectImageIcc(path);
-    checkRenderSignal(signal);
-  }
-  return media;
 }

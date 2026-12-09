@@ -1,10 +1,16 @@
 import { release } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { sourceColorMatrix } from '@opencut/shared';
 import { MediaError } from './process.js';
 import { recipeInputArguments } from './probe.js';
-import type { MediaMetadata, MediaStream } from './probe.js';
+import type { MediaMetadata } from './probe.js';
 import { nativeRecipeFingerprint, runRecipeProcess } from './recipe-process.js';
+import {
+  recipeColorSpace,
+  recipeScaleMatrices,
+  losslessRecipeOutput,
+  recipeAudioInput,
+  supportsVideoToolboxInput,
+} from './recipe-encoding.js';
 import type { RecipeProcessLimits } from './recipe-process.js';
 
 export const interpolationBackendId = 'videotoolbox-interpolation-v3';
@@ -67,13 +73,7 @@ export async function runInterpolation(
     throw new MediaError(
       'AI interpolation needs a declared video stream duration when audio is present. Remux to MOV with explicit stream timing.',
     );
-  if (
-    video.hasAlpha ||
-    !['yuv420p', 'nv12'].includes(video.pixelFormat ?? '') ||
-    (video.colorRange && !['unknown', 'tv'].includes(video.colorRange)) ||
-    ['smpte2084', 'arib-std-b67'].includes(video.colorTransfer ?? '') ||
-    (video.fieldOrder && !['unknown', 'progressive'].includes(video.fieldOrder))
-  )
+  if (!supportsVideoToolboxInput(video))
     throw new MediaError(
       'VideoToolbox interpolation requires progressive, 8-bit, video-range SDR 4:2:0 input.',
     );
@@ -98,18 +98,9 @@ export async function runInterpolation(
   const sar = video.sampleAspectRatio ?? 1;
   const offline = plan.backend === 'offline';
   const rawFormat = offline ? 'rgba' : 'nv12';
-  const colorSpace =
-    video.colorSpace && !['unknown', 'unspecified'].includes(video.colorSpace)
-      ? video.colorSpace
-      : sourceColorMatrix(null, video.width!, video.height!, video.codec);
-  const matrix = {
-    bt709: 'bt709',
-    bt601: 'bt601',
-    bt470bg: 'bt601',
-    smpte170m: 'bt601',
-    smpte240m: 'smpte240m',
-    bt2020nc: 'bt2020',
-  }[colorSpace];
+  const colorSpace = recipeColorSpace(video);
+  const matrix =
+    colorSpace === 'bt601' ? 'bt601' : recipeScaleMatrices[colorSpace];
   if (offline && !matrix)
     throw new MediaError(
       'Offline interpolation cannot round-trip this SDR color matrix. Convert to BT.709 or explicitly select fast.',
@@ -164,6 +155,10 @@ export async function runInterpolation(
     'rawvideo',
     'pipe:1',
   ];
+  const audioEnd =
+    audio?.durationSeconds != null
+      ? (audio.startTimeSeconds ?? origin) - origin + audio.durationSeconds
+      : null;
   const encode = [
     '-copyts',
     // Rawvideo carries no tags. Set its range and matrix before conversion.
@@ -178,22 +173,7 @@ export async function runInterpolation(
     `${numerator}/${denominator}`,
     '-i',
     'pipe:0',
-    ...(audio
-      ? [
-          ...recipeInputArguments(),
-          '-itsoffset',
-          (-origin).toFixed(6),
-          '-i',
-          input.path,
-          '-map',
-          `1:${audio.index}`,
-          '-c:a',
-          'pcm_f32le',
-          '-threads:a',
-          '1',
-          ...audioTrimArguments(audio, origin),
-        ]
-      : []),
+    ...recipeAudioInput(input.path, audio, origin, audioEnd),
     '-map',
     '0:v:0',
     '-vf',
@@ -206,40 +186,11 @@ export async function runInterpolation(
         : []),
       `settb=1/${scale},setpts=PTS+${offset},setsar=${rotated ? 1 / sar : sar}:max=100000`,
     ].join(','),
-    '-enc_time_base:v',
-    `1:${scale}`,
-    '-fps_mode',
-    'passthrough',
-    '-c:v',
-    'libx264',
-    '-preset',
-    'ultrafast',
-    '-tune',
-    'zerolatency',
-    '-qp',
-    '0',
-    '-threads:v',
-    '1',
-    '-pix_fmt',
-    'yuv420p',
-    ...colorOptions,
-    '-bsf:v',
-    `setts=duration='if(eq(N,${last}),${lastDuration},${frame})'`,
-    '-video_track_timescale',
-    String(scale),
-    '-movie_timescale',
-    String(scale),
-    '-movflags',
-    '+write_colr',
-    '-use_editlist',
-    '1',
-    '-avoid_negative_ts',
-    'disabled',
-    '-map_metadata',
-    '-1',
-    '-map_chapters',
-    '-1',
-    '-n',
+    ...losslessRecipeOutput(
+      scale,
+      colorOptions,
+      `setts=duration='if(eq(N,${last}),${lastDuration},${frame})'`,
+    ),
     output,
   ];
   const native = [
@@ -280,12 +231,4 @@ export function interpolationTiming(
   if (!Number.isSafeInteger(duration) || duration < 1)
     throw new MediaError('AI interpolation output duration is out of range.');
   return { scale, frame, duration, frameCount: Math.ceil(duration / frame) };
-}
-
-function audioTrimArguments(audio: MediaStream, origin: number) {
-  if (audio.durationSeconds === null) return [];
-  const end =
-    (audio.startTimeSeconds ?? origin) - origin + audio.durationSeconds;
-  // Remove decoder tail padding past the declared audio stream endpoint.
-  return ['-af', `atrim=end=${end.toFixed(6)}`];
 }

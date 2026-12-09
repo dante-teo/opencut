@@ -119,6 +119,8 @@ struct TimelineIndex<'a> {
 
 impl<'a> TimelineIndex<'a> {
     fn new(timeline: &'a Timeline) -> Self {
+        let mut items = HashMap::with_capacity(timeline.tracks.iter().map(|t| t.items.len()).sum());
+        items.extend(placements(timeline).map(|p| (p.item.id.as_str(), p)));
         Self {
             tracks: timeline
                 .tracks
@@ -126,9 +128,7 @@ impl<'a> TimelineIndex<'a> {
                 .enumerate()
                 .map(|(row, track)| (track.id.as_str(), (row, track)))
                 .collect(),
-            items: placements(timeline)
-                .map(|placement| (placement.item.id.as_str(), placement))
-                .collect(),
+            items,
         }
     }
 }
@@ -147,7 +147,6 @@ pub fn diff(before: Option<&Timeline>, after: &Timeline) -> Diff {
         return Diff::default();
     };
     let previous = TimelineIndex::new(before);
-    let current = TimelineIndex::new(after);
     let mut changes = Diff {
         markers: before.markers != after.markers,
         settings: before.name != after.name
@@ -187,6 +186,24 @@ pub fn diff(before: Option<&Timeline>, after: &Timeline) -> Diff {
             .items
             .push(Change::item(kind, old, Some(new), direction));
     }
+    // Matching ID sequences prove there are no removals, including when
+    // the revision changes only markers, settings or track metadata.
+    fn track_shape(track: &Track) -> (&str, usize) {
+        (track.id.as_str(), track.items.len())
+    }
+    if changes.items.is_empty()
+        && before
+            .tracks
+            .iter()
+            .map(track_shape)
+            .eq(after.tracks.iter().map(track_shape))
+        && placements(before)
+            .map(|p| &p.item.id)
+            .eq(placements(after).map(|p| &p.item.id))
+    {
+        return changes;
+    }
+    let current = TimelineIndex::new(after);
     for track in &before.tracks {
         if !current.tracks.contains_key(track.id.as_str()) {
             changes
@@ -219,19 +236,14 @@ fn compare_placement(old: Placement<'_>, new: Placement<'_>) -> Option<(ChangeKi
             if !old_source.same_media(new_source) {
                 return Some((Replaced, None));
             }
+            let start = new_source.start.compare(&old_source.start);
             if same_bounds
+                && start != Ordering::Equal
                 && old_source.speed.same_value(&new_source.speed)
                 && old_source.end.duration_since(&old_source.start)
                     == new_source.end.duration_since(&new_source.start)
             {
-                let direction = match new_source.start.compare(&old_source.start) {
-                    Ordering::Less => Some(-1),
-                    Ordering::Equal => None,
-                    Ordering::Greater => Some(1),
-                };
-                if direction.is_some() {
-                    return Some((Slipped, direction));
-                }
+                return Some((Slipped, Some(if start == Ordering::Less { -1 } else { 1 })));
             }
         }
         if !same_bounds {
@@ -329,6 +341,29 @@ fn ripple_anchor(change: &Change) -> Option<(&str, u64, i128)> {
     (from != to).then_some((track, at, i128::from(to) - i128::from(from)))
 }
 
+// Only the trailing run of equally shifted items can follow a ripple edit.
+#[derive(Default)]
+struct RippleTail<'a> {
+    delta: Option<i128>,
+    last_conflict: Option<u64>,
+    items: Vec<&'a Item>,
+}
+
+impl<'a> RippleTail<'a> {
+    fn push(&mut self, item: &'a Item, delta: Option<i128>) {
+        if self.delta != delta {
+            self.last_conflict = self.items.last().map(|last| last.start);
+            self.items.clear();
+            self.delta = delta;
+        }
+        self.items.push(item);
+    }
+
+    fn matches(&self, at: u64, delta: i128) -> bool {
+        self.delta == Some(delta) && self.last_conflict.is_none_or(|start| start < at)
+    }
+}
+
 fn find_ripples(before: &Timeline, current: &TimelineIndex<'_>, diff: &Diff) -> Vec<Ripple> {
     let cuts: HashSet<_> = diff
         .splits
@@ -347,7 +382,7 @@ fn find_ripples(before: &Timeline, current: &TimelineIndex<'_>, diff: &Diff) -> 
     }
     // A later edit owns its followers when multiple anchors share a delta.
     anchors.sort_by_key(|(_, at, _)| Reverse(*at));
-    let followers: Vec<_> = placements(before)
+    let mut followers: Vec<_> = placements(before)
         .filter_map(|old| {
             let new = *current.items.get(old.item.id.as_str())?;
             (old.track == new.track
@@ -358,34 +393,38 @@ fn find_ripples(before: &Timeline, current: &TimelineIndex<'_>, diff: &Diff) -> 
             .then_some((old, new))
         })
         .collect();
+    followers.sort_by_key(|(old, _)| old.item.start);
+    let mut global = RippleTail::default();
+    let mut rows = HashMap::<_, RippleTail>::new();
+    for (old, new) in followers {
+        let shift = i128::from(new.item.start) - i128::from(old.item.start);
+        let delta = (shift == i128::from(new.item.end) - i128::from(old.item.end)
+            && old.item.signature == new.item.signature)
+            .then_some(shift);
+        global.push(old.item, delta);
+        rows.entry(old.track).or_default().push(old.item, delta);
+    }
 
     let mut claimed = HashSet::new();
     let mut ripples = Vec::new();
     for (track, at, delta) in anchors {
-        let shifted = |(a, b): (Placement<'_>, Placement<'_>)| {
-            i128::from(b.item.start) - i128::from(a.item.start) == delta
-                && i128::from(b.item.end) - i128::from(a.item.end) == delta
-                && a.item.signature == b.item.signature
-        };
-        let downstream = followers
-            .iter()
-            .copied()
-            .filter(|(old, _)| old.item.start >= at);
-        let global = downstream.clone().all(shifted);
-        let row = downstream.filter(|(old, _)| global || old.track == track);
-        if !row.clone().all(shifted) {
+        let tail = if global.matches(at, delta) {
+            &mut global
+        } else if let Some(row) = rows.get_mut(track).filter(|row| row.matches(at, delta)) {
+            row
+        } else {
             continue;
-        }
-        let mut shifted: Vec<_> = row
-            .map(|(old, _)| old.item)
-            .filter(|old| claimed.insert(old.id.as_str()))
+        };
+        // Anchors run latest first. Each scope visits a qualifying item once.
+        let start = tail.items.partition_point(|item| item.start < at);
+        let items: Vec<_> = tail
+            .items
+            .drain(start..)
+            .filter(|item| claimed.insert(item.id.as_str()))
+            .map(|item| item.id.clone())
             .collect();
-        shifted.sort_by_key(|old| old.start);
-        if !shifted.is_empty() {
-            ripples.push(Ripple {
-                at,
-                items: shifted.into_iter().map(|item| item.id.clone()).collect(),
-            });
+        if !items.is_empty() {
+            ripples.push(Ripple { at, items });
         }
     }
     ripples
@@ -551,5 +590,30 @@ mod tests {
         );
         after.tracks[0].items[2].signature = "independent change".into();
         assert!(diff(Some(&before), &after).ripples.is_empty());
+
+        // A later global edit claims C; the earlier edit can still claim B
+        // on its own track despite the unchanged item on the second track.
+        after.tracks[0].items[2].signature = before.tracks[0].items[2].signature.clone();
+        let mut other = example(25, 40, true).tracks.remove(0);
+        other.id = "other".into();
+        other.items[0].id = "clip:stationary".into();
+        before.tracks.push(other.clone());
+        after.tracks.push(other);
+        let mut insert = example(40, 47, true).tracks.remove(0).items.remove(0);
+        insert.id = "clip:insert".into();
+        after.tracks[0].items.push(insert);
+        assert_eq!(
+            diff(Some(&before), &after).ripples,
+            vec![
+                Ripple {
+                    at: 40,
+                    items: vec!["clip:c".into()]
+                },
+                Ripple {
+                    at: 20,
+                    items: vec!["clip:b".into()]
+                },
+            ]
+        );
     }
 }

@@ -1,3 +1,4 @@
+import { blendModes } from '@opencut/shared';
 import { z } from 'zod';
 import type { Project } from './project.js';
 
@@ -15,7 +16,7 @@ export const visualGroupsSchema = z
       scale: z.number().min(0.1).max(2).optional(),
       rotation: z.number().min(-360).max(360).optional(),
       opacity: z.number().min(0).max(1).optional(),
-      blend: z.enum(['normal', 'multiply', 'screen', 'overlay']).optional(),
+      blend: z.enum(blendModes).optional(),
       clip: z
         .strictObject({
           x: z.int().min(0).max(3840),

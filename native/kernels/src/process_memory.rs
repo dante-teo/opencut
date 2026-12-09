@@ -30,7 +30,10 @@ impl Task for MemorySample {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-#[napi]
+#[napi(
+    ts_args_type = "pids: readonly number[], groups: readonly number[]",
+    ts_return_type = "Promise<number>"
+)]
 pub fn sample_process_memory(pids: Vec<u32>, groups: Vec<u32>) -> AsyncTask<MemorySample> {
     AsyncTask::new(MemorySample { pids, groups })
 }

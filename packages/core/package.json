@@ -8,6 +8,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./application-info": {
+      "types": "./dist/application-info.d.ts",
+      "import": "./dist/application-info.js"
+    },
     "./video-live": {
       "types": "./dist/video-live.d.ts",
       "import": "./dist/video-live.js"
@@ -15,6 +19,10 @@
     "./video": {
       "types": "./dist/video.d.ts",
       "import": "./dist/video.js"
+    },
+    "./sdk": {
+      "types": "./dist/sdk.d.ts",
+      "import": "./dist/sdk.js"
     }
   },
   "files": [

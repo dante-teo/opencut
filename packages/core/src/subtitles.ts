@@ -2,7 +2,13 @@ import { z } from 'zod';
 import { nativeKernels } from '@opencut/media/native-kernels';
 import { textLayerSchema } from './text-style.js';
 import type { Project } from './project.js';
-import { compareTimes, addTimes, subtractTimes, timeSchema } from './time.js';
+import {
+  compareTimes,
+  addTimes,
+  subtractTimes,
+  subtractValidatedTimes,
+  timeSchema,
+} from './time.js';
 import { DEFAULT_TEXT_FONT, type TextLayer } from '@opencut/shared';
 import type { RationalTime } from './time.js';
 import type { VisualKeyframes } from '@opencut/shared';
@@ -121,81 +127,71 @@ function validateCueTimes(cues: readonly SubtitleCue[]) {
 export function subtitleLanes(cues: readonly SubtitleCue[]): SubtitleCue[][] {
   validateCueTimes(cues);
   const lanes: SubtitleCue[][] = [];
-  for (const { cue, lane } of nativeKernels().placeSubtitleCues(
-    cues.map(({ start, end }) => ({ start, end })),
-  ))
+  for (const { cue, lane } of nativeKernels().placeSubtitleCues(cues))
     (lanes[lane] ??= []).push(cues[cue]!);
   return lanes;
 }
 
-function subtitleGroupTextLayers(
-  lanes: readonly SubtitleCue[][],
-  project: Pick<Project, 'settings' | 'subtitles'>,
-) {
-  let offset = 0;
-  return lanes.map((lane) => {
-    let height = 0;
-    let spacing = 0;
-    const layers = lane.map((cue) => {
-      const { x, y, ...style } = effectiveSubtitleStyle(project, cue.style);
-      const padding =
-        (style.background?.padding ?? 0) + (style.stroke?.width ?? 0);
-      const text: TextLayer = {
-        ...style,
-        content: cue.text,
-        ...(cue.emphasis?.length && { emphasis: cue.emphasis }),
-      };
-      const block =
-        normalizeSubtitleText(cue.text).split('\n').length *
-        style.fontSize *
-        1.25;
-      height = Math.max(height, block + padding * 2);
-      spacing = Math.max(spacing, style.fontSize * 0.15);
-      const duration = subtractTimes(cue.end, cue.start);
-      const pop = { numerator: 3, denominator: 20 };
-      const keyframes: VisualKeyframes | undefined = cue.pop
-        ? {
-            scale: [
-              {
-                time: { numerator: 0, denominator: 1 },
-                value: 0.65,
-                easing: 'ease-out',
-              },
-              {
-                time: compareTimes(duration, pop) < 0 ? duration : pop,
-                value: 1,
-                easing: 'linear',
-              },
-            ],
-          }
-        : undefined;
-      return {
-        cue,
-        text,
-        keyframes,
-        visual: {
-          x,
-          y: Math.max(-32768, y - offset - block / 2 - padding),
-          scale: 1,
-          opacity: 1,
-          fit: 'contain' as const,
-        },
-      };
-    });
-    offset += height + spacing;
-    return layers;
-  });
-}
-
-type SubtitleTextSegment = ReturnType<
-  typeof subtitleGroupTextLayers
->[number][number] & {
+interface SubtitleTextSegment {
+  cue: SubtitleCue;
+  text: TextLayer;
+  keyframes: VisualKeyframes | undefined;
+  visual: {
+    x: number;
+    y: number;
+    scale: number;
+    opacity: number;
+    fit: 'contain';
+  };
   id: string;
   start: RationalTime;
   end: RationalTime;
   subtitleCueId?: string;
   animationStart?: RationalTime;
-};
+}
+
+function appendSubtitleSegments(
+  lane: SubtitleTextSegment[],
+  base: SubtitleTextSegment,
+) {
+  const { cue } = base;
+  if (!cue.words?.length) {
+    lane.push(base);
+    return;
+  }
+  const firstSegment = lane.length;
+  let cursor = cue.start;
+  const append = (
+    end: RationalTime,
+    word?: NonNullable<TextLayer['activeWord']>,
+  ) => {
+    if (compareTimes(cursor, end) >= 0) return;
+    lane.push({
+      ...base,
+      id: `word:${cue.id}:${lane.length - firstSegment}`,
+      subtitleCueId: cue.id,
+      ...(base.keyframes && { animationStart: cue.start }),
+      start: cursor,
+      end,
+      text: word ? { ...base.text, activeWord: word } : base.text,
+    });
+    cursor = end;
+  };
+  for (const word of cue.words) {
+    const start = addTimes(cue.start, word.start);
+    const end = addTimes(cue.start, word.end);
+    append(start);
+    const onset = { numerator: 1, denominator: 30 };
+    if (compareTimes(subtractTimes(end, start), onset) > 0)
+      append(addTimes(start, onset), {
+        from: word.from,
+        to: word.to,
+        phase: 0,
+      });
+    append(end, { from: word.from, to: word.to, phase: 1 });
+  }
+  append(cue.end);
+}
 
 export function subtitleTextLayers(
   project: Pick<Project, 'settings' | 'subtitles'>,
@@ -209,66 +205,76 @@ export function compileSubtitleTextLayers(
   project: Pick<Project, 'settings' | 'subtitles'>,
 ): SubtitleTextSegment[][] {
   const cues = project.subtitles?.cues.filter((cue) => cue.text !== '') ?? [];
-  const placements = nativeKernels().placeSubtitleCues(
-    cues.map(({ start, end }) => ({ start, end })),
-  );
-  const lanes: ReturnType<typeof subtitleGroupTextLayers> = [];
-  let group: SubtitleCue[][] = [];
+  const placements = nativeKernels().placeSubtitleCues(cues);
+  const lanes: SubtitleTextSegment[][] = [];
+  const group: SubtitleCue[][] = [];
   let groupIndex = 0;
-  const appendGroup = () => {
-    for (const [lane, layers] of subtitleGroupTextLayers(
-      group,
-      project,
-    ).entries())
-      (lanes[lane] ??= []).push(...layers);
-  };
-  for (const placement of placements) {
-    if (placement.group !== groupIndex) {
-      appendGroup();
-      group = [];
-      groupIndex = placement.group;
+  function appendGroup() {
+    let offset = 0;
+    for (const [index, cues] of group.entries()) {
+      const lane = (lanes[index] ??= []);
+      let height = 0;
+      let spacing = 0;
+      for (const cue of cues) {
+        const { x, y, ...style } = effectiveSubtitleStyle(project, cue.style);
+        const padding =
+          (style.background?.padding ?? 0) + (style.stroke?.width ?? 0);
+        const text: TextLayer = {
+          ...style,
+          content: cue.text,
+          ...(cue.emphasis?.length && { emphasis: cue.emphasis }),
+        };
+        const block =
+          normalizeSubtitleText(cue.text).split('\n').length *
+          style.fontSize *
+          1.25;
+        height = Math.max(height, block + padding * 2);
+        spacing = Math.max(spacing, style.fontSize * 0.15);
+        const duration = subtractValidatedTimes(cue.end, cue.start);
+        const pop = { numerator: 3, denominator: 20 };
+        const keyframes: VisualKeyframes | undefined = cue.pop
+          ? {
+              scale: [
+                {
+                  time: { numerator: 0, denominator: 1 },
+                  value: 0.65,
+                  easing: 'ease-out',
+                },
+                {
+                  time: compareTimes(duration, pop) < 0 ? duration : pop,
+                  value: 1,
+                  easing: 'linear',
+                },
+              ],
+            }
+          : undefined;
+        appendSubtitleSegments(lane, {
+          cue,
+          text,
+          keyframes,
+          visual: {
+            x,
+            y: Math.max(-32768, y - offset - block / 2 - padding),
+            scale: 1,
+            opacity: 1,
+            fit: 'contain' as const,
+          },
+          id: cue.id,
+          start: cue.start,
+          end: cue.end,
+        });
+      }
+      offset += height + spacing;
     }
-    (group[placement.lane] ??= []).push(cues[placement.cue]!);
+    group.length = 0;
+  }
+  for (const { group: next, cue, lane } of placements) {
+    if (next !== groupIndex) {
+      appendGroup();
+      groupIndex = next;
+    }
+    (group[lane] ??= []).push(cues[cue]!);
   }
   appendGroup();
-  return lanes.map((lane) =>
-    lane.flatMap((layer) => {
-      const { cue } = layer;
-      const base = { ...layer, id: cue.id, start: cue.start, end: cue.end };
-      if (!cue.words?.length) return [base];
-      const result: SubtitleTextSegment[] = [];
-      let cursor = cue.start;
-      const append = (
-        end: RationalTime,
-        word?: NonNullable<TextLayer['activeWord']>,
-      ) => {
-        if (compareTimes(cursor, end) >= 0) return;
-        result.push({
-          ...base,
-          id: `word:${cue.id}:${result.length}`,
-          subtitleCueId: cue.id,
-          ...(layer.keyframes && { animationStart: cue.start }),
-          start: cursor,
-          end,
-          text: word ? { ...layer.text, activeWord: word } : layer.text,
-        });
-        cursor = end;
-      };
-      for (const word of cue.words) {
-        const start = addTimes(cue.start, word.start);
-        const end = addTimes(cue.start, word.end);
-        append(start);
-        const onset = { numerator: 1, denominator: 30 };
-        if (compareTimes(subtractTimes(end, start), onset) > 0)
-          append(addTimes(start, onset), {
-            from: word.from,
-            to: word.to,
-            phase: 0,
-          });
-        append(end, { from: word.from, to: word.to, phase: 1 });
-      }
-      append(cue.end);
-      return result;
-    }),
-  );
+  return lanes;
 }

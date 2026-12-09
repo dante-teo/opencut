@@ -1,3 +1,4 @@
+import { formatJson } from './format-json.js';
 import {
   inspectVideoBuild,
   packageVideo,
@@ -31,7 +32,7 @@ export async function runBuildCommand(
           quality: parseRenderQuality(values.quality, 'quality'),
         }),
       );
-      console.log(JSON.stringify(result, null, 2));
+      console.log(formatJson(result));
       return;
     }
     const result =
@@ -49,7 +50,7 @@ export async function runBuildCommand(
           );
     console.log(
       values.json
-        ? JSON.stringify({ ok: true, ...result }, null, 2)
+        ? formatJson({ ok: true, ...result })
         : `${command === 'package' ? 'Created' : 'Verified'} package: ${result.directory}\nBuild entry: ${result.entry}`,
     );
   });

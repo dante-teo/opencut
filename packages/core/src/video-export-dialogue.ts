@@ -172,6 +172,9 @@ export async function prepareExportDialogue(
       (mapping ? clip.clipId === mapping.clipId : verifiedPicture),
   );
   const authored = new Map(video.project.clips.map((clip) => [clip.id, clip]));
+  const recipes = new Map(
+    video.recipes.map((recipe) => [recipe.assetId, recipe]),
+  );
   const sources = new Map(plan.sourceMetadata);
   const checkSources = new Map<string, string>();
   const location: Parameters<typeof renderReviewAudio>[0]['audioClips'] = [];
@@ -195,9 +198,7 @@ export async function prepareExportDialogue(
     if (start >= end) continue;
     const original = video.originalSource(clip.assetId);
     if (!original) continue;
-    const recipe = video.recipes.find(
-      ({ assetId }) => assetId === clip.assetId,
-    );
+    const recipe = recipes.get(clip.assetId);
     const timelineStart = frameTime(start, frameRate);
     const timelineEnd = frameTime(end, frameRate);
     const sourceIn = originalRecipeTime(
@@ -273,6 +274,7 @@ export async function prepareExportDialogue(
 
   // Establish correspondence only when the original source and its clock
   // agree across the whole overlapping placement.
+  const spansBySource = Map.groupBy(spans, (span) => span.path);
   const correspondence =
     dialogue.length > 0 &&
     dialogue.every((clip) => {
@@ -280,9 +282,7 @@ export async function prepareExportDialogue(
       if (!input?.assetId) return false;
       const original = video.originalSource(input.assetId);
       if (!original) return false;
-      const recipe = video.recipes.find(
-        ({ assetId }) => assetId === input.assetId,
-      );
+      const recipe = recipes.get(input.assetId);
       const startFrame = Math.max(projectStartFrame, clip.timelineStartFrame);
       const endFrame = Math.min(
         frameCount,
@@ -290,9 +290,8 @@ export async function prepareExportDialogue(
       );
       const start = time(startFrame) - offset;
       const end = time(endFrame) - offset;
-      return spans.some(
+      return spansBySource.get(original.path)?.some(
         (span) =>
-          span.path === original.path &&
           span.start <= start &&
           span.end >= end &&
           [startFrame, endFrame].every((frame) => {

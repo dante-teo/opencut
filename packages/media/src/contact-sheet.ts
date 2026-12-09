@@ -1,10 +1,15 @@
+import { ifPresent } from './file-status.js';
 import { createOutputScratch } from './output-scratch.js';
 import { link, lstat, rm } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
 import { renderTimelineFrame } from './render.js';
 import type { VideoTimelineOptions } from './render.js';
 import { checkRenderSignal, MediaError } from './process.js';
-import { extractFrameTiles } from './media-engine.js';
+import {
+  decodeMp4Tiles,
+  increasingFrameIndices,
+  tileDimensions,
+} from './media-frame-index.js';
 import type { Mp4FrameIndex } from './media-frame-index.js';
 
 /** Assemble only already-composited frames; sharp never renders project layers. */
@@ -58,22 +63,11 @@ export async function renderMp4ContactSheet(
   size = 320,
   signal?: AbortSignal,
 ) {
-  if (
-    frames.some(
-      (frame, i) =>
-        !Number.isSafeInteger(frame) ||
-        frame < 0 ||
-        frame >= index.ticks.length ||
-        (i > 0 && frame <= frames[i - 1]!),
-    )
-  )
+  if (!increasingFrameIndices(frames, index.ticks.length))
     throw new MediaError(
       'Use unique, increasing MP4 frame indices within the video.',
     );
-  const displayWidth = index.width * index.sar;
-  const scale = Math.min(1, size / Math.max(displayWidth, index.height));
-  const width = Math.max(1, Math.round(displayWidth * scale));
-  const height = Math.max(1, Math.round(index.height * scale));
+  const { width, height } = tileDimensions(index, size);
   const { numerator, denominator } = index.timeBase;
   return assembleContactSheet(
     output,
@@ -87,39 +81,6 @@ export async function renderMp4ContactSheet(
     (directory) =>
       decodeMp4Tiles(index, frames, directory, width, height, signal),
   );
-}
-
-/** Decode exact presentation-order indices with the contact-sheet sampling path. */
-export async function decodeMp4Tiles(
-  index: Mp4FrameIndex,
-  frames: readonly number[],
-  directory: string,
-  width: number,
-  height: number,
-  signal?: AbortSignal,
-) {
-  const stage = 'MP4 frame decoding';
-  const batchSize = 1024;
-  for (let offset = 0; offset < frames.length; offset += batchSize) {
-    await index.checkSource(stage);
-    await extractFrameTiles(
-      {
-        path: index.path,
-        stream: index.stream,
-        frames: frames.slice(offset, offset + batchSize),
-        directory,
-        width,
-        height,
-        offset,
-      },
-      signal,
-    ).finally(() => index.checkSource(stage));
-  }
-  return {
-    paths: frames.map((_, i) => join(directory, `tile-${i}.png`)),
-    width,
-    height,
-  };
 }
 
 async function assembleContactSheet(
@@ -148,13 +109,8 @@ async function assembleContactSheet(
   if (!Number.isSafeInteger(size) || size < 64 || size > 640)
     throw new MediaError('Contact-sheet tile size must be between 64 and 640.');
   const path = resolve(output);
-  try {
-    await lstat(path);
+  if (await ifPresent(lstat(path)))
     throw new MediaError(`Refusing to overwrite existing output '${path}'.`);
-  } catch (error) {
-    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT'))
-      throw error;
-  }
   checkRenderSignal(signal);
   const temporary = await createOutputScratch(
     dirname(path),

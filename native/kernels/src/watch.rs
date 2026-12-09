@@ -15,7 +15,11 @@ pub struct SourceFileWatch {
 #[napi]
 impl SourceFileWatch {
     #[napi(constructor)]
-    pub fn new(path: String, changed: JsFunction, observed: Option<String>) -> napi::Result<Self> {
+    pub fn new(
+        path: String,
+        #[napi(ts_arg_type = "() => void")] changed: JsFunction,
+        observed: Option<String>,
+    ) -> napi::Result<Self> {
         let notify: ThreadsafeFunction<(), ErrorStrategy::Fatal> =
             changed.create_threadsafe_function(1, |_| Ok(Vec::<JsUnknown>::new()))?;
         let watch = FileWatch::new([(PathBuf::from(path), observed)].into(), move || {

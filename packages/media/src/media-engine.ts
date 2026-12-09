@@ -63,20 +63,26 @@ type PictureTrimRequest = {
   inputArguments: string[];
 };
 
+export interface RecipePipeline {
+  decoder: string[];
+  worker: { executable: string; args: string[] };
+  encoder: string[];
+}
+
+type GraphicAudioOptions = {
+  window: number;
+  hop: number;
+  waveform: number;
+  bins: number;
+};
+
 type RecipeJob = {
   maxFileBytes: number;
   maxResidentBytes: number;
   timeoutMs: number;
 } & (
   | { kind: 'softwareRecipe'; args: string[] }
-  | {
-      kind: 'recipePipeline';
-      pipeline: {
-        decoder: string[];
-        worker: { executable: string; args: string[] };
-        encoder: string[];
-      };
-    }
+  | { kind: 'recipePipeline'; pipeline: RecipePipeline }
 );
 
 type SuperResolutionAudit = {
@@ -98,15 +104,11 @@ type SuperResolutionAudit = {
 
 type Job =
   | { kind: 'auditSuperResolution'; audit: SuperResolutionAudit }
-  | {
+  | ({
       kind: 'graphicAudio';
       path: string;
       samples: number;
-      window: number;
-      hop: number;
-      waveform: number;
-      bins: number;
-    }
+    } & GraphicAudioOptions)
   | {
       kind: 'compareAudioPackets';
       approved: string;
@@ -254,6 +256,33 @@ function superviseNativeJob(
   };
 }
 
+type NativeJob = ReturnType<typeof superviseNativeJob>;
+
+function waitForJob(worker: NativeJob, timeoutMs: number, message: string) {
+  const timer = setTimeout(
+    () => worker.stop(new MediaError(message)),
+    timeoutMs,
+  );
+  return worker.done.finally(() => clearTimeout(timer));
+}
+
+function observeOutput(
+  child: ChildProcess,
+  worker: NativeJob,
+  signal: AbortSignal | undefined,
+  message: string,
+  consume: (chunk: Buffer) => void,
+) {
+  child.stdout!.on('data', (chunk: Buffer) => {
+    if (worker.stopping || signal?.aborted) return;
+    try {
+      consume(chunk);
+    } catch (cause) {
+      worker.stop(new MediaError(message, { cause }));
+    }
+  });
+}
+
 function exceededFileLimit(
   killedBy: NodeJS.Signals | null,
   diagnostics: string,
@@ -327,21 +356,15 @@ function startOwnedCodec(
     recipe ? 8192 : 16384,
   );
   if (progress)
-    child.stdout!.on('data', (chunk: Buffer) => {
-      if (worker.stopping || signal.aborted) return;
-      try {
-        progress(chunk);
-      } catch (cause) {
-        worker.stop(
-          new MediaError(
-            recipe
-              ? 'OpenCut recipe progress handler failed.'
-              : 'OpenCut transform progress handler failed.',
-            { cause },
-          ),
-        );
-      }
-    });
+    observeOutput(
+      child,
+      worker,
+      signal,
+      recipe
+        ? 'OpenCut recipe progress handler failed.'
+        : 'OpenCut transform progress handler failed.',
+      progress,
+    );
   return { child, worker };
 }
 
@@ -354,11 +377,11 @@ export async function runRecipeCodec(
   checkRenderSignal(signal);
   const { worker } = startOwnedCodec(job, signal, progress, maxAllocationBytes);
   // The native deadline owns codec cleanup. Keep a watchdog for a hung owner.
-  const timeout = setTimeout(
-    () => worker.stop(new MediaError('Recipe step exceeded its time limit.')),
+  return waitForJob(
+    worker,
     job.timeoutMs + 1000,
+    'Recipe step exceeded its time limit.',
   );
-  return await worker.done.finally(() => clearTimeout(timeout));
 }
 
 async function runMediaJob(
@@ -385,41 +408,34 @@ async function runMediaJob(
     child.stdin.write(length);
     child.stdin.write(controls.picturePlan);
   }
-  const timeout = setTimeout(
-    () =>
-      worker.stop(
-        new MediaError(`OpenCut media engine timed out while ${stage}.`),
-      ),
+  const completion = waitForJob(
+    worker,
     timeoutMs,
+    `OpenCut media engine timed out while ${stage}.`,
   );
   let received = 0;
   const chunks: Buffer[] = [];
-  child.stdout.on('data', (chunk: Buffer) => {
-    if (worker.stopping || signal?.aborted) return;
-    if (received + chunk.length > maxBytes) {
-      worker.stop(
-        new ResponseLimitError(
-          `OpenCut media engine exceeded its response limit while ${stage}.`,
-        ),
-      );
-      return;
-    }
-    try {
+  observeOutput(
+    child,
+    worker,
+    signal,
+    `OpenCut progress handler failed while ${stage}.`,
+    (chunk) => {
+      if (received + chunk.length > maxBytes) {
+        worker.stop(
+          new ResponseLimitError(
+            `OpenCut media engine exceeded its response limit while ${stage}.`,
+          ),
+        );
+        return;
+      }
       controls?.onStdout?.(chunk);
-    } catch (cause) {
-      worker.stop(
-        new MediaError(`OpenCut progress handler failed while ${stage}.`, {
-          cause,
-        }),
-      );
-      return;
-    }
-    if (destination) chunk.copy(destination, received);
-    else chunks.push(chunk);
-    received += chunk.length;
-  });
-  const { code, killedBy, diagnostics, failure, spawnError } =
-    await worker.done.finally(() => clearTimeout(timeout));
+      if (destination) chunk.copy(destination, received);
+      else chunks.push(chunk);
+      received += chunk.length;
+    },
+  );
+  const { code, killedBy, diagnostics, failure, spawnError } = await completion;
   checkRenderSignal(signal);
   if (failure) throw failure;
   if (spawnError)
@@ -449,22 +465,36 @@ async function runMediaJob(
     : Buffer.concat(chunks, received);
 }
 
+async function runJsonJob<T>(
+  job: Job,
+  label: string,
+  maxBytes: number,
+  signal?: AbortSignal,
+  timeoutMs?: number,
+): Promise<T> {
+  const result = await runMediaJob(
+    job,
+    label,
+    maxBytes,
+    signal,
+    undefined,
+    timeoutMs,
+  );
+  return JSON.parse(result.toString('utf8')) as T;
+}
+
 export async function auditSuperResolution(
   audit: SuperResolutionAudit,
   signal: AbortSignal,
   timeoutMs: number,
 ) {
-  const response = await runMediaJob(
+  const { fallbackShots } = await runJsonJob<{ fallbackShots: number }>(
     { kind: 'auditSuperResolution', audit },
     'checking super-resolution texture',
     1024,
     signal,
-    undefined,
     timeoutMs,
   );
-  const { fallbackShots } = JSON.parse(response.toString('utf8')) as {
-    fallbackShots: number;
-  };
   if (!Number.isSafeInteger(fallbackShots) || fallbackShots < 0)
     throw new MediaError('Invalid super-resolution texture report.');
   return fallbackShots;
@@ -473,17 +503,7 @@ export async function auditSuperResolution(
 export async function analyzeGraphicAudio(
   path: string,
   samples: number,
-  {
-    window,
-    hop,
-    waveform,
-    bins,
-  }: {
-    window: number;
-    hop: number;
-    waveform: number;
-    bins: number;
-  },
+  { window, hop, waveform, bins }: GraphicAudioOptions,
   signal?: AbortSignal,
 ) {
   const count = Math.ceil(samples / hop) + 1;
@@ -566,20 +586,18 @@ export async function probePictureTrim(
   request: PictureTrimRequest,
   signal?: AbortSignal,
 ) {
-  const response = await runMediaJob(
-    { kind: 'pictureTrim', request },
-    `checking the picture trim in '${request.path}'`,
-    1024,
-    signal,
-    undefined,
-    60_000,
-  );
-  return JSON.parse(response.toString()) as {
+  return runJsonJob<{
     firstObservedTick: number | null;
     coveringTick: number | null;
     lastTick: number | null;
     seekFromMicros: number | null;
-  };
+  }>(
+    { kind: 'pictureTrim', request },
+    `checking the picture trim in '${request.path}'`,
+    1024,
+    signal,
+    60_000,
+  );
 }
 
 export async function readEmbeddedFrameWindow(
@@ -671,7 +689,7 @@ export async function scanPicturePackets(
   signal?: AbortSignal,
 ): Promise<PacketInspection> {
   try {
-    const bytes = await runMediaJob(
+    return await runJsonJob<PacketInspection>(
       {
         kind: 'picturePackets',
         path,
@@ -683,7 +701,6 @@ export async function scanPicturePackets(
       details ? 64 * 1024 * 1024 : 4 * 1024 * 1024,
       signal,
     );
-    return JSON.parse(bytes.toString('utf8')) as PacketInspection;
   } catch (error) {
     if (error instanceof ResponseLimitError) return { status: 'limit' };
     throw error;
@@ -694,15 +711,13 @@ export async function analyzeDialogueProfile(
   path: string,
   signal?: AbortSignal,
 ): Promise<DialogueProfile> {
-  const result = await runMediaJob(
+  return runJsonJob(
     { kind: 'dialogueProfile', path },
     'profiling dialogue',
     64 * 1024 * 1024,
     signal,
-    undefined,
     120_000,
   );
-  return JSON.parse(result.toString()) as DialogueProfile;
 }
 
 export async function writeReviewAudio(
@@ -725,16 +740,12 @@ export async function compareEncodedAudio(
   includeTiming: boolean,
   signal?: AbortSignal,
 ): Promise<Omit<AudioPacketComparison, 'approvedMaster'>> {
-  const result = await runMediaJob(
+  return runJsonJob(
     { kind: 'compareAudioPackets', approved, delivered, includeTiming },
     'hashing audio packets',
     32 * 1024 * 1024,
     signal,
   );
-  return JSON.parse(result.toString()) as Omit<
-    AudioPacketComparison,
-    'approvedMaster'
-  >;
 }
 
 export async function runPictureRender(

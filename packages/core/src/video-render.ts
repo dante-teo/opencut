@@ -32,7 +32,7 @@ import {
   revisionRenderSettings,
 } from './video-revision.js';
 import type { RevisionEvidence } from './video-revision.js';
-import { fingerprintFile } from './video-integrity.js';
+import { fingerprintFile, ifPresent } from './video-integrity.js';
 import type { FileFingerprint } from './video-integrity.js';
 import type { PublishVideoDelivery } from './video-render-report.js';
 import type { VideoTimelineOptions, VideoTimelineResult } from '@opencut/media';
@@ -72,16 +72,6 @@ export interface VideoRenderBuild extends VideoBuild {
   readonly render: Readonly<VideoRenderConfiguration>;
 }
 
-async function statIfPresent(path: string) {
-  try {
-    return await stat(path);
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
-      return null;
-    throw error;
-  }
-}
-
 /** Protect the definition and every declared source, including unused assets. */
 export async function protectRenderInputs(
   video: CompiledVideo,
@@ -89,7 +79,7 @@ export async function protectRenderInputs(
   boundSources: Iterable<string>,
   signal?: AbortSignal,
 ) {
-  const destination = await statIfPresent(resolve(output));
+  const destination = await ifPresent(stat(resolve(output)));
   if (!destination) return;
   for (const path of new Set([
     ...boundSources,
@@ -101,7 +91,7 @@ export async function protectRenderInputs(
     ),
   ])) {
     signal?.throwIfAborted();
-    const source = await statIfPresent(path);
+    const source = await ifPresent(stat(path));
     if (source?.dev === destination.dev && source.ino === destination.ino)
       throw new MediaError(`Render output must not replace input '${path}'.`);
   }

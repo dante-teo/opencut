@@ -1,17 +1,16 @@
-import { createOutputScratch } from '@opencut/media';
+import { withOutputScratch } from '@opencut/media';
 import {
   lstat,
   mkdir,
   realpath,
   rename,
-  rm,
   statfs,
   writeFile,
 } from 'node:fs/promises';
 import { isBuiltin } from 'node:module';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { getApplicationInfo } from './index.js';
+import { getApplicationInfo } from './application-info.js';
 import {
   isVideoDefinitionPath,
   parseVideoDefinition,
@@ -246,9 +245,8 @@ export async function packageVideo(
       `Package may require ${total} bytes for its files; there is insufficient free space at '${parent}'.`,
     );
 
-  const stage = await createOutputScratch(parent, 'opencut-package-');
-  const directories = new Set([stage]);
-  try {
+  return withOutputScratch(parent, 'opencut-package-', async (stage) => {
+    const directories = new Set([stage]);
     const files: VideoPackageManifest['files'] = [];
     for (const [path, { identity }] of [...dependencies].sort(([a], [b]) =>
       a.localeCompare(b),
@@ -328,7 +326,5 @@ export async function packageVideo(
     await rename(stage, directory);
     await syncPath(parent);
     return { directory, entry: join(directory, packageEntryName), manifest };
-  } finally {
-    await rm(stage, { recursive: true, force: true });
-  }
+  });
 }

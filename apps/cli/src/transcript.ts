@@ -1,8 +1,8 @@
-import { createOutputScratch } from '@opencut/media';
+import { formatJson } from './format-json.js';
 import { execFile } from 'node:child_process';
-import { link, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import {
@@ -18,6 +18,7 @@ import {
 } from '@opencut/core/video';
 import type { Transcript } from '@opencut/core/video';
 import {
+  publishNewText,
   audioSourceDuration,
   audioSourceSeek,
   MediaError,
@@ -89,23 +90,15 @@ export async function inspectSpeechRuntime() {
   }
 }
 
-async function publishTranscript(
+function publishTranscript(
   output: string,
   content: string,
   signal: AbortSignal,
 ) {
-  const stage = await createOutputScratch(
-    dirname(output),
-    'opencut-transcript-',
-  );
-  try {
-    const file = join(stage, 'output');
-    await writeFile(file, content, { signal });
-    signal.throwIfAborted();
-    await link(file, output);
-  } finally {
-    await rm(stage, { recursive: true, force: true });
-  }
+  return publishNewText(output, content, {
+    prefix: 'opencut-transcript-',
+    signal,
+  });
 }
 
 function clockOption(name: string, value: string | undefined) {
@@ -314,11 +307,7 @@ export async function runTranscript(
           'Source changed during speech processing. Rerun with stable media.',
         );
       const result = transcriptSchema.parse(transcript);
-      await publishTranscript(
-        output,
-        JSON.stringify(result, null, 2) + '\n',
-        signal,
-      );
+      await publishTranscript(output, formatJson(result) + '\n', signal);
       console.log(
         values.json
           ? JSON.stringify({ path: output, ...result })

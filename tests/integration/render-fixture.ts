@@ -2,7 +2,7 @@ import { clipSourceTime, planProjectRender } from '@opencut/core';
 import type { Project, RationalTime, TimelineClip } from '@opencut/core';
 import { renderVideoTimeline } from '../../packages/media/src/index.js';
 import type { RenderControls } from '../../packages/media/src/index.js';
-import { bindRenderSources } from '../../packages/core/src/render-sources.js';
+import { bindRenderSources } from '../../packages/core/src/render-plan.js';
 import { dirname, resolve } from 'node:path';
 
 /** Reference renderer for authored timeline snapshots used in native tests. */

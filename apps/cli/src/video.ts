@@ -1,3 +1,4 @@
+import { formatJson } from './format-json.js';
 import { Console } from 'node:console';
 import { withExportProgress } from '@opencut/media';
 import type { RenderProgress } from '@opencut/media';
@@ -134,10 +135,8 @@ async function executeVideoCommand(
           quality: parseRenderQuality(values.quality, 'quality'),
         }),
       );
-      if (command === 'recipes inspect')
-        console.log(JSON.stringify(result, null, 2));
-      else if (values.json)
-        console.log(JSON.stringify({ ok: true, ...result }, null, 2));
+      if (command === 'recipes inspect') console.log(formatJson(result));
+      else if (values.json) console.log(formatJson({ ok: true, ...result }));
       else
         console.log(
           `Valid media recipes (${result.recipes.length} assets): ${result.path}`,
@@ -146,8 +145,8 @@ async function executeVideoCommand(
     }
     const processing = parseProcessingControls(values);
     const scratchBudgetBytes = positiveIntegerOption(
+      values,
       'scratch-budget-bytes',
-      values['scratch-budget-bytes'],
     );
     if (scratchBudgetBytes !== undefined) processing.concurrency = 1;
     const recipeProcessing: VideoProcessingProgress[] = [];
@@ -188,7 +187,7 @@ async function executeVideoCommand(
           skipEncoderProbe: values['skip-encoder-probe'],
         }),
       );
-      console.log(JSON.stringify(plan, null, 2));
+      console.log(formatJson(plan));
       if (!plan.ok) process.exitCode = 1;
       return;
     }
@@ -209,7 +208,7 @@ async function executeVideoCommand(
         ...mixControls,
         signal,
       });
-      console.log(JSON.stringify(report, null, 2));
+      console.log(formatJson(report));
     } else if (command === 'validate') {
       const sourceCoverage = await inspectVideoSourceCoverage(video, {
         signal,
@@ -241,7 +240,7 @@ async function executeVideoCommand(
       };
       console.log(
         values.json
-          ? JSON.stringify(result, null, 2)
+          ? formatJson(result)
           : `${result.ok ? 'Valid' : sourceCoverage?.ok === false ? 'Full source picture coverage failed for' : 'Layout assertions failed for'} video definition (${result.frameCount} frames): ${result.path}` +
               (sourceCoverage?.checks
                 .flatMap((check) =>
@@ -269,14 +268,10 @@ async function executeVideoCommand(
       if (!result.ok) process.exitCode = 1;
     } else if (command === 'inspect') {
       console.log(
-        JSON.stringify(
-          {
-            ...inspectProject(video.project, video.path),
-            ...(video.recipes.length > 0 && { recipes: video.recipes }),
-          },
-          null,
-          2,
-        ),
+        formatJson({
+          ...inspectProject(video.project, video.path),
+          ...(video.recipes.length > 0 && { recipes: video.recipes }),
+        }),
       );
     } else {
       const result = await withVideoDeliveryReport(
@@ -302,7 +297,7 @@ async function executeVideoCommand(
           return { ...result, ...processingDetails() };
         },
       );
-      if (values.json) console.log(JSON.stringify(result, null, 2));
+      if (values.json) console.log(formatJson(result));
       else {
         for (const effect of beauty)
           if (effect.status === 'completed-with-limitations')

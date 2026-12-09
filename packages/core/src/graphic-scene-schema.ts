@@ -1,16 +1,17 @@
-import { canvasColorPattern } from '@opencut/shared';
+import { blendModes, canvasColorPattern } from '@opencut/shared';
 import type { GraphicScene, GraphicSceneNode } from '@opencut/shared';
 import { z } from 'zod';
-import { motionChannelSchema } from './motion-schema.js';
+import {
+  animatedNumber as motion,
+  bounded,
+  motionCycle,
+  motionTime as time,
+} from './motion-schema.js';
 import { entityIdSchema } from './project.js';
 
-const bounded = (min: number, max: number) => z.number().min(min).max(max);
-const motion = (min: number, max: number) => {
-  const value = bounded(min, max);
-  return z.union([value, motionChannelSchema(value)]);
-};
 const px = motion(-32768, 32768);
 const dimension = motion(0, 8192);
+const dimensions = { width: dimension, height: dimension };
 const blur = motion(0, 128);
 const ratio = motion(0, 1);
 const degrees = motion(-36000, 36000);
@@ -45,8 +46,7 @@ const mask = z.discriminatedUnion('type', [
     type: z.literal('rect'),
     x: px,
     y: px,
-    width: dimension,
-    height: dimension,
+    ...dimensions,
     radius: dimension.optional(),
   }),
   z.strictObject({
@@ -64,7 +64,6 @@ const mask = z.discriminatedUnion('type', [
     end: ratio,
   }),
 ]);
-const time = bounded(0, 1_000_000);
 const base = z.strictObject({
   id: entityIdSchema,
   timing: z
@@ -73,12 +72,7 @@ const base = z.strictObject({
       duration: time.min(1 / 1024).optional(),
       in: time.optional(),
       speed: bounded(1 / 64, 64).optional(),
-      cycle: z
-        .strictObject({
-          mode: z.enum(['loop', 'ping-pong']),
-          duration: time.min(1 / 1024),
-        })
-        .optional(),
+      cycle: motionCycle.optional(),
     })
     .optional(),
   x: px.optional(),
@@ -91,7 +85,7 @@ const base = z.strictObject({
   perspective: bounded(40, 12000).optional(),
   origin: z.tuple([bounded(-8192, 8192), bounded(-8192, 8192)]).optional(),
   opacity: ratio.optional(),
-  blend: z.enum(['normal', 'multiply', 'screen', 'overlay']).optional(),
+  blend: z.enum(blendModes).optional(),
   follow: z
     .strictObject({ d, progress: ratio, orient: z.boolean().optional() })
     .optional(),
@@ -113,15 +107,13 @@ const node: z.ZodType<GraphicSceneNode, GraphicSceneNode> = z.lazy(() =>
     base.extend({ type: z.literal('group'), children: z.array(node).max(512) }),
     base.extend({
       type: z.literal('rect'),
-      width: dimension,
-      height: dimension,
+      ...dimensions,
       radius: dimension.optional(),
       fill: paint,
     }),
     base.extend({
       type: z.literal('ellipse'),
-      width: dimension,
-      height: dimension,
+      ...dimensions,
       fill: paint,
     }),
     base.extend({
@@ -135,16 +127,14 @@ const node: z.ZodType<GraphicSceneNode, GraphicSceneNode> = z.lazy(() =>
     base.extend({
       type: z.literal('audio'),
       mode: z.enum(['spectrum', 'waveform', 'rms', 'beat']),
-      width: dimension,
-      height: dimension,
+      ...dimensions,
       color: paintColor,
       gain: bounded(0.01, 100).optional(),
     }),
     base.extend({
       type: z.enum(['image', 'media-frame']),
       resource: entityIdSchema,
-      width: dimension,
-      height: dimension,
+      ...dimensions,
       fit: z.enum(['contain', 'cover', 'fill']).optional(),
     }),
     base.extend({
@@ -169,8 +159,7 @@ const node: z.ZodType<GraphicSceneNode, GraphicSceneNode> = z.lazy(() =>
           suffix: z.string().max(48).optional(),
         })
         .optional(),
-      width: dimension,
-      height: dimension,
+      ...dimensions,
       size: motion(1, 512),
       minSize: bounded(1, 512).optional(),
       lineHeight: bounded(0.7, 3).optional(),

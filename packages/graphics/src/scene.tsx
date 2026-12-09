@@ -4,11 +4,10 @@ import {
   graphicNodeTime,
   interpolate,
   interpolateColor,
-  sampleMotion,
+  sceneNumberAt,
   staggerTime,
 } from '@opencut/shared';
 import type {
-  AnimatedNumber,
   GraphicAudioSample,
   GraphicScene,
   GraphicSceneNode,
@@ -23,22 +22,7 @@ import {
   useGraphicTiming,
 } from './react.js';
 
-type NumberAtTime = (
-  value: AnimatedNumber,
-  min?: number,
-  max?: number,
-) => number;
-
-function sample(time: number): NumberAtTime {
-  return (value, min = -32768, max = 32768) =>
-    Math.max(
-      min,
-      Math.min(
-        max,
-        typeof value === 'number' ? value : sampleMotion(value, time),
-      ),
-    );
-}
+type NumberAtTime = ReturnType<typeof sceneNumberAt>;
 
 function color(value: SceneColor, at: NumberAtTime) {
   return typeof value === 'string'
@@ -287,6 +271,146 @@ interface SceneSurface {
   audio: GraphicAudioSample | undefined;
 }
 
+function drawAudio(
+  node: Extract<GraphicSceneNode, { type: 'audio' }>,
+  at: NumberAtTime,
+  analysis: SceneSurface['audio'],
+) {
+  if (!analysis)
+    throw new Error(
+      `Audio node '${node.id}' is missing its declared analysis.`,
+    );
+  const w = at(node.width, 0, 8192);
+  const h = at(node.height, 0, 8192);
+  const tint = color(node.color, at);
+  const gain = node.gain ?? 1;
+  const visible = (value: number) => Math.max(-1, Math.min(1, value * gain));
+  if (node.mode === 'beat') {
+    const size = analysis.beat ? 1 : 0.43;
+    return (
+      <div
+        style={{
+          width: w * size,
+          height: h * size,
+          marginLeft: (w * (1 - size)) / 2,
+          marginTop: (h * (1 - size)) / 2,
+          borderRadius: '50%',
+          background: tint,
+        }}
+      />
+    );
+  }
+  if (node.mode === 'rms') {
+    return (
+      <div
+        style={{
+          width: w * Math.max(0, visible(analysis.rms)),
+          height: h,
+          background: tint,
+        }}
+      />
+    );
+  }
+  if (node.mode === 'waveform') {
+    const points = analysis.waveform
+      .map(
+        (value, i) =>
+          `${(w * i) / Math.max(analysis.waveform.length - 1, 1)},${h * (0.5 - 0.5 * visible(value))}`,
+      )
+      .join(' ');
+    return (
+      <svg width={w} height={h} style={{ overflow: 'visible' }}>
+        <polyline points={points} fill="none" stroke={tint} strokeWidth="3" />
+      </svg>
+    );
+  }
+  const step = w / analysis.spectrum.length;
+  return (
+    <svg width={w} height={h}>
+      {analysis.spectrum.map((value, i) => {
+        const bar = Math.min(h, 3 + h * visible(value));
+        return (
+          <rect
+            key={i}
+            x={i * step}
+            y={h - bar}
+            width={step * 0.76}
+            height={bar}
+            rx="3"
+            fill={tint}
+          />
+        );
+      })}
+    </svg>
+  );
+}
+
+function drawContent(
+  node: GraphicSceneNode,
+  time: number,
+  at: NumberAtTime,
+  surface: SceneSurface,
+) {
+  const { width, height, resources } = surface;
+  switch (node.type) {
+    case 'group':
+      return (
+        <div style={{ ...full, isolation: 'isolate' }}>
+          {node.children.map((child) => drawNode(child, time, surface))}
+        </div>
+      );
+    case 'rect':
+    case 'ellipse':
+      return (
+        <div
+          style={{
+            width: at(node.width, 0, 8192),
+            height: at(node.height, 0, 8192),
+            background: paint(node.fill, at),
+            borderRadius:
+              node.type === 'ellipse' ? '50%' : at(node.radius ?? 0, 0, 8192),
+          }}
+        />
+      );
+    case 'path':
+      return (
+        <svg width={width} height={height} style={{ overflow: 'visible' }}>
+          <path
+            d={node.d}
+            fill={node.fill ? color(node.fill, at) : 'none'}
+            stroke={node.stroke && color(node.stroke, at)}
+            strokeWidth={at(node.strokeWidth ?? 1, 0, 128)}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            {...(node.draw !== undefined && {
+              pathLength: 1,
+              strokeDasharray: '1 1',
+              strokeDashoffset: 1 - at(node.draw, 0, 1),
+            })}
+          />
+        </svg>
+      );
+    case 'audio':
+      return drawAudio(node, at, surface.audio);
+    case 'media-frame':
+    case 'image':
+      return (
+        <img
+          src={resources[node.resource]}
+          alt=""
+          style={{
+            width: at(node.width, 0, 8192),
+            height: at(node.height, 0, 8192),
+            objectFit: node.fit ?? 'contain',
+            display: 'block',
+          }}
+        />
+      );
+    case 'text':
+      return <SceneText key={node.id} node={node} time={time} at={at} />;
+  }
+}
+
 function drawNode(
   node: GraphicSceneNode,
   parentTime: number,
@@ -294,8 +418,8 @@ function drawNode(
 ) {
   const time = graphicNodeTime(parentTime, node.timing);
   if (time === undefined) return null;
-  const at = sample(time);
-  const { width, height, resources } = surface;
+  const at = sceneNumberAt(time);
+  const { width, height } = surface;
   let x = at(node.x ?? 0);
   let y = at(node.y ?? 0);
   let rotation = at(node.rotation ?? 0, -36000, 36000);
@@ -334,143 +458,7 @@ function drawNode(
       `scale(${at(node.scaleX ?? 1, 0.001, 8)}, ${at(node.scaleY ?? 1, 0.001, 8)})`,
     );
 
-  let body;
-  switch (node.type) {
-    case 'group':
-      body = (
-        <div style={{ ...full, isolation: 'isolate' }}>
-          {node.children.map((child) => drawNode(child, time, surface))}
-        </div>
-      );
-      break;
-    case 'rect':
-    case 'ellipse':
-      body = (
-        <div
-          style={{
-            width: at(node.width, 0, 8192),
-            height: at(node.height, 0, 8192),
-            background: paint(node.fill, at),
-            borderRadius:
-              node.type === 'ellipse' ? '50%' : at(node.radius ?? 0, 0, 8192),
-          }}
-        />
-      );
-      break;
-    case 'path':
-      body = (
-        <svg width={width} height={height} style={{ overflow: 'visible' }}>
-          <path
-            d={node.d}
-            fill={node.fill ? color(node.fill, at) : 'none'}
-            stroke={node.stroke && color(node.stroke, at)}
-            strokeWidth={at(node.strokeWidth ?? 1, 0, 128)}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            {...(node.draw !== undefined && {
-              pathLength: 1,
-              strokeDasharray: '1 1',
-              strokeDashoffset: 1 - at(node.draw, 0, 1),
-            })}
-          />
-        </svg>
-      );
-      break;
-    case 'audio': {
-      const analysis = surface.audio;
-      if (!analysis)
-        throw new Error(
-          `Audio node '${node.id}' is missing its declared analysis.`,
-        );
-      const w = at(node.width, 0, 8192);
-      const h = at(node.height, 0, 8192);
-      const tint = color(node.color, at);
-      const gain = node.gain ?? 1;
-      const visible = (value: number) =>
-        Math.max(-1, Math.min(1, value * gain));
-      if (node.mode === 'beat') {
-        const size = analysis.beat ? 1 : 0.43;
-        body = (
-          <div
-            style={{
-              width: w * size,
-              height: h * size,
-              marginLeft: (w * (1 - size)) / 2,
-              marginTop: (h * (1 - size)) / 2,
-              borderRadius: '50%',
-              background: tint,
-            }}
-          />
-        );
-      } else if (node.mode === 'rms') {
-        body = (
-          <div
-            style={{
-              width: w * Math.max(0, visible(analysis.rms)),
-              height: h,
-              background: tint,
-            }}
-          />
-        );
-      } else if (node.mode === 'waveform') {
-        const points = analysis.waveform
-          .map(
-            (value, i) =>
-              `${(w * i) / Math.max(analysis.waveform.length - 1, 1)},${h * (0.5 - 0.5 * visible(value))}`,
-          )
-          .join(' ');
-        body = (
-          <svg width={w} height={h} style={{ overflow: 'visible' }}>
-            <polyline
-              points={points}
-              fill="none"
-              stroke={tint}
-              strokeWidth="3"
-            />
-          </svg>
-        );
-      } else {
-        const step = w / analysis.spectrum.length;
-        body = (
-          <svg width={w} height={h}>
-            {analysis.spectrum.map((value, i) => {
-              const bar = Math.min(h, 3 + h * visible(value));
-              return (
-                <rect
-                  key={i}
-                  x={i * step}
-                  y={h - bar}
-                  width={step * 0.76}
-                  height={bar}
-                  rx="3"
-                  fill={tint}
-                />
-              );
-            })}
-          </svg>
-        );
-      }
-      break;
-    }
-    case 'media-frame':
-    case 'image':
-      body = (
-        <img
-          src={resources[node.resource]}
-          alt=""
-          style={{
-            width: at(node.width, 0, 8192),
-            height: at(node.height, 0, 8192),
-            objectFit: node.fit ?? 'contain',
-            display: 'block',
-          }}
-        />
-      );
-      break;
-    case 'text':
-      body = <SceneText key={node.id} node={node} time={time} at={at} />;
-      break;
-  }
+  const body = drawContent(node, time, at, surface);
   return (
     <div
       key={node.id}

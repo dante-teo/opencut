@@ -1,3 +1,4 @@
+import { readFilePrefix } from './bounded-file.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import {
@@ -24,6 +25,23 @@ export interface AudioSeries {
   features: Float32Array;
 }
 
+function evictionOrder(
+  records: { file: string; bytes: number; newest: number }[],
+  destination: string,
+  incoming: number,
+) {
+  const candidates = records.filter(({ file }) => file !== destination);
+  let remaining =
+    incoming + candidates.reduce((total, entry) => total + entry.bytes, 0);
+  return candidates
+    .sort((a, b) => a.newest - b.newest)
+    .filter(({ bytes }) => {
+      if (remaining <= storageBudget) return false;
+      remaining -= bytes;
+      return true;
+    });
+}
+
 /** The private disk cache is optional. An invalid record becomes a cache miss. */
 export async function openAudioAnalysisRecord(
   directory: string | undefined,
@@ -48,19 +66,8 @@ export async function openAudioAnalysisRecord(
             info.size > headerSize + maxPayload
           )
             return;
-          const record = Buffer.alloc(info.size);
-          let offset = 0;
-          while (offset < record.length) {
-            signal?.throwIfAborted();
-            const { bytesRead } = await handle.read(
-              record,
-              offset,
-              record.length - offset,
-              offset,
-            );
-            if (!bytesRead) return;
-            offset += bytesRead;
-          }
+          const record = await readFilePrefix(handle, info.size, signal);
+          if (record.length !== info.size) return;
           if (record.toString('ascii', 0, 4) !== signature) return;
           const count = record.readUInt32LE(4);
           const data = record.subarray(headerSize);
@@ -102,16 +109,13 @@ export async function openAudioAnalysisRecord(
             return { file, bytes: info?.size ?? 0, newest: info?.mtimeMs ?? 0 };
           }),
         );
-        let total = records.reduce(
-          (sum, { bytes }) => sum + bytes,
+        for (const old of evictionOrder(
+          records,
+          path,
           headerSize + features.byteLength,
-        );
-        for (const old of records.sort((a, b) => a.newest - b.newest)) {
-          if (total <= storageBudget) break;
+        )) {
           signal?.throwIfAborted();
-          if (old.file === path) continue;
           await rm(old.file, { force: true });
-          total -= old.bytes;
         }
         const data = Buffer.from(
           features.buffer,

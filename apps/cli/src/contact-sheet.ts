@@ -1,12 +1,20 @@
-import { createOutputScratch } from '@opencut/media';
-import { link, lstat, rm, unlink, writeFile } from 'node:fs/promises';
+import {
+  frameIndices,
+  sampleImageSize,
+  renderReportObject,
+  readContactRenderReport,
+  frameBoundaryLookup,
+  mp4PresentationTime,
+} from './frame-sampling.js';
+import { formatJson } from './format-json.js';
+import { withOutputScratch, ifPresent } from '@opencut/media';
+import { link, lstat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
 import {
   addTimes,
   compareTimes,
   frameAtOrAfter,
   frameTime,
-  rationalTime,
   subtractTimes,
 } from '@opencut/core';
 import type { RationalTime } from '@opencut/core';
@@ -14,55 +22,20 @@ import {
   contactTimelineSchema,
   describeProjectContactTimeline,
   evenlySpacedFrames,
-  fileFingerprintSchema,
   isVideoDefinitionPath,
-  matchesFingerprint,
   parseSubtitleTime,
   previewVideo,
   readDefinitionContactTimeline,
 } from '@opencut/core/video';
 import type { ContactTimeline } from '@opencut/core/video';
 import { readMp4FrameIndex, renderMp4ContactSheet } from '@opencut/media';
-import type { Mp4FrameIndex } from '@opencut/media';
 import { withCommandCancellation } from './cancellation.js';
-import { readJsonArgument, readParams } from './json-argument.js';
+import { readParams } from './json-argument.js';
 import { parseProcessingControls } from './recipe-options.js';
 import { parseRenderQuality } from './render-options.js';
-import { UsageError } from './usage.js';
+import { isFrameIndex, parseFrameIndex, UsageError } from './usage.js';
 import { loadVideo, withDefinitionConsole } from './video.js';
 import type { CommandOptions } from './commands.js';
-
-const isIndex = (n: unknown): n is number =>
-  typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
-
-export function parseFrameIndex(flag: string, input: string) {
-  if (!/^\d+$/.test(input) || !isIndex(Number(input)))
-    throw new UsageError(`--${flag} requires nonnegative safe integers.`);
-  return Number(input);
-}
-export function mp4PresentationTime(media: Mp4FrameIndex, ticks: number) {
-  return rationalTime(
-    BigInt(ticks) * BigInt(media.timeBase.numerator),
-    BigInt(media.timeBase.denominator),
-  );
-}
-
-export function findFrameBoundary(
-  time: RationalTime,
-  length: number,
-  at: (frame: number) => RationalTime,
-  after = false,
-) {
-  let low = 0;
-  let high = length;
-  while (low < high) {
-    const mid = Math.floor((low + high) / 2);
-    const relation = compareTimes(at(mid), time);
-    if (relation < 0 || (after && relation === 0)) low = mid + 1;
-    else high = mid;
-  }
-  return low;
-}
 
 function timestamp(value: string) {
   try {
@@ -74,52 +47,13 @@ function timestamp(value: string) {
   }
 }
 
-function object(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value))
-    throw new UsageError('Expected an OpenCut render report object.');
-  return value as Record<string, unknown>;
-}
-
-export async function readContactRenderReport(
-  file: string | undefined,
-  media: Mp4FrameIndex | undefined,
-  signal: AbortSignal,
-) {
-  if (file === undefined) return;
-  const report = object(await readJsonArgument('render-report', file, signal));
-  if (media) {
-    const expected = fileFingerprintSchema.safeParse(report.outputFingerprint);
-    if (!expected.success)
-      throw new UsageError(
-        'Render report has no valid output fingerprint. Use the JSON from a new render or supply --definition for timeline context.',
-      );
-    await media.checkSource();
-    if (
-      !matchesFingerprint(media.fingerprint, expected.data) ||
-      report.frameCount !== media.ticks.length
-    )
-      throw new UsageError(
-        'Render report does not match this MP4. Supply the report for this export.',
-      );
-  }
-  return report;
-}
-export function statIfPresent(path: string) {
-  return lstat(path).catch((error: unknown) => {
-    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT'))
-      throw error;
-  });
-}
-type Boundary = {
-  kind: 'cut' | 'caption-start' | 'caption-end' | 'picture-boundary';
-  time: RationalTime;
-  id?: string;
-};
+type BoundaryKind =
+  'cut' | 'caption-start' | 'caption-end' | 'picture-boundary';
 type Request =
   | { reason: 'even' | 'frame'; requestedFrame: number }
   | { reason: 'timestamp'; requestedTime: RationalTime }
   | {
-      reason: Boundary['kind'];
+      reason: BoundaryKind;
       side: 'before' | 'at-or-after';
       requestedTime: RationalTime;
       id?: string;
@@ -165,10 +99,7 @@ export async function runContactSheet(file: string, values: CommandOptions) {
     );
   if (mp4 && values.params !== undefined && values.definition === undefined)
     throw new UsageError('--params with an MP4 requires --definition.');
-  const frameRequests =
-    values.frames
-      ?.split(',')
-      .map((item) => parseFrameIndex('frames', item.trim())) ?? [];
+  const frameRequests = frameIndices('frames', values.frames) ?? [];
   const timeRequests = values.timestamps?.split(',').map(timestamp) ?? [];
   const around = new Set(
     values.around?.split(',').map((item) => item.trim()) ?? [],
@@ -181,14 +112,15 @@ export async function runContactSheet(file: string, values: CommandOptions) {
     frameRequests.length > 0 || timeRequests.length > 0 || around.size > 0;
   if (targeted && values.count !== undefined)
     throw new UsageError('--count applies only to evenly spaced samples.');
-  const size = parseFrameIndex('size', values.size ?? '320');
-  if (size < 64 || size > 640)
-    throw new UsageError('--size must be between 64 and 640.');
+  const size = sampleImageSize(values.size);
   const quality = parseRenderQuality(values.quality, 'fast');
   const output = resolve(values.output!);
   const manifestPath = output + '.json';
   await withCommandCancellation(async (signal) => {
-    if ((await statIfPresent(output)) || (await statIfPresent(manifestPath)))
+    if (
+      (await ifPresent(lstat(output))) ||
+      (await ifPresent(lstat(manifestPath)))
+    )
       throw new UsageError(
         'Contact sheet and manifest require new output paths.',
       );
@@ -252,20 +184,23 @@ export async function runContactSheet(file: string, values: CommandOptions) {
       media
         ? mp4PresentationTime(media, media.ticks[frame]!)
         : frameTime(frame, timeline!.frameRate);
+    const boundaryAt = frameBoundaryLookup(
+      length,
+      at,
+      media ? undefined : timeline!.frameRate,
+    );
     const end = media
       ? mp4PresentationTime(media, media.end)
       : frameTime(length, timeline!.frameRate);
     const pictureRate =
       report?.pictureFrameRate ?? timeline?.frameRate ?? report?.frameRate;
     const start = report?.pictureStartFrame ?? report?.startFrame ?? 0;
-    if (!isIndex(start))
+    if (!isFrameIndex(start))
       throw new UsageError('Invalid render report start frame.');
     const offset =
       media && start
         ? frameTime(start, pictureRate as ContactTimeline['frameRate'])
         : { numerator: 0, denominator: 1 };
-    const localBoundary = (time: RationalTime) =>
-      compareTimes(time, offset) < 0 ? undefined : subtractTimes(time, offset);
     const selected = new Map<number, Map<string, Request>>();
     function add(frame: number, request: Request, required = true) {
       if (frame < startFrame || frame >= endFrame) {
@@ -286,51 +221,27 @@ export async function runContactSheet(file: string, values: CommandOptions) {
         throw new UsageError(
           'Requested timestamp is outside the input duration.',
         );
-      add(findFrameBoundary(time, length, at, true) - 1, {
+      add(boundaryAt(time, true) - 1, {
         reason: 'timestamp',
         requestedTime: time,
       });
     }
-    const boundaries: Boundary[] = [];
-    if (around.has('cuts')) {
-      for (const { start, end } of timeline!.clips)
-        boundaries.push(
-          { kind: 'cut', time: start },
-          { kind: 'cut', time: end },
-        );
-    }
-    if (around.has('captions')) {
-      for (const { id, start, end } of timeline!.captions)
-        boundaries.push(
-          { kind: 'caption-start', time: start, id },
-          { kind: 'caption-end', time: end, id },
-        );
-    }
-    if (around.has('picture')) {
-      const ranges = report?.pictureRanges ?? [];
-      if (!Array.isArray(ranges))
-        throw new UsageError('Invalid render-report pictureRanges.');
-      for (const range of ranges.slice(1)) {
-        const { startFrame } = object(range);
-        if (!isIndex(startFrame) || !pictureRate)
-          throw new UsageError(
-            'Invalid render-report picture boundary or frame rate.',
-          );
-        boundaries.push({
-          kind: 'picture-boundary',
-          time: frameTime(
-            startFrame,
-            pictureRate as ContactTimeline['frameRate'],
-          ),
-        });
-      }
-    }
-    for (const { kind, time, id } of boundaries) {
+    // A cut at endFrame contributes its preceding frame to the sheet.
+    const preceding = startFrame > 0 ? at(startFrame - 1) : undefined;
+    const lastBoundary = endFrame === length ? end : at(endFrame);
+    function addBoundary(kind: BoundaryKind, time: RationalTime, id?: string) {
       const boundary =
         media && kind !== 'picture-boundary' ? projectTime(time) : time;
-      const local = localBoundary(boundary);
-      if (!local || compareTimes(local, end) > 0) continue;
-      const next = findFrameBoundary(local, length, at);
+      if (offset.numerator && compareTimes(boundary, offset) < 0) return;
+      const local = offset.numerator
+        ? subtractTimes(boundary, offset)
+        : boundary;
+      if (
+        compareTimes(local, lastBoundary) > 0 ||
+        (preceding && compareTimes(local, preceding) <= 0)
+      )
+        return;
+      const next = boundaryAt(local);
       const adjacentClipIds = visibleTimeline && {
         before: clipIds(visibleTimeline, boundary, true),
         at: clipIds(visibleTimeline, boundary),
@@ -350,6 +261,34 @@ export async function runContactSheet(file: string, values: CommandOptions) {
           },
           false,
         );
+    }
+    if (around.has('cuts')) {
+      for (const { start, end } of timeline!.clips) {
+        addBoundary('cut', start);
+        addBoundary('cut', end);
+      }
+    }
+    if (around.has('captions')) {
+      for (const { id, start, end } of timeline!.captions) {
+        addBoundary('caption-start', start, id);
+        addBoundary('caption-end', end, id);
+      }
+    }
+    if (around.has('picture')) {
+      const ranges = report?.pictureRanges ?? [];
+      if (!Array.isArray(ranges))
+        throw new UsageError('Invalid render-report pictureRanges.');
+      for (const range of ranges.slice(1)) {
+        const { startFrame } = renderReportObject(range);
+        if (!isFrameIndex(startFrame) || !pictureRate)
+          throw new UsageError(
+            'Invalid render-report picture boundary or frame rate.',
+          );
+        addBoundary(
+          'picture-boundary',
+          frameTime(startFrame, pictureRate as ContactTimeline['frameRate']),
+        );
+      }
     }
     if (!targeted) {
       const count = parseFrameIndex(
@@ -377,85 +316,83 @@ export async function runContactSheet(file: string, values: CommandOptions) {
       throw new UsageError(
         'Choose 1–16 unique samples and 1–sample-count columns. Use --from and --to to narrow a boundary scan.',
       );
-    const scratch = await createOutputScratch(
+    return withOutputScratch(
       dirname(output),
       'opencut-sheet-output-',
-    );
-    try {
-      const image = join(scratch, 'sheet.png');
-      const result = media
-        ? await renderMp4ContactSheet(
-            media,
-            frames,
-            columns,
-            image,
-            size,
-            signal,
-          )
-        : await previewVideo(video!).contactSheet(
-            { startFrame, endFrame },
-            image,
-            {
+      async (scratch) => {
+        const image = join(scratch, 'sheet.png');
+        const result = media
+          ? await renderMp4ContactSheet(
+              media,
               frames,
               columns,
-              quality,
+              image,
+              size,
               signal,
-              maxDimension: size,
-            },
-          );
-      const manifest = {
-        ...result,
-        path: output,
-        manifestPath,
-        kind: 'contact-sheet',
-        input: {
-          kind: media ? 'mp4' : 'definition',
-          path: media?.path ?? video!.path,
-          ...(media && { fingerprint: media.fingerprint }),
-        },
-        ...(media && {
-          frameRateRatio: media.frameRateRatio,
-          timeBase: media.timeBase,
-          firstPts: media.firstPts,
-        }),
-        startFrame,
-        endFrame,
-        samples: frames.map((frame, i) => {
-          const time = at(frame);
-          return {
-            frame,
-            time,
-            ...(media && { pts: media.firstPts + media.ticks[frame]! }),
-            x: (i % columns) * result.cellWidth,
-            y:
-              Math.floor(i / columns) *
-              (result.tileHeight + result.labelHeight),
-            requests: [...selected.get(frame)!.entries()]
-              .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-              .map(([, request]) => request),
-            ...(visibleTimeline && {
-              clipIds: clipIds(visibleTimeline, addTimes(time, offset)),
-            }),
-          };
-        }),
-      };
-      const json = JSON.stringify(manifest, null, 2) + '\n';
-      const sidecar = join(scratch, 'sheet.json');
-      await writeFile(sidecar, json, { flag: 'wx', signal });
-      signal.throwIfAborted();
-      await link(sidecar, manifestPath);
-      try {
-        await link(image, output);
-      } catch (error) {
-        const expected = await lstat(sidecar);
-        const published = await statIfPresent(manifestPath);
-        if (published?.dev === expected.dev && published.ino === expected.ino)
-          await unlink(manifestPath);
-        throw error;
-      }
-      process.stdout.write(json);
-    } finally {
-      await rm(scratch, { recursive: true, force: true });
-    }
+            )
+          : await previewVideo(video!).contactSheet(
+              { startFrame, endFrame },
+              image,
+              {
+                frames,
+                columns,
+                quality,
+                signal,
+                maxDimension: size,
+              },
+            );
+        const manifest = {
+          ...result,
+          path: output,
+          manifestPath,
+          kind: 'contact-sheet',
+          input: {
+            kind: media ? 'mp4' : 'definition',
+            path: media?.path ?? video!.path,
+            ...(media && { fingerprint: media.fingerprint }),
+          },
+          ...(media && {
+            frameRateRatio: media.frameRateRatio,
+            timeBase: media.timeBase,
+            firstPts: media.firstPts,
+          }),
+          startFrame,
+          endFrame,
+          samples: frames.map((frame, i) => {
+            const time = at(frame);
+            return {
+              frame,
+              time,
+              ...(media && { pts: media.firstPts + media.ticks[frame]! }),
+              x: (i % columns) * result.cellWidth,
+              y:
+                Math.floor(i / columns) *
+                (result.tileHeight + result.labelHeight),
+              requests: [...selected.get(frame)!.entries()]
+                .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+                .map(([, request]) => request),
+              ...(visibleTimeline && {
+                clipIds: clipIds(visibleTimeline, addTimes(time, offset)),
+              }),
+            };
+          }),
+        };
+        const json = formatJson(manifest) + '\n';
+        const sidecar = join(scratch, 'sheet.json');
+        await writeFile(sidecar, json, { flag: 'wx', signal });
+        signal.throwIfAborted();
+        await link(sidecar, manifestPath);
+        try {
+          await link(image, output);
+        } catch (error) {
+          const expected = await lstat(sidecar);
+          const published = await ifPresent(lstat(manifestPath));
+          if (published?.dev === expected.dev && published.ino === expected.ino)
+            await unlink(manifestPath);
+          throw error;
+        }
+        process.stdout.write(json);
+      },
+    );
   });
 }

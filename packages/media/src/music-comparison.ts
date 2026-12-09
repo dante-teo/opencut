@@ -53,8 +53,6 @@ export async function prepareMusicComparison(
   await mkdir(directory);
   const samples = audioSampleAtFrame(options.frameCount, options.frameRate);
   const measured = new Map<string, LoudnessMeasurement>();
-  let targetLufs: number | null = null;
-  let allMeasurable = true;
   // Choose a common target after trim and fades and before ducking, keeping
   // peak headroom for every candidate and bounding gain on quiet beds.
   for (const [index, candidate] of candidates.entries()) {
@@ -91,14 +89,14 @@ export async function prepareMusicComparison(
       }
     }
     measured.set(candidate, level);
-    const { integratedLufs, truePeakDbtp } = level;
-    if (integratedLufs === null || truePeakDbtp === null) allMeasurable = false;
-    else
-      targetLufs = Math.min(
-        targetLufs ?? -23,
-        integratedLufs + Math.min(18, -3 - truePeakDbtp),
-      );
   }
+  const targets = Array.from(measured.values()).flatMap(
+    ({ integratedLufs, truePeakDbtp }) =>
+      integratedLufs === null || truePeakDbtp === null
+        ? []
+        : [integratedLufs + Math.min(18, -3 - truePeakDbtp)],
+  );
+  const targetLufs = targets.length ? Math.min(-23, ...targets) : null;
   const level = measured.get(selected)?.integratedLufs;
   const gainDb =
     targetLufs === null || level == null
@@ -116,10 +114,11 @@ export async function prepareMusicComparison(
       gainDb,
       candidates: Object.fromEntries(measured),
     },
-    warnings: allMeasurable
-      ? []
-      : [
-          'At least one music candidate was too quiet or short to measure for loudness matching.',
-        ],
+    warnings:
+      targets.length === measured.size
+        ? []
+        : [
+            'At least one music candidate was too quiet or short to measure for loudness matching.',
+          ],
   };
 }

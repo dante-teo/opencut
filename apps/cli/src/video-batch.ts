@@ -1,3 +1,4 @@
+import { formatJson } from './format-json.js';
 import { batchRenderVideo } from '@opencut/core/video';
 import { withCommandCancellation } from './cancellation.js';
 import { commandUsage } from './commands.js';
@@ -11,15 +12,9 @@ export async function runBatch(file: string, values: CommandOptions) {
   const { variants, 'output-dir': outputDirectory, only, json } = values;
   if (!variants?.trim() || !outputDirectory?.trim())
     throw new UsageError(`Usage: ${commandUsage('batch')}`);
-  const concurrency = positiveIntegerOption('concurrency', values.concurrency);
-  const maxTemporaryBytes = positiveIntegerOption(
-    'temp-bytes',
-    values['temp-bytes'],
-  );
-  const maxNativeBytes = positiveIntegerOption(
-    'memory-bytes',
-    values['memory-bytes'],
-  );
+  const concurrency = positiveIntegerOption(values, 'concurrency');
+  const maxTemporaryBytes = positiveIntegerOption(values, 'temp-bytes');
+  const maxNativeBytes = positiveIntegerOption(values, 'memory-bytes');
   const selected = only?.split(',').map((id) => id.trim());
   if (selected?.some((id) => !id))
     throw new UsageError(
@@ -64,7 +59,7 @@ export async function runBatch(file: string, values: CommandOptions) {
         }
       },
     });
-    if (json) console.log(JSON.stringify(result, null, 2));
+    if (json) console.log(formatJson(result));
     else
       console.log(
         `Rendered ${result.variants.filter(({ status }) => status === 'completed').length} of ${result.variants.length} variants.`,

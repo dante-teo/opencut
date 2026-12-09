@@ -19,6 +19,9 @@
     "./render-options": {
       "types": "./dist/render-options.d.ts",
       "import": "./dist/render-options.js"
+    },
+    "./kernel-bindings": {
+      "types": "./dist/kernel-bindings.d.ts"
     }
   },
   "files": [
@@ -26,12 +29,13 @@
     "fonts"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json && node native/build.mjs",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "build": "node native/binding-types.mjs && tsc -p tsconfig.json && node native/build.mjs",
+    "typecheck": "node native/binding-types.mjs && tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
     "@napi-rs/canvas": "1.1.0",
     "@opencut/shared": "workspace:*",
+    "@types/node": "24.19.2",
     "@xmldom/xmldom": "0.9.12",
     "lru-cache": "^11.5.3",
     "sharp": "0.35.5"

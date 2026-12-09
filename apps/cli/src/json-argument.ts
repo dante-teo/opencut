@@ -24,3 +24,16 @@ export function readParams(path: string | undefined, signal: AbortSignal) {
     ? undefined
     : readJsonArgument('params', path, signal);
 }
+
+export function optionalJsonReader(
+  values: Record<string, unknown>,
+  signal: AbortSignal,
+) {
+  return async <T>(flag: string, schema: { parse(value: unknown): T }) => {
+    const path = values[flag];
+    if (path === undefined) return undefined;
+    if (typeof path !== 'string')
+      throw new UsageError(`--${flag} requires a JSON file.`);
+    return schema.parse(await readJsonArgument(flag, path, signal));
+  };
+}

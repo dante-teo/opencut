@@ -8,6 +8,9 @@ mod session;
 mod thumbnail;
 mod waveform;
 
+#[path = "../../application_version.rs"]
+mod release;
+
 use adapter::Launch;
 use serde::Deserialize;
 use session::{Service, Session, opaque_id};
@@ -47,12 +50,7 @@ struct Flags {
 async fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     if args.as_slice() == ["--version"] {
-        let manifest: serde_json::Value =
-            serde_json::from_str(include_str!("../../../package.json"))?;
-        println!(
-            "{}",
-            manifest["version"].as_str().ok_or("Missing version.")?
-        );
+        println!("{}", release::version()?);
         return Ok(());
     }
     let [node, script, settings] = args.as_slice() else {
@@ -66,31 +64,22 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .to_string();
     let config: Config = serde_json::from_str(&settings)?;
     let web_directory = env::current_exe()?.with_file_name("live-web");
-    let files = [
-        ("index.html", "text/html; charset=utf-8"),
-        ("style.css", "text/css; charset=utf-8"),
-        ("opencut-icon.png", "image/png"),
-        ("app.js", "text/javascript; charset=utf-8"),
-        ("protocol.js", "text/javascript; charset=utf-8"),
-        ("timeline.js", "text/javascript; charset=utf-8"),
-        ("timeline-layout.js", "text/javascript; charset=utf-8"),
-        ("timeline-media.js", "text/javascript; charset=utf-8"),
-        ("timeline-motion.js", "text/javascript; charset=utf-8"),
-        ("timeline-effects.js", "text/javascript; charset=utf-8"),
-    ]
-    .into_iter()
-    .map(|(name, mime)| {
-        let path = web_directory.join(name);
-        fs::read(&path)
-            .map(|body| (name, (mime, body)))
-            .map_err(|error| {
-                io::Error::new(
-                    error.kind(),
-                    format!("Cannot read {}: {error}", path.display()),
-                )
-            })
-    })
-    .collect::<io::Result<HashMap<_, _>>>()?;
+    let manifest: HashMap<&str, &str> =
+        serde_json::from_str(include_str!("../../../apps/preview-web/assets.json"))?;
+    let files = manifest
+        .into_iter()
+        .map(|(name, mime)| {
+            let path = web_directory.join(name);
+            fs::read(&path)
+                .map(|body| (name, (mime, body.into())))
+                .map_err(|error| {
+                    io::Error::new(
+                        error.kind(),
+                        format!("Cannot read {}: {error}", path.display()),
+                    )
+                })
+        })
+        .collect::<io::Result<HashMap<_, _>>>()?;
 
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let host = listener.local_addr()?.to_string();

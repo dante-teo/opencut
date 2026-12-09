@@ -51,7 +51,7 @@ pub fn detect_dialogue(
     windows: Vec<DialogueWindow>,
     pre: f64,
     length: f64,
-    gain_at: JsFunction,
+    #[napi(ts_arg_type = "(sample: number) => number")] gain_at: JsFunction,
 ) -> Result<Activity> {
     let mut audible = Vec::new();
     let mut windows_in_range = 0;
@@ -136,7 +136,7 @@ pub fn dialogue_curve(
     windows: Vec<DialogueWindow>,
     activity: Activity,
     settings: DialogueCurveSettings,
-    gain_at: JsFunction,
+    #[napi(ts_arg_type = "(sample: number) => number")] gain_at: JsFunction,
 ) -> Result<Vec<Point>> {
     let DialogueCurveSettings {
         target,

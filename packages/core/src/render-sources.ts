@@ -7,14 +7,9 @@ import {
   exposeGraphic,
   MediaError,
   openGraphicsRenderer,
-  SourceChangedError,
   withDefaultRenderBudget,
 } from '@opencut/media';
-import type {
-  GraphicLayer,
-  VideoTimelineOptions,
-  VisualTimelineClip,
-} from '@opencut/media';
+import type { GraphicLayer, VideoTimelineOptions } from '@opencut/media';
 import { bindGraphicAudio } from './graphic-audio.js';
 import type { GraphicAudioControls } from './graphic-audio.js';
 import {
@@ -22,16 +17,14 @@ import {
   graphicFrameSamples,
 } from './graphic-sampling.js';
 import { compareTimes, frameTime } from './time.js';
-import type { AudioRenderClip, ProjectRenderPlan } from './render-plan.js';
 import {
   compiledExecutionPlan,
   compiledSourceAliases,
 } from './video-compiler.js';
 import type { CompiledVideo } from './video-compiler.js';
 import { diagnoseCompiledSourceChange } from './video-build.js';
-import { copyVideoInput, videoInputIdentity } from './video-input.js';
+import { assertSourceIdentity, copyVideoInput } from './video-input.js';
 import { graphicsFrameCache } from './video-graphics-cache.js';
-import type { GraphicProps } from './video-graphics-contract.js';
 
 type BoundPlan = Awaited<ReturnType<CompiledVideo['resolveRender']>>;
 type RenderSourceBindings = Pick<
@@ -102,9 +95,7 @@ export async function withRenderSources<T>(
       const shared = byIdentity.get(key);
       const check = () => {
         signal?.throwIfAborted();
-        const observed = videoInputIdentity(path);
-        if (observed !== identity)
-          throw new SourceChangedError(path, stage, identity, observed);
+        assertSourceIdentity(path, identity, stage);
       };
       const pending = (async () => {
         if (shared) {
@@ -132,14 +123,7 @@ export async function withRenderSources<T>(
     function checkSources() {
       signal?.throwIfAborted();
       const verify = (path: string, identity: string) => {
-        const observed = videoInputIdentity(path);
-        if (observed !== identity)
-          throw new SourceChangedError(
-            path,
-            'render publication',
-            identity,
-            observed,
-          );
+        assertSourceIdentity(path, identity, 'render publication');
       };
       for (const [path, identity] of sources) verify(path, identity);
       for (const { boundPath, path, identity } of compiledSourceAliases(video))
@@ -354,40 +338,4 @@ function bindGraphicFrames(
     return next;
   };
   return { frame, close: graphics.close };
-}
-
-/** Bind each timeline layer to the source selected by the project compiler. */
-export function bindRenderSources(
-  {
-    visualClips,
-    audioClips,
-    visualTransitions,
-    ...settings
-  }: ProjectRenderPlan,
-  resolveSource: (
-    assetId: string,
-    props?: GraphicProps,
-  ) => { path: string; graphic?: GraphicLayer },
-) {
-  return {
-    ...settings,
-    visualClips: visualClips.map<VisualTimelineClip>((clip) => {
-      if (clip.text) return clip;
-      const { graphicProps, ...layer } = clip;
-      return { ...layer, ...resolveSource(clip.assetId, graphicProps) };
-    }),
-    audioClips: audioClips.map<AudioRenderClip & { path: string }>((clip) => ({
-      ...clip,
-      path: resolveSource(clip.assetId).path,
-    })),
-    ...(visualTransitions?.length && {
-      visualTransitions: visualTransitions.map(({ afterClipId, layers }) => ({
-        afterClipId,
-        layers: layers.map((clip) => ({
-          ...clip,
-          ...resolveSource(clip.assetId, clip.graphicProps),
-        })),
-      })),
-    }),
-  };
 }

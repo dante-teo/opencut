@@ -418,9 +418,7 @@ export function join(
     [left, -1],
     [right, 1],
   ] as const) {
-    const copy = cloneClip(piece.node, 'motion-join-piece');
-    positionCopy(copy, bounds, piece.rect);
-    sheet.append(copy);
+    const copy = placeClipCopy(sheet, bounds, piece, 'motion-join-piece');
     transient(
       copy,
       [
@@ -489,7 +487,14 @@ export function revealTransition(
   );
 }
 
-function cloneClip(node: HTMLElement, className: string) {
+function placeClipCopy(
+  sheet: HTMLElement,
+  bounds: DOMRect,
+  { node, rect }: Snapshot,
+  className: string,
+  left = rect.left,
+  width = rect.width,
+) {
   const copy = node.cloneNode(true) as HTMLElement;
   for (const decoration of copy.querySelectorAll('[aria-hidden="true"]'))
     decoration.remove();
@@ -498,47 +503,37 @@ function cloneClip(node: HTMLElement, className: string) {
   copy.removeAttribute('data-item');
   copy.removeAttribute('data-edit-motion');
   copy.setAttribute('aria-hidden', 'true');
-  return copy;
-}
-
-function positionCopy(
-  node: HTMLElement,
-  bounds: DOMRect,
-  {
-    left,
-    top,
-    width,
-    height,
-  }: Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>,
-) {
-  Object.assign(node.style, {
+  Object.assign(copy.style, {
     left: left - bounds.left + 'px',
-    top: top - bounds.top + 'px',
+    top: rect.top - bounds.top + 'px',
     width: width + 'px',
-    height: height + 'px',
+    height: rect.height + 'px',
   });
+  sheet.append(copy);
+  return copy;
 }
 
 export function remove(
   sheet: HTMLElement,
   bounds: DOMRect,
-  { node, rect }: Snapshot,
+  snapshot: Snapshot,
   visibleLeft: number,
   visibleRight: number,
 ) {
+  const { rect } = snapshot;
   if (rect.right <= visibleLeft || rect.left >= visibleRight) return;
   const left = Math.max(rect.left, visibleLeft);
   const right = Math.min(rect.right, visibleRight);
   const x = (left + right) / 2 - bounds.left;
   const y = rect.top - bounds.top;
-  const copy = cloneClip(node, 'exit');
-  positionCopy(copy, bounds, {
+  const copy = placeClipCopy(
+    sheet,
+    bounds,
+    snapshot,
+    'exit',
     left,
-    top: rect.top,
-    width: right - left,
-    height: rect.height,
-  });
-  sheet.append(copy);
+    right - left,
+  );
   transient(
     copy,
     [

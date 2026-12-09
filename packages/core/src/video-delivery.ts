@@ -1,12 +1,21 @@
-import { DEFAULT_TEXT_SIZE } from '@opencut/shared';
+import {
+  DEFAULT_TEXT_SIZE,
+  scalePositionKeys,
+  scaleTextStyle,
+} from '@opencut/shared';
 import { clipSourceTime } from './clip-timing.js';
 import { effectiveSubtitleStyle } from './subtitles.js';
 import type { TimelineClip } from './project.js';
-import { frameTime, subtractTimes, compareTimes } from './time.js';
+import {
+  authoredFrameRate,
+  frameTime,
+  subtractTimes,
+  compareTimes,
+} from './time.js';
 import type { RationalTime } from './time.js';
 import { resolveTransition } from './transitions.js';
 import { maxVisualGroupBlur } from './visual-groups.js';
-import { clipIdAt, generatedTrackId } from './video-compiler.js';
+import { clipIdAt, trackIdResolver } from './video-compiler.js';
 import {
   parseVideoDefinition,
   VideoDefinitionError,
@@ -40,10 +49,7 @@ export function create4K60Delivery(
 ): VideoDefinition {
   const definition = parseVideoDefinition(approved);
   const { canvas } = definition;
-  const rate =
-    typeof canvas.frameRate === 'number'
-      ? { numerator: canvas.frameRate, denominator: 1 }
-      : canvas.frameRate;
+  const rate = authoredFrameRate(canvas.frameRate);
   const multiplier = (60 * rate.denominator) / rate.numerator;
   const portrait = canvas.height * 9 === canvas.width * 16;
   if (!portrait && canvas.width * 9 !== canvas.height * 16)
@@ -70,30 +76,14 @@ export function create4K60Delivery(
     typeof value === 'number' ? frameNumber(value) : value;
   const time = (value: number | RationalTime) =>
     typeof value === 'number' ? frameTime(value, rate) : value;
-  const occurrences = new Map<string, number>();
+  const resolveTrackId = trackIdResolver();
   const clips = new Map<string, TimelineClip>();
   const selected = new Map<string, InterpolationShot>();
   const pixels = (value: number | undefined) =>
     value === undefined ? undefined : value * scale;
   const offset = (value: number) => Math.round(value * scale);
-  const scaleStyle = (style: {
-    fontSize?: number | undefined;
-    stroke?: { width: number } | null | undefined;
-    shadow?: { x: number; y: number; blur: number } | null | undefined;
-    background?: { padding: number } | null | undefined;
-  }) => {
-    if (style.fontSize !== undefined) style.fontSize *= scale;
-    if (style.stroke) style.stroke.width *= scale;
-    if (style.shadow) {
-      style.shadow.x *= scale;
-      style.shadow.y *= scale;
-      style.shadow.blur *= scale;
-    }
-    if (style.background) style.background.padding *= scale;
-  };
-
   for (const track of definition.tracks) {
-    const trackId = track.id ?? generatedTrackId(track, occurrences);
+    const trackId = resolveTrackId(track);
     track.id = trackId;
     for (const clip of track.clips) {
       const start = time(clip.at);
@@ -153,21 +143,17 @@ export function create4K60Delivery(
         clip.visual.x = pixels(clip.visual.x);
         clip.visual.y = pixels(clip.visual.y);
       }
-      for (const property of ['x', 'y'] as const) {
-        for (const key of clip.keyframes?.[property] ?? []) {
-          key.value *= scale;
-          key.curveValue = pixels(key.curveValue);
-          key.curveAmplitude = pixels(key.curveAmplitude);
-        }
-      }
-      if ('text' in clip) {
-        clip.text.fontSize ??= DEFAULT_TEXT_SIZE;
-        clip.text.wrapWidth =
-          clip.text.wrapWidth == null
-            ? clip.text.wrapWidth
-            : clip.text.wrapWidth * scale;
-        scaleStyle(clip.text);
-      }
+      if (clip.keyframes)
+        clip.keyframes = scalePositionKeys(clip.keyframes, scale);
+      if ('text' in clip)
+        clip.text = scaleTextStyle(
+          {
+            ...clip.text,
+            fontSize: clip.text.fontSize ?? DEFAULT_TEXT_SIZE,
+            wrapWidth: clip.text.wrapWidth,
+          },
+          scale,
+        );
     }
   }
   if (pending.size)
@@ -279,60 +265,84 @@ export function create4K60Delivery(
       settings: { ...canvas, frameRate: rate },
       subtitles: definition.subtitles,
     });
-    Object.assign(style, { fontSize, stroke, y });
-    for (const current of [
-      style,
-      ...cues.flatMap((cue) => (cue.style ? [cue.style] : [])),
-    ]) {
-      current.x = pixels(current.x);
-      current.y = pixels(current.y);
-      scaleStyle(current);
-    }
+    const scaleSubtitleStyle = (current: typeof style) =>
+      scaleTextStyle(
+        { ...current, x: pixels(current.x), y: pixels(current.y) },
+        scale,
+      );
+    definition.subtitles = {
+      style: scaleSubtitleStyle({ ...style, fontSize, stroke, y }),
+      cues: cues.map((cue) =>
+        cue.style ? { ...cue, style: scaleSubtitleStyle(cue.style) } : cue,
+      ),
+    };
   }
-  for (const marker of definition.markers ?? [])
-    marker.frame = frameNumber(marker.frame);
-  const unsupportedBlur: string[] = [];
-  for (const group of definition.visualGroups ?? []) {
-    if (group.x !== undefined) group.x = offset(group.x);
-    if (group.y !== undefined) group.y = offset(group.y);
-    for (const effect of ['blur', 'backdropBlur'] as const) {
-      const requested = pixels(group[effect]);
-      if (requested !== undefined && requested > maxVisualGroupBlur)
-        unsupportedBlur.push(
-          `Visual group '${group.id}' ${effect} scales to ${requested} px (limit ${maxVisualGroupBlur} px). Use an authored value at or below ${maxVisualGroupBlur / scale} px for a weaker delivery effect, or pre-render the blur into the picture.`,
-        );
-      group[effect] = requested;
-    }
-    const clip = group.clip;
-    if (clip) {
-      clip.width = offset(clip.x + clip.width) - offset(clip.x);
-      clip.height = offset(clip.y + clip.height) - offset(clip.y);
-      clip.x = offset(clip.x);
-      clip.y = offset(clip.y);
-    }
-  }
-  if (unsupportedBlur.length)
+  const visualGroups = definition.visualGroups?.map((group) => {
+    const { clip, x, y } = group;
+    return {
+      ...group,
+      ...(x !== undefined && { x: offset(x) }),
+      ...(y !== undefined && { y: offset(y) }),
+      blur: pixels(group.blur),
+      backdropBlur: pixels(group.backdropBlur),
+      ...(clip && {
+        clip: {
+          x: offset(clip.x),
+          y: offset(clip.y),
+          width: offset(clip.x + clip.width) - offset(clip.x),
+          height: offset(clip.y + clip.height) - offset(clip.y),
+        },
+      }),
+    };
+  });
+  const unsupportedBlur = visualGroups?.flatMap((group) =>
+    (['blur', 'backdropBlur'] as const).flatMap((effect) => {
+      const requested = group[effect];
+      return requested !== undefined && requested > maxVisualGroupBlur
+        ? [
+            `Visual group '${group.id}' ${effect} scales to ${requested} px (limit ${maxVisualGroupBlur} px). Use an authored value at or below ${maxVisualGroupBlur / scale} px for a weaker delivery effect, or pre-render the blur into the picture.`,
+          ]
+        : [];
+    }),
+  );
+  if (unsupportedBlur?.length)
     throw new VideoDefinitionError(unsupportedBlur.join('\n'));
-  for (const assertion of definition.layoutAssertions ?? []) {
-    assertion.tolerance *= scale;
-    if (assertion.kind === 'bottom-center') assertion.bottom *= scale;
-    if (assertion.kind === 'upper-left') {
-      assertion.left *= scale;
-      assertion.top *= scale;
-    }
-    if (assertion.kind === 'inside' && assertion.insets) {
-      assertion.insets.top *= scale;
-      assertion.insets.right *= scale;
-      assertion.insets.bottom *= scale;
-      assertion.insets.left *= scale;
-    }
-  }
-  definition.canvas = {
-    ...canvas,
-    width,
-    height,
-    frameRate: 60,
-    durationFrames: position(canvas.durationFrames),
-  };
-  return parseVideoDefinition(definition);
+  const layoutAssertions = definition.layoutAssertions?.map((assertion) => ({
+    ...assertion,
+    tolerance: assertion.tolerance * scale,
+    ...(assertion.kind === 'bottom-center' && {
+      bottom: assertion.bottom * scale,
+    }),
+    ...(assertion.kind === 'upper-left' && {
+      left: assertion.left * scale,
+      top: assertion.top * scale,
+    }),
+    ...(assertion.kind === 'inside' &&
+      assertion.insets && {
+        insets: {
+          top: assertion.insets.top * scale,
+          right: assertion.insets.right * scale,
+          bottom: assertion.insets.bottom * scale,
+          left: assertion.insets.left * scale,
+        },
+      }),
+  }));
+  return parseVideoDefinition({
+    ...definition,
+    canvas: {
+      ...canvas,
+      width,
+      height,
+      frameRate: 60,
+      durationFrames: position(canvas.durationFrames),
+    },
+    ...(definition.markers && {
+      markers: definition.markers.map((marker) => ({
+        ...marker,
+        frame: frameNumber(marker.frame),
+      })),
+    }),
+    ...(visualGroups && { visualGroups }),
+    ...(layoutAssertions && { layoutAssertions }),
+  });
 }

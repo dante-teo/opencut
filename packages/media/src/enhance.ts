@@ -1,13 +1,19 @@
 import { lstat, rename, rm } from 'node:fs/promises';
 import { availableParallelism, release } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { sourceColorMatrix } from '@opencut/shared';
 import { interpolationTiming } from './interpolate.js';
 import { auditSuperResolution } from './media-engine.js';
 import { recipeInputArguments, videoSourceDuration } from './probe.js';
 import type { MediaMetadata, MediaStream } from './probe.js';
 import { MediaError } from './process.js';
 import { nativeRecipeFingerprint, runRecipeProcess } from './recipe-process.js';
+import {
+  recipeColorSpace,
+  recipeScaleMatrices,
+  losslessRecipeOutput,
+  recipeAudioInput,
+  supportsVideoToolboxInput,
+} from './recipe-encoding.js';
 import type { RecipeProcessLimits } from './recipe-process.js';
 
 export const enhancementBackendId = 'videotoolbox-enhancement-v4';
@@ -121,26 +127,9 @@ const colorFields = {
 
 type ColorField = keyof typeof colorFields;
 
-function enhancementColorSpace(video: MediaStream) {
-  if (
-    video.colorSpace &&
-    !['unknown', 'unspecified'].includes(video.colorSpace)
-  )
-    return video.colorSpace;
-  const matrix = sourceColorMatrix(
-    null,
-    video.width ?? 0,
-    video.height ?? 0,
-    video.codec,
-  );
-  // FFmpeg's scale filter calls this bt601, but the stream tag needs a
-  // standardized matrix identifier.
-  return matrix === 'bt601' ? 'smpte170m' : matrix;
-}
-
 function enhancementColorTags(
   video: MediaStream,
-  colorSpace = enhancementColorSpace(video),
+  colorSpace = recipeColorSpace(video),
 ) {
   return (Object.keys(colorFields) as ColorField[]).flatMap((field) => {
     const value = field === 'colorSpace' ? colorSpace : video[field];
@@ -162,13 +151,8 @@ export async function runEnhancement(
   const started = performance.now();
   const video = input.video!;
   if (
-    video.hasAlpha ||
+    !supportsVideoToolboxInput(video) ||
     video.hasHdrMetadata ||
-    !['yuv420p', 'nv12'].includes(video.pixelFormat ?? '') ||
-    (video.colorRange && !['unknown', 'tv'].includes(video.colorRange)) ||
-    ['smpte2084', 'arib-std-b67'].includes(video.colorTransfer ?? '') ||
-    (video.fieldOrder &&
-      !['unknown', 'progressive'].includes(video.fieldOrder)) ||
     (video.sampleAspectRatio ?? 1) !== 1
   )
     throw new MediaError(
@@ -208,15 +192,8 @@ export async function runEnhancement(
   const rawWidth = nativeWidth * nativeScale;
   const rawHeight = nativeHeight * nativeScale;
 
-  const matrices: Partial<Record<string, string>> = {
-    bt709: 'bt709',
-    bt470bg: 'bt601',
-    smpte170m: 'bt601',
-    smpte240m: 'smpte240m',
-    bt2020nc: 'bt2020',
-  };
-  const colorSpace = enhancementColorSpace(video);
-  const matrix = matrices[colorSpace];
+  const colorSpace = recipeColorSpace(video);
+  const matrix = recipeScaleMatrices[colorSpace];
   if (offline && !matrix)
     throw new MediaError(
       'Offline VideoToolbox super-resolution cannot round-trip the source color matrix.',
@@ -274,45 +251,14 @@ export async function runEnhancement(
     'tv',
     ...tags.flatMap(({ field, value }) => [`-${colorFields[field]}`, value]),
   ];
-  const pictureOutput = [
-    '-enc_time_base:v',
-    `1:${scale}`,
-    '-fps_mode',
-    'passthrough',
-    '-c:v',
-    'libx264',
-    '-preset',
-    'ultrafast',
-    '-tune',
-    'zerolatency',
-    '-qp',
-    '0',
-    '-threads:v',
-    encodeThreads,
-    '-thread_type:v',
-    'slice',
-    '-pix_fmt',
-    'yuv420p',
-    ...colors,
-    '-bsf:v',
-    // H.264 can omit its range flag when all other color tags are unknown.
+  // Explicitly tag video range even when H.264 omits the other color tags.
+  const pictureOutput = losslessRecipeOutput(
+    scale,
+    colors,
     `h264_metadata=video_full_range_flag=0,setts=duration='if(eq(N,${count - 1}),${lastDuration},${frame})'`,
-    '-video_track_timescale',
-    String(scale),
-    '-movie_timescale',
-    String(scale),
-    '-movflags',
-    '+write_colr',
-    '-use_editlist',
-    '1',
-    '-avoid_negative_ts',
-    'disabled',
-    '-map_metadata',
-    '-1',
-    '-map_chapters',
-    '-1',
-    '-n',
-  ];
+    encodeThreads,
+    true,
+  );
   const remainingTime = () => {
     const timeoutMs = Math.ceil(
       limits.timeoutMs - (performance.now() - started),
@@ -377,24 +323,7 @@ export async function runEnhancement(
           ratio,
           '-i',
           'pipe:0',
-          ...(audio
-            ? [
-                ...recipeInputArguments(),
-                '-itsoffset',
-                (-origin).toFixed(6),
-                '-i',
-                input.path,
-                '-map',
-                `1:${audio.index}`,
-                '-c:a',
-                'pcm_f32le',
-                '-threads:a',
-                '1',
-                ...(audioEnd === null
-                  ? []
-                  : ['-af', `atrim=end=${audioEnd.toFixed(6)}`]),
-              ]
-            : []),
+          ...recipeAudioInput(input.path, audio, origin, audioEnd),
           '-map',
           '0:v:0',
           '-filter_threads',

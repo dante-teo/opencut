@@ -1,3 +1,4 @@
+import { formatJson } from './format-json.js';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import {
@@ -38,8 +39,7 @@ export function runBeautyCommand(
   values: CommandOptions,
 ) {
   const jobId = randomUUID();
-  const print = (value: object) =>
-    console.log(JSON.stringify({ jobId, ...value }, null, 2));
+  const print = (value: object) => console.log(formatJson({ jobId, ...value }));
   return withCommandCancellation(async (signal) => {
     const processing = parseProcessingControls(values);
     const directory = videoRecipeCacheDirectory(processing.cacheDirectory);

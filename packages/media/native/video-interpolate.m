@@ -1,38 +1,15 @@
 #include "pixel-transfer.h"
-#include <stdio.h>
+#include "worker-input.h"
 #include <string.h>
-#import <Foundation/Foundation.h>
-#import <VideoToolbox/VideoToolbox.h>
-#import <VideoToolbox/VTFrameProcessor_LowLatencyFrameInterpolation.h>
+#import "video-toolbox.h"
 
-static void fail(NSString *message) __attribute__((noreturn));
-static void fail(NSString *message) {
-    fprintf(stderr, "%s\n", message.UTF8String);
-    exit(EXIT_FAILURE);
-}
+NSString *const workerName = @"interpolation";
 
 static void recordSample(FILE *samples, int64_t kind, int64_t left, int64_t right) {
     if (!samples) return;
     int64_t record[] = {kind, left, right};
     if (fwrite(record, sizeof(record), 1, samples) != 1)
         fail(@"Cannot write interpolation sample report.");
-}
-
-static int64_t integer(const char *text, int64_t minimum, int64_t maximum) {
-    char *end;
-    errno = 0;
-    long long value = strtoll(text, &end, 10);
-    if (errno || text == end || *end || value < minimum || value > maximum)
-        fail(@"Invalid interpolation worker integer.");
-    return value;
-}
-
-static double parseDecimal(const char *text, double minimum, double maximum) {
-    char *end;
-    double value = strtod(text, &end);
-    if (text == end || *end || !isfinite(value) || value < minimum || value > maximum)
-        fail(@"Invalid interpolation worker number.");
-    return value;
 }
 
 static CVPixelBufferRef makeBuffer(NSDictionary *attributes, int width, int height, OSType format)
@@ -48,27 +25,6 @@ static CVPixelBufferRef makeBuffer(NSDictionary *attributes, int width, int heig
     return buffer;
 }
 
-typedef struct {
-    int64_t pts;
-    double score;
-} FrameTiming;
-
-static BOOL readTiming(FILE *metadata, int64_t expected, FrameTiming *timing) {
-    char line[256];
-    if (!fgets(line, sizeof(line), metadata)) {
-        if (ferror(metadata)) fail(@"Cannot read decoded frame timing.");
-        return NO;
-    }
-    long long frame, pts;
-    double score;
-    if (sscanf(line, "frame:%lld pts:%lld", &frame, &pts) != 2 || frame != expected ||
-        !fgets(line, sizeof(line), metadata) ||
-        sscanf(line, "lavfi.scd.score=%lf", &score) != 1 || !isfinite(score))
-        fail(@"Decoded frame timing or scene scores are missing.");
-    *timing = (FrameTiming){pts, score};
-    return YES;
-}
-
 API_AVAILABLE(macos(15.4))
 static VTFrameProcessorFrame *frameAt(CVPixelBufferRef buffer, int64_t pts) {
     VTFrameProcessorFrame *frame = [[VTFrameProcessorFrame alloc] initWithBuffer:buffer
@@ -79,27 +35,11 @@ static VTFrameProcessorFrame *frameAt(CVPixelBufferRef buffer, int64_t pts) {
 
 API_AVAILABLE(macos(15.4))
 static id<VTFrameProcessorConfiguration> configuration(int width, int height, BOOL offline, OSType format) {
-    id<VTFrameProcessorConfiguration> config = nil;
-    if (offline) {
-        BOOL supported;
-        if (@available(macOS 26.0, *)) {
-            supported = VTFrameRateConversionConfiguration.isSupported;
-        } else {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-            supported = VTFrameRateConversionConfiguration.processorSupported;
-#pragma clang diagnostic pop
-        }
-        if (!supported)
-            fail(@"VideoToolbox offline interpolation is unavailable. Run opencut system inspect --json or select fast explicitly on macOS 26+.");
-        config = [[VTFrameRateConversionConfiguration alloc] initWithFrameWidth:width frameHeight:height
-            usePrecomputedFlow:NO qualityPrioritization:VTFrameRateConversionConfigurationQualityPrioritizationQuality
-            revision:VTFrameRateConversionConfigurationRevision1];
-    } else if (@available(macOS 26.0, *)) {
-        if (VTLowLatencyFrameInterpolationConfiguration.isSupported)
-            config = [[VTLowLatencyFrameInterpolationConfiguration alloc] initWithFrameWidth:width frameHeight:height
-                numberOfInterpolatedFrames:1];
-    }
+    NSString *effect = offline ? FRCQuality : LLI;
+    BOOL available = supports(effect);
+    if (offline && !available)
+        fail(@"VideoToolbox offline interpolation is unavailable. Run opencut system inspect --json or select fast explicitly on macOS 26+.");
+    id<VTFrameProcessorConfiguration> config = available ? configure(effect, width, height, 1) : nil;
     id formats = config.destinationPixelBufferAttributes[(__bridge NSString *)kCVPixelBufferPixelFormatTypeKey];
     if (![config.frameSupportedPixelFormats containsObject:@(format)] ||
         !([formats isEqual:@(format)] || ([formats isKindOfClass:NSArray.class] && [formats containsObject:@(format)])))
@@ -128,14 +68,14 @@ static void interpolate(int width, int height, BOOL offline, int32_t timescale, 
     CVPixelBufferRef result = makeBuffer(config.destinationPixelBufferAttributes, width, height, format);
     uint8_t *scratch = allocatePixelTransferScratch(format, width);
     FrameTiming first;
-    if (!readTiming(metadata, 0, &first)) fail(@"The video stream contains no decoded frames.");
+    if (!readTiming(metadata, 0, &first, @"")) fail(@"The video stream contains no decoded frames.");
     transferPixels(stdin, previous, ReadPixels, scratch);
     int64_t left = 0, tick = 0, index = 1;
     NSUInteger nextCut = 0;
     int64_t lastReference = -1;
 
     FrameTiming timing;
-    while (readTiming(metadata, index, &timing)) @autoreleasepool {
+    while (readTiming(metadata, index, &timing, @"")) @autoreleasepool {
         index++;
         transferPixels(stdin, next, ReadPixels, scratch);
         int64_t right = timing.pts - first.pts;

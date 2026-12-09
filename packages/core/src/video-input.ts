@@ -1,7 +1,10 @@
 import { sourceIdentity as videoInputIdentity } from '@opencut/media/source-integrity';
 import type { fingerprintSourceFile, MediaMetadata } from '@opencut/media';
 export { videoInputIdentity };
-export { copyVerifiedSource as copyVideoInput } from '@opencut/media/source-integrity';
+export {
+  assertSourceIdentity,
+  copyVerifiedSource as copyVideoInput,
+} from '@opencut/media/source-integrity';
 
 export type VideoInputKind =
   'source' | 'media' | 'font' | 'graphic' | 'graphic-runtime';

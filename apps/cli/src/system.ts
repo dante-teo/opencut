@@ -9,15 +9,12 @@ import {
   totalmem,
 } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { getApplicationInfo } from '@opencut/core';
+import { getApplicationInfo } from '@opencut/core/application-info';
 import {
   hostRenderResources,
   renderQualityProfiles,
   sampleMemoryPressure,
 } from '@opencut/media';
-
-export const systemHelp =
-  'Usage: opencut system inspect [--json]\nReport hardware and probe local VideoToolbox capabilities.';
 
 const exec = promisify(execFile);
 

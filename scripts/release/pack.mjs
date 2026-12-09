@@ -4,6 +4,7 @@ import {
   constants,
   copyFileSync,
   cpSync,
+  createReadStream,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -47,15 +48,18 @@ for (const name of [checksumsName, cliArchive, formulaName])
     throw new Error('Release output already exists: ' + join(out, name));
 
 const work = mkdtempSync(join(tmpdir(), 'opencut-pack-'));
-const digest = (file) =>
-  createHash('sha256').update(readFileSync(file)).digest('hex');
+async function digest(file) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex');
+}
 const run = (command, args) =>
   execFileSync(command, args, { encoding: 'utf8' });
 try {
   const candidate = await createCliArchive();
   const archive = join(out, cliArchive);
   copyFileSync(candidate, archive, constants.COPYFILE_EXCL);
-  const archiveDigest = digest(archive);
+  const archiveDigest = await digest(archive);
 
   const formula = readFileSync(
     join(import.meta.dirname, 'opencut.rb.in'),
@@ -68,7 +72,7 @@ try {
   writeFileSync(formulaFile, formula, { flag: 'wx' });
   writeFileSync(
     join(out, checksumsName),
-    `${archiveDigest}  ${cliArchive}\n${digest(formulaFile)}  ${formulaName}\n`,
+    `${archiveDigest}  ${cliArchive}\n${await digest(formulaFile)}  ${formulaName}\n`,
     { flag: 'wx' },
   );
 } finally {

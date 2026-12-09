@@ -1,5 +1,6 @@
-import { createOutputScratch } from '@opencut/media';
-import { mkdir, rename, rm, rmdir, writeFile } from 'node:fs/promises';
+import { formatJson } from './format-json.js';
+import { withOutputScratch, withNewOutputDirectory } from '@opencut/media';
+import { lstat, rename, writeFile } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
 import {
   addTimes,
@@ -20,6 +21,7 @@ import {
 } from '@opencut/core/video';
 import type { ContactTimeline } from '@opencut/core/video';
 import {
+  ifPresent,
   compareAudioPackets,
   compareExportFrames,
   ExportFrameDecodeError,
@@ -29,14 +31,14 @@ import {
 import type { Mp4FrameIndex } from '@opencut/media';
 import type { CommandOptions } from './commands.js';
 import {
-  findFrameBoundary,
+  frameBoundaryLookup,
   mp4PresentationTime,
-  parseFrameIndex,
   readContactRenderReport,
-  statIfPresent,
-} from './contact-sheet.js';
+  frameIndices,
+  sampleImageSize,
+} from './frame-sampling.js';
 import { withCommandCancellation } from './cancellation.js';
-import { UsageError } from './usage.js';
+import { isFrameIndex, UsageError } from './usage.js';
 import { parseFrameRateOption } from './render-options.js';
 import { parseProcessingControls } from './recipe-options.js';
 import { readParams } from './json-argument.js';
@@ -131,16 +133,10 @@ async function publishVerification<T extends Record<string, Check>>(
     checks,
     ...evidence,
   };
-  const json = JSON.stringify(report, null, 2) + '\n';
+  const json = formatJson(report) + '\n';
   await writeFile(join(scratch, 'report.json'), json, { flag: 'wx', signal });
   signal.throwIfAborted();
-  await mkdir(output);
-  try {
-    await rename(scratch, output);
-  } catch (error) {
-    await rmdir(output);
-    throw error;
-  }
+  await withNewOutputDirectory(output, () => rename(scratch, output));
   process.stdout.write(json);
   if (!ok) {
     process.exitCode = 1;
@@ -162,43 +158,31 @@ function lumaTolerance(flag: string, input: string | undefined) {
   return value;
 }
 
+// Reports may include extra fields alongside the two frame-rate components.
+const reportFrameRate = contactTimelineSchema.shape.frameRate.strip();
+
 function exportedBoundaries(
   report: Record<string, unknown>,
   length: number,
-  at: (frame: number) => RationalTime,
+  boundaryAt: (time: RationalTime) => number,
   add: (frame: number, event: BoundaryEvent) => void,
   timeline: ContactTimeline | undefined,
 ) {
-  const rate =
-    report.pictureFrameRate ?? timeline?.frameRate ?? report.frameRate;
-  if (
-    !rate ||
-    typeof rate !== 'object' ||
-    !('numerator' in rate) ||
-    !('denominator' in rate) ||
-    typeof rate.numerator !== 'number' ||
-    typeof rate.denominator !== 'number' ||
-    !Number.isSafeInteger(rate.numerator) ||
-    !Number.isSafeInteger(rate.denominator) ||
-    rate.numerator <= 0 ||
-    rate.denominator <= 0
-  )
+  const pictureRate = reportFrameRate.safeParse(
+    report.pictureFrameRate ?? timeline?.frameRate ?? report.frameRate,
+  ).data;
+  if (!pictureRate)
     throw new UsageError('Render report has no valid picture frame rate.');
-  const pictureRate = {
-    numerator: rate.numerator,
-    denominator: rate.denominator,
-  };
-  const start = report.pictureStartFrame ?? report.startFrame ?? 0;
-  if (typeof start !== 'number' || !Number.isSafeInteger(start) || start < 0)
+  const startFrame = report.pictureStartFrame ?? report.startFrame ?? 0;
+  if (!isFrameIndex(startFrame))
     throw new UsageError('Render report has no valid picture start frame.');
-  const startFrame = start;
-  function addProjectFrame(frame: number, event: BoundaryEvent) {
+  const addProjectFrame = (frame: number, event: BoundaryEvent) => {
     if (frame <= startFrame) return;
     const time = frameTime(frame - startFrame, pictureRate);
-    const boundary = findFrameBoundary(time, length, at);
+    const boundary = boundaryAt(time);
     if (boundary > 0 && boundary < length)
       add(boundary, { ...event, projectFrame: frame });
-  }
+  };
   const addTime = (time: RationalTime, reason: string, id?: string) =>
     addProjectFrame(frameAtOrAfter(time, pictureRate), {
       reason,
@@ -217,11 +201,7 @@ function exportedBoundaries(
   if (!Array.isArray(ranges))
     throw new UsageError('Invalid render-report picture ranges.');
   for (const range of ranges.slice(1)) {
-    if (
-      !range ||
-      !Number.isSafeInteger(range.startFrame) ||
-      range.startFrame < 0
-    )
+    if (!range || !isFrameIndex(range.startFrame))
       throw new UsageError('Invalid render-report picture boundary.');
     addProjectFrame(range.startFrame, { reason: 'picture-range' });
   }
@@ -401,14 +381,16 @@ function pictureClock(
   // Use the exact grid only after checking the decoded timestamps against it.
   // This removes muxer rounding when two files have different time bases.
   const rate = clock?.matches ? clock.rate : undefined;
+  const at = (frame: number) =>
+    rate
+      ? frameTime(frame, rate)
+      : mp4PresentationTime(media, media.ticks[frame]!);
   return {
     end: rate
       ? frameTime(media.ticks.length, rate)
       : mp4PresentationTime(media, media.end),
-    at: (frame: number) =>
-      rate
-        ? frameTime(frame, rate)
-        : mp4PresentationTime(media, media.ticks[frame]!),
+    at,
+    boundaryAt: frameBoundaryLookup(media.ticks.length, at, rate),
   };
 }
 
@@ -477,20 +459,14 @@ export async function runExportVerification(
       'Choose a delivered MP4, --against <approved-preview.mp4> and --output <new-directory>.',
     );
   const output = resolve(destination);
-  const size = parseFrameIndex('size', values.size ?? '320');
-  if (size < 64 || size > 640)
-    throw new UsageError('--size must be between 64 and 640.');
+  const size = sampleImageSize(values.size);
   const tolerance = lumaTolerance('luma-tolerance', values['luma-tolerance']);
   const boundaryTolerance = lumaTolerance(
     'boundary-tolerance',
     values['boundary-tolerance'],
   );
-  const indices = (flag: 'frames' | 'boundaries') =>
-    values[flag]
-      ?.split(',')
-      .map((value) => parseFrameIndex(flag, value.trim()));
-  const requested = indices('frames');
-  const manual = indices('boundaries') ?? [];
+  const requested = frameIndices('frames', values.frames);
+  const manual = frameIndices('boundaries', values.boundaries) ?? [];
   const timestamps = (flag: 'timestamps' | 'boundary-timestamps') =>
     values[flag]?.split(',').map((value) => {
       try {
@@ -505,11 +481,14 @@ export async function runExportVerification(
   const manualTimes = timestamps('boundary-timestamps') ?? [];
   const audioMaster = values['audio-master'];
   await withCommandCancellation(async (signal) => {
-    if (await statIfPresent(output))
+    if (await ifPresent(lstat(output)))
       throw new UsageError('Verification requires a new report directory.');
+    const previewRead = readMp4FrameIndex(against, signal);
     const [previewIndex, exportIndex] = await Promise.allSettled([
-      readMp4FrameIndex(against, signal),
-      readMp4FrameIndex(file, signal),
+      previewRead,
+      resolve(file) === resolve(against)
+        ? previewRead
+        : readMp4FrameIndex(file, signal),
     ]);
     const reportPath =
       values['render-report'] ??
@@ -538,29 +517,26 @@ export async function runExportVerification(
         paths.export,
         signal,
       );
-      const scratch = await createOutputScratch(
+      return withOutputScratch(
         dirname(output),
         'opencut-verify-',
+        async (scratch) => {
+          await publishVerification(
+            scratch,
+            output,
+            {
+              decode: { ...verdict(false), inputs },
+              frameTiming: notRun,
+              geometry: notRun,
+              ...audioChecks,
+              visual: notRun,
+            },
+            { ...paths, ...(audio && { audio }) },
+            values.json,
+            signal,
+          );
+        },
       );
-      try {
-        await publishVerification(
-          scratch,
-          output,
-          {
-            decode: { ...verdict(false), inputs },
-            frameTiming: notRun,
-            geometry: notRun,
-            ...audioChecks,
-            visual: notRun,
-          },
-          { ...paths, ...(audio && { audio }) },
-          values.json,
-          signal,
-        );
-      } finally {
-        await rm(scratch, { recursive: true, force: true });
-      }
-      return;
     }
     const { value: preview } = previewIndex;
     const { value: delivered } = exportIndex;
@@ -592,37 +568,26 @@ export async function runExportVerification(
       throw new UsageError(
         'The delivery frame rate is unavailable. Supply --expect-fps.',
       );
-    const previewClock = inferredFrameClock(preview);
+    const previewClock =
+      preview === delivered && !rate
+        ? deliveryClock
+        : inferredFrameClock(preview);
     const inferredPreviewRate = previewClock?.matches
       ? previewClock.rate
       : undefined;
-    const { end: previewEnd, at: previewAt } = pictureClock(
-      preview,
-      previewClock,
-    );
-    const { end: deliveredEnd, at: deliveredAt } = pictureClock(
-      delivered,
-      deliveryClock,
-    );
-    const length = findFrameBoundary(
-      previewEnd,
-      delivered.ticks.length,
-      deliveredAt,
-    );
-    const sharedPreviewLength = findFrameBoundary(
-      deliveredEnd,
-      preview.ticks.length,
-      previewAt,
-    );
+    const previewTime = pictureClock(preview, previewClock);
+    const deliveryTime = pictureClock(delivered, deliveryClock);
+    const length = deliveryTime.boundaryAt(previewTime.end);
+    const sharedPreviewLength = previewTime.boundaryAt(deliveryTime.end);
     function sample(time: RationalTime, boundary = false) {
       if (
-        compareTimes(time, previewEnd) >= 0 ||
-        compareTimes(time, deliveredEnd) >= 0
+        compareTimes(time, previewTime.end) >= 0 ||
+        compareTimes(time, deliveryTime.end) >= 0
       )
         throw new UsageError(
           'Requested timestamp is outside the shared picture duration.',
         );
-      const frame = findFrameBoundary(time, length, deliveredAt, !boundary);
+      const frame = Math.min(length, deliveryTime.boundaryAt(time, !boundary));
       return boundary ? frame : frame - 1;
     }
     const defaults = () =>
@@ -631,7 +596,7 @@ export async function runExportVerification(
             0,
             sharedPreviewLength,
             Math.min(8, sharedPreviewLength),
-          ).map((frame) => sample(previewAt(frame)))
+          ).map((frame) => sample(previewTime.at(frame)))
         : evenlySpacedFrames(0, length, Math.min(8, length));
     const sampleRequests = new Map<number, number[]>();
     for (const time of requestedTimes ?? []) {
@@ -667,7 +632,7 @@ export async function runExportVerification(
       exportedBoundaries(
         renderReport,
         length,
-        deliveredAt,
+        deliveryTime.boundaryAt,
         addBoundary,
         timeline,
       );
@@ -676,19 +641,13 @@ export async function runExportVerification(
     const boundaries = [...boundaryEvents.keys()].sort((a, b) => a - b);
     const orderedFrames = [...frames].sort((a, b) => a - b);
     const previewFrames = orderedFrames.map(
-      (frame) =>
-        findFrameBoundary(
-          deliveredAt(frame),
-          preview.ticks.length,
-          previewAt,
-          true,
-        ) - 1,
+      (frame) => previewTime.boundaryAt(deliveryTime.at(frame), true) - 1,
     );
     const timing = compareFrameClock(
       preview,
       delivered,
       deliveryClock,
-      previewEnd,
+      previewTime.end,
     );
     const aspect = (media: Mp4FrameIndex) =>
       (media.width * media.sar) / media.height;
@@ -720,8 +679,8 @@ export async function runExportVerification(
       (after === undefined || preview.frameClock[after]?.pts !== undefined);
     const context = orderedFrames.map((frame, index) => {
       const before = previewFrames[index]!;
-      const exportTime = deliveredAt(frame);
-      const relation = compareTimes(exportTime, previewAt(before));
+      const exportTime = deliveryTime.at(frame);
+      const relation = compareTimes(exportTime, previewTime.at(before));
       const after =
         relation !== 0 && before + 1 < preview.ticks.length
           ? before + 1
@@ -734,15 +693,16 @@ export async function runExportVerification(
         timeline?.clips.filter(
           ({ shot, start, end }) =>
             shot &&
-            compareTimes(toProject(previewAt(before)), end) < 0 &&
-            compareTimes(toProject(previewAt(after)), start) >= 0,
+            compareTimes(toProject(previewTime.at(before)), end) < 0 &&
+            compareTimes(toProject(previewTime.at(after)), start) >= 0,
         );
       const selectedShot = shot && shot.length === 1 ? shot[0] : undefined;
       const interpolation =
         selectedShot &&
         after !== undefined &&
-        compareTimes(selectedShot.start, toProject(previewAt(before))) <= 0 &&
-        compareTimes(toProject(previewAt(after)), selectedShot.end) < 0
+        compareTimes(selectedShot.start, toProject(previewTime.at(before))) <=
+          0 &&
+        compareTimes(toProject(previewTime.at(after)), selectedShot.end) < 0
           ? selectedShot.interpolated
           : undefined;
       const inInterpolatedShot =
@@ -765,191 +725,189 @@ export async function runExportVerification(
         ...(inInterpolatedShot && shot && { clipId: shot[0]!.id }),
       };
     });
-    const scratch = await createOutputScratch(
+    return withOutputScratch(
       dirname(output),
       'opencut-verify-',
-    );
-    try {
-      let visualFailure: Check | undefined;
-      const picture = await compareExportFrames(
-        preview,
-        delivered,
-        orderedFrames,
-        boundaries,
-        scratch,
-        {
-          size,
-          lumaTolerance: tolerance,
-          boundaryTolerance,
-          signal,
-          previewFrames,
-          followingPreviewFrames: context.flatMap(({ after }) =>
-            after === undefined ? [] : [after],
-          ),
-        },
-      ).catch((error: unknown) => {
-        const failure = checkFailure(error, signal);
-        if (error instanceof ExportFrameDecodeError)
-          inputs[error.input] = failure;
-        else visualFailure = failure;
-        return undefined;
-      });
-      const { audio, ...audioChecks } = await checkAudio(
-        audioMaster,
-        delivered.path,
-        signal,
-      );
-      await Promise.all([preview.checkSource(), delivered.checkSource()]);
-      recovered?.checkInputs?.();
-      const { previewEvidence, ...pictureChecks } = picture ?? {};
-      const evidence = new Map(
-        picture?.samples.map(({ frame, image }) => [
-          frame,
-          frameEvidence(delivered, frame, image),
-        ]),
-      );
-      const reasonsFor = (events: BoundaryEvent[]) =>
-        [...new Set(events.map(({ reason }) => reason))].sort();
-      const samples =
-        picture?.samples.map((sample, index) => {
-          const { frame } = sample;
-          const requestedTimesSeconds = sampleRequests.get(frame);
-          const { before, after, relationship, clipId } = context[index]!;
-          const nearbyBoundaries = [frame - 1, frame, frame + 1]
-            .filter((boundary) => boundaryEvents.has(boundary))
-            .map((boundary) => ({
-              frame: boundary,
-              reasons: reasonsFor(boundaryEvents.get(boundary)!),
-            }));
-          const nearShotCut =
-            timeline?.cuts === undefined
-              ? null
-              : nearbyBoundaries.some(({ reasons }) =>
-                  reasons.includes('shot-cut'),
-                );
-          const nearSubtitleChange =
-            timeline === undefined
-              ? null
-              : nearbyBoundaries.some(
-                  ({ reasons }) =>
-                    reasons.includes('caption-start') ||
-                    reasons.includes('caption-end'),
-                );
-          return {
-            ...sample,
-            ...(requestedTimesSeconds && { requestedTimesSeconds }),
-            presentation: {
-              relationship,
-              ...(clipId && { clipId }),
-              export: evidence.get(frame),
-              preview: frameEvidence(preview, before),
-              ...(relationship === 'unverified' && {
-                reason: !hasSampleTimestamps(frame, before, after)
-                  ? 'presentation-clock-unverified'
-                  : after === undefined
-                    ? 'no-following-preview-frame'
-                    : 'interpolated-shot-unverified',
-              }),
-              ...(after !== undefined && {
-                followingPreview: frameEvidence(
-                  preview,
-                  after,
-                  previewEvidence?.get(after),
-                ),
-              }),
-            },
-            nearShotCut,
-            nearSubtitleChange,
-            nearbyBoundaries,
-          };
-        }) ?? [];
-      const imageByFrame = new Map(
-        samples.map(({ frame, image }) => [frame, join(output, image)]),
-      );
-      const boundaryChecks =
-        picture?.boundaries.map((check) => {
-          const events = boundaryEvents.get(check.frame)!;
-          return {
-            ...check,
-            events,
-            reasons: reasonsFor(events),
-            nearbyFrames: [
-              evidence.get(check.frame - 1),
-              evidence.get(check.frame),
-            ],
-            imagePaths: [
-              imageByFrame.get(check.frame - 1)!,
-              imageByFrame.get(check.frame)!,
-            ],
-          };
-        }) ?? [];
-      const warnings = [
-        ...samples
-          .filter(({ passed }) => !passed)
-          .map((sample) => ({
-            frame: sample.frame,
-            timeSeconds: sample.timeSeconds,
-            metric: 'meanAbsoluteLumaError',
-            difference: sample.meanAbsoluteLumaError,
-            threshold: tolerance,
-            imagePaths: [imageByFrame.get(sample.frame)!],
-          })),
-        ...boundaryChecks
-          .filter(({ passed }) => !passed)
-          .map((boundary) => ({
-            frame: boundary.frame,
-            timeSeconds: boundary.timeSeconds,
-            metric: 'maxRegionLumaChangeError',
-            difference: boundary.maxRegionLumaChangeError,
-            threshold: boundaryTolerance,
-            imagePaths: boundary.imagePaths,
-            reasons: boundary.reasons,
-          })),
-      ].sort((a, b) => a.frame - b.frame);
-      await publishVerification(
-        scratch,
-        output,
-        {
-          decode: {
-            ...verdict(
-              inputs.preview.status === 'passed' &&
-                inputs.export.status === 'passed',
+      async (scratch) => {
+        let visualFailure: Check | undefined;
+        const picture = await compareExportFrames(
+          preview,
+          delivered,
+          orderedFrames,
+          boundaries,
+          scratch,
+          {
+            size,
+            lumaTolerance: tolerance,
+            boundaryTolerance,
+            signal,
+            previewFrames,
+            followingPreviewFrames: context.flatMap(({ after }) =>
+              after === undefined ? [] : [after],
             ),
-            inputs,
           },
-          frameTiming: verdict(timing.passed),
-          geometry: verdict(geometry.passed),
-          ...audioChecks,
-          visual: visualFailure ?? {
-            status: !picture
-              ? 'not-run'
-              : warnings.length
-                ? 'review-required'
-                : 'passed',
-            warnings,
-          },
-        },
-        {
-          ...paths,
-          ...(recovered && {
-            definitionEvidence: {
-              status: recovered.status,
-              reason: recovered.reason,
+        ).catch((error: unknown) => {
+          const failure = checkFailure(error, signal);
+          if (error instanceof ExportFrameDecodeError)
+            inputs[error.input] = failure;
+          else visualFailure = failure;
+          return undefined;
+        });
+        const { audio, ...audioChecks } = await checkAudio(
+          audioMaster,
+          delivered.path,
+          signal,
+        );
+        await Promise.all([preview.checkSource(), delivered.checkSource()]);
+        recovered?.checkInputs?.();
+        const { previewEvidence, ...pictureChecks } = picture ?? {};
+        const evidence = new Map(
+          picture?.samples.map(({ frame, image }) => [
+            frame,
+            frameEvidence(delivered, frame, image),
+          ]),
+        );
+        const reasonsFor = (events: BoundaryEvent[]) =>
+          [...new Set(events.map(({ reason }) => reason))].sort();
+        const samples =
+          picture?.samples.map((sample, index) => {
+            const { frame } = sample;
+            const requestedTimesSeconds = sampleRequests.get(frame);
+            const { before, after, relationship, clipId } = context[index]!;
+            const nearbyBoundaries = [frame - 1, frame, frame + 1]
+              .filter((boundary) => boundaryEvents.has(boundary))
+              .map((boundary) => ({
+                frame: boundary,
+                reasons: reasonsFor(boundaryEvents.get(boundary)!),
+              }));
+            const nearShotCut =
+              timeline?.cuts === undefined
+                ? null
+                : nearbyBoundaries.some(({ reasons }) =>
+                    reasons.includes('shot-cut'),
+                  );
+            const nearSubtitleChange =
+              timeline === undefined
+                ? null
+                : nearbyBoundaries.some(
+                    ({ reasons }) =>
+                      reasons.includes('caption-start') ||
+                      reasons.includes('caption-end'),
+                  );
+            return {
+              ...sample,
+              ...(requestedTimesSeconds && { requestedTimesSeconds }),
+              presentation: {
+                relationship,
+                ...(clipId && { clipId }),
+                export: evidence.get(frame),
+                preview: frameEvidence(preview, before),
+                ...(relationship === 'unverified' && {
+                  reason: !hasSampleTimestamps(frame, before, after)
+                    ? 'presentation-clock-unverified'
+                    : after === undefined
+                      ? 'no-following-preview-frame'
+                      : 'interpolated-shot-unverified',
+                }),
+                ...(after !== undefined && {
+                  followingPreview: frameEvidence(
+                    preview,
+                    after,
+                    previewEvidence?.get(after),
+                  ),
+                }),
+              },
+              nearShotCut,
+              nearSubtitleChange,
+              nearbyBoundaries,
+            };
+          }) ?? [];
+        const imageByFrame = new Map(
+          samples.map(({ frame, image }) => [frame, join(output, image)]),
+        );
+        const boundaryChecks =
+          picture?.boundaries.map((check) => {
+            const events = boundaryEvents.get(check.frame)!;
+            return {
+              ...check,
+              events,
+              reasons: reasonsFor(events),
+              nearbyFrames: [
+                evidence.get(check.frame - 1),
+                evidence.get(check.frame),
+              ],
+              imagePaths: [
+                imageByFrame.get(check.frame - 1)!,
+                imageByFrame.get(check.frame)!,
+              ],
+            };
+          }) ?? [];
+        const warnings = [
+          ...samples
+            .filter(({ passed }) => !passed)
+            .map((sample) => ({
+              frame: sample.frame,
+              timeSeconds: sample.timeSeconds,
+              metric: 'meanAbsoluteLumaError',
+              difference: sample.meanAbsoluteLumaError,
+              threshold: tolerance,
+              imagePaths: [imageByFrame.get(sample.frame)!],
+            })),
+          ...boundaryChecks
+            .filter(({ passed }) => !passed)
+            .map((boundary) => ({
+              frame: boundary.frame,
+              timeSeconds: boundary.timeSeconds,
+              metric: 'maxRegionLumaChangeError',
+              difference: boundary.maxRegionLumaChangeError,
+              threshold: boundaryTolerance,
+              imagePaths: boundary.imagePaths,
+              reasons: boundary.reasons,
+            })),
+        ].sort((a, b) => a.frame - b.frame);
+        await publishVerification(
+          scratch,
+          output,
+          {
+            decode: {
+              ...verdict(
+                inputs.preview.status === 'passed' &&
+                  inputs.export.status === 'passed',
+              ),
+              inputs,
             },
-          }),
-          columns: ['approved-preview', 'decoded-export'],
-          timing,
-          geometry,
-          ...pictureChecks,
-          ...(audio && { audio }),
-          samples,
-          boundaries: boundaryChecks,
-        },
-        values.json,
-        signal,
-      );
-    } finally {
-      await rm(scratch, { recursive: true, force: true });
-    }
+            frameTiming: verdict(timing.passed),
+            geometry: verdict(geometry.passed),
+            ...audioChecks,
+            visual: visualFailure ?? {
+              status: !picture
+                ? 'not-run'
+                : warnings.length
+                  ? 'review-required'
+                  : 'passed',
+              warnings,
+            },
+          },
+          {
+            ...paths,
+            ...(recovered && {
+              definitionEvidence: {
+                status: recovered.status,
+                reason: recovered.reason,
+              },
+            }),
+            columns: ['approved-preview', 'decoded-export'],
+            timing,
+            geometry,
+            ...pictureChecks,
+            ...(audio && { audio }),
+            samples,
+            boundaries: boundaryChecks,
+          },
+          values.json,
+          signal,
+        );
+      },
+    );
   });
 }

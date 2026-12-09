@@ -1,3 +1,4 @@
+import { concurrentMap } from './concurrent-map.js';
 import { validateBeautyBinding } from './beauty-analysis.js';
 import { runBeautyRecipe } from './beauty-render.js';
 import type { BeautyRenderReport } from './beauty-report.js';
@@ -25,7 +26,7 @@ import {
 } from '@opencut/media';
 import type { InterpolationPlan, RecipeProcessLimits } from '@opencut/media';
 import { fingerprintFile, hashJson, missing } from './video-integrity.js';
-import { videoInputIdentity } from './video-input.js';
+import { assertSourceIdentity } from './video-input.js';
 import type { IdentifiedMedia } from './video-input.js';
 import {
   isEnhancementStep,
@@ -49,14 +50,13 @@ import {
 import type { RecipeInput, RecipeMedia } from './video-recipe.js';
 import type { RecipeStep } from './video-recipe.js';
 
-export interface VideoProcessingOptions {
+type RecipeLimitOverrides = {
+  [K in keyof RecipeProcessLimits]?: RecipeProcessLimits[K] | undefined;
+};
+
+export interface VideoProcessingOptions extends RecipeLimitOverrides {
   cacheDirectory?: string | undefined;
   concurrency?: number | undefined;
-  maxTemporaryBytes?: number | undefined;
-  maxNativeBytes?: number | undefined;
-  maxBufferedFrames?: number | undefined;
-  maxPixels?: number | undefined;
-  timeoutMs?: number | undefined;
   onProgress?: (event: VideoProcessingProgress) => void;
 }
 
@@ -212,32 +212,28 @@ export async function processVideoRecipes(
       );
     return digest.sha256;
   }
-  const jobs = pending.values();
-  await Promise.all(
-    Array.from({ length: Math.min(concurrency, pending.length) }, async () => {
-      try {
-        for (const recipe of jobs) {
-          processingSignal.throwIfAborted();
-          const result = await processRecipe(
-            recipe,
-            cacheDirectory,
-            backends,
-            limits,
-            admit,
-            processingSignal,
-            sourceDigest,
-            options.onProgress,
-            recovery,
-            plan,
-            delivery,
-          );
-          if (result) results.set(recipe.inspection.assetId, result);
-        }
-      } catch (error) {
-        controller.abort(error);
-      }
-    }),
-  );
+  await concurrentMap(pending, concurrency, async (recipe) => {
+    processingSignal.throwIfAborted();
+    try {
+      const result = await processRecipe(
+        recipe,
+        cacheDirectory,
+        backends,
+        limits,
+        admit,
+        processingSignal,
+        sourceDigest,
+        options.onProgress,
+        recovery,
+        plan,
+        delivery,
+      );
+      if (result) results.set(recipe.inspection.assetId, result);
+    } catch (error) {
+      controller.abort(error);
+      throw processingSignal.reason;
+    }
+  });
   processingSignal.throwIfAborted();
   return results;
 }
@@ -452,23 +448,20 @@ async function processRecipe(
                 renderFileLimit() ?? Infinity,
               ),
             };
+            const execution = [stageLimits, signal, progress] as const;
             if (step.interpolation)
               await runInterpolation(
                 source,
                 step.interpolation,
                 output,
-                stageLimits,
-                signal,
-                progress,
+                ...execution,
               );
             else if (enhancement)
               fallbackShots = await runEnhancement(
                 source,
                 enhancement,
                 output,
-                stageLimits,
-                signal,
-                progress,
+                ...execution,
                 protectDetail,
               );
             else if (analysis && parameters.type === 'beauty')
@@ -477,16 +470,12 @@ async function processRecipe(
                 parameters,
                 analysis,
                 output,
-                stageLimits,
-                signal,
-                progress,
+                ...execution,
               );
             else
               await runRecipeProcess(
                 recipeArguments(source, step, output, trim),
-                stageLimits,
-                signal,
-                progress,
+                ...execution,
               );
           } finally {
             release();
@@ -633,7 +622,5 @@ function positive(name: string, value: number, max = Number.MAX_SAFE_INTEGER) {
 }
 
 function assertCurrent({ metadata: { path }, identity }: IdentifiedMedia) {
-  const observed = videoInputIdentity(path);
-  if (observed !== identity)
-    throw new SourceChangedError(path, 'recipe processing', identity, observed);
+  assertSourceIdentity(path, identity, 'recipe processing');
 }

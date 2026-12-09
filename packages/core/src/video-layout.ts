@@ -13,12 +13,17 @@ import {
 } from '@opencut/shared';
 import type { TransitionRamp, VisualGroup } from '@opencut/shared';
 import type { ParsedLayoutAssertion } from './layout-assertion-schema.js';
-import type { CompiledVideo } from './video-compiler.js';
+import { compiledExecutionPlan, type CompiledVideo } from './video-compiler.js';
 import { frameTime } from './time.js';
-import { clipPolygon, fittedOutline } from './timeline-framing.js';
+import {
+  bounds,
+  corners,
+  clipPolygon,
+  fittedOutline,
+} from './timeline-framing.js';
 import type { Bounds, Point } from './timeline-framing.js';
 
-type Plan = Awaited<ReturnType<CompiledVideo['resolveRender']>>;
+type Plan = Awaited<ReturnType<typeof compiledExecutionPlan>>;
 type TransitionLayer = NonNullable<
   Plan['visualTransitions']
 >[number]['layers'][number];
@@ -29,22 +34,6 @@ interface Layout {
   outline?: Point[];
   reason?: string;
   hiddenByAnimation?: boolean;
-}
-
-const corners = ({ left, top, right, bottom }: Bounds): Point[] => [
-  { x: left, y: top },
-  { x: right, y: top },
-  { x: right, y: bottom },
-  { x: left, y: bottom },
-];
-
-function bounds(points: Point[]): Bounds {
-  return {
-    left: Math.min(...points.map(({ x }) => x)),
-    right: Math.max(...points.map(({ x }) => x)),
-    top: Math.min(...points.map(({ y }) => y)),
-    bottom: Math.max(...points.map(({ y }) => y)),
-  };
 }
 
 function place(x: number, y: number, scale: number, angle: number) {
@@ -371,7 +360,7 @@ export async function inspectVideoLayout(
   const checks: LayoutCheck[] = [];
   const assertions = video.layoutAssertions;
   if (!assertions?.length) return { ok: true, checks };
-  const plan = await video.resolveRender();
+  const plan = await compiledExecutionPlan(video);
   const canvas = {
     bounds: { left: 0, top: 0, right: plan.width, bottom: plan.height },
   };
@@ -437,6 +426,17 @@ export async function inspectVideoLayout(
       'against' in assertion && assertion.against !== undefined
         ? clips.filter((clip) => objectId(clip) === assertion.against)
         : null;
+    // A static reference can change which bounds apply only when a segment starts or ends.
+    const referenceBoundaries = references?.some(
+      (clip) => clip.animation || transitionRanges.has(clip.clipId),
+    )
+      ? undefined
+      : (references ?? [])
+          .flatMap((clip) => [
+            clip.timelineStartFrame,
+            clip.timelineStartFrame + clip.frameCount,
+          ])
+          .sort((a, b) => a - b);
     const defaults = { assertionId: id, required, tolerancePixels: tolerance };
     if (!selected.length) {
       checks.push({
@@ -469,7 +469,17 @@ export async function inspectVideoLayout(
           ...transitions.map(({ ramp }) => ramp.endFrame),
         ),
       );
-      for (let frame = start; frame < end; frame++) {
+      const staticTarget = !clip.animation && !transitions.length;
+      let boundary = 0;
+      for (let frame = start, step = 1; frame < end; frame += step) {
+        if (staticTarget && referenceBoundaries) {
+          while (
+            boundary < referenceBoundaries.length &&
+            referenceBoundaries[boundary]! <= frame
+          )
+            boundary++;
+          step = Math.min(end, referenceBoundaries[boundary] ?? end) - frame;
+        }
         signal?.throwIfAborted();
         if (!active(clip, frame) && !transitionAt(clip, frame)) continue;
         const layout = await resolve(clip, frame);
@@ -489,7 +499,7 @@ export async function inspectVideoLayout(
             (worst.result.deviationPixels ?? Infinity)
         )
           worst = { frame, result };
-        framesChecked++;
+        framesChecked += step;
       }
       checks.push({
         ...defaults,

@@ -35,6 +35,33 @@ export interface VisualAnimation {
   keyframes: VisualKeyframes;
 }
 
+type PositionKey = Pick<
+  VisualKeyframe,
+  'value' | 'curveValue' | 'curveAmplitude'
+>;
+
+/** Convert position samples and their easing curves to a new canvas scale. */
+export function scalePositionKeys<
+  T extends Partial<Record<'x' | 'y', PositionKey[] | undefined>>,
+>(tracks: T, scale: number): T {
+  const scaleAxis = (keys: readonly PositionKey[]) =>
+    keys.map((key) => ({
+      ...key,
+      value: key.value * scale,
+      curveValue:
+        key.curveValue === undefined ? undefined : key.curveValue * scale,
+      curveAmplitude:
+        key.curveAmplitude === undefined
+          ? undefined
+          : key.curveAmplitude * scale,
+    }));
+  return {
+    ...tracks,
+    ...(tracks.x && { x: scaleAxis(tracks.x) }),
+    ...(tracks.y && { y: scaleAxis(tracks.y) }),
+  };
+}
+
 export const visualDefaults = {
   x: 0,
   y: 0,
@@ -102,11 +129,16 @@ export function usesLayerTransform(
 }
 
 const zero = { numerator: 0, denominator: 1 };
+/** Exact difference numerator over the product of the two denominators. */
+export function timeDifferenceNumerator(a: KeyframeTime, b: KeyframeTime) {
+  return (
+    BigInt(a.numerator) * BigInt(b.denominator) -
+    BigInt(b.numerator) * BigInt(a.denominator)
+  );
+}
 function difference(a: KeyframeTime, b: KeyframeTime) {
   return {
-    n:
-      BigInt(a.numerator) * BigInt(b.denominator) -
-      BigInt(b.numerator) * BigInt(a.denominator),
+    n: timeDifferenceNumerator(a, b),
     d: BigInt(a.denominator) * BigInt(b.denominator),
   };
 }

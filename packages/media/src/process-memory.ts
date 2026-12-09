@@ -1,5 +1,5 @@
 import { inspectNativeExecutable } from './native-executable.js';
-import { MediaError } from './process.js';
+import { MediaError } from './media-error.js';
 import { nativeKernels } from './native-kernels.js';
 
 const mac = process.platform === 'darwin';

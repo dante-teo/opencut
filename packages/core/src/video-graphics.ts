@@ -7,6 +7,7 @@ import {
   compileReactGraphic,
   compileStaticSvg,
   fileIdentity,
+  readFilePrefix,
   SourceChangedError,
   validateGraphicTemplate,
 } from '@opencut/media';
@@ -24,9 +25,13 @@ import type {
   GraphicAssetDefinition,
   GraphicProps,
 } from './video-graphics-contract.js';
-import { identifyVideoInput, videoInputIdentity } from './video-input.js';
+import {
+  assertSourceIdentity,
+  identifyVideoInput,
+  videoInputIdentity,
+} from './video-input.js';
 import type { VideoInput, RecordVideoInput } from './video-input.js';
-import { frameTime } from './time.js';
+import { authoredFrameRate, frameTime } from './time.js';
 import { createPresetScene } from './scene-presets.js';
 import { validateSceneResources, walkScene } from './graphic-scene-schema.js';
 import {
@@ -51,10 +56,7 @@ export async function compileVideoGraphics(
   packaged?: ReadonlyMap<string, Extract<GraphicBundle, { renderer: 'react' }>>,
 ) {
   const { frameRate, ...settings } = canvas;
-  const rate =
-    typeof frameRate === 'number'
-      ? { numerator: frameRate, denominator: 1 }
-      : frameRate;
+  const rate = authoredFrameRate(frameRate);
   const graphics = new Map<string, CompiledGraphic>();
   let bundleBytes = 0;
   for (const id of Object.keys(assets).sort()) {
@@ -192,6 +194,44 @@ export function graphicLayer(
 const maxFileBytes = 32 * 1024 * 1024;
 const maxGraphBytes = 64 * 1024 * 1024;
 
+export function describeGraphicAsset(
+  id: string,
+  definition: GraphicAssetDefinition,
+  definitionPath: string,
+  rate: FrameRate,
+  surface?: CompiledGraphic['surface'],
+): MediaAsset {
+  const duration =
+    definition.renderer !== 'svg'
+      ? frameTime(definition.durationFrames, rate)
+      : undefined;
+  return {
+    id,
+    name: definition.name ?? id,
+    ...(duration && { duration }),
+    file: {
+      type: 'relative',
+      path: definition.path ?? basename(definitionPath),
+    },
+    mediaTypes: ['video'],
+    metadata: {
+      kind: 'graphic',
+      width: surface?.width ?? null,
+      height: surface?.height ?? null,
+      formatName: definition.renderer,
+      durationSeconds: duration
+        ? duration.numerator / duration.denominator
+        : null,
+      frameRate: duration && surface ? rate.numerator / rate.denominator : null,
+      frameRateRatio:
+        duration && surface ? `${rate.numerator}/${rate.denominator}` : null,
+      hasAudio: false,
+      audioCodec: null,
+      videoCodec: null,
+    },
+  };
+}
+
 export async function compileGraphic(
   id: string,
   definition: GraphicAssetDefinition,
@@ -258,30 +298,12 @@ export async function compileGraphic(
           `Cannot capture graphics dependency '${file}' within the graphics input limits.`,
         );
       totalBytes += size;
-      const bytes = Buffer.alloc(size);
-      let offset = 0;
-      while (offset < size) {
-        signal?.throwIfAborted();
-        const { bytesRead } = await fd.read(
-          bytes,
-          offset,
-          size - offset,
-          offset,
-        );
-        if (!bytesRead)
-          throw new SourceChangedError(file, 'graphics capture', identity);
-        offset += bytesRead;
-      }
+      const bytes = await readFilePrefix(fd, size, signal);
+      if (bytes.length !== size)
+        throw new SourceChangedError(file, 'graphics capture', identity);
       const paths = new Set([file, target]);
       for (const path of paths) {
-        const observed = videoInputIdentity(path);
-        if (observed !== identity)
-          throw new SourceChangedError(
-            path,
-            'graphics capture',
-            identity,
-            observed,
-          );
+        assertSourceIdentity(path, identity, 'graphics capture');
       }
       const fingerprint = {
         identity,
@@ -435,10 +457,6 @@ export async function compileGraphic(
         throw error;
       }
     }
-    const duration =
-      definition.renderer !== 'svg'
-        ? frameTime(definition.durationFrames, canvas.frameRate)
-        : undefined;
     return {
       path,
       bundle,
@@ -463,34 +481,13 @@ export async function compileGraphic(
         },
       }),
       inputs: [...inputs.values()],
-      asset: {
+      asset: describeGraphicAsset(
         id,
-        name: definition.name ?? id,
-        ...(duration && { duration }),
-        file: {
-          type: 'relative',
-          path: definition.path ?? basename(definitionPath),
-        },
-        mediaTypes: ['video'],
-        metadata: {
-          kind: 'graphic',
-          width,
-          height,
-          formatName: definition.renderer,
-          durationSeconds: duration
-            ? duration.numerator / duration.denominator
-            : null,
-          frameRate: duration
-            ? canvas.frameRate.numerator / canvas.frameRate.denominator
-            : null,
-          frameRateRatio: duration
-            ? `${canvas.frameRate.numerator}/${canvas.frameRate.denominator}`
-            : null,
-          hasAudio: false,
-          audioCodec: null,
-          videoCodec: null,
-        },
-      },
+        definition,
+        definitionPath,
+        canvas.frameRate,
+        { width, height },
+      ),
     };
   } catch (cause) {
     signal?.throwIfAborted();

@@ -1,3 +1,4 @@
+import { formatJson } from './format-json.js';
 import {
   applyVideoCleanup,
   inspectVideoDependencies,
@@ -46,7 +47,7 @@ export function runDependencies(file: string, values: CommandOptions) {
           dryRun: values['dry-run'],
         }),
       );
-      console.log(JSON.stringify(result, null, 2));
+      console.log(formatJson(result));
       if (result.status !== 'applied' && result.status !== 'dry-run')
         process.exitCode = 1;
       return;
@@ -57,6 +58,6 @@ export function runDependencies(file: string, values: CommandOptions) {
         cleanupPlan: values['cleanup-plan'],
       }),
     );
-    console.log(JSON.stringify(result, null, 2));
+    console.log(formatJson(result));
   });
 }

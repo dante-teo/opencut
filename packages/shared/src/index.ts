@@ -2,9 +2,8 @@ export * from './keyframes.js';
 export * from './motion.js';
 export const maxTimelineClips = 128;
 export const maxRenderedSubtitleCues = 512;
-export type { VisualGroup } from './visual-group.js';
-export type * from './graphic-scene.js';
-export { graphicNodeTime } from './graphic-scene.js';
+export * from './visual-group.js';
+export * from './graphic-scene.js';
 export type * from './three-scene.js';
 export type * from './reactive-audio.js';
 export * from './color-grade.js';
@@ -57,6 +56,30 @@ export interface TextLayer {
   shadow?:
     { color: string; x: number; y: number; blur: number } | null | undefined;
   background?: { color: string; padding: number } | null | undefined;
+}
+
+export function scaleTextStyle<T extends Partial<TextLayer>>(
+  style: T,
+  factor: number,
+): T {
+  const { fontSize, wrapWidth, stroke, shadow, background } = style;
+  return {
+    ...style,
+    ...(fontSize !== undefined && { fontSize: fontSize * factor }),
+    ...(wrapWidth != null && { wrapWidth: wrapWidth * factor }),
+    ...(stroke && { stroke: { ...stroke, width: stroke.width * factor } }),
+    ...(shadow && {
+      shadow: {
+        ...shadow,
+        x: shadow.x * factor,
+        y: shadow.y * factor,
+        blur: shadow.blur * factor,
+      },
+    }),
+    ...(background && {
+      background: { ...background, padding: background.padding * factor },
+    }),
+  };
 }
 
 export const canvasColorPattern =
@@ -265,13 +288,8 @@ export function transformTextLayer(
   ctx.translate(-width / 2, -height / 2);
 }
 
-export {
-  transitionLayerGeometry,
-  transitionOpacity,
-  transitionProgress,
-} from './transition.js';
-export type { TransitionRamp, TransitionStyle } from './transition.js';
-export { renderQualities, renderQualityProfiles } from './render-quality.js';
-export type { RenderQuality } from './render-quality.js';
+export * from './transition.js';
+
+export * from './render-quality.js';
 
 export * from './professional-mix.js';

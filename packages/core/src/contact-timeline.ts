@@ -6,7 +6,12 @@ import { listTimeline } from './timeline-view.js';
 import type { Project } from './project.js';
 import type { ParsedVideoDefinition } from './video-definition.js';
 import type { VideoRecipeInspection } from './video-recipe.js';
-import { compareTimes, frameRateSchema, timeSchema } from './time.js';
+import {
+  authoredFrameRate,
+  compareTimes,
+  frameRateSchema,
+  timeSchema,
+} from './time.js';
 
 const interval = z.object({
   id: z.string(),
@@ -113,8 +118,7 @@ export async function readDefinitionContactTimeline(
   const { value } = await readVideoInput(file, options);
   const definition = parseVideoDefinition(value);
   const rate = definition.canvas.frameRate;
-  const frameRate =
-    typeof rate === 'number' ? { numerator: rate, denominator: 1 } : rate;
+  const frameRate = authoredFrameRate(rate);
   return {
     frameRate,
     clips: describeAuthoredClips(definition, frameRate),

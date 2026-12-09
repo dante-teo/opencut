@@ -1,5 +1,11 @@
 import { z } from 'zod';
 
+const count = z.int().nonnegative();
+const positiveCount = z.int().positive();
+const verdict = z.enum(['passed', 'failed']);
+const qualityCheck = z.enum(['passed', 'not-evaluated']);
+const reconstructionPixels = { temporalPixels: count, spatialPixels: count };
+
 const target = z.strictObject({
   assetId: z.string(),
   shotId: z.string(),
@@ -7,8 +13,8 @@ const target = z.strictObject({
 });
 
 const sourceInterval = z.strictObject({
-  startFrame: z.int().nonnegative(),
-  endFrame: z.int().positive(),
+  startFrame: count,
+  endFrame: positiveCount,
   startSeconds: z.number().nonnegative(),
   endSeconds: z.number().positive(),
 });
@@ -37,10 +43,10 @@ const outcome = z.strictObject({
       ]),
       min: z.number(),
       max: z.number(),
-      samples: z.int().positive(),
+      samples: positiveCount,
     })
     .optional(),
-  frames: z.int().nonnegative(),
+  frames: count,
   activeRange: z
     .strictObject({
       start: z.number().nonnegative(),
@@ -58,19 +64,19 @@ export const beautyReportSchema = z.strictObject({
   visibleResult: z
     .strictObject({
       profile: z.literal('cpu-beauty-visible-v2'),
-      status: z.enum(['passed', 'failed']),
+      status: verdict,
       controls: z.array(
         z.strictObject({
           effectId: z.string(),
           parameter: z.string(),
-          status: z.enum(['passed', 'failed']),
-          frames: z.int().positive(),
-          visibleFrames: z.int().nonnegative(),
-          missingFrames: z.int().nonnegative(),
+          status: verdict,
+          frames: positiveCount,
+          visibleFrames: count,
+          missingFrames: count,
           activeSeconds: z.number().positive(),
           visibleSeconds: z.number().nonnegative(),
           longestBelowFloorSeconds: z.number().nonnegative(),
-          firstBelowFloorFrame: z.int().nonnegative().nullable(),
+          firstBelowFloorFrame: count.nullable(),
         }),
       ),
       unavailableControls: z.array(
@@ -84,39 +90,31 @@ export const beautyReportSchema = z.strictObject({
         effectId: z.string(),
         target,
         intervals: z.array(sourceInterval),
-        temporalPixels: z.int().nonnegative(),
-        spatialPixels: z.int().nonnegative(),
+        ...reconstructionPixels,
         sample: z.strictObject({
-          frame: z.int().nonnegative(),
+          frame: count,
           seconds: z.number().nonnegative(),
-          box: z.tuple([
-            z.int().nonnegative(),
-            z.int().nonnegative(),
-            z.int().positive(),
-            z.int().positive(),
-          ]),
-          temporalPixels: z.int().nonnegative(),
-          spatialPixels: z.int().nonnegative(),
+          box: z.tuple([count, count, positiveCount, positiveCount]),
+          ...reconstructionPixels,
         }),
       }),
     )
     .optional(),
   metrics: z.strictObject({
-    temporalPixels: z.int().nonnegative(),
-    spatialPixels: z.int().nonnegative(),
-    changedPixels: z.int().nonnegative(),
-    changedFrames: z.int().nonnegative(),
+    ...reconstructionPixels,
+    changedPixels: count,
+    changedFrames: count,
   }),
   quality: z.strictObject({
-    geometryBounds: z.enum(['passed', 'not-evaluated']),
-    sourceTiming: z.enum(['passed', 'not-evaluated']),
+    geometryBounds: qualityCheck,
+    sourceTiming: qualityCheck,
     visualAcceptance: z.literal('not-evaluated'),
   }),
-  frames: z.int().positive(),
+  frames: positiveCount,
   resources: z.strictObject({
     seconds: z.number().nonnegative(),
-    peakWorkerBytes: z.int().nonnegative(),
-    bytes: z.int().positive(),
+    peakWorkerBytes: count,
+    bytes: positiveCount,
   }),
 });
 export type BeautyRenderReport = z.output<typeof beautyReportSchema>;

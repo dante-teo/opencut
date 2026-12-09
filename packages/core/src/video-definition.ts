@@ -12,7 +12,7 @@ import {
   snapshotSchema,
   trackSchema,
 } from './project.js';
-import { frameRateSchema, timeSchema } from './time.js';
+import { authoredFrameRate, frameRateSchema, timeSchema } from './time.js';
 import { textLayerSchema } from './text-style.js';
 import {
   MAX_SUBTITLE_CUES,
@@ -254,10 +254,7 @@ export function parseVideoDefinition(value: unknown) {
 function expandGraphicPropSpans(
   definition: z.output<typeof videoDefinitionSchema>,
 ) {
-  const rate =
-    typeof definition.canvas.frameRate === 'number'
-      ? { numerator: definition.canvas.frameRate, denominator: 1 }
-      : definition.canvas.frameRate;
+  const rate = authoredFrameRate(definition.canvas.frameRate);
   const transitionClips = new Set(
     definition.transitions?.flatMap((transition) =>
       transition.kind === 'cross-dissolve'

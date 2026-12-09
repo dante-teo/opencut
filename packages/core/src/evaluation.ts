@@ -3,9 +3,13 @@ import {
   nativeKernels,
 } from '@opencut/media/native-kernels';
 import { transitionOpacity, visualDefaults } from '@opencut/shared';
-import { validateProject } from './project.js';
+import { requireProject } from './project.js';
 import type { Project, TimelineClip } from './project.js';
-import { audioFadeGain, baseAudioGain, keyframeGain } from './audio.js';
+import {
+  audioFadeGain,
+  baseAudioGain,
+  validatedKeyframeGain,
+} from './audio.js';
 import { clipSpeed, sampleClipSourceTime } from './clip-timing.js';
 import { resolveTransition, stillAsset } from './transitions.js';
 import { listValidatedTimeline } from './timeline-view.js';
@@ -73,9 +77,7 @@ export type ResolvedTimelineClip = ResolvedMediaClip | ResolvedTextClip;
 
 /** Shared resolution for point evaluation and offline render compilation. */
 export function resolveTimeline(project: Project) {
-  const result = validateProject(project);
-  if (!result.success) throw result.error;
-  return resolveValidatedTimeline(result.project);
+  return resolveValidatedTimeline(requireProject(project));
 }
 
 export function resolveValidatedTimeline(project: Project) {
@@ -248,21 +250,14 @@ export function createResolvedTimelineEvaluator(
     (sampleVisuals &&
       (!!project.subtitles?.cues.length ||
         timeline.clips.some((clip) => clip.keyframes)));
-  const tracks = new Map<string, ResolvedTimelineClip[]>();
-  for (const clip of timeline.clips) {
-    const entries = tracks.get(clip.trackId) ?? [];
-    entries.push(clip);
-    tracks.set(clip.trackId, entries);
-  }
+  const tracks = Map.groupBy(timeline.clips, (clip) => clip.trackId);
   const stillAssets = new Set(
     project.assets.filter(stillAsset).map(({ id }) => id),
   );
-  const transitions = new Map<string, typeof timeline.transitions>();
-  for (const transition of timeline.transitions) {
-    const entries = transitions.get(transition.trackId) ?? [];
-    entries.push(transition);
-    transitions.set(transition.trackId, entries);
-  }
+  const transitions = Map.groupBy(
+    timeline.transitions,
+    (transition) => transition.trackId,
+  );
   const kernels = nativeKernels();
   const evaluateVisual = createRenderVisualSampler();
   const trackSamples = [...tracks].map(([id, clips]) => {
@@ -304,7 +299,7 @@ export function createResolvedTimelineEvaluator(
         const effectiveVolume = local
           ? gain *
             audioFadeGain(clip, clip.duration, local) *
-            (clip.gainKeys ? keyframeGain(clip.gainKeys, local) : 1)
+            (clip.gainKeys ? validatedKeyframeGain(clip.gainKeys, local) : 1)
           : gain;
         const detached = structuredClone(clip);
         const visual = evaluateVisual(

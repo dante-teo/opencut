@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { stat } from 'node:fs/promises';
-import { MediaError } from './process.js';
+import { findErrorCause, MediaError } from './media-error.js';
 import { sampleProcessMemory } from './process-memory.js';
 import { hostRenderResources, sampleMemoryPressure } from './host-resources.js';
 
@@ -141,13 +141,11 @@ export function renderDiskBudgetError(stage?: string, requestedBytes?: number) {
 export function findRenderDiskBudgetError(
   error: unknown,
 ): RenderDiskBudgetError | undefined {
-  const visited = new Set<Error>();
-  while (error instanceof Error && !visited.has(error)) {
-    if ('code' in error && error.code === 'SCRATCH_BUDGET_EXCEEDED')
-      return error as RenderDiskBudgetError;
-    visited.add(error);
-    error = error.cause;
-  }
+  return findErrorCause(
+    error,
+    (cause): cause is RenderDiskBudgetError =>
+      'code' in cause && cause.code === 'SCRATCH_BUDGET_EXCEEDED',
+  );
 }
 
 export function renderDiskUsage() {

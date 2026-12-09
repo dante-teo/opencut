@@ -1,7 +1,7 @@
 import { delimiter, isAbsolute, join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { getApplicationInfo } from '@opencut/core';
+import { getApplicationInfo } from '@opencut/core/application-info';
 import {
   videoDefinitionFormats,
   videoGraphicsCapabilities,
@@ -257,6 +257,8 @@ async function compactDoctor() {
           `Use an FFmpeg build with ${name} on PATH.`,
         );
   const { workers } = ai.videoToolbox;
+  const { interpolationProcessors, superResolutionProcessors } =
+    system.rendering;
   const processor = (worker: keyof typeof workers, name: string) =>
     processorCapability(system.videoToolbox, workers[worker], name);
   const speech = ai.transcription;
@@ -313,16 +315,19 @@ async function compactDoctor() {
       losslessPictureEncoding: encoder('ffv1'),
       offlineInterpolation: processor(
         'interpolation',
-        'frame-rate-conversion-quality',
+        interpolationProcessors.quality,
       ),
       lowLatencyInterpolation: processor(
         'interpolation',
-        'low-latency-interpolation',
+        interpolationProcessors.fast,
       ),
-      superResolution: processor('enhancement', 'video-super-resolution'),
+      superResolution: processor(
+        'enhancement',
+        superResolutionProcessors.quality,
+      ),
       lowLatencySuperResolution: processor(
         'enhancement',
-        'low-latency-super-resolution',
+        superResolutionProcessors.fast,
       ),
       temporalDenoise: processor('enhancement', 'temporal-noise-filter'),
       dialogueSeparation:
@@ -357,30 +362,28 @@ async function compactDoctor() {
   };
 }
 
-function formatDoctor(result: DoctorResult) {
+function formatDoctor({
+  application,
+  system,
+  media,
+  ai,
+  graphics,
+}: DoctorResult) {
   return [
-    'OpenCut ' +
-      result.application.version +
-      ' (' +
-      result.system.os.platform +
-      '/' +
-      result.system.architecture.process +
-      ')',
-    'FFmpeg: ' + result.media.ffmpeg.status,
-    'ffprobe: ' + result.media.ffprobe.status,
-    'Media engine: ' + result.media.engine.status,
-    ...(result.media.rssHelper.status === 'not-applicable'
+    `OpenCut ${application.version} (${system.os.platform}/${system.architecture.process})`,
+    'FFmpeg: ' + media.ffmpeg.status,
+    'ffprobe: ' + media.ffprobe.status,
+    'Media engine: ' + media.engine.status,
+    ...(media.rssHelper.status === 'not-applicable'
       ? []
-      : ['RSS helper: ' + result.media.rssHelper.status]),
-    'Default MP4 export: ' + (result.media.ready ? 'ready' : result.media.hint),
-    'VideoToolbox: ' + result.system.videoToolbox.status,
-    'Bandit v2 dialogue model: ' + result.ai.dialogue.model.status,
-    'Local speech backend: ' + result.ai.transcription.status,
+      : ['RSS helper: ' + media.rssHelper.status]),
+    'Default MP4 export: ' + (media.ready ? 'ready' : media.hint),
+    'VideoToolbox: ' + system.videoToolbox.status,
+    'Bandit v2 dialogue model: ' + ai.dialogue.model.status,
+    'Local speech backend: ' + ai.transcription.status,
     'React graphics: ' +
-      result.graphics.status +
-      ('hint' in result.graphics && result.graphics.hint
-        ? ' · ' + result.graphics.hint
-        : ''),
+      graphics.status +
+      ('hint' in graphics && graphics.hint ? ' · ' + graphics.hint : ''),
     'Run opencut doctor --json for hardware, AI configurations and runtime details.',
   ].join('\n');
 }

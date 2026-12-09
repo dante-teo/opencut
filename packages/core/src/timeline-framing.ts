@@ -6,7 +6,7 @@ import {
 import { dirname, resolve } from 'node:path';
 import { visualGeometry } from '@opencut/shared';
 import type { VisualTransform } from '@opencut/shared';
-import type { CompiledVideo } from './video-compiler.js';
+import { compiledExecutionPlan, type CompiledVideo } from './video-compiler.js';
 import type { inspectTimeline } from './inspection.js';
 import { fingerprintFile } from './video-integrity.js';
 import { originalRecipeTime } from './video-recipe.js';
@@ -22,6 +22,24 @@ export interface Bounds {
   top: number;
   right: number;
   bottom: number;
+}
+
+export const corners = ({ left, top, right, bottom }: Bounds): Point[] => [
+  { x: left, y: top },
+  { x: right, y: top },
+  { x: right, y: bottom },
+  { x: left, y: bottom },
+];
+
+export function bounds(points: readonly Point[]): Bounds {
+  const xs = points.map(({ x }) => x);
+  const ys = points.map(({ y }) => y);
+  return {
+    left: Math.min(...xs),
+    right: Math.max(...xs),
+    top: Math.min(...ys),
+    bottom: Math.max(...ys),
+  };
 }
 
 function clipEdge(
@@ -62,12 +80,7 @@ export function fittedOutline(geometry: ReturnType<typeof visualGeometry>) {
   const y1 = y + layerHeight * (1 - bottom);
   const cosine = Math.cos(angle);
   const sine = Math.sin(angle);
-  return [
-    { x: x0, y: y0 },
-    { x: x1, y: y0 },
-    { x: x1, y: y1 },
-    { x: x0, y: y1 },
-  ].map((p) => ({
+  return corners({ left: x0, right: x1, top: y0, bottom: y1 }).map((p) => ({
     x: centerX + (p.x - centerX) * cosine - (p.y - centerY) * sine,
     y: centerY + (p.x - centerX) * sine + (p.y - centerY) * cosine,
   }));
@@ -96,20 +109,17 @@ export function resolvePictureFraming(
   );
   const cosine = Math.cos(g.angle);
   const sine = Math.sin(g.angle);
-  const corners = fittedOutline(g);
-  const xs = corners.map(({ x }) => x);
-  const ys = corners.map(({ y }) => y);
-  const minX = Math.min(...xs);
-  const minY = Math.min(...ys);
+  const outline = fittedOutline(g);
+  const { left, right, top, bottom } = bounds(outline);
   const destinationBounds = {
-    x: round(minX),
-    y: round(minY),
-    width: round(Math.max(...xs) - minX),
-    height: round(Math.max(...ys) - minY),
+    x: round(left),
+    y: round(top),
+    width: round(right - left),
+    height: round(bottom - top),
   };
   const visible =
     g.opacity > 0
-      ? clipPolygon(corners, {
+      ? clipPolygon(outline, {
           left: 0,
           top: 0,
           right: width,
@@ -147,7 +157,7 @@ export async function inspectTimelineFraming(
   report: ReturnType<typeof inspectTimeline>,
   signal?: AbortSignal,
 ) {
-  const plan = await video.resolveRender();
+  const plan = await compiledExecutionPlan(video);
   const { width, height } = plan;
   const byId = new Map(plan.visualClips.map((clip) => [clip.clipId, clip]));
   const resolved = new Map(
@@ -222,7 +232,10 @@ export async function inspectTimelineFraming(
             fingerprint: { sha256: original.sha256, bytes: original.bytes },
             processedPath,
             metadata: metadata
-              ? { video: metadata.video, audio: metadata.audio }
+              ? structuredClone({
+                  video: metadata.video,
+                  audio: metadata.audio,
+                })
               : null,
             steps,
             sampleProvenance: {

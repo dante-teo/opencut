@@ -121,13 +121,17 @@ async function removeEmptyDirectory(path: string) {
   );
 }
 
+function cacheFileStatus(path: string) {
+  return ifPresent(lstat(path, { bigint: true }));
+}
+
 /** A damaged receipt cannot authorize recursively removing an entry. */
 async function discardMediaDirectory(
   path: string,
   owned: ReadonlySet<string>,
   attempt = false,
 ) {
-  const directory = await ifPresent(lstat(path, { bigint: true }));
+  const directory = await cacheFileStatus(path);
   if (!directory) return true;
   if (!directory.isDirectory()) return false;
   const files = new Map<string, BigIntStats>();
@@ -135,7 +139,7 @@ async function discardMediaDirectory(
     if (!owned.has(name) && !(attempt && manifestTemporary.test(name)))
       return false;
     const file = join(path, name);
-    const artifact = await ifPresent(lstat(file, { bigint: true }));
+    const artifact = await cacheFileStatus(file);
     if (!artifact) return false;
     const regular = artifact.isFile() && artifact.nlink === 1n;
     const emptyManifest =
@@ -146,12 +150,9 @@ async function discardMediaDirectory(
     files.set(name, artifact);
   }
   for (const [name, artifact] of files) {
-    if (
-      !sameDirectory(directory, await ifPresent(lstat(path, { bigint: true })))
-    )
-      return false;
+    if (!sameDirectory(directory, await cacheFileStatus(path))) return false;
     const file = join(path, name);
-    const observed = await ifPresent(lstat(file, { bigint: true }));
+    const observed = await cacheFileStatus(file);
     if (artifact.isDirectory()) {
       if (
         !sameDirectory(artifact, observed) ||
@@ -168,23 +169,19 @@ async function discardMediaDirectory(
       return false;
     await unlink(file);
   }
-  if (!sameDirectory(directory, await ifPresent(lstat(path, { bigint: true }))))
-    return false;
+  if (!sameDirectory(directory, await cacheFileStatus(path))) return false;
   return removeEmptyDirectory(path);
 }
 
 async function discardMediaStaging(path: string, owned: ReadonlySet<string>) {
-  const directory = await ifPresent(lstat(path, { bigint: true }));
+  const directory = await cacheFileStatus(path);
   if (!directory?.isDirectory()) return;
   for (const attempt of await readdir(path)) {
     if (!attemptName.test(attempt)) continue;
-    if (
-      !sameDirectory(directory, await ifPresent(lstat(path, { bigint: true })))
-    )
-      return;
+    if (!sameDirectory(directory, await cacheFileStatus(path))) return;
     await discardMediaDirectory(join(path, attempt), owned, true);
   }
-  if (sameDirectory(directory, await ifPresent(lstat(path, { bigint: true }))))
+  if (sameDirectory(directory, await cacheFileStatus(path)))
     await removeEmptyDirectory(path);
 }
 

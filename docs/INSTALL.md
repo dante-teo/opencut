@@ -83,6 +83,16 @@ mkdir -p node_modules/@opencut
 ln -s "$(brew --prefix opencut)/libexec/node_modules/@opencut/sdk" node_modules/@opencut/sdk
 ```
 
+To check a definition in an ES module project (`"type": "module"` in
+`package.json`), run the bundled TypeScript compiler from the project directory.
+Replace `edit.video.ts` with your definition. This also checks the SDK declarations.
+
+```sh
+node "$(brew --prefix opencut)/libexec/node_modules/typescript/lib/tsc.js" \
+  --ignoreConfig --noEmit --module NodeNext --strict --skipLibCheck false \
+  --allowImportingTsExtensions edit.video.ts
+```
+
 For type checking `@opencut/graphics` imports, link the bundled graphics
 package from the same install.
 
@@ -144,6 +154,10 @@ archive, Homebrew formula, and `SHA256SUMS`.
 The staging tool bundles the SDK, core, media runtime, native addons, Noto
 fonts, the Rust media engine and Node addon, the Live Preview service and
 browser assets, VideoToolbox workers and the macOS RSS helper.
+The media package ships `dist/kernel-bindings.d.ts`, generated from the Rust
+addon. The installed SDK also includes the Node and React types used by its
+declarations. The Homebrew release test links the installed SDK into a separate
+project and compiles its fixture with `skipLibCheck` disabled.
 It checks the Rust protocol, loads the addon, and checks the Mach-O architecture,
 deployment target, library paths and executable versions. The CLI archive
 uses sorted paths and fixed timestamps and retains its dependencies' license

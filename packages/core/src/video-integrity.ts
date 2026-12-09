@@ -3,22 +3,15 @@ import { lstat, open, rename, rm } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { z } from 'zod';
 import { setTimeout as delay } from 'node:timers/promises';
-import { fingerprintSourceFile as fingerprintFile } from '@opencut/media';
-export { fingerprintFile };
+import {
+  fingerprintSourceFile as fingerprintFile,
+  ifPresent,
+  missing,
+} from '@opencut/media';
+export { fingerprintFile, ifPresent, missing };
 
 export const hashJson = (value: unknown) =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex');
-
-export function missing(error: unknown) {
-  return error instanceof Error && 'code' in error && error.code === 'ENOENT';
-}
-
-export function ifPresent<T>(result: Promise<T>) {
-  return result.catch((error: unknown) => {
-    if (!missing(error)) throw error;
-    return undefined;
-  });
-}
 
 export async function readOutputFingerprint(
   path: string,

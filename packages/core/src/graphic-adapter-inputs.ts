@@ -1,13 +1,11 @@
 import { canvasColorPattern } from '@opencut/shared';
 import type { ThreeScene } from '@opencut/shared';
 import { z } from 'zod';
-import { motionChannelSchema } from './motion-schema.js';
+import { animatedNumber, bounded as limit } from './motion-schema.js';
 import { entityIdSchema } from './project.js';
 
-const limit = (min: number, max: number) => z.number().min(min).max(max);
 const animated = (min: number, max: number) => {
-  const scalar = limit(min, max);
-  const value = z.union([scalar, motionChannelSchema(scalar)]);
+  const value = animatedNumber(min, max);
   return z.tuple([value, value, value]);
 };
 const color = z

@@ -1,7 +1,17 @@
 import { constants } from 'node:fs';
-import { access, mkdtemp, realpath, stat } from 'node:fs/promises';
+import {
+  access,
+  link,
+  mkdir,
+  mkdtemp,
+  realpath,
+  rm,
+  rmdir,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { MediaError } from './media-error.js';
 
 function contains(directory: string, path: string) {
@@ -54,4 +64,54 @@ export async function createOutputScratch(
   prefix: string,
 ) {
   return mkdtemp(join(await outputScratchRoot(destinationDirectory), prefix));
+}
+
+export async function withOutputScratch<T>(
+  destinationDirectory: string,
+  prefix: string,
+  run: (path: string) => Promise<T>,
+) {
+  const scratch = await createOutputScratch(destinationDirectory, prefix);
+  try {
+    return await run(scratch);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
+
+export async function publishNewText(
+  path: string,
+  content: string,
+  options: {
+    prefix: string;
+    signal?: AbortSignal | undefined;
+    flush?: boolean;
+    linkError?: (cause: NodeJS.ErrnoException) => Error;
+  },
+) {
+  return withOutputScratch(dirname(path), options.prefix, async (scratch) => {
+    const staged = join(scratch, 'output');
+    await writeFile(staged, content, {
+      flag: 'wx',
+      flush: options.flush ?? false,
+      signal: options.signal,
+    });
+    options.signal?.throwIfAborted();
+    await link(staged, path).catch((cause: NodeJS.ErrnoException) => {
+      throw options.linkError?.(cause) ?? cause;
+    });
+  });
+}
+
+export async function withNewOutputDirectory<T>(
+  path: string,
+  publish: () => Promise<T>,
+) {
+  await mkdir(path);
+  try {
+    return await publish();
+  } catch (error) {
+    await rmdir(path);
+    throw error;
+  }
 }

@@ -1,0 +1,131 @@
+/** Public video authoring and editing API shared with the SDK package. */
+export {
+  defineVideo,
+  videoDefinitionFormats,
+  videoId,
+  videoParams,
+} from './video-definition.js';
+export { convertJsonVideoDefinition } from './convert-json-video.js';
+export type { VideoDefinition, VideoParameters } from './video-definition.js';
+export { inspectVideoLayout } from './video-layout.js';
+export {
+  inspectVideoSourceCoverage,
+  SourceCoverageError,
+} from './video-source-coverage.js';
+export type { SourceCoverageReport } from './video-source-coverage.js';
+export type { LayoutAssertion } from './layout-assertion-schema.js';
+export type {
+  GraphicAssetDefinition,
+  GraphicProps,
+} from './video-graphics-contract.js';
+export {
+  parseSubtitles,
+  serializeSubtitles,
+  parseSubtitleTime,
+} from './subtitle-formats.js';
+export { OnlineMediaError, OnlineMediaLibrary } from './online-media.js';
+export type {
+  OnlineMediaPage,
+  OnlineMediaResult,
+  OnlineMediaSearch,
+} from './online-media.js';
+export { readSubtitleFile, writeSubtitleFile } from './subtitle-files.js';
+export {
+  compileVideo,
+  inspectVideoBuild,
+  inspectVideoRecipes,
+} from './video-files.js';
+export { VideoDefinitionError } from './video-definition.js';
+export * from './narration.js';
+export type { CompiledVideo } from './video-compiler.js';
+export { previewVideo } from './video-preview.js';
+export type {
+  PreviewPosition,
+  VideoPreviewOptions,
+  VideoPreviewRange,
+} from './video-preview.js';
+export { renderVideo, renderCompiledVideo } from './video-render.js';
+export * from './video-delivery.js';
+export { planVideoRender } from './video-render-plan.js';
+export type {
+  CompiledVideoRenderOptions,
+  VideoRenderBuild,
+  VideoRenderOptions,
+} from './video-render.js';
+export * from './video-watch.js';
+
+export type { VideoRecipe } from './video-recipe-schema.js';
+export type {
+  VideoProcessingOptions,
+  VideoProcessingProgress,
+} from './video-processing.js';
+export type { VideoRecipeInspection } from './video-recipe.js';
+export type {
+  VideoBuild,
+  VideoBuildInspection,
+  VideoCompileOptions,
+} from './video-files.js';
+export * from './video-batch.js';
+
+export * from './video-package.js';
+
+export type { VideoPackageManifest } from './video-package-format.js';
+export { analyzeVideoMix } from './video-audio-mix.js';
+export type { AudioMixAnalysisOptions } from './video-audio-mix.js';
+export type {
+  AudioRole,
+  DeliveryPreset,
+  DialoguePreset,
+  MixAutomation,
+  MixGainPoint,
+  ProfessionalMix,
+  VideoMixEdit,
+} from '@opencut/shared';
+export type { AudioMixReport } from '@opencut/media';
+export { describeMusicComparison } from './music-comparison.js';
+export type { MusicSelection } from './music-comparison.js';
+export {
+  cycleTime,
+  ease,
+  interpolate,
+  interpolateColor,
+  sampleMotion,
+  seededVariation,
+  sequenceTime,
+  staggerTime,
+} from '@opencut/shared';
+export type {
+  Extrapolation,
+  MotionChannel,
+  MotionCycle,
+  MotionEasing,
+  MotionKeyframe,
+} from '@opencut/shared';
+export { defineGraphicScene, sceneLimits } from './graphic-scene-schema.js';
+export type {
+  AnimatedNumber,
+  GraphicScene,
+  GraphicSceneNode,
+  SceneColor,
+  SceneMask,
+  ScenePaint,
+} from '@opencut/shared';
+export type { AnimatedVector, ThreeScene } from '@opencut/shared';
+export { graphicTemplates } from './video-graphics-contract.js';
+export { createPresetScene, graphicScenePresets } from './scene-presets.js';
+export type { ScenePreset } from './scene-presets.js';
+export type {
+  GraphicAudioAnalysis,
+  GraphicAudioSample,
+  VisualGroup,
+  TransitionStyle,
+} from '@opencut/shared';
+export * from './graphics-inspection.js';
+export {
+  describeMotionGraphics,
+  editMotionDefinition,
+  saveMotionDefinition,
+} from './video-motion-edit.js';
+export type { MotionEdit, MotionGraphics } from './video-motion-edit.js';
+export { transcriptCues, transcriptNarrationSegments } from './transcript.js';
+export type { Transcript } from './transcript.js';

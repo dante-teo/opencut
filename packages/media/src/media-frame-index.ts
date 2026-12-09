@@ -1,5 +1,5 @@
 import { MediaError } from './process.js';
-import { indexDecodedVideo } from './media-engine.js';
+import { extractFrameTiles, indexDecodedVideo } from './media-engine.js';
 import { probeMedia } from './probe.js';
 import { orientedSource } from './source-window.js';
 import {
@@ -7,7 +7,7 @@ import {
   sourceIdentity,
   SourceChangedError,
 } from './source-integrity.js';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 
 export async function readMp4FrameIndex(file: string, signal?: AbortSignal) {
   const path = resolve(file);
@@ -73,3 +73,58 @@ export async function readMp4FrameIndex(file: string, signal?: AbortSignal) {
 }
 
 export type Mp4FrameIndex = Awaited<ReturnType<typeof readMp4FrameIndex>>;
+
+export function tileDimensions(index: Mp4FrameIndex, size: number) {
+  const displayWidth = index.width * index.sar;
+  const scale = Math.min(1, size / Math.max(displayWidth, index.height));
+  return {
+    width: Math.max(1, Math.round(displayWidth * scale)),
+    height: Math.max(1, Math.round(index.height * scale)),
+  };
+}
+
+export function increasingFrameIndices(
+  frames: readonly number[],
+  count: number,
+) {
+  return frames.every(
+    (frame, i) =>
+      Number.isSafeInteger(frame) &&
+      frame >= 0 &&
+      frame < count &&
+      (i === 0 || frame > frames[i - 1]!),
+  );
+}
+
+/** Decode exact presentation-order indices with the contact-sheet sampling path. */
+export async function decodeMp4Tiles(
+  index: Mp4FrameIndex,
+  frames: readonly number[],
+  directory: string,
+  width: number,
+  height: number,
+  signal?: AbortSignal,
+) {
+  const stage = 'MP4 frame decoding';
+  const batchSize = 1024;
+  for (let offset = 0; offset < frames.length; offset += batchSize) {
+    await index.checkSource(stage);
+    await extractFrameTiles(
+      {
+        path: index.path,
+        stream: index.stream,
+        frames: frames.slice(offset, offset + batchSize),
+        directory,
+        width,
+        height,
+        offset,
+      },
+      signal,
+    ).finally(() => index.checkSource(stage));
+  }
+  return {
+    paths: frames.map((_, i) => join(directory, `tile-${i}.png`)),
+    width,
+    height,
+  };
+}

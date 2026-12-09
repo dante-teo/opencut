@@ -1,3 +1,4 @@
+import { ifPresent } from './file-status.js';
 import { createOutputScratch } from './output-scratch.js';
 import { execFile } from 'node:child_process';
 import { link, lstat, mkdir, rm, rmdir } from 'node:fs/promises';
@@ -50,13 +51,7 @@ export async function separateDialogue(
     );
   const samples = Math.ceil(duration * 48000);
   const destination = resolve(outputDirectory);
-  if (
-    await lstat(destination).catch((error: unknown) => {
-      if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
-        return null;
-      throw error;
-    })
-  )
+  if (await ifPresent(lstat(destination)))
     throw new MediaError('Choose a new folder for the separated audio.');
   const work = await createOutputScratch(
     dirname(destination),

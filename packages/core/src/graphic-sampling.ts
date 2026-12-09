@@ -1,3 +1,4 @@
+import { nativeKernels } from '@opencut/media/native-kernels';
 import type { GraphicLayer, VisualTimelineClip } from '@opencut/media';
 import { clipSourceTime, sampleClipSourceFrame } from './clip-timing.js';
 import { compareTimes, frameTime, rationalTime } from './time.js';
@@ -55,12 +56,18 @@ export function declaredGraphicHold(
 ) {
   if (!graphic.staticRanges || graphic.audioAnalysis || graphic.mediaFrames)
     return;
-  return graphic.staticRanges.find(({ startFrame, endFrame }) =>
-    samples.every((sample) =>
+  // Hold boundaries are integer source frames. Convert each exposure sample once.
+  let first = Infinity;
+  let last = -Infinity;
+  for (const sample of samples) {
+    const frame =
       typeof sample === 'number'
-        ? sample >= startFrame && sample < endFrame
-        : compareTimes(sample, frameTime(startFrame, rate)) >= 0 &&
-          compareTimes(sample, frameTime(endFrame, rate)) < 0,
-    ),
+        ? sample
+        : nativeKernels().framePosition(sample, rate).floor;
+    first = Math.min(first, frame);
+    last = Math.max(last, frame);
+  }
+  return graphic.staticRanges.find(
+    ({ startFrame, endFrame }) => first >= startFrame && last < endFrame,
   );
 }
