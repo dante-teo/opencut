@@ -302,8 +302,8 @@ fn execute(request: Request) -> Result<()> {
                 command.arg("-i").arg(input);
             }
             let graph = format!(
-                        "{filter};[audio]adelay={delay_samples}S:all=1,apad,atrim=end_sample={samples}[review]"
-                    );
+                "{filter};[audio]adelay={delay_samples}S:all=1,apad,atrim=end_sample={samples}[review]"
+            );
             command
                 .args([
                     "-filter_complex",
