@@ -420,8 +420,22 @@ Ownership comes from recorded builds in the selected recipe cache.
 Account for projects that use this cache without build receipts before
 applying a plan.
 For recipe directories, `referencedBy` lists definition paths from build
-receipts. Check `incompleteReceipts` and `unreadableBuildInputs` when the
-plan reports incomplete records. `--artifact-root` broadens the inventory.
+receipts. If entries are unexpectedly under `uncertain`, check
+`cleanupPlan.receiptDiagnostics`. Each diagnostic gives the receipt path,
+its shape (`current`, `legacy`, or `unverified`), and the reason for its status.
+
+- `clear` means a terminal legacy receipt has no recipe or cache-input
+  references to protect. `missingExternalInputs` lists paths confirmed
+  missing outside the cache, such as deleted temporary files.
+- `protects-entries` lists the legacy receipt's known cache references in
+  `recipeKeys`. Other directories can still qualify for cleanup.
+- `blocking` means ownership is uncertain. Look for a compile still marked
+  in progress, an unreadable or unsupported receipt, or input paths in
+  `inputs` that could still point into the cache. A dangling symlink is
+  one example.
+
+The dry run repeats `receiptDiagnostics` and `uncertain` alongside the
+proposed changes. `--artifact-root` broadens the inventory.
 Only verified entries in the selected recipe cache can appear in `eligible`.
 Picture caches, audio mix caches, untracked previews, and unrecognized
 temporary files require manual review.
@@ -548,12 +562,72 @@ timestamps, decode timestamps, and packet durations as exact fractions.
 It also compares decoder skip samples and discard padding. Matching packet
 bytes with shifted timestamps fail the timing check.
 
+### Decoded audio checks
+
+For an intentional mix change, add `--audio-checks checks.json`. Use
+`--against` to select the approved picture comparison. This example checks
+the silent portion left by the score removal and the placement of the
+opening dialogue and embedded end-card sound.
+
+```sh
+opencut verify export final.mp4 --against scored-review.mp4 \
+  --audio-checks checks.json --output final-verification --json
+```
+
+```json
+{
+  "silence": [{ "start": "00:02.1", "end": "00:06.9" }],
+  "match": [
+    { "start": 0, "end": 2, "reference": "opening.wav" },
+    { "start": 8, "end": 9, "reference": "end-card.mp4", "sourceStart": 0.25 }
+  ]
+}
+```
+
+Declare at least one `silence` or `match` range. Use nonnegative seconds,
+clock times, or exact fraction strings for `start`, `end`, and `sourceStart`.
+`start` and `end` are positions in the finished MP4 from time zero. OpenCut
+rounds both to the nearest sample and excludes the end sample.
+
+Each `match` needs a local `reference` asset or stem. Relative paths start
+from the directory of the JSON file. `sourceStart` defaults to zero and is
+measured from the reference's picture start for a video or audio start for
+a stem. OpenCut resamples the reference to the export's sample rate before
+taking the requested passage. Use a processed stem when the retained audio
+has effects or speed changes that substantially change its waveform.
+
+The checks use the default audio stream. Silence measures the peak in every
+channel independently. Use the interior of music-only ranges if AAC ringing
+or a fade can cross an edit. Passage matching compares mono waveforms on the
+export's sample grid, allows level differences, and needs at least −60 dBFS
+RMS of varying signal.
+
+| Optional field               | Default | Accepted values                                |
+| ---------------------------- | ------: | ---------------------------------------------- |
+| `silence[].peakDbfs`         |     −60 | −180 to 0 dBFS per channel                     |
+| `match[].minimumCorrelation` |    0.85 | 0.01 to 1, where 1 is a perfect waveform match |
+| `match[].searchMs`           |      50 | 0 to 250 ms on either side of the target       |
+| `match[].timingToleranceMs`  |       1 | 0 to `searchMs`                                |
+
+Read `decodedAudio.results` for each range's reason and measurements.
+Silence reports `channelPeaks` and uses `peakDbfs: null` for a zero peak.
+For passage checks, `signalMatched` confirms a waveform match and
+`matchedWithinTolerance` also requires the timing to pass. A positive
+`offsetSamples` or `offsetMilliseconds` means the passage is late. The
+reason distinguishes a timing shift, a missing or quiet signal, a waveform
+mismatch, and an unavailable range. Split long ranges if a decoded window
+exceeds 64 MiB. Listen to the export to assess intelligibility and mix balance.
+
+### Verification results
+
 The JSON `checks` object gives independent results for `decode`, `frameTiming`,
-`geometry`, `aacPayload`, `aacTiming` and `visual`. The overall `status` is
-`passed`, `review-required` when only visual thresholds are exceeded, or
-`failed` when a decode, timing, geometry or requested AAC check fails.
-Both review and failure return exit 1, with `ok: false`. A pass returns
-exit 0. AAC checks report `not-requested` when `--audio-master` is omitted.
+`geometry`, `aacPayload`, `aacTiming`, `decodedAudio` and `visual`.
+The overall `status` is `passed`, `review-required` when only visual
+thresholds are exceeded, or `failed` when a decode, timing, geometry or
+requested audio check fails. Both review and failure return exit 1, with
+`ok: false`. A pass returns exit 0. AAC checks report `not-requested` when
+`--audio-master` is omitted. Decoded audio reports `not-requested` when
+`--audio-checks` is omitted.
 Checks blocked by an earlier failure report `not-run`. Visual warnings
 include the measured difference, threshold,
 presentation time, and absolute paths to the paired images. For a boundary,

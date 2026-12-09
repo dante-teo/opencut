@@ -109,6 +109,11 @@ console.log(report.automation, rendered.audioMix?.output);
 
 Pass `audioMixEdit` to `compileVideo` or `renderVideo` for the same JSON override. Set `audioComparison: 'before'` on analysis, render or clip preview for A/B playback.
 
+For a delivery that intentionally changes the mix, use `verify export
+--audio-checks` on the finished MP4. Declare the ranges that should be silent
+and the dialogue or effects that should still be audible at specific
+times. [Decoded audio checks](CLI.md#decoded-audio-checks)
+
 ## Local enhancement and caching
 
 The two presets require only OpenCut’s existing FFmpeg installation. To enable [DeepFilterNet](https://github.com/Rikorose/DeepFilterNet), install its native `deep-filter` executable separately. OpenCut uses it on local 48 kHz audio with compensation for its model delay. The executable can be on PATH or set via the absolute `OPENCUT_DEEPFILTER` path. Set `OPENCUT_DEEPFILTER_MODEL` to use a compatible local model archive when the executable lacks a built-in model or when choosing a different one. The mixer runs without network access. An explicitly selected backend that cannot run produces an error so the same settings do not silently render with a different backend.

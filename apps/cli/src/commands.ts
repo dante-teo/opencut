@@ -69,7 +69,12 @@ const optionTypes = {
   ...stringOptions(['render-report', 'against', 'boundaries']),
   'render-report-dir': { type: 'string', multiple: true },
   'require-visual': { type: 'boolean' },
-  ...stringOptions(['luma-tolerance', 'boundary-tolerance', 'audio-master']),
+  ...stringOptions([
+    'luma-tolerance',
+    'boundary-tolerance',
+    'audio-master',
+    'audio-checks',
+  ]),
   'artifact-root': { type: 'string', multiple: true },
   'cleanup-plan': { type: 'boolean' },
   closeout: { type: 'boolean' },
@@ -200,7 +205,7 @@ const commands = {
     processingOptions,
   ),
   'verify export': command(
-    `<export.mp4> --against <approved-preview.mp4> --output <new-directory> [--frames <n,n>] [--timestamps <time,time>] [--boundaries <n,n>] [--boundary-timestamps <time,time>] [--expect-fps <n|n/d>] [--render-report <report.json>] [--definition <definition.video.ts> [--recipe-cache <directory>] ${params}] [--audio-master <master.mp4>] [--luma-tolerance <n>] [--boundary-tolerance <n>] [--size <64..640>]`,
+    `<export.mp4> --against <approved-preview.mp4> --output <new-directory> [--frames <n,n>] [--timestamps <time,time>] [--boundaries <n,n>] [--boundary-timestamps <time,time>] [--expect-fps <n|n/d>] [--render-report <report.json>] [--definition <definition.video.ts> [--recipe-cache <directory>] ${params}] [--audio-master <master.mp4>] [--audio-checks <checks.json>] [--luma-tolerance <n>] [--boundary-tolerance <n>] [--size <64..640>]`,
   ),
   'subtitles export': command(
     `${definition} --output <new.srt|new.vtt> ${params}`,

@@ -61,6 +61,8 @@ export {
   ExportFrameDecodeError,
 } from './export-verification.js';
 export type { AudioPacketComparison } from './export-verification.js';
+export { verifyDecodedAudio } from './export-audio-checks.js';
+export type { DecodedAudioCheck } from './export-audio-checks.js';
 export * from './review-audio.js';
 export * from './text.js';
 

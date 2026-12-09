@@ -750,6 +750,315 @@ exec "$OPENCUT_TEST_REAL_FFMPEG" "$@"
   missing('ffv1');
 });
 
+test('export verification distinguishes silence, missing passages and one-frame audio shifts', async (t) => {
+  const directory = await mkdtemp(
+    join(fixtureDirectory, 'decoded-export-audio-'),
+  );
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const speech = join(directory, 'speech.wav');
+  const muxedSpeech = join(directory, 'speech.mka');
+  const card = join(directory, 'card.mp4');
+  const timeline = join(directory, 'picture.mp4');
+  // Use nonperiodic signals so different offsets cannot match a repeated tone.
+  ffmpeg([
+    '-f',
+    'lavfi',
+    '-i',
+    'aevalsrc=0.22*sin(2*PI*(220*t+410*t*t))*sin(PI*t/2):s=44100:d=2',
+    '-c:a',
+    'pcm_s24le',
+    speech,
+  ]);
+  // Matroska rounds PCM packet timestamps to its millisecond time base.
+  ffmpeg(['-i', speech, '-c:a', 'copy', muxedSpeech]);
+  ffmpeg([
+    '-f',
+    'lavfi',
+    '-i',
+    'color=c=gray:s=96x128:r=60:d=1.5',
+    '-f',
+    'lavfi',
+    '-i',
+    'aevalsrc=0.30*sin(2*PI*(550*t+1200*t*t))*sin(PI*t/1.5):s=48000:d=1.5',
+    '-c:v',
+    'libx264',
+    '-c:a',
+    'aac',
+    '-b:a',
+    '192k',
+    card,
+  ]);
+  ffmpeg([
+    '-f',
+    'lavfi',
+    '-i',
+    'color=c=gray:s=96x128:r=60:d=9.5',
+    '-c:v',
+    'libx264',
+    timeline,
+  ]);
+  const mix = (name: string, mode?: 'score' | 'leak' | 'shift' | 'missing') => {
+    const destination = join(directory, name + '.mp4');
+    const score = mode === 'score' ? 0.12 : mode === 'leak' ? 0.004 : 0;
+    const delay = mode === 'shift' ? 384800 : 384000;
+    const filters = [
+      '[1:a]aresample=48000,pan=stereo|c0=c0|c1=c0[speech]',
+      '[2:a]atrim=start_sample=12000:end_sample=60000,asetpts=PTS-STARTPTS,' +
+        'adelay=' +
+        delay +
+        'S:all=1,pan=stereo|c0=c0|c1=c0' +
+        (mode === 'missing' ? ',volume=0' : '') +
+        '[effect]',
+      '[3:a]adelay=96000S:all=1[score]',
+      '[speech][effect][score]amix=inputs=3:normalize=0:dropout_transition=0,apad[delivery]',
+    ];
+    ffmpeg([
+      '-i',
+      timeline,
+      '-i',
+      speech,
+      '-i',
+      card,
+      '-f',
+      'lavfi',
+      '-i',
+      'aevalsrc=0|' + score + '*sin(2*PI*930*t):s=48000:d=5',
+      '-filter_complex',
+      filters.join(';'),
+      '-map',
+      '0:v',
+      '-map',
+      '[delivery]',
+      '-c:v',
+      'copy',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '192k',
+      '-t',
+      '9.5',
+      destination,
+    ]);
+    return destination;
+  };
+  const scored = mix('review', 'score');
+  const delivery = mix('delivery');
+  const manifest = join(directory, 'checks.json');
+  await writeFile(
+    manifest,
+    JSON.stringify({
+      // Stay inside the silent region to exclude AAC ringing at the dialogue cut.
+      silence: [{ start: '00:02.1', end: '00:06.9' }],
+      match: [
+        { start: 0, end: 2, reference: 'speech.wav' },
+        { start: '8/1', end: 9, reference: 'card.mp4', sourceStart: 0.25 },
+        { start: 0.25, end: 1.25, reference: 'speech.wav', sourceStart: 0.25 },
+        {
+          start: 0.25,
+          end: 1.25,
+          reference: 'speech.mka',
+          sourceStart: 0.25,
+          minimumCorrelation: 0.9999,
+        },
+      ],
+    }),
+  );
+  const verify = (file: string, name: string, ...flags: string[]) =>
+    run(
+      'verify',
+      'export',
+      file,
+      '--against',
+      scored,
+      '--output',
+      join(directory, name),
+      '--frames',
+      '0,480',
+      '--audio-checks',
+      manifest,
+      ...flags,
+    );
+  const clean = verify(delivery, 'clean');
+  assert.equal(clean.status, 0, clean.stderr || clean.stdout);
+  const passed = JSON.parse(clean.stdout);
+  assert.equal(passed.checks.decodedAudio.status, 'passed');
+  assert.equal(passed.decodedAudio.sampleRate, 48000);
+  const [silence, opening, endCard, speechExcerpt, muxedExcerpt] =
+    passed.decodedAudio.results;
+  assert.equal(silence.startSeconds, 2.1);
+  assert.equal(silence.endSeconds, 6.9);
+  assert.equal(silence.reason, 'silence-within-threshold');
+  assert.deepEqual(
+    silence.channelPeaks.map(({ channel }: { channel: number }) => channel),
+    [1, 2],
+  );
+  assert.equal(opening.reason, 'passage-matched');
+  assert.equal(opening.offsetSamples, 0);
+  assert.equal(endCard.sourceStartSeconds, 0.25);
+  assert.equal(endCard.offsetSamples, 0);
+  assert.equal(endCard.matchedWithinTolerance, true);
+  assert.equal(speechExcerpt.offsetSamples, 0);
+  assert.equal(speechExcerpt.matchedWithinTolerance, true);
+  assert.equal(muxedExcerpt.offsetSamples, 0);
+  assert.equal(muxedExcerpt.matchedWithinTolerance, true);
+  assert.deepEqual(JSON.parse(await readFile(passed.path, 'utf8')), passed);
+
+  const exact = verify(delivery, 'exact', '--audio-master', scored);
+  assert.equal(exact.status, 1);
+  const exactChecks = JSON.parse(exact.stdout).checks;
+  assert.equal(exactChecks.aacPayload.status, 'failed');
+  assert.equal(exactChecks.decodedAudio.status, 'passed');
+
+  const leak = verify(mix('leaky', 'leak'), 'leak');
+  assert.equal(leak.status, 1, leak.stderr);
+  const leaky = JSON.parse(leak.stdout).decodedAudio.results[0];
+  assert.equal(leaky.reason, 'silence-threshold-exceeded');
+  assert.ok(leaky.channelPeaks[0].peak < 0.001);
+  assert.ok(leaky.channelPeaks[1].peak > 0.001);
+
+  const shifted = verify(mix('late', 'shift'), 'shifted');
+  assert.equal(shifted.status, 1, shifted.stderr);
+  const late = JSON.parse(shifted.stdout).decodedAudio.results[2];
+  assert.equal(late.reason, 'passage-timing-shift');
+  assert.equal(late.signalMatched, true);
+  assert.equal(late.matchedWithinTolerance, false);
+  assert.equal(late.offsetSamples, 800);
+  assert.equal(late.offsetMilliseconds, 1000 / 60);
+
+  // Move the AAC packets on the MP4 presentation clock without changing their samples.
+  const offsetTrack = join(directory, 'offset-track.mp4');
+  ffmpeg([
+    '-i',
+    delivery,
+    '-itsoffset',
+    '0.016667',
+    '-i',
+    delivery,
+    '-map',
+    '0:v',
+    '-map',
+    '1:a',
+    '-c',
+    'copy',
+    '-movie_timescale',
+    '48000',
+    offsetTrack,
+  ]);
+  const shiftedTrack = verify(
+    offsetTrack,
+    'shifted-track',
+    '--audio-master',
+    delivery,
+  );
+  assert.equal(shiftedTrack.status, 1, shiftedTrack.stderr);
+  const trackReport = JSON.parse(shiftedTrack.stdout);
+  assert.equal(trackReport.checks.aacTiming.status, 'failed');
+  assert.equal(
+    trackReport.decodedAudio.results[1].reason,
+    'passage-timing-shift',
+  );
+  assert.equal(trackReport.decodedAudio.results[1].offsetSamples, 800);
+  assert.equal(trackReport.decodedAudio.results[2].offsetSamples, 800);
+
+  const missing = verify(mix('missing', 'missing'), 'absent');
+  assert.equal(missing.status, 1, missing.stderr);
+  const absent = JSON.parse(missing.stdout).decodedAudio.results[2];
+  assert.equal(absent.reason, 'passage-signal-missing');
+  assert.equal(absent.offsetSamples, null);
+});
+
+test('export verification trims a silence check at the first exact sample boundary', async (t) => {
+  const directory = await mkdtemp(join(fixtureDirectory, 'audio-trim-sample-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const delivery = join(directory, 'impulse.mp4');
+  ffmpeg([
+    '-f',
+    'lavfi',
+    '-i',
+    'color=c=gray:s=96x128:r=60:d=0.25',
+    '-f',
+    'lavfi',
+    '-i',
+    'aevalsrc=if(eq(n\\,0)\\,0.25\\,0):s=48000:d=0.25',
+    '-c:v',
+    'libx264',
+    '-c:a',
+    'alac',
+    delivery,
+  ]);
+  const manifest = join(directory, 'checks.json');
+  await writeFile(
+    manifest,
+    JSON.stringify({
+      silence: [
+        { start: 0, end: '1/48000' },
+        { start: '1/48000', end: '2/48000' },
+      ],
+      match: [
+        {
+          start: 0,
+          end: '1/60',
+          reference: 'impulse.mp4',
+          minimumCorrelation: 1,
+          timingToleranceMs: 0,
+          searchMs: 0,
+        },
+      ],
+    }),
+  );
+  const verify = (file: string, directoryName: string) => {
+    const verified = run(
+      'verify',
+      'export',
+      file,
+      '--against',
+      delivery,
+      '--output',
+      join(directory, directoryName),
+      '--frames',
+      '0',
+      '--audio-checks',
+      manifest,
+    );
+    assert.equal(verified.status, 1, verified.stderr);
+    return JSON.parse(verified.stdout).decodedAudio.results;
+  };
+  const [impulse, after, identical] = verify(delivery, 'verification');
+  assert.equal(impulse.reason, 'silence-threshold-exceeded');
+  assert.equal(impulse.channelPeaks[0].peak, 0.25);
+  assert.equal(after.reason, 'silence-within-threshold');
+  assert.equal(after.channelPeaks[0].peak, 0);
+  assert.equal(identical.reason, 'passage-matched');
+  assert.equal(identical.correlation, 1);
+
+  const shifted = join(directory, 'shifted-impulse.mp4');
+  ffmpeg([
+    '-i',
+    delivery,
+    '-itsoffset',
+    '0.000021',
+    '-i',
+    delivery,
+    '-map',
+    '0:v',
+    '-map',
+    '1:a',
+    '-c',
+    'copy',
+    '-movie_timescale',
+    '48000',
+    shifted,
+  ]);
+  const [beforeShifted, shiftedImpulse] = verify(
+    shifted,
+    'shifted-verification',
+  );
+  assert.equal(beforeShifted.reason, 'silence-within-threshold');
+  assert.equal(beforeShifted.channelPeaks[0].peak, 0);
+  assert.equal(shiftedImpulse.reason, 'silence-threshold-exceeded');
+  assert.equal(shiftedImpulse.channelPeaks[0].peak, 0.25);
+});
+
 test('export verification publishes paired samples, checks boundary luma and compares packet payloads', async (t) => {
   const directory = await mkdtemp(
     join(fixtureDirectory, 'export-verification-'),
@@ -3984,6 +4293,165 @@ if (isMainThread) {
   assert.equal(dryCloseout.wouldMove[0].path, ownedPath);
   assert.equal(dryCloseout.movedBytes, 0);
   assert.equal(dryCloseout.permanentlyReclaimedBytes, 0);
+  const legacyDirectory = join(cache, '.builds-v1', '1'.repeat(64));
+  await mkdir(legacyDirectory);
+  const legacyPath = join(legacyDirectory, 'compile.json');
+  const emptyLegacy = {
+    version: 1,
+    state: 'compiled',
+    frameCount: 1,
+    inputs: [],
+    steps: [],
+  };
+  await writeFile(legacyPath, JSON.stringify(emptyLegacy));
+  const withLegacy = json(...closeoutArgs, '--cleanup-plan').data.cleanupPlan;
+  assert.deepEqual(withLegacy.eligible, closeout.eligible);
+  assert.deepEqual(withLegacy.incompleteReceipts, []);
+  assert.deepEqual(withLegacy.receiptDiagnostics, [
+    {
+      path: legacyPath,
+      shape: 'legacy',
+      state: 'compiled',
+      status: 'clear',
+      reason: 'legacy-terminal-without-cache-references',
+    },
+  ]);
+  await writeFile(
+    legacyPath,
+    JSON.stringify({
+      ...emptyLegacy,
+      inputs: [{ path: join(ownedPath, 'result.json') }],
+    }),
+  );
+  const protectedLegacy = json(...closeoutArgs, '--cleanup-plan').data
+    .cleanupPlan;
+  assert.deepEqual(protectedLegacy.eligible, []);
+  assert.deepEqual(protectedLegacy.incompleteReceipts, []);
+  assert.equal(
+    protectedLegacy.receiptDiagnostics[0].status,
+    'protects-entries',
+  );
+  assert.deepEqual(protectedLegacy.receiptDiagnostics[0].recipeKeys, [
+    owned.key,
+  ]);
+  assert.ok(
+    protectedLegacy.keep.some(
+      ({ path, reason }: { path: string; reason: string }) =>
+        path === ownedPath && reason === 'referenced-by-legacy-build',
+    ),
+  );
+  const missingLegacyInput = join(directory, 'gone', 'scratch', 'input.wav');
+  const notDirectoryInput = join(take, 'input.wav');
+  await writeFile(
+    legacyPath,
+    JSON.stringify({
+      ...emptyLegacy,
+      state: 'failed',
+      inputs: [missingLegacyInput, notDirectoryInput].map((path) => ({
+        path,
+        sha256: '0'.repeat(64),
+      })),
+    }),
+  );
+  const staleLegacy = json(...closeoutArgs, '--cleanup-plan').data.cleanupPlan;
+  assert.deepEqual(staleLegacy.eligible, closeout.eligible);
+  assert.deepEqual(staleLegacy.incompleteReceipts, []);
+  assert.deepEqual(staleLegacy.receiptDiagnostics[0].missingExternalInputs, [
+    missingLegacyInput,
+    notDirectoryInput,
+  ]);
+  const staleLegacyDryRun = json(
+    ...closeoutArgs,
+    '--apply-cleanup',
+    staleLegacy.planId,
+    '--dry-run',
+  ).data;
+  assert.deepEqual(staleLegacyDryRun.wouldMove, closeout.eligible);
+  assert.deepEqual(
+    staleLegacyDryRun.receiptDiagnostics,
+    staleLegacy.receiptDiagnostics,
+  );
+
+  const cacheAlias = join(directory, 'cache-input-alias');
+  await symlink(ownedPath, cacheAlias);
+  await writeFile(
+    legacyPath,
+    JSON.stringify({
+      ...emptyLegacy,
+      inputs: [{ path: join(cacheAlias, 'missing.wav') }],
+    }),
+  );
+  const missingCacheInput = json(...closeoutArgs, '--cleanup-plan').data
+    .cleanupPlan;
+  assert.deepEqual(missingCacheInput.eligible, []);
+  assert.deepEqual(missingCacheInput.incompleteReceipts, []);
+  assert.deepEqual(missingCacheInput.receiptDiagnostics[0].recipeKeys, [
+    owned.key,
+  ]);
+
+  const brokenAlias = join(directory, 'broken-input-alias');
+  await symlink(join(directory, 'gone'), brokenAlias);
+  const unresolvedLegacyInput = join(brokenAlias, 'input.wav');
+  await writeFile(
+    legacyPath,
+    JSON.stringify({
+      ...emptyLegacy,
+      state: 'failed',
+      inputs: [{ path: unresolvedLegacyInput, sha256: '0'.repeat(64) }],
+    }),
+  );
+  const unreadableDirectory = join(cache, '.builds-v1', '2'.repeat(64));
+  await mkdir(unreadableDirectory);
+  const unreadablePath = join(unreadableDirectory, 'compile.json');
+  await writeFile(unreadablePath, '{ invalid');
+  const blockedReceipts = json(...closeoutArgs, '--cleanup-plan').data
+    .cleanupPlan;
+  assert.deepEqual(blockedReceipts.eligible, []);
+  assert.deepEqual(blockedReceipts.incompleteReceipts, [
+    legacyPath,
+    unreadablePath,
+  ]);
+  assert.deepEqual(blockedReceipts.receiptDiagnostics, [
+    {
+      path: legacyPath,
+      shape: 'legacy',
+      state: 'failed',
+      status: 'blocking',
+      reason: 'unresolved-legacy-input-references',
+      inputs: [unresolvedLegacyInput],
+    },
+    {
+      path: unreadablePath,
+      shape: 'unverified',
+      status: 'blocking',
+      reason: 'invalid-or-unsupported-receipt',
+    },
+  ]);
+  assert.equal(
+    blockedReceipts.uncertain.find(
+      ({ path }: { path: string }) => path === ownedPath,
+    ).reason,
+    'incomplete-dependency-or-build-records',
+  );
+  const legacyDryRun = json(
+    ...closeoutArgs,
+    '--apply-cleanup',
+    blockedReceipts.planId,
+    '--dry-run',
+  ).data;
+  assert.deepEqual(legacyDryRun.wouldMove, []);
+  assert.deepEqual(
+    legacyDryRun.receiptDiagnostics,
+    blockedReceipts.receiptDiagnostics,
+  );
+  assert.deepEqual(legacyDryRun.uncertain, blockedReceipts.uncertain);
+  await access(legacyPath);
+  await access(ownedPath);
+  await rm(legacyPath);
+  await rm(unreadablePath);
+  // Remove the fixture directories so they do not represent missing receipts.
+  await rm(legacyDirectory, { recursive: true });
+  await rm(unreadableDirectory, { recursive: true });
   await rename(take, take + '.missing');
   try {
     const missing = json(...closeoutArgs, '--cleanup-plan').data.cleanupPlan;

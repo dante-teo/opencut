@@ -71,15 +71,19 @@ verification and publication.
 
 After export, [`verify export`](CLI.md#post-export-verification) compares the
 MP4 with an approved preview by timecode, including when their frame rates
-differ. It checks the full delivery frame clock and can check packet content
-and timing against an approved audio master.
+differ. It checks the full delivery frame clock. Use `--audio-master` when
+delivery requires the same encoded audio packets and timing. For an
+intentional remix, use `--audio-checks` to measure silence by channel and
+verify that retained dialogue and effects land at the expected times.
+[Decoded audio checks](CLI.md#decoded-audio-checks)
 
 Keep the CLI's [delivery report](CLI.md#delivery-reports) beside the exported
 MP4. For `final.mp4`, OpenCut writes `final.mp4.render.json` automatically.
 Pass it to `inspect dependencies --render-report` to check the fingerprint
-and inventory the files used by the definition. Add `--cleanup-plan` to review
-which recipe cache directories can be cleared after delivery.
-[Dependency inventory and cleanup](CLI.md#read-only-dependency-inventory)
+and inventory the files used by the definition. Add `--closeout --cleanup-plan`
+to review which recipe cache directories can be rebuilt. Read the plan's
+receipt diagnostics and run the dry run before applying it.
+[Delivered project closeout](CLI.md#delivered-project-closeout)
 
 Use [`review export`](CLI.md#review-an-exact-export) to share an offline player
 for the exact MP4 with timecoded checkpoints. Reviewers can download their

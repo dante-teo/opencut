@@ -72,6 +72,22 @@ const compileSchema = z.object({
   frameCount: z.int().positive().optional(),
   error: z.string().optional(),
 });
+// A legacy receipt can describe references, but cannot establish build ownership.
+const legacyCompileSchema = compileSchema
+  .extend({
+    inputs: z.array(
+      z.strictObject({ path: z.string(), sha256: sha256.optional() }),
+    ),
+    steps: z.array(stageSchema.strict()),
+  })
+  .partial({
+    id: true,
+    definition: true,
+    compositionSha256: true,
+    preview: true,
+  })
+  .strict();
+
 const renderSchema = z.object({
   version: z.literal(1),
   output: z.string(),
@@ -664,36 +680,83 @@ export async function inspectBuildCheckpoint(
   };
 }
 
+type CompileRecord = { path: string } & (
+  | { shape: 'current'; receipt: CompileReceipt }
+  | { shape: 'legacy'; receipt: z.infer<typeof legacyCompileSchema> }
+  | {
+      shape: 'unverified';
+      reason: 'unreadable-receipt' | 'invalid-or-unsupported-receipt';
+    }
+);
+
 export async function* readCompileReceipts(
   cache: string,
   signal?: AbortSignal,
-) {
+): AsyncGenerator<CompileRecord> {
   const builds = buildReceiptsDirectory(cache);
-  const info = await ifPresent(lstat(builds));
-  if (!info) return;
-  if (!info.isDirectory()) {
-    yield { path: builds };
+  let names: string[];
+  try {
+    const info = await ifPresent(lstat(builds));
+    if (!info) return;
+    if (!info.isDirectory()) {
+      yield {
+        path: builds,
+        shape: 'unverified',
+        reason: 'invalid-or-unsupported-receipt',
+      };
+      return;
+    }
+    names = (await readdir(builds)).sort();
+  } catch {
+    signal?.throwIfAborted();
+    yield { path: builds, shape: 'unverified', reason: 'unreadable-receipt' };
     return;
   }
-  const names = (await ifPresent(readdir(builds)))?.sort() ?? [];
+
   for (const name of names) {
     signal?.throwIfAborted();
     if (!sha256.safeParse(name).success) continue;
     const directory = join(builds, name);
     const path = join(directory, 'compile.json');
-    const info = await ifPresent(lstat(directory));
-    const parsed = compileSchema.safeParse(
-      info?.isDirectory() ? await readCheckpoint(path) : null,
-    );
-    yield {
-      path,
-      receipt:
-        parsed.success &&
-        parsed.data.id === name &&
-        resolve(parsed.data.definition) === parsed.data.definition
-          ? parsed.data
-          : undefined,
-    };
+    let raw: unknown;
+    try {
+      const info = await ifPresent(lstat(directory));
+      raw = info?.isDirectory() ? await readCheckpoint(path) : null;
+    } catch {
+      signal?.throwIfAborted();
+      yield { path, shape: 'unverified', reason: 'unreadable-receipt' };
+      continue;
+    }
+    const current = compileSchema.safeParse(raw);
+    if (
+      current.success &&
+      current.data.id === name &&
+      resolve(current.data.definition) === current.data.definition
+    ) {
+      yield { path, shape: 'current', receipt: current.data };
+      continue;
+    }
+    const legacy = current.success
+      ? undefined
+      : legacyCompileSchema.safeParse(raw).data;
+    if (
+      legacy &&
+      (legacy.id === undefined ||
+        legacy.definition === undefined ||
+        legacy.compositionSha256 === undefined ||
+        legacy.preview === undefined) &&
+      (legacy.id === undefined || legacy.id === name) &&
+      (legacy.definition === undefined ||
+        resolve(legacy.definition) === legacy.definition) &&
+      (legacy.state !== 'compiled' || legacy.frameCount !== undefined)
+    )
+      yield { path, shape: 'legacy', receipt: legacy };
+    else
+      yield {
+        path,
+        shape: 'unverified',
+        reason: 'invalid-or-unsupported-receipt',
+      };
   }
 }
 
@@ -738,8 +801,10 @@ export async function listDefinitionBuildArtifacts(
     string,
     ReturnType<typeof inspectOutputFingerprint>
   >();
-  for await (const { path, receipt } of readCompileReceipts(cache, signal)) {
-    if (receipt?.definition !== definition) continue;
+  for await (const record of readCompileReceipts(cache, signal)) {
+    if (record.shape !== 'current' || record.receipt.definition !== definition)
+      continue;
+    const { path, receipt } = record;
     const directory = dirname(path);
     files.push({ path, role: 'cache-manifest', owner: definition });
     for (const { key, format, assetId } of receipt.steps) {

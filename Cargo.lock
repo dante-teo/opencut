@@ -687,6 +687,7 @@ dependencies = [
  "num-integer",
  "opencut-process-memory",
  "opencut-source-watch",
+ "realfft",
  "serde_json",
  "trash",
 ]

@@ -27,6 +27,7 @@ import {
   ExportFrameDecodeError,
   findSourceChange,
   readMp4FrameIndex,
+  verifyDecodedAudio,
 } from '@opencut/media';
 import type { Mp4FrameIndex } from '@opencut/media';
 import type { CommandOptions } from './commands.js';
@@ -42,6 +43,7 @@ import { isFrameIndex, UsageError } from './usage.js';
 import { parseFrameRateOption } from './render-options.js';
 import { parseProcessingControls } from './recipe-options.js';
 import { readParams } from './json-argument.js';
+import { readAudioChecks } from './export-audio-checks.js';
 import { withDefinitionConsole } from './video.js';
 
 const mp4 = (path: string) => extname(path).toLowerCase() === '.mp4';
@@ -143,7 +145,7 @@ async function publishVerification<T extends Record<string, Check>>(
     if (!jsonOnly) {
       const message =
         status === 'review-required'
-          ? 'Visual review required. Decode, frame timing, geometry and any requested AAC checks passed. Inspect the flagged frame pairs.'
+          ? 'Visual review required. Decode, frame timing, geometry and requested audio checks passed. Inspect the flagged frame pairs.'
           : `Verification failed on ${failed.join(', ')}.`;
       process.stderr.write(`${message} Report: ${path}\n`);
     }
@@ -459,6 +461,8 @@ export async function runExportVerification(
       'Choose a delivered MP4, --against <approved-preview.mp4> and --output <new-directory>.',
     );
   const output = resolve(destination);
+  const exportPath = resolve(file);
+  const previewPath = resolve(against);
   const size = sampleImageSize(values.size);
   const tolerance = lumaTolerance('luma-tolerance', values['luma-tolerance']);
   const boundaryTolerance = lumaTolerance(
@@ -483,16 +487,42 @@ export async function runExportVerification(
   await withCommandCancellation(async (signal) => {
     if (await ifPresent(lstat(output)))
       throw new UsageError('Verification requires a new report directory.');
-    const previewRead = readMp4FrameIndex(against, signal);
+    const audioManifest = values['audio-checks'];
+    const decodedChecks =
+      audioManifest === undefined
+        ? undefined
+        : await readAudioChecks(audioManifest, signal);
+    async function verifyAudio(delivered?: Mp4FrameIndex) {
+      const pictureEnd = delivered
+        ? (delivered.firstPts + delivered.end) * tickSeconds(delivered)
+        : undefined;
+      const [packets, decoded] = await Promise.all([
+        checkAudio(audioMaster, exportPath, signal),
+        decodedChecks &&
+          verifyDecodedAudio(exportPath, decodedChecks, signal, pictureEnd),
+      ]);
+      const { audio, ...checks } = packets;
+      return {
+        checks: {
+          ...checks,
+          decodedAudio: decoded ? verdict(decoded.passed) : notRequested,
+        },
+        evidence: {
+          ...(audio && { audio }),
+          ...(decoded && { decodedAudio: decoded }),
+        },
+      };
+    }
+    const previewRead = readMp4FrameIndex(previewPath, signal);
     const [previewIndex, exportIndex] = await Promise.allSettled([
       previewRead,
-      resolve(file) === resolve(against)
+      exportPath === previewPath
         ? previewRead
-        : readMp4FrameIndex(file, signal),
+        : readMp4FrameIndex(exportPath, signal),
     ]);
     const reportPath =
       values['render-report'] ??
-      (values.definition ? deliveryReportPath(resolve(file)) : undefined);
+      (values.definition ? deliveryReportPath(exportPath) : undefined);
     const inputs = {
       preview:
         previewIndex.status === 'fulfilled'
@@ -504,19 +534,18 @@ export async function runExportVerification(
           : checkFailure(exportIndex.reason, signal),
     };
     const paths = {
-      preview: resolve(against),
-      export: resolve(file),
+      preview: previewPath,
+      export: exportPath,
       ...(reportPath && { renderReport: resolve(reportPath) }),
     };
     if (
       previewIndex.status === 'rejected' ||
       exportIndex.status === 'rejected'
     ) {
-      const { audio, ...audioChecks } = await checkAudio(
-        audioMaster,
-        paths.export,
-        signal,
-      );
+      const { checks: audioChecks, evidence: audioEvidence } =
+        await verifyAudio(
+          exportIndex.status === 'fulfilled' ? exportIndex.value : undefined,
+        );
       return withOutputScratch(
         dirname(output),
         'opencut-verify-',
@@ -531,7 +560,7 @@ export async function runExportVerification(
               ...audioChecks,
               visual: notRun,
             },
-            { ...paths, ...(audio && { audio }) },
+            { ...paths, ...audioEvidence },
             values.json,
             signal,
           );
@@ -753,11 +782,8 @@ export async function runExportVerification(
           else visualFailure = failure;
           return undefined;
         });
-        const { audio, ...audioChecks } = await checkAudio(
-          audioMaster,
-          delivered.path,
-          signal,
-        );
+        const { checks: audioChecks, evidence: audioEvidence } =
+          await verifyAudio(delivered);
         await Promise.all([preview.checkSource(), delivered.checkSource()]);
         recovered?.checkInputs?.();
         const { previewEvidence, ...pictureChecks } = picture ?? {};
@@ -900,7 +926,7 @@ export async function runExportVerification(
             timing,
             geometry,
             ...pictureChecks,
-            ...(audio && { audio }),
+            ...audioEvidence,
             samples,
             boundaries: boundaryChecks,
           },

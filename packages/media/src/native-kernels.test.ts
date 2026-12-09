@@ -4,6 +4,20 @@ import type { ColorGrade, VisualKeyframes } from '@opencut/shared';
 import { createRenderVisualSampler, nativeKernels } from './native-kernels.js';
 
 describe('Rust render kernels', () => {
+  it('returns perfect correlation for identical audio samples', () => {
+    const samples = Float32Array.from(
+      { length: 48_000 },
+      (_, index) =>
+        0.2 * Math.sin(index * 0.02) + 0.1 * Math.sin(index * index * 0.07123),
+    );
+    expect(
+      nativeKernels().matchAudioSamples(samples, samples, 0),
+    ).toMatchObject({
+      start: 0,
+      correlation: 1,
+    });
+  });
+
   it('grades a borrowed RGBA range with the same rounding and alpha as the portable helper', () => {
     const grade: ColorGrade = {
       exposure: 0.18,

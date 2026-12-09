@@ -1,3 +1,4 @@
+pub mod audio_match;
 pub mod cache_retention;
 pub mod cleanup;
 pub mod compositor;

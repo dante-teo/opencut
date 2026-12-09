@@ -8,7 +8,15 @@ import {
   stat,
 } from 'node:fs/promises';
 import { nativeKernels } from '@opencut/media/native-kernels';
-import { basename, dirname, relative, resolve, join, sep } from 'node:path';
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  relative,
+  resolve,
+  join,
+  sep,
+} from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { compileGraphic } from './video-graphics.js';
 import { compileVideoInput, readVideoInput } from './video-files.js';
@@ -458,6 +466,31 @@ export async function inspectVideoDependencies(
 
 const recipeKey = /^[a-f0-9]{64}$/;
 type CacheFile = { name: string; identity: string; bytes: number };
+const pathMissing = (error: unknown) =>
+  error instanceof Error &&
+  'code' in error &&
+  (error.code === 'ENOENT' || error.code === 'ENOTDIR');
+
+async function resolveLegacyInput(path: string, signal?: AbortSignal) {
+  if (resolve(path) !== path) return;
+  for (let ancestor = path; ; ancestor = dirname(ancestor)) {
+    signal?.throwIfAborted();
+    try {
+      await lstat(ancestor);
+    } catch (error) {
+      if (!pathMissing(error) || dirname(ancestor) === ancestor) return;
+      continue;
+    }
+    // Stop at a dangling or unreadable link. Its target could be a cache input.
+    const physical = await realpath(ancestor).catch(() => undefined);
+    if (physical)
+      return {
+        path: resolve(physical, relative(ancestor, path)),
+        missing: ancestor !== path,
+      };
+    return;
+  }
+}
 
 async function planRecipeCleanup(
   cache: string,
@@ -490,8 +523,19 @@ async function planRecipeCleanup(
     string,
     { owners: Set<string>; formats: Set<string>; completed: boolean }
   >();
-  const incompleteReceipts: string[] = [];
+  type ReceiptDiagnostic = {
+    path: string;
+    shape: 'current' | 'legacy' | 'unverified';
+    status: 'clear' | 'protects-entries' | 'blocking';
+    reason: string;
+    state?: 'compiled' | 'failed' | 'compiling';
+    recipeKeys?: string[];
+    inputs?: string[];
+    missingExternalInputs?: string[];
+  };
+  const receiptDiagnostics: ReceiptDiagnostic[] = [];
   const protectedKeys = new Set<string>();
+  const legacyKeys = new Set<string>();
   const deliveryKeys = new Set<string>();
   const currentKeys = new Set<string>();
   const currentSteps: RecipePlanStep[] = [];
@@ -520,12 +564,82 @@ async function planRecipeCleanup(
       key && status === 'reuse' ? [key] : [],
     ),
   );
-  const recordedInputs = new Set<string>();
-  for await (const { path, receipt } of readCompileReceipts(root, signal)) {
-    if (!receipt || receipt.state === 'compiling')
-      incompleteReceipts.push(path);
-    if (!receipt) continue;
-    const ours = receipt.definition === definition;
+  const recordedInputs = new Map<string, string[]>();
+  for await (const record of readCompileReceipts(root, signal)) {
+    const { path, shape } = record;
+    if (shape === 'unverified') {
+      receiptDiagnostics.push({
+        path,
+        shape,
+        status: 'blocking',
+        reason: record.reason,
+      });
+      continue;
+    }
+
+    const { receipt } = record;
+    const { state } = receipt;
+    if (state === 'compiling') {
+      receiptDiagnostics.push({
+        path,
+        shape,
+        state,
+        status: 'blocking',
+        reason: 'compilation-in-progress-or-interrupted',
+      });
+    }
+    if (shape === 'legacy') {
+      if (state === 'compiling') continue;
+      const keys = new Set(receipt.steps.map(({ key }) => key));
+      const unresolved = new Set<string>();
+      const missingExternal = new Set<string>();
+      for (const { path: input } of receipt.inputs) {
+        signal?.throwIfAborted();
+        const direct = keyFor(input);
+        if (direct) keys.add(direct);
+        const physical = await resolveLegacyInput(input, signal);
+        if (!physical) {
+          unresolved.add(input);
+          continue;
+        }
+        const key = keyFor(physical.path);
+        if (key) keys.add(key);
+        if (physical.missing && !direct && !key) {
+          const fromRoot = relative(root, physical.path);
+          if (
+            fromRoot === '..' ||
+            fromRoot.startsWith('..' + sep) ||
+            isAbsolute(fromRoot)
+          )
+            missingExternal.add(input);
+          else unresolved.add(input);
+        }
+      }
+      for (const key of keys) legacyKeys.add(key);
+      const outcome: Pick<ReceiptDiagnostic, 'status' | 'reason'> =
+        unresolved.size
+          ? { status: 'blocking', reason: 'unresolved-legacy-input-references' }
+          : keys.size
+            ? { status: 'protects-entries', reason: 'legacy-cache-references' }
+            : {
+                status: 'clear',
+                reason: 'legacy-terminal-without-cache-references',
+              };
+      receiptDiagnostics.push({
+        path,
+        shape,
+        state,
+        ...outcome,
+        ...(keys.size && { recipeKeys: [...keys].sort() }),
+        ...(unresolved.size && { inputs: [...unresolved].sort() }),
+        ...(missingExternal.size && {
+          missingExternalInputs: [...missingExternal].sort(),
+        }),
+      });
+      continue;
+    }
+    const { definition: owner } = record.receipt;
+    const ours = owner === definition;
     const retainsMedia =
       ours && (await buildRetainsRecipeMedia(dirname(path), signal));
     for (const { key, format, assetId, step } of receipt.steps) {
@@ -538,27 +652,37 @@ async function planRecipeCleanup(
         completed: false,
       };
       if (ours && receipt.state === 'compiled') recipe.completed = true;
-      recipe.owners.add(receipt.definition);
+      recipe.owners.add(owner);
       recipe.formats.add(format);
       recorded.set(key, recipe);
     }
-    for (const { path } of receipt.inputs) recordedInputs.add(path);
+    for (const { path: input } of receipt.inputs) {
+      const receipts = recordedInputs.get(input) ?? [];
+      receipts.push(path);
+      recordedInputs.set(input, receipts);
+    }
   }
+  const incompleteReceipts = receiptDiagnostics
+    .filter(({ status }) => status === 'blocking')
+    .map(({ path }) => path);
   // A timeline can use cache media as an ordinary input, including via an alias.
   const unreadableBuildInputs: string[] = [];
-  for (const path of recordedInputs) {
+  for (const [path, receipts] of recordedInputs) {
     signal?.throwIfAborted();
     const direct = keyFor(path);
     const physical = direct
       ? undefined
       : await realpath(path).catch((error: unknown) => {
-          if (
-            error instanceof Error &&
-            'code' in error &&
-            (error.code === 'ENOENT' || error.code === 'ENOTDIR')
-          )
-            return;
+          if (pathMissing(error)) return;
           unreadableBuildInputs.push(path);
+          for (const receipt of receipts)
+            receiptDiagnostics.push({
+              path: receipt,
+              shape: 'current',
+              status: 'blocking',
+              reason: 'unreadable-build-input',
+              inputs: [path],
+            });
         });
     const key = direct ?? (physical && keyFor(physical));
     if (key) protectedKeys.add(key);
@@ -605,7 +729,9 @@ async function planRecipeCleanup(
           ? 'referenced-by-delivery-or-render-attempt'
           : !closeout && currentKeys.has(key)
             ? 'referenced-by-current-timeline'
-            : undefined;
+            : legacyKeys.has(key)
+              ? 'referenced-by-legacy-build'
+              : undefined;
     if (keepReason) {
       keep.push({ ...item, reason: keepReason });
       continue;
@@ -683,6 +809,7 @@ async function planRecipeCleanup(
     recipeCache: root,
     incompleteReceipts,
     unreadableBuildInputs,
+    receiptDiagnostics,
     ...(currentBuildError && { currentBuildError }),
     keep,
     eligible,
@@ -730,6 +857,10 @@ export async function applyVideoCleanup(
       planId,
       currentPlanId: plan.planId,
       eligibleBytes: plan.eligibleBytes,
+      ...(dryRun && {
+        receiptDiagnostics: plan.receiptDiagnostics,
+        uncertain: plan.uncertain,
+      }),
     };
     if (options.closeout) {
       const closeout = {

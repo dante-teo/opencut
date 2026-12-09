@@ -18,6 +18,7 @@ num-bigint = "0.4"
 num-integer = "0.1"
 opencut-process-memory = { path = "../process-memory" }
 opencut-source-watch = { path = "../source-watch" }
+realfft = "3.5"
 serde_json = "1"
 
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
