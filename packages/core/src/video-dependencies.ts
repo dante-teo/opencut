@@ -242,6 +242,7 @@ export async function inspectVideoDependencies(
   }
 
   const dependenciesComplete = value !== undefined && diagnostics.length === 0;
+  const requiredPaths = new Set(entries.keys());
   const cache = videoRecipeCacheDirectory(options.recipeCache);
   for (const artifact of await listDefinitionBuildArtifacts(
     cache,
@@ -320,6 +321,7 @@ export async function inspectVideoDependencies(
       references: Reference[];
     }
   >();
+  const requiredFiles = new Set<string>();
   for (const path of [...entries.keys()].sort()) {
     signal?.throwIfAborted();
     const references = entries.get(path)!;
@@ -341,6 +343,7 @@ export async function inspectVideoDependencies(
       throw error;
     });
     const resolvedPath = resolved ?? path;
+    if (requiredPaths.has(path)) requiredFiles.add(resolvedPath);
     const record = files.get(resolvedPath) ?? {
       resolvedPath,
       paths: [],
@@ -394,6 +397,17 @@ export async function inspectVideoDependencies(
     unclassified: 0,
     dependencies: 0,
   };
+  const unavailableInputs = inventory
+    .filter(
+      ({ status, resolvedPath }) =>
+        status !== 'present' && requiredFiles.has(resolvedPath),
+    )
+    .map(({ resolvedPath }) => resolvedPath);
+  const unavailableOrUnverifiedOutputs = inventory.filter(
+    ({ status, roles }) =>
+      roles.includes('unverified-export') ||
+      (status !== 'present' && roles.some(isDeliveryRole)),
+  );
   for (const { classification, bytes = 0 } of inventory) {
     if (classification === 'regenerable-cache')
       byteTotals.regenerableCache += bytes;
@@ -413,15 +427,7 @@ export async function inspectVideoDependencies(
       options.params,
       signal,
       options.closeout
-        ? {
-            delivery,
-            missingInputs: inventory
-              .filter(
-                ({ status, classification }) =>
-                  classification === 'dependency' && status !== 'present',
-              )
-              .map(({ resolvedPath }) => resolvedPath),
-          }
+        ? { delivery, missingInputs: unavailableInputs }
         : undefined,
     ));
   return {
@@ -431,6 +437,19 @@ export async function inspectVideoDependencies(
     projectRoot: root,
     artifactRoots: roots,
     files: inventory,
+    summary: {
+      requiredInputs: {
+        status: unavailableInputs.length
+          ? 'unavailable'
+          : dependenciesComplete
+            ? 'available'
+            : 'unknown',
+        unavailableCount: unavailableInputs.length,
+      },
+      historicalOutputs: {
+        unavailableOrUnverifiedCount: unavailableOrUnverifiedOutputs.length,
+      },
+    },
     byteTotals,
     diagnostics,
     ...(cleanupPlan && { cleanupPlan }),

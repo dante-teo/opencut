@@ -331,6 +331,23 @@ its owner and whether it is directly declared or discovered transitively.
 owners. A missing local module that prevents evaluation yields a partial
 inventory with `definitionEvaluated: false`.
 
+`summary.requiredInputs.status` reports `available`, `unavailable`, or
+`unknown`. `unavailableCount` counts required files the inspection found
+missing or unusable. `unknown` means discovery was incomplete and no
+unavailable inputs were found so far. For a cleanup script, this command
+exits successfully only when all discovered required inputs are available
+and discovery completed.
+
+```sh
+opencut inspect dependencies edit.video.ts --json |
+  jq -e '.summary.requiredInputs.status == "available"'
+```
+
+`summary.historicalOutputs.unavailableOrUnverifiedCount` counts known
+export paths that are unavailable or whose recorded fingerprints could not
+be verified. Use this count to check delivery history separately from
+whether the current timeline can reopen.
+
 Build receipts under the default recipe cache or `--recipe-cache` identify
 historical cache payloads and published exports for the definition.
 `--render-report` accepts the JSON from a completed full render, `remix`, or
@@ -1237,7 +1254,8 @@ short windows keep priority. If the complete file itself exceeds the cache
 limit, the player uses short windows for that revision. Try a smaller `--size` if
 you need the complete preview.
 
-`--ui` requires `--watch`. `--no-open` and `--watch-file` require `--ui`.
+In watch mode, `--ui` requires `--watch`, and `--no-open` and `--watch-file`
+require `--ui`.
 Use `preview --watch --ui --json` to print a startup record with `url`
 and `statusUrl`. The status URL is also available by appending `status`
 to the printed preview URL.
@@ -1253,8 +1271,23 @@ the latest successful build generation, and any build error. A successful
 build can be ready while a tab is still displaying an earlier generation.
 `viewerConnected` and `viewers` report browser acknowledgments. Each tab
 reports its displayed generation and frame, or null while awaiting its
-first picture. A closed tab reports its departure. Missing heartbeats
+first picture. A displayed empty timeline has a generation and a null
+`displayedFrame`. A closed tab reports its departure. Missing heartbeats
 expire after 15 seconds.
+
+To confirm that a specific tab has caught up, wait for `buildStatus` to be
+`succeeded`, `latestBuildSourceRevision` to match `sourceRevision`, and that
+tab's `displayedGeneration` to match `latestSuccessfulBuildGeneration`. A
+save that leaves the picture unchanged can advance the displayed generation
+while reusing the same `displayedFrame.evidence.mediaUrl`.
+
+`adapterStatus` reports `ready`, `recovering`, or `failed`. If a worker
+disconnects or ignores cancellation, the session keeps its last displayed
+picture and tries a fresh worker using the latest saved files. During
+recovery, the previous successful build and viewer acknowledgments remain
+available. If recovery fails, `adapterError` gives the reason and
+`buildStatus` reports `failed`. A save during recovery is picked up by the
+watcher and can still be captured by the same session.
 
 After a tab commits a picture, its `displayedFrame.evidence.mediaUrl` points
 to the exact PNG or playback MP4 served to that tab. Resolve it relative
@@ -1265,6 +1298,105 @@ evidence while the tab is displaying it.
 
 Use `preview --watch --json` for machine-readable watch events without the
 browser UI.
+
+### Record a Live Preview walkthrough
+
+```sh
+opencut preview record edit.video.ts --output walkthrough.mp4 --json
+```
+
+This command opens the actual Live Preview in headless Chromium and records
+its paused viewer and timeline in a silent 1280×800, 30 fps MP4. It uses
+FFmpeg and an existing Chromium installation. Set `--browser-path` or
+`OPENCUT_LIVE_BROWSER_PATH` to point to a Chromium or Chrome executable.
+With neither set, the command uses the browser in Playwright's local cache.
+Use `--watch-file` to include extra saved inputs. Paths are relative to the
+definition.
+
+After `preview-recording-started`, send a JSON line such as
+`{"holdSeconds":1.5}` on stdin. The first mark captures the current saved
+definition. For each later mark, save the next revision and send the mark.
+Wait for `preview-revision-recorded` before saving again. The event includes
+`sourceRevision`, the `generation` acknowledged by the recording tab, and
+the number of `frames` captured. A hold lasts 0.1–30 seconds, including
+timeline animations. Time spent waiting for a build or for the viewer to
+display the revision stays out of the MP4. Close stdin to finish. The
+`preview-recording-completed` event reports `output`, `marks`, `frames`, and
+`fps`.
+
+This script records an empty timeline, a one-minute cut with an end card,
+and a 30-second cut. It creates a temporary project with synthetic title
+cards and prints the finished MP4 path.
+
+```js
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+
+const project = await mkdtemp(join(tmpdir(), 'opencut-walkthrough-'));
+const definition = join(project, 'edit.video.ts');
+const output = join(project, 'walkthrough.mp4');
+const opening = {
+  id: 'opening',
+  at: 0,
+  duration: 900,
+  text: { content: 'Studio demo' },
+};
+const endCard = {
+  id: 'end',
+  at: 1650,
+  duration: 150,
+  text: { content: 'End card' },
+};
+const clipsByStep = [[], [{ ...opening, duration: 1650 }, endCard], [opening]];
+
+async function save(index) {
+  const clips = clipsByStep[index];
+  const edit = {
+    canvas: { width: 640, height: 360, frameRate: 30 },
+    tracks: clips.length ? [{ id: 'titles', type: 'text', clips }] : [],
+  };
+  await writeFile(definition, `export default ${JSON.stringify(edit)}\n`);
+}
+
+await save(0);
+const recorder = spawn(
+  'opencut',
+  ['preview', 'record', definition, '--output', output, '--json'],
+  {
+    stdio: ['pipe', 'pipe', 'inherit'],
+  },
+);
+const closed = once(recorder, 'close');
+const events = createInterface({ input: recorder.stdout });
+let next = 0;
+for await (const line of events) {
+  const { event } = JSON.parse(line);
+  if (
+    event !== 'preview-recording-started' &&
+    event !== 'preview-revision-recorded'
+  )
+    continue;
+  if (next === clipsByStep.length) {
+    recorder.stdin.end();
+    continue;
+  }
+  if (next > 0) await save(next);
+  recorder.stdin.write(
+    JSON.stringify({ holdSeconds: next === 0 ? 1 : 1.5 }) + '\n',
+  );
+  next++;
+}
+const [code] = await closed;
+if (code !== 0) throw new Error(`Recording exited with status ${code}.`);
+console.log(output);
+```
+
+Save the script as `record-walkthrough.mjs` and run
+`node record-walkthrough.mjs` with `opencut` on `PATH`.
 
 ## Render quality profiles
 

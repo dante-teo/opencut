@@ -95,6 +95,8 @@ pub struct LeaseRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ViewerPresence {
     displayed: Option<DisplayedFrame>,
+    #[serde(default)]
+    empty: bool,
 }
 
 #[derive(Deserialize)]
@@ -158,7 +160,7 @@ struct Client {
     latest: u64,
     generation: Option<u64>,
     resources: HashMap<String, Instant>,
-    presence: Option<(Instant, Option<Value>)>,
+    presence: Option<(Instant, Option<u64>, Option<Value>)>,
 }
 
 struct Active {
@@ -244,6 +246,10 @@ enum Registration {
 
 enum AdapterState {
     Running(Box<Adapter>),
+    Stopping {
+        restart: bool,
+        task: tokio::task::JoinHandle<Option<Active>>,
+    },
     Draining {
         restart: bool,
     },
@@ -276,11 +282,12 @@ pub struct Session {
     dirty: Option<Instant>,
     resolving: bool,
     next_id: u64,
-    restarted: bool,
+    adapter_error: Option<Failure>,
     timings: bool,
     source_revision: u64,
     build_source_revision: u64,
     successful_build: Option<u64>,
+    recording: bool,
 }
 
 pub struct Service {
@@ -293,8 +300,14 @@ pub struct Service {
 }
 
 impl Session {
-    pub fn start(launch: Launch, paths: Vec<PathBuf>, session_id: String) -> io::Result<Service> {
+    pub fn start(
+        launch: Launch,
+        paths: Vec<PathBuf>,
+        session_id: String,
+        recording: bool,
+    ) -> io::Result<Service> {
         let (mut session, changes) = Self::new(launch, paths, session_id)?;
+        session.recording = recording;
         session.adapter = AdapterState::Running(Box::new(Adapter::start(&session.launch)?));
         let updates = session.updates.subscribe();
         let resources = session.resources.clone();
@@ -352,6 +365,7 @@ impl Session {
             source_revision: 1,
             build_source_revision: 0,
             successful_build: None,
+            recording: false,
             watcher: FileWatch::new(stamps, move || {
                 let _ = notify.try_send(());
             })?,
@@ -360,7 +374,7 @@ impl Session {
             dirty: Some(Instant::now()),
             resolving: false,
             next_id: 0,
-            restarted: false,
+            adapter_error: None,
             timings: std::env::var_os("OPENCUT_LIVE_TIMINGS").is_some(),
         };
         Ok((session, changes))
@@ -377,7 +391,7 @@ impl Session {
         let admission = self.admission.clone();
         loop {
             if let Err(error) = self.dispatch().await {
-                self.adapter_failed(error).await;
+                self.adapter_failed(error);
             }
             let now = Instant::now();
             let deadline = self
@@ -394,10 +408,7 @@ impl Session {
             let outcome = tokio::select! {
                 biased;
                 _ = &mut shutdown => break,
-                event = receive(&mut self.adapter) => match event {
-                    Ok(event) => self.reply(event),
-                    Err(error) => { self.adapter_failed(error).await; Ok(()) }
-                },
+                event = receive(&mut self.adapter) => event.and_then(|reply| self.reply(reply)),
                 value = controls.recv() => match value {
                     Some(control) => self.control(control).await,
                     None => break,
@@ -412,11 +423,14 @@ impl Session {
                 _ = wait_deadline(deadline) => Ok(()),
             };
             if let Err(error) = outcome {
-                self.adapter_failed(error).await;
+                self.adapter_failed(error);
             }
         }
         match std::mem::replace(&mut self.adapter, AdapterState::Offline) {
             AdapterState::Running(adapter) => adapter.stop().await,
+            AdapterState::Stopping { task, .. } => {
+                let _ = task.await;
+            }
             AdapterState::Cleaning { task, .. } => {
                 let _ = task.await;
             }
@@ -443,7 +457,11 @@ impl Session {
 
     async fn notice_source_changes(&mut self) -> io::Result<()> {
         if !self.watcher.take_changes().is_empty() {
-            if self.dirty.is_some() && self.active.is_none() {
+            // A queued recovery build may still target the last observed source revision.
+            if self.dirty.is_some()
+                && self.active.is_none()
+                && self.source_revision > self.build_source_revision
+            {
                 self.dirty = Some(Instant::now() + DEBOUNCE);
             } else {
                 self.source_changed().await?;
@@ -661,6 +679,8 @@ impl Session {
                 generation,
                 None,
             )
+        } else if self.recording {
+            return Ok(());
         } else if let Some((generation, key)) = self.warm.take() {
             (Job::Render(RenderJob::Warm(key)), generation, None)
         } else if let Some((full, generation, permit)) = self.next_full_render() {
@@ -862,7 +882,7 @@ impl Session {
                 self.background_after = Instant::now() + CLIP_BURST_GRACE;
                 self.successful_build = Some(generation);
                 self.retain_source_watches();
-                if version.timeline.frame_count == 0 {
+                if !self.recording && version.timeline.frame_count == 0 {
                     self.presentable(generation);
                 }
                 self.publish();
@@ -891,6 +911,9 @@ impl Session {
                     Job::Release => {}
                 }
                 if !cancelled {
+                    if generation == self.snapshot.generation {
+                        self.adapter_error = None;
+                    }
                     self.report(generation, message, true);
                 }
             }
@@ -931,6 +954,7 @@ impl Session {
             .is_some_and(|version| version.generation == generation)
         {
             let resolved = &self.revisions[&generation];
+            self.adapter_error = None;
             if self.snapshot.last_good.as_ref().is_some_and(|version| {
                 version.generation == generation
                     && version.full.is_some() == resolved.version.full.is_some()
@@ -1011,21 +1035,21 @@ impl Session {
         ));
     }
 
-    async fn adapter_failed(&mut self, error: io::Error) {
+    fn adapter_failed(&mut self, error: io::Error) {
         let previous = std::mem::replace(&mut self.adapter, AdapterState::Offline);
         let AdapterState::Running(adapter) = previous else {
             self.adapter = previous;
             return;
         };
         let active = self.active.take();
-        if let Some(active) = &active {
-            self.discard(active);
-        }
-        adapter.stop().await;
-        drop(active);
-        let restart = !self.restarted;
-        self.restarted = true;
-        self.adapter = AdapterState::Draining { restart };
+        let restart = self.adapter_error.is_none();
+        self.adapter = AdapterState::Stopping {
+            restart,
+            task: tokio::spawn(async move {
+                adapter.stop().await;
+                active
+            }),
+        };
         for revision in self.revisions.values_mut() {
             revision.handle = false;
         }
@@ -1036,16 +1060,36 @@ impl Session {
         self.warm = None;
         self.resolving = false;
         self.snapshot.candidate = None;
-        self.dirty = None;
-        self.report(
-            self.snapshot.generation,
-            format!("Preview adapter disconnected: {error}"),
-            true,
-        );
-        self.finish_adapter_cleanup().await;
+        self.report_adapter(if restart {
+            format!("Restarting the preview adapter after a disconnect ({error}).")
+        } else {
+            format!("Live Preview could not recover the preview adapter: {error}")
+        });
+    }
+
+    fn report_adapter(&mut self, message: String) {
+        self.report(self.snapshot.generation, message, true);
+        self.adapter_error = self.snapshot.error.clone();
     }
 
     async fn finish_adapter_cleanup(&mut self) {
+        if matches!(&self.adapter, AdapterState::Stopping { task, .. } if task.is_finished()) {
+            let AdapterState::Stopping { restart, task } =
+                std::mem::replace(&mut self.adapter, AdapterState::Offline)
+            else {
+                unreachable!("only a stopped adapter can be collected");
+            };
+            match task.await {
+                Ok(Some(active)) => self.discard(&active),
+                Ok(None) => {}
+                Err(error) => {
+                    self.report_adapter(format!("Cannot stop the preview adapter: {error}"));
+                    return;
+                }
+            }
+            self.release.clear();
+            self.adapter = AdapterState::Draining { restart };
+        }
         if let AdapterState::Draining { restart } = self.adapter {
             if self
                 .revisions
@@ -1079,11 +1123,9 @@ impl Session {
             .and_then(|result| result)
         {
             self.adapter = AdapterState::CleanupFailed;
-            self.report(
-                self.snapshot.generation,
-                format!("Cannot clear the preview adapter workspace: {error}"),
-                true,
-            );
+            self.report_adapter(format!(
+                "Cannot clear the preview adapter workspace: {error}"
+            ));
         } else if restart {
             self.restart();
         }
@@ -1091,7 +1133,9 @@ impl Session {
 
     fn restart(&mut self) {
         match &mut self.adapter {
-            AdapterState::Draining { restart } | AdapterState::Cleaning { restart, .. } => {
+            AdapterState::Stopping { restart, .. }
+            | AdapterState::Draining { restart }
+            | AdapterState::Cleaning { restart, .. } => {
                 *restart = true;
                 return;
             }
@@ -1102,7 +1146,7 @@ impl Session {
             AdapterState::Offline => match Adapter::start(&self.launch) {
                 Ok(adapter) => self.adapter = AdapterState::Running(Box::new(adapter)),
                 Err(error) => {
-                    self.report(self.snapshot.generation, error.to_string(), true);
+                    self.report_adapter(format!("Cannot restart the preview adapter: {error}"));
                     return;
                 }
             },
@@ -1196,6 +1240,12 @@ impl Session {
             return Ok(());
         }
         let presence = request.presence.map(|presence| {
+            let empty_generation = request.generation.filter(|generation| {
+                presence.empty
+                    && self.revisions.get(generation).is_some_and(|revision| {
+                        revision.version.timeline.frame_count == 0
+                    })
+            });
             let displayed = presence.displayed.and_then(|frame| {
                 let generation = request.generation?;
                 let version = &self.revisions.get(&generation)?.version;
@@ -1221,8 +1271,14 @@ impl Session {
                     },
                 }))
             });
-            (Instant::now(), displayed)
+            let generation = if displayed.is_some() {
+                request.generation
+            } else {
+                empty_generation
+            };
+            (Instant::now(), generation, displayed)
         });
+        let displayed_generation = presence.as_ref().and_then(|(_, generation, _)| *generation);
         let resources = self.resources.clone();
         let client = self.client(&request.client_id)?;
         let registry = resources.lock().unwrap();
@@ -1240,30 +1296,56 @@ impl Session {
         client
             .resources
             .extend(request.hold.into_iter().map(|id| (id, expires)));
+        drop(registry);
+        // A browser can display a candidate by reusing a frame without a render request.
+        if let Some(generation) = displayed_generation {
+            self.presentable(generation);
+        }
         Ok(())
     }
 
     fn status(&self) -> Value {
         let latest = self.snapshot.generation;
-        let build_error = self
-            .snapshot
-            .error
-            .as_ref()
-            .filter(|failure| Some(failure.generation) != self.successful_build);
-        let viewers =
-            self.clients
-                .iter()
-                .filter_map(|(id, client)| {
-                    let (seen, displayed) = client.presence.as_ref()?;
-                    let age = seen.elapsed();
-                    (age < VIEWER_TIMEOUT).then(|| json!({
-                "id": id,
-                "lastAcknowledgmentAgeMs": age.as_millis() as u64,
-                "displayedGeneration": displayed.as_ref().map(|frame| &frame["generation"]),
-                "displayedFrame": displayed,
-            }))
+        let build_error = self.snapshot.error.as_ref().filter(|failure| {
+            Some(failure.generation) != self.successful_build && self.adapter_error.is_none()
+        });
+        let adapter_status = match &self.adapter {
+            AdapterState::Running(_) if self.adapter_error.is_none() => "ready",
+            AdapterState::Running(_)
+            | AdapterState::Stopping { restart: true, .. }
+            | AdapterState::Draining { restart: true }
+            | AdapterState::Cleaning { restart: true, .. } => "recovering",
+            _ => "failed",
+        };
+        let waiting_for_adapter =
+            adapter_status == "recovering" && !matches!(self.adapter, AdapterState::Running(_));
+        let build_status = if adapter_status == "failed" && self.adapter_error.is_some() {
+            "failed"
+        } else if self.dirty.is_some() || waiting_for_adapter {
+            "queued"
+        } else if build_error.is_some() {
+            "failed"
+        } else if self.successful_build == Some(latest) {
+            "succeeded"
+        } else {
+            "building"
+        };
+        let viewers = self
+            .clients
+            .iter()
+            .filter_map(|(id, client)| {
+                let (seen, generation, displayed) = client.presence.as_ref()?;
+                let age = seen.elapsed();
+                (age < VIEWER_TIMEOUT).then(|| {
+                    json!({
+                        "id": id,
+                        "lastAcknowledgmentAgeMs": age.as_millis() as u64,
+                        "displayedGeneration": generation,
+                        "displayedFrame": displayed,
+                    })
                 })
-                .collect::<Vec<_>>();
+            })
+            .collect::<Vec<_>>();
         json!({
             "statusVersion": 1,
             "sessionId": self.snapshot.session_id,
@@ -1271,11 +1353,10 @@ impl Session {
             "latestBuildSourceRevision": (latest != 0).then_some(self.build_source_revision),
             "latestBuildGeneration": (latest != 0).then_some(latest),
             "latestSuccessfulBuildGeneration": self.successful_build,
-            "buildStatus": if self.dirty.is_some() { "queued" }
-                else if build_error.is_some() { "failed" }
-                else if self.successful_build == Some(latest) { "succeeded" }
-                else { "building" },
+            "buildStatus": build_status,
             "buildError": build_error,
+            "adapterStatus": adapter_status,
+            "adapterError": self.adapter_error,
             "previewError": self.snapshot.error,
             "viewerConnected": !viewers.is_empty(),
             "viewers": viewers,
@@ -1379,6 +1460,12 @@ impl Session {
         if cached && !checking_candidate {
             self.deliver(pending, full);
             self.presentable(request.generation);
+        } else if !revision.handle {
+            reject(
+                pending.answer,
+                409,
+                "That preview revision is no longer available.",
+            );
         } else {
             self.queue.push(pending);
         }
@@ -1691,10 +1778,16 @@ mod tests {
         let source = temp.path().join("adapter/source.mp4");
         fs::write(&source, "leased decode input").unwrap();
 
-        session
-            .adapter_failed(io::Error::other("disconnected"))
-            .await;
-        session.maintain().await.unwrap();
+        session.adapter_failed(io::Error::other("disconnected"));
+        assert_eq!(session.status()["adapterStatus"], "recovering");
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while matches!(session.adapter, AdapterState::Stopping { .. }) {
+                session.maintain().await.unwrap();
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
         assert!(matches!(session.adapter, AdapterState::Draining { .. }));
         assert!(!session.revisions[&1].handle);
         assert_eq!(fs::read_to_string(&source).unwrap(), "leased decode input");
@@ -1710,6 +1803,48 @@ mod tests {
         .unwrap();
         assert!(!source.exists());
         assert!(session.dirty.is_some());
+        let AdapterState::Running(adapter) = session.adapter else {
+            unreachable!();
+        };
+        adapter.stop().await;
+    }
+
+    #[tokio::test]
+    async fn save_queued_during_adapter_restart_advances_the_build_source_revision() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("reader.sh");
+        fs::write(&script, "exec /bin/cat >/dev/null\n").unwrap();
+        let source = temp.path().join("edit.video.ts");
+        fs::write(&source, "before").unwrap();
+        let launch = Launch {
+            node: "/bin/sh".into(),
+            script,
+            settings: String::new(),
+            directory: temp.path().into(),
+        };
+        let (mut session, mut changes) =
+            Session::new(launch, vec![source.clone()], "test".into()).unwrap();
+        resolve_revision(&mut session, 1);
+        session.successful_build = Some(1);
+        session.build_source_revision = session.source_revision;
+        session.presentable(1);
+        session.dirty = None;
+        session.report_adapter("Disconnected".into());
+        session.restart();
+        assert_eq!(session.status()["buildStatus"], "queued");
+        assert_eq!(session.status()["sourceRevision"], 1);
+
+        fs::write(&source, "saved during recovery").unwrap();
+        tokio::time::timeout(Duration::from_secs(3), changes.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        session.notice_source_changes().await.unwrap();
+        assert_eq!(session.status()["sourceRevision"], 2);
+
+        session.dirty = Some(Instant::now());
+        session.dispatch().await.unwrap();
+        assert_eq!(session.status()["latestBuildSourceRevision"], 2);
         let AdapterState::Running(adapter) = session.adapter else {
             unreachable!();
         };

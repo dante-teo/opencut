@@ -36,6 +36,8 @@ struct Config {
     file: PathBuf,
     watch_files: Vec<PathBuf>,
     values: Flags,
+    #[serde(default)]
+    recording: bool,
 }
 
 #[derive(Deserialize)]
@@ -104,6 +106,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         launch,
         [vec![config.file], config.watch_files].concat(),
         opaque_id()?,
+        config.recording,
     )?;
     let clip_decodes = clip_decode::ClipDecodes::new(admission);
     let web = http::Web {

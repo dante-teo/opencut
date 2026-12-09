@@ -81,6 +81,7 @@ const optionTypes = {
   ui: { type: 'boolean' },
   'no-open': { type: 'boolean' },
   'watch-file': { type: 'string', multiple: true },
+  ...stringOptions(['browser-path']),
   ...stringOptions(['directory', 'result']),
   json: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
@@ -180,6 +181,10 @@ const commands = {
   ),
   preview: command(
     `${definition} --watch [--json] [--ui [--no-open] [--watch-file <path>]…] [--size <64..1920>] ${qualityOption} ${mixUsage} ${params}`,
+    processingOptions,
+  ),
+  'preview record': command(
+    `${definition} --output <new.mp4> [--browser-path <chromium>] [--watch-file <path>]… [--size <64..1920>] ${qualityOption} ${mixUsage} ${params}`,
     processingOptions,
   ),
   'preview frame': command(
@@ -338,7 +343,12 @@ export function printHelp(positionals: string[], json: boolean | undefined) {
     ...section(
       !scope || scope === 'preview',
       '  --ui opens a local browser and requires --watch. With --json it prints the preview and status URLs.',
-      '  --no-open and repeatable --watch-file require --ui. Watch file paths are relative to the definition.',
+      '  --no-open and repeatable --watch-file require --ui in watch mode.',
+    ),
+    ...section(
+      scope === 'preview' || scope === 'preview record',
+      '  Watch file paths are relative to the definition.',
+      '  For preview record, send one JSON line with holdSeconds per saved revision. Close stdin to finish the MP4.',
     ),
     ...section(
       ['skills', 'skills install'].includes(scope),

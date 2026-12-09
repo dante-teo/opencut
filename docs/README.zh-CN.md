@@ -86,7 +86,7 @@ export default defineVideo({
 ## 可以拿它做什么
 
 - **看清每次改动。** 在浏览器时间线上拖动查看画面，浏览逐段缩略图和音频波形。保存后，切分、修剪和切点后的片段移动都会以动画呈现。
-  [实时预览](CLI.md#live-preview)
+  [实时预览](CLI.md#live-preview) · [录制剪辑过程](CLI.md#record-a-live-preview-walkthrough)
 - **把动态图形做进剪辑。** 在素材上叠加 React 或 SVG 图层，用关键帧或 Anime.js 驱动动画。
   [图形指南](GRAPHICS.md#animejs-motion-graphics)
 - **一次剪辑，批量交付。** 给视频定义加上参数，从同一份源码批量渲染横版、竖版和方形视频。

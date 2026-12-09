@@ -14,6 +14,7 @@ export interface LiveOptions {
   size: number;
   quality: ReturnType<typeof parseRenderQuality>;
   processing: ReturnType<typeof parseProcessingControls>;
+  recording?: boolean;
 }
 
 export async function runLivePreview(
@@ -23,6 +24,42 @@ export async function runLivePreview(
   quality: LiveOptions['quality'],
   processing: LiveOptions['processing'],
   signal: AbortSignal,
+) {
+  const { binary, args } = livePreviewCommand(
+    file,
+    values,
+    size,
+    quality,
+    processing,
+  );
+  signal.throwIfAborted();
+  await new Promise<void>((done, fail) => {
+    const child = spawn(binary, args, {
+      detached: true,
+      stdio: ['pipe', 'inherit', 'inherit'],
+    });
+    const cancel = () => child.stdin.end();
+    child.stdin.on('error', (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EPIPE') fail(error);
+    });
+    child.on('error', fail);
+    child.on('close', (code, cause) => {
+      signal.removeEventListener('abort', cancel);
+      if (signal.aborted || code === 0) done();
+      else fail(new Error('Live Preview exited (' + (cause ?? code) + ').'));
+    });
+    signal.addEventListener('abort', cancel, { once: true });
+    if (signal.aborted) cancel();
+  });
+}
+
+export function livePreviewCommand(
+  file: string,
+  values: CommandOptions,
+  size: number,
+  quality: LiveOptions['quality'],
+  processing: LiveOptions['processing'],
+  recording = false,
 ) {
   const base = new URL(
     import.meta.url.endsWith('.ts') ? '../dist/' : './',
@@ -51,28 +88,7 @@ export async function runLivePreview(
     size,
     quality,
     processing,
+    recording,
   };
-  signal.throwIfAborted();
-  await new Promise<void>((done, fail) => {
-    const child = spawn(
-      binary,
-      [process.execPath, adapter, JSON.stringify(config)],
-      {
-        detached: true,
-        stdio: ['pipe', 'inherit', 'inherit'],
-      },
-    );
-    const cancel = () => child.stdin.end();
-    child.stdin.on('error', (error: NodeJS.ErrnoException) => {
-      if (error.code !== 'EPIPE') fail(error);
-    });
-    child.on('error', fail);
-    child.on('close', (code, cause) => {
-      signal.removeEventListener('abort', cancel);
-      if (signal.aborted || code === 0) done();
-      else fail(new Error('Live Preview exited (' + (cause ?? code) + ').'));
-    });
-    signal.addEventListener('abort', cancel, { once: true });
-    if (signal.aborted) cancel();
-  });
+  return { binary, args: [process.execPath, adapter, JSON.stringify(config)] };
 }

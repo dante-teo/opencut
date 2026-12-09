@@ -16,7 +16,8 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { availableParallelism, cpus, release } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
@@ -30,6 +31,38 @@ const cli = resolve(process.env.OPENCUT_LIVE_CLI ?? 'apps/cli/dist/index.js');
 const liveFrame = '#picture img[data-generation]';
 const liveVideo = '#picture video[data-generation]';
 
+function writePreviewTitle(file: string, content: string) {
+  return writeFile(
+    file,
+    'export default ' +
+      JSON.stringify({
+        canvas: { width: 128, height: 72, frameRate: 30, durationFrames: 15 },
+        tracks: [
+          { type: 'text', clips: [{ at: 0, duration: 15, text: { content } }] },
+        ],
+      }),
+  );
+}
+
+function statusPoller(statusUrl: string, diagnostics: () => string) {
+  return async (
+    matches: (status: Awaited<ReturnType<Response['json']>>) => boolean,
+  ) => {
+    const expires = Date.now() + 15_000;
+    for (;;) {
+      const response = await fetch(statusUrl);
+      assert.equal(response.status, 200);
+      const state = await response.json();
+      if (matches(state)) return state;
+      assert.ok(
+        Date.now() < expires,
+        JSON.stringify(state) + '\n' + diagnostics(),
+      );
+      await delay(50);
+    }
+  };
+}
+
 test(
   'status reports the built and browser-displayed generations independently',
   { timeout: 45_000 },
@@ -37,26 +70,7 @@ test(
     await mkdir(fixtureDirectory, { recursive: true });
     const directory = await mkdtemp(join(fixtureDirectory, 'live-status-'));
     const edit = join(directory, 'edit.video.ts');
-    const write = (content: string) =>
-      writeFile(
-        edit,
-        'export default ' +
-          JSON.stringify({
-            canvas: {
-              width: 128,
-              height: 72,
-              frameRate: 30,
-              durationFrames: 15,
-            },
-            tracks: [
-              {
-                type: 'text',
-                clips: [{ at: 0, duration: 15, text: { content } }],
-              },
-            ],
-          }),
-      );
-    await write('Original opening');
+    await writePreviewTitle(edit, 'Original opening');
     const child = spawn(process.execPath, [
       cli,
       'preview',
@@ -89,25 +103,7 @@ test(
         throw new Error(diagnostics);
       }),
     ]);
-    const status = async () => {
-      const response = await fetch(statusUrl);
-      assert.equal(response.status, 200);
-      return response.json();
-    };
-    async function waitForStatus(
-      predicate: (state: Awaited<ReturnType<typeof status>>) => boolean,
-    ) {
-      const expires = Date.now() + 15_000;
-      for (;;) {
-        const state = await status();
-        if (predicate(state)) return state;
-        assert.ok(
-          Date.now() < expires,
-          JSON.stringify(state) + '\n' + diagnostics,
-        );
-        await delay(50);
-      }
-    }
+    const waitForStatus = statusPoller(statusUrl, () => diagnostics);
     const disconnected = await waitForStatus(
       (state) => state.buildStatus === 'succeeded',
     );
@@ -131,7 +127,7 @@ test(
     await page
       .locator('.brand img')
       .evaluate((image: HTMLImageElement) => image.decode());
-    const displayed = (state: Awaited<ReturnType<typeof status>>) =>
+    const displayed = (state: Awaited<ReturnType<typeof waitForStatus>>) =>
       state.viewers[0]?.displayedFrame;
     const initial = await waitForStatus(
       (state) =>
@@ -153,7 +149,7 @@ test(
         await gateEdit.promise;
       await route.continue();
     });
-    await write('The new opening');
+    await writePreviewTitle(edit, 'The new opening');
     const built = await waitForStatus(
       (state) =>
         state.buildStatus === 'succeeded' &&
@@ -201,6 +197,294 @@ test(
     assert.equal(layout.initialRowRetainedOffscreen, false);
     await page.close();
     await waitForStatus((state) => !state.viewerConnected);
+  },
+);
+
+test(
+  'Live Preview recovers repeated stuck cancellations in the same browser',
+  { timeout: 55_000 },
+  async (t) => {
+    await mkdir(fixtureDirectory, { recursive: true });
+    const directory = await mkdtemp(join(fixtureDirectory, 'live-recovery-'));
+    const file = join(directory, 'edit.video.ts');
+    const adapter = join(directory, 'adapter.mjs');
+    const stuck = join(directory, 'stuck');
+    const rejectRestart = join(directory, 'reject-restart');
+    await writePreviewTitle(file, 'Original');
+    await writeFile(
+      adapter,
+      `
+    import { spawn } from 'node:child_process';
+    import { existsSync, renameSync } from 'node:fs';
+    import { createInterface } from 'node:readline';
+    const stuck = ${JSON.stringify(stuck)};
+    if (existsSync(${JSON.stringify(rejectRestart)})) process.exit(1);
+    const worker = spawn(process.execPath, [${JSON.stringify(join(dirname(cli), 'live-adapter.js'))}, ...process.argv.slice(2)], { stdio: ['pipe', 'inherit', 'inherit'] });
+    let holding = false;
+    const lines = createInterface({ input: process.stdin });
+    lines.on('line', (line) => {
+      const { op } = JSON.parse(line);
+      if (!holding && op === 'evaluate' && existsSync(stuck)) {
+        renameSync(stuck, stuck + '.started');
+        holding = true;
+      }
+      if (!holding) worker.stdin.write(line + '\\n');
+    });
+    lines.on('close', () => worker.stdin.end());
+    worker.on('exit', (code) => process.exit(code ?? 1));
+  `,
+    );
+    const child = spawn(join(dirname(cli), 'opencut-live-preview'), [
+      process.execPath,
+      adapter,
+      JSON.stringify({
+        file,
+        watchFiles: [],
+        values: { json: true, 'no-open': true },
+        size: 128,
+        quality: 'fast',
+        processing: {},
+      }),
+    ]);
+    const exited = once(child, 'close');
+    const lines = createInterface({ input: child.stdout });
+    t.after(async () => {
+      child.stdin.end();
+      await exited;
+      lines.close();
+      await rm(directory, { recursive: true, force: true });
+    });
+    let stderr = '';
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
+    const { value } = await lines[Symbol.asyncIterator]().next();
+    assert.ok(value, stderr);
+    const { url, statusUrl } = JSON.parse(value);
+    const { OPENCUT_LIVE_BROWSER_PATH: executablePath } = process.env;
+    const browser = await chromium.launch(
+      executablePath ? { executablePath } : {},
+    );
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    await page.goto(url);
+    const until = statusPoller(statusUrl, () => stderr);
+    let displayed = (
+      await until((state) => state.viewers[0]?.displayedGeneration > 0)
+    ).viewers[0].displayedGeneration;
+    for (const episode of [1, 2, 3]) {
+      const oldImage = await page.locator(liveFrame).getAttribute('src');
+      await writeFile(stuck, '');
+      await writePreviewTitle(file, `Cancelled ${episode}`);
+      const limit = Date.now() + 5_000;
+      while (!(await stat(stuck + '.started').catch(() => undefined))) {
+        assert.ok(
+          Date.now() < limit,
+          'The test adapter did not start its stuck task.',
+        );
+        await delay(20);
+      }
+      await rm(stuck + '.started');
+      if (episode === 3) await writeFile(rejectRestart, '');
+      await writePreviewTitle(file, `Newest ${episode}`);
+      const recovering = await until(
+        (state) => state.adapterStatus === 'recovering',
+      );
+      assert.match(recovering.adapterError.message, /did not cancel its task/);
+      assert.equal(recovering.viewers[0].displayedGeneration, displayed);
+      assert.equal(await page.locator(liveFrame).getAttribute('src'), oldImage);
+      const next = await until((state) =>
+        episode === 3
+          ? state.adapterStatus === 'failed'
+          : state.adapterStatus === 'ready' &&
+            state.viewers[0]?.displayedGeneration > displayed,
+      );
+      assert.equal(next.sessionId, recovering.sessionId);
+      if (episode === 3) {
+        assert.equal(next.buildStatus, 'failed');
+        assert.match(next.adapterError.message, /could not recover/);
+        assert.equal(next.viewers[0].displayedGeneration, displayed);
+        assert.equal(
+          await page.locator(liveFrame).getAttribute('src'),
+          oldImage,
+        );
+      } else {
+        displayed = next.viewers[0].displayedGeneration;
+        assert.equal(next.latestSuccessfulBuildGeneration, displayed);
+        assert.equal(next.latestBuildSourceRevision, next.sourceRevision);
+        assert.equal(next.adapterError, null);
+        assert.notEqual(
+          await page.locator(liveFrame).getAttribute('src'),
+          oldImage,
+        );
+      }
+    }
+  },
+);
+
+test(
+  'preview record captures marked browser revisions and timeline animations',
+  { timeout: 45_000 },
+  async (t) => {
+    await mkdir(fixtureDirectory, { recursive: true });
+    const directory = await mkdtemp(join(fixtureDirectory, 'live-recording-'));
+    const file = join(directory, 'edit.video.ts');
+    const output = join(directory, 'walkthrough.mp4');
+    const write = (duration: number, card: boolean) =>
+      writeFile(
+        file,
+        'export default ' +
+          JSON.stringify({
+            canvas: { width: 128, height: 72, frameRate: 30 },
+            tracks: duration
+              ? [
+                  {
+                    id: 'titles',
+                    type: 'text',
+                    clips: [
+                      {
+                        id: 'opening',
+                        at: 0,
+                        duration: duration * 30,
+                        text: { content: 'Studio demo' },
+                      },
+                      ...(card
+                        ? [
+                            {
+                              id: 'card',
+                              at: duration * 30,
+                              duration: 150,
+                              text: { content: 'End card' },
+                            },
+                          ]
+                        : []),
+                    ],
+                  },
+                ]
+              : [],
+          }),
+      );
+    await write(0, false);
+    const child = spawn(process.execPath, [
+      cli,
+      'preview',
+      'record',
+      file,
+      '--output',
+      output,
+      '--json',
+    ]);
+    const exited = once(child, 'close');
+    const lines = createInterface({ input: child.stdout });
+    t.after(async () => {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+      await exited;
+      lines.close();
+      await rm(directory, { recursive: true, force: true });
+    });
+    let stderr = '';
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
+    const events = lines[Symbol.asyncIterator]();
+    async function event(expected: string) {
+      const { value } = await events.next();
+      assert.ok(value, stderr);
+      const result = JSON.parse(value);
+      assert.equal(result.event, expected, JSON.stringify(result));
+      return result;
+    }
+    const { statusUrl } = await event('preview-recording-started');
+    let previousGeneration = 0;
+    let previousPicture: string | undefined;
+    for (const [duration, card, holdSeconds] of [
+      [0, false, 0.3],
+      [55, true, 1.2],
+      [null, true, 0.3],
+      [30, false, 1.2],
+    ] as const) {
+      if (duration !== 0) {
+        await delay(250);
+        if (duration === null)
+          await appendFile(file, '\n// Keep the same picture.\n');
+        else await write(duration, card);
+      }
+      child.stdin.write(JSON.stringify({ holdSeconds }) + '\n');
+      const mark = await event('preview-revision-recorded');
+      assert.ok(mark.generation > previousGeneration);
+      previousGeneration = mark.generation;
+      const state = await (await fetch(statusUrl)).json();
+      assert.equal(state.viewers[0].displayedGeneration, mark.generation);
+      assert.equal(
+        state.viewers[0].displayedFrame?.frame,
+        duration === 0 ? undefined : 0,
+      );
+      const picture = state.viewers[0].displayedFrame?.evidence.mediaUrl;
+      if (duration === null) {
+        assert.equal(
+          picture,
+          previousPicture,
+          'The comment-only save reuses the frame.',
+        );
+        const snapshot: Snapshot = await (
+          await fetch(new URL('snapshot', statusUrl))
+        ).json();
+        assert.equal(
+          snapshot.lastGood?.generation,
+          mark.generation,
+          'The reused frame becomes the base for the next change.',
+        );
+      }
+      previousPicture = picture;
+      assert.equal(mark.frames, Math.round(holdSeconds * 30));
+    }
+    child.stdin.end();
+    const completed = await event('preview-recording-completed');
+    assert.equal(completed.marks, 4);
+    assert.equal(completed.frames, 90);
+    assert.equal((await exited)[0], 0, stderr);
+    const probe = await run('ffprobe', [
+      '-v',
+      'error',
+      '-show_streams',
+      '-show_format',
+      '-of',
+      'json',
+      output,
+    ]);
+    const { streams, format } = JSON.parse(probe.stdout);
+    assert.equal(streams.length, 1);
+    assert.deepEqual(
+      [
+        streams[0].width,
+        streams[0].height,
+        streams[0].r_frame_rate,
+        streams[0].nb_frames,
+        Number(format.duration),
+      ],
+      [1280, 800, '30/1', '90', 3],
+    );
+    const decode = await run('ffmpeg', [
+      '-v',
+      'error',
+      '-i',
+      output,
+      '-vf',
+      'crop=1100:200:20:590',
+      '-f',
+      'framemd5',
+      '-',
+    ]);
+    const hashes = decode.stdout
+      .split('\n')
+      .filter((line) => line.startsWith('0,'))
+      .map((line) => line.split(',').at(-1));
+    assert.notEqual(hashes[8], hashes[44]);
+    assert.notEqual(hashes[53], hashes[89]);
+    assert.ok(
+      new Set(hashes.slice(54, 70)).size > 4,
+      'Removal animates inside its recorded hold.',
+    );
   },
 );
 

@@ -56,6 +56,9 @@ importers:
       '@opencut/media':
         specifier: workspace:*
         version: link:../../packages/media
+      playwright-core:
+        specifier: 1.64.1
+        version: 1.64.1
 
   packages/core:
     dependencies:

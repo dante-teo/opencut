@@ -21,6 +21,8 @@ const volume = byId<HTMLInputElement>('volume');
 const zoom = byId<HTMLInputElement>('zoom');
 const connection = byId('connection');
 const clientId = crypto.randomUUID();
+const recording = new URLSearchParams(location.search).has('record');
+let recordingGeneration: number | undefined;
 
 type Display = {
   node: HTMLVideoElement | HTMLImageElement;
@@ -66,6 +68,14 @@ const timeline = new TimelineView(
     seek(frame, model, settled);
   },
 );
+if (recording) {
+  zoom.value = '0';
+  picture.dataset.recordViewer = clientId;
+  addEventListener('opencut-record-generation', (event) => {
+    recordingGeneration = (event as CustomEvent<number>).detail;
+    update();
+  });
+}
 timeline.zoom(Number(zoom.value));
 
 const controls = { 'Content-Type': 'application/json' };
@@ -122,6 +132,7 @@ function lease(
           display && actual
             ? { resource: display.media.resource, frame: actual.frame }
             : null,
+        empty: shown?.timeline.frameCount === 0,
       },
     }),
   };
@@ -148,6 +159,15 @@ function release(media: Media) {
 function sendPresence() {
   void lease([...own.keys()], [], true).catch(() => {});
 }
+function acknowledgeDisplay(version: Version) {
+  if (recording) {
+    picture.dataset.recordGeneration = String(version.generation);
+    picture.dataset.recordTime = String(
+      performance.timeOrigin + performance.now(),
+    );
+  }
+  sendPresence();
+}
 setInterval(sendPresence, 5_000);
 addEventListener('pagehide', (event) => {
   if (!event.persisted)
@@ -168,9 +188,11 @@ addEventListener('pagehide', (event) => {
 addEventListener('pageshow', sendPresence);
 
 function renderState() {
-  const pending = snapshot?.candidate ?? null;
+  const pending = recording ? null : (snapshot?.candidate ?? null);
   const model =
-    shown?.timeline ?? pending?.timeline ?? snapshot?.lastGood?.timeline;
+    shown?.timeline ??
+    pending?.timeline ??
+    (recording ? null : snapshot?.lastGood?.timeline);
   timeline.show(shown, pending);
   byId('project').textContent = model?.name ?? 'Live Preview';
   picture.dataset.pending = String(
@@ -217,6 +239,10 @@ function renderPosition(model: Timeline) {
 function preferred() {
   const candidate = snapshot?.candidate;
   const good = snapshot?.lastGood;
+  if (recording)
+    return candidate && candidate.generation === recordingGeneration
+      ? candidate
+      : shown;
   if (!shown && good?.full && candidate?.generation !== good.generation)
     return good;
   return (candidate?.revision ? candidate : null) ?? good ?? shown;
@@ -242,8 +268,8 @@ function update() {
   ) {
     shown = version;
     if (display) display.node.dataset.generation = String(version.generation);
-    sendPresence();
     renderState();
+    acknowledgeDisplay(version);
   }
   const current = isPlaybackDisplay(display) ? display.node : null;
   if (shown?.generation === version.generation && !target) {
@@ -348,8 +374,8 @@ function commit(version: Version, frame: number, next: Display | null) {
     delete next.node.dataset.staged;
   }
   dispose(previous);
-  sendPresence();
   renderState();
+  acknowledgeDisplay(version);
 }
 
 function stage<T extends HTMLVideoElement | HTMLImageElement>(node: T) {

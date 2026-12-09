@@ -3291,6 +3291,10 @@ test('dependency inspection reads nested graphic resources and known artifacts w
   );
   assert.equal(get('missing.wav').status, 'missing');
   assert.equal(get('missing.tsx').status, 'missing');
+  assert.deepEqual(result.summary, {
+    requiredInputs: { status: 'unavailable', unavailableCount: 2 },
+    historicalOutputs: { unavailableOrUnverifiedCount: 0 },
+  });
   assert.deepEqual(get('unknown.mp4').roles, ['unclassified']);
   assert.deepEqual(get('export.mp4').roles, ['export']);
   assert.equal(get('unknown.mp4').classification, 'unclassified');
@@ -3608,6 +3612,10 @@ test('report fingerprints follow unchanged copies and reject an overwritten expo
     '--render-report',
     reportPath,
   ).data;
+  assert.deepEqual(staleReport.summary, {
+    requiredInputs: { status: 'available', unavailableCount: 0 },
+    historicalOutputs: { unavailableOrUnverifiedCount: 1 },
+  });
   assert.ok(
     staleReport.diagnostics.some(
       (item: { code: string; reason: string }) =>
@@ -3635,6 +3643,7 @@ test('report fingerprints follow unchanged copies and reject an overwritten expo
     const rejectedPath = inspectReport(first);
     assert.equal(rejectedPath.status, 0, rejectedPath.stderr);
     const result = JSON.parse(rejectedPath.stdout);
+    assert.deepEqual(result.summary, staleReport.summary);
     const exportEntry = result.files.find(
       ({ resolvedPath }: { resolvedPath: string }) =>
         resolvedPath === exportPath,

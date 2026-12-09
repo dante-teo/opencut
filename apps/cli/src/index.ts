@@ -174,6 +174,7 @@ async function executeCommand(
         ...input,
       );
     case 'preview':
+    case 'preview record':
     case 'timeline inspect':
     case 'preview frame':
     case 'preview clip':

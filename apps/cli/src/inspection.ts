@@ -57,7 +57,11 @@ function printWatchStatus(
 }
 
 type InspectionCommand =
-  'preview' | 'timeline inspect' | 'preview frame' | 'preview clip';
+  | 'preview'
+  | 'preview record'
+  | 'timeline inspect'
+  | 'preview frame'
+  | 'preview clip';
 
 export async function runInspectionCommand(
   command: InspectionCommand,
@@ -75,6 +79,8 @@ export async function runInspectionCommand(
     if (!values.ui && (values['no-open'] || values['watch-file']))
       throw new UsageError('--no-open and --watch-file require --ui.');
     if (!values.watch) throw new UsageError(`Usage: ${commandUsage(command)}`);
+  }
+  if (command === 'preview' || command === 'preview record') {
     const maxDimension = Number(values.size ?? 640);
     if (
       !/^\d+$/.test(values.size ?? '640') ||
@@ -82,6 +88,19 @@ export async function runInspectionCommand(
       maxDimension > 1920
     )
       throw new UsageError('--size must be between 64 and 1920.');
+    if (command === 'preview record') {
+      const { runLiveRecording } = await import('./live-recording.js');
+      return withCommandCancellation((signal) =>
+        runLiveRecording(
+          file,
+          values,
+          maxDimension,
+          quality,
+          processing,
+          signal,
+        ),
+      );
+    }
     if (values.ui)
       return withCommandCancellation((signal) =>
         runLivePreview(file, values, maxDimension, quality, processing, signal),

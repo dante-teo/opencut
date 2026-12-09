@@ -96,7 +96,7 @@ The CLI and SDK use the same timeline evaluator and renderer.
 
 - **See exactly what changed.** Scrub the browser timeline with filmstrips and
   waveforms. Splits, trims, and clips moving after a cut animate on save.
-  [Live Preview](docs/CLI.md#live-preview)
+  [Live Preview](docs/CLI.md#live-preview) · [Record an editing walkthrough](docs/CLI.md#record-a-live-preview-walkthrough)
 - **Build motion graphics into the edit.** Layer React or SVG over footage and
   drive animations with keyframes or Anime.js.
   [Graphics guide](docs/GRAPHICS.md#animejs-motion-graphics)
