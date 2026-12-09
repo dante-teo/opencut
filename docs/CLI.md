@@ -1164,9 +1164,6 @@ Press Ctrl+C in the terminal to stop it.
 Click the timeline to seek, press Space to play or pause, and use the arrow
 keys to step one project frame. The timeline follows the authored track order
 and includes subtitles, transitions, and markers.
-When playback uses short windows, the player prepares the next window based
-on recent buffering time. Seeking or switching revisions cancels obsolete
-preparation.
 
 Video clips show frames sampled from their trimmed source range. Stills and
 freeze frames show a single source image. On audio tracks, waveforms show
@@ -1208,10 +1205,24 @@ working directory.
 
 `--size` sets the preview's longest side (64–1920, default 640).
 `--quality`, recipe processing options, and audio mix options apply to the
-browser preview. The player uses an exact project frame while paused, a short
-audio/video window for early playback, and progressively switches to the
-complete preview as it becomes available. Window boundaries can briefly buffer
-while the next file loads.
+browser preview.
+
+The player shows an exact project frame while paused. Playback can start with
+a short rendered window while the complete preview is being prepared. The
+player requests the next window as soon as the current one plays. When there
+is enough time left, an in-progress render of the complete preview gets a
+short chance to finish before rendering the next window. A seek can reuse a
+window from the same revision if it has at least five seconds left after the
+seek or reaches the end of the timeline. Seeking or switching revisions
+cancels obsolete preparation.
+
+Playback can still pause while an uncached window renders. If buffering
+frequently interrupts playback, try a smaller preview.
+
+```sh
+opencut preview edit.video.ts --watch --ui --size 480
+```
+
 Visible thumbnail and waveform decodes take priority over rendering the
 complete preview. Still frames and short playback windows remain available
 during clip decoding.
@@ -1704,11 +1715,24 @@ repeated exact samples on a synthetic VFR source with a one-shot decode
 for every request. Use the same Node, FFmpeg, power settings and
 machine for both runs.
 
-Use the existing browser benchmark mode to measure warm Live Preview edits
-and seeks. Set `OPENCUT_LIVE_CLI` to compare with another built checkout.
-The window playback browser test also reports click-to-first-frame time,
-presentation intervals across window joins and the largest audible dropout
-with full playback deliberately unavailable.
+After building the checkout, run the focused Live Preview playback checks.
+Set `OPENCUT_LIVE_BROWSER_PATH` to a local Chromium executable if you use a
+system browser.
+
+```sh
+cargo test --locked -p opencut-live-preview
+node --import tsx --test --test-name-pattern='^window playback' \
+  tests/integration/live-preview.browser.spec.ts
+```
+
+The native tests check cached-window eligibility, the wait for an active
+full render, and fallback when that wait expires. The Chromium test seeks
+into a cached window and delays the next window by four seconds. It measures
+time to the first frame, gaps between presented frames at joins, and the
+longest audio dropout. It also checks the handoff to the complete preview.
+
+Use the browser benchmark mode to measure warm Live Preview edits and
+seeks. Set `OPENCUT_LIVE_CLI` to compare with another built checkout.
 
 ```sh
 OPENCUT_LIVE_BENCHMARK=1 node --import tsx --test \

@@ -24,6 +24,8 @@ const CLIP_BURST_GRACE: Duration = Duration::from_millis(100);
 const LEASE: Duration = Duration::from_secs(120);
 const VIEWER_TIMEOUT: Duration = Duration::from_secs(15);
 const DELIVERY_LEASE: Duration = Duration::from_secs(30);
+const FULL_RENDER_GRACE: Duration = Duration::from_millis(2500);
+const MIN_WINDOW_LEAD_SECONDS: u64 = 5;
 const MAX_CLIENTS: usize = 16;
 const MAX_REVISIONS: usize = 6;
 const MAX_RESOURCES: usize = 192;
@@ -70,6 +72,7 @@ pub struct PreviewRequest {
     pub generation: u64,
     pub kind: Kind,
     pub frame: u64,
+    pub wait_for_full_ms: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -139,7 +142,15 @@ struct Pending {
     id: u64,
     generation: u64,
     key: Key,
+    full_deadline: Option<Instant>,
     answer: Answer<Media>,
+}
+
+impl Pending {
+    fn full_deadline(&self, full: &Key) -> Option<Instant> {
+        self.full_deadline
+            .filter(|_| self.key.revision == full.revision)
+    }
 }
 
 struct Client {
@@ -373,6 +384,11 @@ impl Session {
                 .dirty
                 .into_iter()
                 .chain([self.background_after])
+                .chain(
+                    self.queue
+                        .iter()
+                        .filter_map(|request| request.full_deadline),
+                )
                 .filter(|deadline| *deadline > now)
                 .min();
             let outcome = tokio::select! {
@@ -567,15 +583,31 @@ impl Session {
             if active.full_slot.is_some() && self.admission.clips_requested() {
                 return self.cancel().await;
             }
+            if let Job::Render(RenderJob::Full(full)) = &active.job {
+                let now = Instant::now();
+                if active.cancelled.is_none()
+                    && self.queue.iter().any(|request| {
+                        !request.answer.is_closed()
+                            && request
+                                .full_deadline(full)
+                                .is_some_and(|deadline| deadline <= now)
+                            && self.lookup(&request.key).is_none()
+                    })
+                {
+                    return self.cancel().await;
+                }
+            }
             return Ok(());
         }
         self.queue.retain(|request| !request.answer.is_closed());
         let mut index = 0;
         while index < self.queue.len() {
-            if self.lookup(&self.queue[index].key).is_some() {
+            let request = &self.queue[index];
+            let full = self.ready_full_key(request);
+            if full.is_some() || self.lookup(&request.key).is_some() {
                 let request = self.queue.remove(index);
                 let generation = request.generation;
-                self.deliver(request);
+                self.deliver(request, full);
                 self.presentable(generation);
             } else {
                 index += 1;
@@ -932,7 +964,7 @@ impl Session {
             Ok(Registration::Stored) => {
                 match render {
                     RenderJob::Interactive(request) => {
-                        self.deliver(request);
+                        self.deliver(request, None);
                         self.presentable(generation);
                     }
                     RenderJob::Warm(_) => self.presentable(generation),
@@ -1251,7 +1283,10 @@ impl Session {
     }
 
     async fn enqueue(&mut self, request: PreviewRequest, answer: Answer<Media>) -> io::Result<()> {
-        if request.protocol != PROTOCOL || request.kind == Kind::Full {
+        if request.protocol != PROTOCOL
+            || request.kind == Kind::Full
+            || (request.wait_for_full_ms.is_some() && request.kind != Kind::Window)
+        {
             reject(answer, 400, "Invalid preview request.");
             return Ok(());
         }
@@ -1275,7 +1310,8 @@ impl Session {
             reject(answer, 409, "That preview revision is no longer available.");
             return Ok(());
         };
-        let Some(key) = make_key(&revision.version, request.kind, request.frame) else {
+        let version = &revision.version;
+        let Some(requested_key) = make_key(version, request.kind, request.frame) else {
             reject(answer, 422, "Select a frame within the project.");
             return Ok(());
         };
@@ -1284,15 +1320,29 @@ impl Session {
                 candidate.generation == request.generation && candidate.full.is_none()
             })
         {
-            self.warm = make_key(&revision.version, Kind::Window, request.frame)
-                .filter(|window| self.lookup(window).is_none())
-                .map(|window| (request.generation, window));
+            self.warm = if self.cached_window(version, request.frame).is_none() {
+                make_key(version, Kind::Window, request.frame)
+                    .map(|window| (request.generation, window))
+            } else {
+                None
+            };
         }
+        let key = if request.kind == Kind::Window {
+            self.cached_window(version, request.frame)
+                .cloned()
+                .unwrap_or(requested_key)
+        } else {
+            requested_key
+        };
+        let now = Instant::now();
         let pending = Pending {
             client: request.client_id,
             id: request.request_id,
             generation: request.generation,
             key,
+            full_deadline: request
+                .wait_for_full_ms
+                .map(|ms| now + Duration::from_millis(ms).min(FULL_RENDER_GRACE)),
             answer,
         };
         self.queue.retain(|queued| queued.client != pending.client);
@@ -1306,12 +1356,19 @@ impl Session {
                     .map(|version| version.generation)
                     != Some(pending.generation)
         });
-        let cached = self.lookup(&pending.key).is_some();
+        let full = self.ready_full_key(&pending);
+        let cached = full.is_some() || self.lookup(&pending.key).is_some();
         let preempt = self
             .active
             .as_ref()
             .is_some_and(|active| match &active.job {
-                Job::Render(RenderJob::Full(_)) => !cached || self.warm.is_some(),
+                Job::Render(RenderJob::Full(full)) => {
+                    self.warm.is_some()
+                        || (!cached
+                            && pending
+                                .full_deadline(full)
+                                .is_none_or(|deadline| deadline <= now))
+                }
                 Job::Render(RenderJob::Warm(key)) => !cached && key != &pending.key,
                 Job::Render(RenderJob::Interactive(current)) => {
                     current.client == pending.client
@@ -1320,7 +1377,7 @@ impl Session {
                 _ => false,
             });
         if cached && !checking_candidate {
-            self.deliver(pending);
+            self.deliver(pending, full);
             self.presentable(request.generation);
         } else {
             self.queue.push(pending);
@@ -1331,8 +1388,35 @@ impl Session {
         Ok(())
     }
 
-    fn deliver(&mut self, request: Pending) {
-        let Some(media) = self.media(request.generation, request.id, &request.key) else {
+    fn cached_window(&self, version: &Version, frame: u64) -> Option<&Key> {
+        let revision = version.revision.as_ref()?;
+        let rate = &version.timeline.frame_rate;
+        // Leave enough playable material to prepare the next window. Near
+        // the end of the timeline, a window that reaches the end suffices.
+        let min_end = frame
+            .saturating_add((MIN_WINDOW_LEAD_SECONDS * rate.numerator).div_ceil(rate.denominator))
+            .min(version.timeline.frame_count);
+        self.cache
+            .keys()
+            .filter(|key| {
+                &key.revision == revision
+                    && key.kind == Kind::Window
+                    && key.start <= frame
+                    && key.end >= min_end
+            })
+            .max_by_key(|key| (key.end, key.start))
+    }
+
+    fn ready_full_key(&self, request: &Pending) -> Option<Key> {
+        request.full_deadline?;
+        let version = &self.revisions.get(&request.generation)?.version;
+        let key = make_key(version, Kind::Full, 0)?;
+        self.cache.contains_key(&key).then_some(key)
+    }
+
+    fn deliver(&mut self, request: Pending, full: Option<Key>) {
+        let key = full.as_ref().unwrap_or(&request.key);
+        let Some(media) = self.media(request.generation, request.id, key) else {
             reject(request.answer, 410, "Preview file expired.");
             return;
         };
@@ -1781,6 +1865,138 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn nearby_seeks_reuse_playback_with_enough_remaining_frames() {
+        let temp = tempfile::tempdir().unwrap();
+        let launch = Launch {
+            node: PathBuf::new(),
+            script: PathBuf::new(),
+            settings: String::new(),
+            directory: temp.path().into(),
+        };
+        let (mut session, _) = Session::new(launch, vec![], "test".into()).unwrap();
+        resolve_revision(&mut session, 1);
+        let original = make_key(&session.revisions[&1].version, Kind::Window, 0).unwrap();
+        finish_output(&mut session, 1, 1, RenderJob::Warm(original.clone()), 128);
+        let resource = session.lookup(&original).unwrap().0;
+        let client_id = "1111111111111111";
+
+        for (id, generation, kind, frame, reused) in [
+            (1, 1, Kind::Window, 60, true),
+            (2, 1, Kind::Window, 61, false),
+            (3, 1, Kind::Window, 120, false),
+            (4, 1, Kind::Frame, 40, false),
+            (5, 2, Kind::Window, 40, false),
+        ] {
+            if generation == 2 {
+                resolve_revision(&mut session, 2);
+            }
+            let (answer, mut received) = oneshot::channel();
+            session
+                .enqueue(
+                    PreviewRequest {
+                        protocol: PROTOCOL,
+                        client_id: client_id.into(),
+                        request_id: id,
+                        generation,
+                        kind,
+                        frame,
+                        wait_for_full_ms: None,
+                    },
+                    answer,
+                )
+                .await
+                .unwrap();
+            if reused {
+                let media = received.try_recv().unwrap().unwrap();
+                assert_eq!((media.start, media.end), (0, 210));
+                assert_eq!(media.resource, resource);
+                assert!(session.queue.is_empty());
+            } else {
+                let pending = session.queue.pop().unwrap();
+                assert_eq!(
+                    pending.key,
+                    make_key(&session.revisions[&generation].version, kind, frame).unwrap()
+                );
+            }
+            assert!(session.warm.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn playback_continuations_give_full_renders_bounded_time() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("reader.sh");
+        fs::write(&script, "exec /bin/cat >/dev/null\n").unwrap();
+        let launch = Launch {
+            node: "/bin/sh".into(),
+            script,
+            settings: String::new(),
+            directory: temp.path().into(),
+        };
+        let (mut session, _) = Session::new(launch, vec![], "test".into()).unwrap();
+        session.adapter = AdapterState::Running(Box::new(Adapter::start(&session.launch).unwrap()));
+        session.dirty = None;
+
+        for (generation, full_finishes) in [(1, true), (2, false)] {
+            resolve_revision(&mut session, generation);
+            session.dispatch().await.unwrap();
+            assert_eq!(session.active.as_ref().unwrap().job.op(), Op::Full);
+            let (answer, mut response) = oneshot::channel();
+            session
+                .enqueue(
+                    PreviewRequest {
+                        protocol: PROTOCOL,
+                        client_id: "1111111111111111".into(),
+                        request_id: generation,
+                        generation,
+                        kind: Kind::Window,
+                        frame: 210,
+                        wait_for_full_ms: Some(2500),
+                    },
+                    answer,
+                )
+                .await
+                .unwrap();
+            session.dispatch().await.unwrap();
+            assert!(session.active.as_ref().unwrap().cancelled.is_none());
+            assert!(matches!(
+                response.try_recv(),
+                Err(oneshot::error::TryRecvError::Empty)
+            ));
+
+            if full_finishes {
+                let active = session.active.take().unwrap();
+                let Job::Render(render) = active.job else {
+                    unreachable!();
+                };
+                finish_output(&mut session, active.id, generation, render, 128);
+                drop(active.full_slot);
+                session.dispatch().await.unwrap();
+                let playback = response.try_recv().unwrap().unwrap();
+                assert_eq!(
+                    (playback.kind, playback.start, playback.end),
+                    (Kind::Full, 0, 400)
+                );
+                assert_eq!(playback.request_id, generation);
+                assert!(session.active.is_none());
+            } else {
+                session.queue[0].full_deadline = Some(Instant::now());
+                session.dispatch().await.unwrap();
+                let active = session.active.take().unwrap();
+                assert!(active.cancelled.is_some());
+                session.discard(&active);
+                drop(active);
+                session.dispatch().await.unwrap();
+                assert_eq!(session.active.as_ref().unwrap().job.op(), Op::Window);
+            }
+        }
+        let AdapterState::Running(adapter) = session.adapter else {
+            unreachable!();
+        };
+        adapter.stop().await;
+    }
+
+    #[tokio::test]
     async fn full_playback_retries_after_release_without_interrupting_short_previews() {
         let temp = tempfile::tempdir().unwrap();
         let launch = Launch {
@@ -1850,6 +2066,7 @@ mod tests {
                         generation: 2,
                         kind,
                         frame: 20,
+                        wait_for_full_ms: None,
                     },
                     answer,
                 )

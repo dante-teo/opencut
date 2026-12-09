@@ -460,13 +460,17 @@ test(
     const fourth = gate();
     const requestedFourth = gate();
     t.after(fourth.open);
-    const requests: number[] = [];
+    const requests: { frame: number; waitForFullMs?: number }[] = [];
     const beforeBoundary: number[] = [];
+    let windowsOnly = true;
     await page.route('**/preview', async (route) => {
       const request = route.request().postDataJSON();
       if (request.kind === 'window') {
-        requests.push(request.frame);
-        if (request.frame === 209 || request.frame === 418) {
+        requests.push({
+          frame: request.frame,
+          waitForFullMs: request.waitForFullMs,
+        });
+        if (windowsOnly && (request.frame === 209 || request.frame === 418)) {
           const stillPlaying = await page.evaluate(() => {
             const node = document.querySelector<HTMLVideoElement>(
               'video[data-kind="window"]:not([data-staged])',
@@ -475,15 +479,56 @@ test(
           });
           if (stillPlaying) beforeBoundary.push(request.frame);
         }
-        if (request.frame === 627) {
+        // A warm first window can make recent latency a poor estimate for
+        // the next chunk, which may need to render more expensive footage.
+        if (windowsOnly && request.frame === 209) await delay(4_000);
+        if (windowsOnly && request.frame === 627) {
           requestedFourth.open();
           await fourth.promise;
+        }
+        if (windowsOnly) {
+          // Force this part of the test through the short-window fallback,
+          // including when the server has already finished the full file.
+          delete request.waitForFullMs;
+          await route.continue({ postData: request }).catch(() => {});
+          return;
         }
       }
       await route.continue().catch(() => {});
     });
     await page.goto(url);
-    await page.locator(liveFrame).waitFor();
+    const still = page.locator(liveFrame);
+    await still.waitFor();
+    const seed = await page.request.post(new URL('preview', url).href, {
+      headers: { Origin: new URL(url).origin },
+      data: {
+        protocol: 1,
+        clientId: '1111111111111111',
+        requestId: 1,
+        generation: Number(await still.getAttribute('data-generation')),
+        kind: 'window',
+        frame: 0,
+      },
+    });
+    assert.equal(seed.status(), 200);
+    const cached = (await seed.json()) as { resource: string; end: number };
+    assert.equal(cached.end, 209);
+    const audioClip = await page.locator('.audio-clip').boundingBox();
+    assert.ok(audioClip);
+    const seekFrame = 55;
+    await page.mouse.click(
+      audioClip.x + (audioClip.width * (seekFrame + 0.5)) / 740,
+      audioClip.y + audioClip.height / 2,
+    );
+    await page
+      .locator(liveFrame + '[data-frame="' + seekFrame + '"]')
+      .waitFor();
+    const initialWindow = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/preview') &&
+        response.request().postDataJSON()?.kind === 'window' &&
+        response.request().postDataJSON()?.frame === seekFrame,
+    );
     await page.evaluate(() => {
       const audio = new AudioContext({ sampleRate: 48_000 });
       const processor = audio.createScriptProcessor(512, 1, 1);
@@ -564,6 +609,10 @@ test(
       Object.assign(window, { windowPlaybackEvidence: plays });
     });
     await page.getByRole('button', { name: 'Play', exact: true }).click();
+    assert.equal(
+      (await (await initialWindow).json()).resource,
+      cached.resource,
+    );
     await page.waitForFunction(
       () => {
         const playing = document.querySelector<HTMLElement>(
@@ -592,11 +641,14 @@ test(
         ).windowPlaybackEvidence!,
     );
     assert.deepEqual(evidence.windows, [
-      { frame: 0, start: 0, end: 209 },
+      { frame: seekFrame, start: 0, end: 209 },
       { frame: 209, start: 180, end: 418 },
       { frame: 418, start: 389, end: 627 },
     ]);
-    assert.deepEqual(requests.slice(0, 3), [0, 209, 418]);
+    assert.deepEqual(
+      requests.slice(0, 3).map(({ frame }) => frame),
+      [seekFrame, 209, 418],
+    );
     assert.deepEqual(beforeBoundary, [209, 418]);
     assert.deepEqual(
       evidence.presentation.map(({ start }) => start),
@@ -635,6 +687,22 @@ test(
     await page.locator(liveFrame).waitFor();
     fourth.open();
     assert.equal(await page.locator(liveVideo).count(), 0);
+
+    // Keep the full file hidden in SSE so the next speculative request has
+    // to discover it through the server response and stage it at the join.
+    await page.waitForFunction(async () => {
+      const snapshot = (await (await fetch('snapshot')).json()) as Snapshot;
+      return Boolean(snapshot.lastGood?.full);
+    });
+    windowsOnly = false;
+    const continuationStart = requests.length;
+    await page.getByRole('button', { name: 'Play', exact: true }).click();
+    await page.locator(liveVideo + '[data-kind="full"]').waitFor();
+    assert.ok(
+      requests
+        .slice(continuationStart)
+        .some(({ waitForFullMs }) => waitForFullMs !== undefined),
+    );
   },
 );
 

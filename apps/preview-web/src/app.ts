@@ -27,6 +27,13 @@ type Display = {
   media: Media;
 };
 type PlaybackDisplay = Display & { node: HTMLVideoElement };
+
+function isPlaybackDisplay(
+  current: Display | null,
+): current is PlaybackDisplay {
+  return current?.node instanceof HTMLVideoElement;
+}
+
 type Lookahead = {
   owner: PlaybackDisplay;
   version: Version;
@@ -50,7 +57,7 @@ let seekTimer: number | undefined;
 let activeSeek = false;
 let lookahead: Lookahead | null = null;
 let failedLookahead: Display | null = null;
-let windowLatencyMs = 2400;
+const windowRenderBudgetMs = 4500;
 
 const timeline = new TimelineView(
   byId('timeline'),
@@ -238,8 +245,7 @@ function update() {
     sendPresence();
     renderState();
   }
-  const current =
-    display?.node instanceof HTMLVideoElement ? display.node : null;
+  const current = isPlaybackDisplay(display) ? display.node : null;
   if (shown?.generation === version.generation && !target) {
     if (!playing && !current) return;
     if (playing && current && !current.paused) return;
@@ -272,6 +278,7 @@ async function request(
   frame: number,
   kind: 'frame' | 'window',
   signal: AbortSignal,
+  waitForFullMs?: number,
 ) {
   const id = ++requestId;
   const response = await post(
@@ -283,6 +290,7 @@ async function request(
       generation: version.generation,
       kind,
       frame,
+      waitForFullMs,
     },
     signal,
   );
@@ -311,7 +319,7 @@ function targetFrame(version: Version) {
 
 function dispose(current: Display | null) {
   if (!current) return;
-  if (current.node instanceof HTMLVideoElement) {
+  if (isPlaybackDisplay(current)) {
     playbackListeners.get(current.node)?.abort();
     current.node.pause();
     current.node.removeAttribute('src');
@@ -466,14 +474,6 @@ async function startPlayback(video: HTMLVideoElement, signal?: AbortSignal) {
   }
 }
 
-function recordWindowLatency(started: number, media: Media) {
-  if (media.kind === 'window')
-    windowLatencyMs = Math.max(
-      performance.now() - started,
-      windowLatencyMs * 0.8,
-    );
-}
-
 function clearLookahead() {
   const current = lookahead;
   lookahead = null;
@@ -500,76 +500,82 @@ function promoteLookahead(current: Lookahead) {
   return true;
 }
 
-function prepareNextWindow(video: HTMLVideoElement, mediaTime: number) {
+function prepareNextWindow(video: HTMLVideoElement) {
+  const owner = display;
+  const version = shown;
   if (
-    !shown ||
+    !version ||
     !playing ||
     target ||
     task ||
     lookahead ||
     activeSeek ||
-    !display ||
-    display.node !== video ||
-    display === failedLookahead ||
-    preferred()?.generation !== shown.generation ||
-    display.media.kind !== 'window' ||
-    display.media.end >= shown.timeline.frameCount
+    !isPlaybackDisplay(owner) ||
+    owner.node !== video ||
+    owner === failedLookahead ||
+    preferred()?.generation !== version.generation ||
+    owner.media.kind !== 'window' ||
+    owner.media.end >= version.timeline.frameCount
   )
     return;
-  const { media } = display;
-  const { frameRate } = shown.timeline;
-  const remaining =
-    (seconds(media.end - media.start, frameRate) - mediaTime) * 1000;
-  const lead = Math.min(8000, Math.max(1250, windowLatencyMs * 1.25 + 250));
-  if (remaining > lead) return;
-  const current: Lookahead = {
-    owner: display as PlaybackDisplay,
-    version: shown,
-    frame: media.end,
+  // Start early because a cached window can be much quicker than its successor.
+  lookahead = {
+    owner,
+    version,
+    frame: owner.media.end,
     abort: new AbortController(),
     state: { kind: 'requesting' },
   };
-  lookahead = current;
+  const remainingSeconds =
+    seconds(owner.media.end - owner.media.start, version.timeline.frameRate) -
+    video.currentTime;
+  const waitForFullMs = Math.max(
+    0,
+    Math.floor(remainingSeconds * 1000) - windowRenderBudgetMs,
+  );
+  void loadNextWindow(lookahead, waitForFullMs);
+}
+
+async function loadNextWindow(current: Lookahead, waitForFullMs: number) {
+  const { owner, version, frame } = current;
+  const { frameRate } = version.timeline;
   const signal = AbortSignal.any([
     current.abort.signal,
     AbortSignal.timeout(20_000),
   ]);
-  const started = performance.now();
-  void (async () => {
-    try {
-      const next = await choosePlayback(current.version, current.frame, signal);
-      if (signal.aborted || current !== lookahead) {
-        release(next);
-        signal.throwIfAborted();
-        return;
-      }
-      const staged = stagePlayback(next);
-      current.state = { kind: 'buffering', next: staged };
-      await buffer(staged.node, next, current.frame, frameRate, signal, false);
+  try {
+    const next = await choosePlayback(version, frame, signal, waitForFullMs);
+    if (signal.aborted || current !== lookahead) {
+      release(next);
       signal.throwIfAborted();
-      recordWindowLatency(started, next);
-      current.state = { kind: 'ready', next: staged };
-      promoteLookahead(current);
-    } catch {
-      if (current !== lookahead) return;
-      clearLookahead();
-      failedLookahead = current.owner;
-      if (display === current.owner && video.ended && playing) {
-        target = { frame: current.frame, rate: frameRate };
-        update();
-      }
+      return;
     }
-  })();
+    const staged = stagePlayback(next);
+    current.state = { kind: 'buffering', next: staged };
+    await buffer(staged.node, next, frame, frameRate, signal, false);
+    signal.throwIfAborted();
+    current.state = { kind: 'ready', next: staged };
+    promoteLookahead(current);
+  } catch {
+    if (current !== lookahead) return;
+    clearLookahead();
+    failedLookahead = owner;
+    if (display === owner && owner.node.ended && playing) {
+      target = { frame, rate: frameRate };
+      update();
+    }
+  }
 }
 
 function stopAtCurrentFrame() {
-  if (display?.node instanceof HTMLVideoElement) display.node.pause();
+  if (isPlaybackDisplay(display)) display.node.pause();
 }
 
 async function choosePlayback(
   version: Version,
   frame: number,
   signal: AbortSignal,
+  waitForFullMs?: number,
 ) {
   const current =
     snapshot?.candidate?.generation === version.generation
@@ -592,7 +598,7 @@ async function choosePlayback(
         throw cause;
     }
   }
-  return request(version, frame, 'window', signal);
+  return request(version, frame, 'window', signal, waitForFullMs);
 }
 
 async function showPlayback(version: Version, signal: AbortSignal) {
@@ -603,13 +609,12 @@ async function showPlayback(version: Version, signal: AbortSignal) {
     if (
       attempt >= 2 ||
       !display ||
-      (display.node instanceof HTMLVideoElement && display.node.paused)
+      (isPlaybackDisplay(display) && display.node.paused)
     ) {
       stopAtCurrentFrame();
       message = 'Buffering…';
       renderState();
     }
-    const started = performance.now();
     const media = await choosePlayback(version, frame, signal);
     const next = stagePlayback(media);
     const video = next.node;
@@ -623,7 +628,6 @@ async function showPlayback(version: Version, signal: AbortSignal) {
     signal.addEventListener('abort', clearStaging, { once: true });
     try {
       await buffer(video, media, frame, rate, signal);
-      recordWindowLatency(started, media);
       const latest = targetFrame(version);
       if (!contains(media, latest)) continue;
       // Freeze the old video and audio before the final positioning and swap.
@@ -680,7 +684,7 @@ function watchPlayback(video: HTMLVideoElement) {
         sendPresence();
       }
     }
-    prepareNextWindow(video, mediaTime);
+    prepareNextWindow(video);
   };
   if (typeof video.requestVideoFrameCallback === 'function') {
     let callback: number;
@@ -781,7 +785,7 @@ function toggle() {
     !playing &&
     !target &&
     shown?.generation === preferred()?.generation &&
-    display?.node instanceof HTMLVideoElement &&
+    isPlaybackDisplay(display) &&
     contains(display.media, clamp(actual, model)) &&
     !display.node.ended;
   playing = !playing;
@@ -796,7 +800,7 @@ function toggle() {
       player.pause();
     }
   }
-  if (resumeExisting && display?.node instanceof HTMLVideoElement) {
+  if (resumeExisting && isPlaybackDisplay(display)) {
     void display.node.play().catch(() => {
       playing = false;
       message = 'Press Play to resume.';
@@ -825,7 +829,7 @@ zoom.addEventListener('input', () => {
   timeline.zoom(Number(zoom.value));
 });
 volume.addEventListener('input', () => {
-  if (display?.node instanceof HTMLVideoElement) {
+  if (isPlaybackDisplay(display)) {
     display.node.volume = Number(volume.value);
     display.node.muted = display.node.volume === 0;
   }
