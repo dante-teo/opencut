@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Edit and caption footage with a coding agent | OpenCut</title>
+    <meta
+      name="description"
+      content="Use Codex and OpenCut on Apple Silicon to trim existing footage, add captions, preview the TypeScript timeline, and export a vertical MP4."
+    />
+    <link
+      rel="canonical"
+      href="https://dante-teo.github.io/opencut/agent-edit/"
+    />
+    <link rel="icon" href="../assets/opencut-icon.png" />
+    <link rel="stylesheet" href="../assets/style.css" />
+  </head>
+  <body>
+    <header class="wrap nav">
+      <a class="brand" href="../"
+        ><img src="../assets/opencut-icon.png" alt="" /> OpenCut</a
+      >
+      <nav aria-label="Main">
+        <a href="../#install">Install</a>
+        <a href="./" aria-current="page">Tutorial</a>
+        <a href="https://github.com/dante-teo/opencut">GitHub</a>
+      </nav>
+    </header>
+    <main class="wrap guide">
+      <div>
+        <h1>Edit and caption<br />your first short</h1>
+        <p class="lead">
+          Use OpenCut and a coding agent such as Codex to turn an existing clip
+          into a captioned, vertical MP4.
+        </p>
+        <h2>1. Open the sample project</h2>
+        <p>
+          <a href="../#install">Install OpenCut</a> on an Apple Silicon Mac with
+          macOS 15 or later. Download the synthetic footage and the TypeScript
+          timeline into a fresh folder.
+        </p>
+        <pre><code>opencut_demo_dir=$(mktemp -d)
+cd "$opencut_demo_dir"
+curl -fLO https://dante-teo.github.io/opencut/agent-edit/source.mp4
+curl -fLO https://dante-teo.github.io/opencut/agent-edit/edit.video.ts</code></pre>
+        <p>
+          <a href="source.mp4" download>Source MP4</a> ·
+          <a href="edit.video.ts" download>TypeScript timeline</a>
+        </p>
+
+        <h2>2. Ask your agent for a revision</h2>
+        <p>
+          Open that folder in Codex or another coding agent that can run shell
+          commands. Give it this task:
+        </p>
+        <blockquote>
+          Run <code>opencut skills show</code>. Read
+          <code>edit.video.ts</code> and explain which two source ranges it
+          keeps. Shorten the first shot by half a second, move the second shot
+          and its caption earlier so the two shots still touch. Set the canvas
+          to end after the second shot, then validate the timeline and export
+          <code>revision.mp4</code>. Keep <code>source.mp4</code> intact.
+        </blockquote>
+        <p>
+          The supplied timeline takes seconds 1–5 and 6–10 from the source,
+          crops to 9:16, keeps the speech, and burns in two timed captions. To
+          see the edit update when your agent saves:
+        </p>
+        <pre><code>opencut preview edit.video.ts --watch --ui</code></pre>
+
+        <h2>3. Export and check the result</h2>
+        <p>
+          To reproduce the sample on this page, run these commands with the
+          original timeline. Use a new output path for a later revision.
+        </p>
+        <pre><code>opencut validate edit.video.ts
+opencut render edit.video.ts --output short.mp4
+opencut subtitles export edit.video.ts --output captions.srt</code></pre>
+        <p>
+          The original export is eight seconds, 540 × 960, at 24 fps, with AAC
+          audio. The optional SRT gives you the same two captions as a separate
+          file.
+        </p>
+      </div>
+      <aside class="result" aria-label="Rendered example">
+        <video
+          controls
+          playsinline
+          preload="none"
+          poster="poster.webp"
+          width="540"
+          height="960"
+        >
+          <source src="short.mp4" type="video/mp4" />
+          <a href="short.mp4">Watch the finished MP4</a>
+        </video>
+        <a href="short.mp4" download
+          >Download the finished MP4 <span aria-hidden="true">↓</span></a
+        >
+      </aside>
+    </main>
+    <footer class="wrap footer">
+      <a href="https://github.com/dante-teo/opencut">dante-teo/opencut</a>
+      <a
+        href="https://github.com/dante-teo/opencut/blob/main/docs/README.zh-CN.md"
+        lang="zh-Hans"
+        >简体中文</a
+      >
+      <a href="https://github.com/dante-teo/opencut/blob/main/LICENSE"
+        >MIT License</a
+      >
+    </footer>
+  </body>
+</html>

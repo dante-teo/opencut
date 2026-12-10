@@ -38,7 +38,8 @@ opencut render opening-card.video.ts -o final.mp4
 
 ## Install the agent skill in a project
 
-Agents can read the bundled `video-editor` skill from any directory with
+The [public video editing skill](../skills/video-editor/SKILL.md) is the source
+of the bundled instructions. Agents can read the bundled `video-editor` skill from any directory with
 `opencut skills show`. Use `opencut skills show --reference references/cli.md`
 to read the bundled CLI guide. Both commands work offline.
 
