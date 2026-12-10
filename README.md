@@ -4,13 +4,13 @@
 
 # OpenCut
 
-[简体中文](docs/README.zh-CN.md) · [Quick start](#quick-start) · [Examples](#examples) · [CLI reference](docs/CLI.md)
+[Website](https://dante-teo.github.io/opencut/) · [简体中文](docs/README.zh-CN.md) · [Quick start](#quick-start) · [Examples](#examples) · [CLI reference](docs/CLI.md)
 
 **Edit video in TypeScript. See the cut change as you save.**
 
 </div>
 
-OpenCut is a local, open-source video editor and renderer. Cut footage, mix
+OpenCut is an open-source video editing CLI for coding agents. Cut footage, mix
 audio, add captions, and build motion graphics in a `.video.ts` file you can
 review in Git. Edit it yourself or work with a coding agent, then preview the
 timeline in your browser and export an MP4 from the terminal.
@@ -121,6 +121,7 @@ definition and review the changes in Git.
 
 ## Examples
 
+- [Agent-assisted short](https://dante-teo.github.io/opencut/agent-edit/) trims synthetic footage, preserves speech, adds captions, and exports a vertical MP4.
 - [Opening card](examples/video/opening-card.video.ts) pairs an animated title with a Chinese subtitle and needs no source footage.
 - [Showcase](examples/video/showcase.video.ts) brings footage, audio, and captions together with the repository’s synthetic media. Follow the [showcase setup](docs/VIDEO_DEFINITIONS.md#run-the-example).
 - [Batch shorts](examples/video/short-batch.video.ts) generates multiple aspect ratios from one edit using a [variant manifest](examples/video/short-batch.variants.json).

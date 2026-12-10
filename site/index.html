@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OpenCut | TypeScript video editing CLI for coding agents</title>
+    <meta
+      name="description"
+      content="OpenCut is an open-source video editing CLI for coding agents. Edit existing footage in TypeScript, preview changes in your browser, and export MP4 locally on Apple Silicon."
+    />
+    <link rel="canonical" href="https://dante-teo.github.io/opencut/" />
+    <link rel="icon" href="assets/opencut-icon.png" />
+    <link rel="stylesheet" href="assets/style.css" />
+  </head>
+  <body>
+    <header class="wrap nav">
+      <a class="brand" href="./"
+        ><img src="assets/opencut-icon.png" alt="" /> OpenCut</a
+      >
+      <nav aria-label="Main">
+        <a href="#install">Install</a>
+        <a href="agent-edit/">Tutorial</a>
+        <a href="https://github.com/dante-teo/opencut">GitHub</a>
+      </nav>
+    </header>
+    <main class="wrap">
+      <section class="hero">
+        <h1>Edit video<br />in TypeScript.</h1>
+        <p class="lead">
+          OpenCut is an open-source video editing CLI for coding agents. Cut
+          existing footage in a <code>.video.ts</code> file, preview changes in
+          your browser, and export MP4 locally.
+        </p>
+        <p class="actions">
+          <a class="button" href="#install">Install OpenCut</a>
+          <a class="secondary" href="agent-edit/"
+            >Try a guided edit <span aria-hidden="true">→</span></a
+          >
+        </p>
+        <figure class="demo">
+          <a href="assets/live-preview-demo.webp">
+            <img
+              src="assets/live-preview-still.webp"
+              alt="OpenCut Live Preview with a video player and a multitrack timeline showing footage, audio waveforms, and captions"
+              width="1120"
+              height="630"
+              fetchpriority="high"
+            />
+          </a>
+          <figcaption>
+            <a href="assets/live-preview-demo.webp"
+              >Watch Live Preview update as an edit is saved
+              <span aria-hidden="true">→</span></a
+            >
+          </figcaption>
+        </figure>
+      </section>
+      <section class="detail" id="install">
+        <div>
+          <h2>Install on Mac</h2>
+          <p>
+            Requires Apple Silicon and macOS 15 or later. Homebrew installs the
+            CLI and its runtime dependencies.
+          </p>
+          <p>
+            <a
+              href="https://github.com/dante-teo/opencut/blob/main/docs/INSTALL.md"
+              >Installation guide</a
+            >
+            ·
+            <a href="https://github.com/dante-teo/opencut/releases/latest"
+              >Latest release</a
+            >
+          </p>
+        </div>
+        <div>
+          <pre><code>brew install dante-teo/tap/opencut
+opencut doctor --json --compact
+opencut skills show</code></pre>
+          <p class="small">
+            The last command reads the bundled editing instructions. For a first
+            export, <a href="agent-edit/">try the sample project</a>.
+          </p>
+        </div>
+      </section>
+      <section class="detail">
+        <div>
+          <h2>Work with an agent</h2>
+          <p>
+            Ask your coding agent to trim a clip, adjust captions, or export
+            another version. It can edit the same file you review in Git.
+          </p>
+        </div>
+        <ul class="links">
+          <li>
+            <a
+              href="https://github.com/dante-teo/opencut/blob/main/skills/video-editor/SKILL.md"
+              >Video editing skill</a
+            >
+          </li>
+          <li>
+            <a href="https://github.com/dante-teo/opencut/blob/main/docs/CLI.md"
+              >CLI command reference</a
+            >
+          </li>
+          <li>
+            <a
+              href="https://github.com/dante-teo/opencut/blob/main/docs/VIDEO_DEFINITIONS.md"
+              >TypeScript timeline reference</a
+            >
+          </li>
+        </ul>
+      </section>
+    </main>
+    <footer class="wrap footer">
+      <a href="https://github.com/dante-teo/opencut">dante-teo/opencut</a>
+      <a
+        href="https://github.com/dante-teo/opencut/blob/main/docs/README.zh-CN.md"
+        lang="zh-Hans"
+        >简体中文</a
+      >
+      <a href="https://github.com/dante-teo/opencut/blob/main/LICENSE"
+        >MIT License</a
+      >
+      <a href="sitemap.xml">Sitemap</a>
+    </footer>
+  </body>
+</html>
