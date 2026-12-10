@@ -51,6 +51,19 @@ export async function renderAudioFile(
   await accountRenderFile(output);
 }
 
+export function aacEncoderArguments(options: RenderControls) {
+  return [
+    '-c:a',
+    'aac',
+    '-b:a',
+    (options.audioBitrateKbps ?? 192) + 'k',
+    '-ar',
+    String(options.audioSampleRate ?? 48000),
+    '-ac',
+    String(options.audioChannels ?? 2),
+  ];
+}
+
 type Target = AudioMixReport['target'];
 
 function normalizationOptions(target: Target) {
@@ -202,7 +215,6 @@ export async function masterAudioMix(
   const { signal } = options;
   const rate = options.audioSampleRate ?? 48000;
   const channels = options.audioChannels ?? 2;
-  const bitrate = options.audioBitrateKbps ?? 192;
   const delivery = settings ?? { preset: 'web' };
   const defaults = deliveryTargets[delivery.preset];
   const target = {
@@ -269,14 +281,7 @@ export async function masterAudioMix(
         filter,
         '-map_metadata',
         '-1',
-        '-c:a',
-        'aac',
-        '-b:a',
-        `${bitrate}k`,
-        '-ar',
-        String(rate),
-        '-ac',
-        String(channels),
+        ...aacEncoderArguments(options),
       ],
       path,
       signal,

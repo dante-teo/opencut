@@ -185,6 +185,52 @@ report with `ok: false` on stdout. Rendering writes
 `SOURCE_PICTURE_COVERAGE_FAILED` and `sourceCoverage` to stderr before
 encoding. Unverified checks include a reason and allow delivery to proceed.
 
+## Copy an approved audio mix
+
+Use `--audio-from` when you have an approved mix and need to render fresh
+picture. This example uses a 1080p30 review to supply AAC for a vertical
+4K60 HEVC master. You can use the approved MP4 even if its original render
+report is unavailable.
+
+```sh
+opencut render plan master.video.ts --audio-from approved-review.mp4 \
+  --width 2160 --height 3840 --fps 60 --codec hevc -o master.mp4 --json
+opencut render master.video.ts --audio-from approved-review.mp4 \
+  --width 2160 --height 3840 --fps 60 --codec hevc -o master.mp4 --json
+opencut verify export master.mp4 --against approved-review.mp4 \
+  --render-report master.mp4.render.json --expect-fps 60 \
+  --audio-master approved-review.mp4 --output master-verification --json
+```
+
+The approved MP4 must contain one AAC track in mono or stereo at 44.1 or
+48 kHz. OpenCut uses the approved track's sample rate and channel count.
+If you specify `--audio-rate` or `--audio-channels`, they must match. The
+audio must start at zero and match the delivery duration, including when
+the picture frame rate changes.
+
+Both render commands run preflight. OpenCut reproduces the timeline mix
+as a temporary AAC file and compares its packets and timing before picture
+encoding. Use the same timeline mix settings and any nondefault
+`--audio-bitrate` from the approved render. Different AAC encoder versions
+can prevent an exact match. Recipes that affect the mix must already be
+cached. For example, an uncached picture recipe on muted footage can be
+built during the render when that footage contributes no audio to the mix.
+
+When preflight succeeds, the JSON plan sets `audioReuse.status` to `eligible`
+and includes `audioReuse.comparison`. A blocked copy returns status 1 with
+`ok: false` and `audioReuse.reason`. For `render --json`, a failed audio
+preflight reports `AUDIO_REUSE_PREFLIGHT_FAILED`. The render plan includes
+the full approved MP4 size in `storage.components.approvedAudioSnapshot`
+and lists the `approved-audio-snapshot` stage.
+
+After muxing, OpenCut compares packet payloads, presentation and decode
+timestamps, packet durations, and decoder trim. A failed copy stops
+publication. The delivery report records `audioReuse.approvedMaster`,
+`audioReuse.content`, `audioReuse.timing`, and `audioReuse.passed`.
+Its `outputFingerprint` identifies the muxed master. The verification
+command above reports exact audio under `checks.aacPayload` and
+`checks.aacTiming`. [Post-export verification](#post-export-verification)
+
 ## Read-only render plan
 
 ```sh

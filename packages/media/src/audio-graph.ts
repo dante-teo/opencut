@@ -63,6 +63,14 @@ export function planAudioSamples({
   return (clip) => byClip.get(clip)!;
 }
 
+export function hasAudibleSamples(
+  clip: AudioRenderClip,
+  samples: AudioSampleLookup,
+) {
+  const { timelineStart, timelineEnd } = samples(clip);
+  return !clip.muted && clip.volume > 0 && timelineEnd > timelineStart;
+}
+
 const centeredMono = 'pan=stereo|c0=0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1';
 
 /** Check a bounded source excerpt for sustained loss when summing two channels. */
@@ -395,13 +403,13 @@ export async function buildAudioGraph(
       throw new MediaError(
         `Clip '${last.clipId}' source out exceeds the current audio duration or its duration is unknown. Re-import the media and trim to a known audio range.`,
       );
+    if (!run.some((clip) => hasAudibleSamples(clip, windows))) continue;
     const pieces = run
       .map((clip) => {
         const { timelineStart: start, timelineEnd: end } = windows(clip);
         return { clip, start, end };
       })
       .filter(({ start, end }) => end > start);
-    if (!pieces.some(({ clip }) => !clip.muted && clip.volume > 0)) continue;
 
     const start = pieces[0]!.start;
     const count =

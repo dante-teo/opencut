@@ -77,6 +77,28 @@ export async function compareAudioPackets(
   return { approvedMaster: approved, ...result };
 }
 
+export function audioPacketMismatch(comparison: AudioPacketComparison) {
+  const track = comparison.tracks[0];
+  if (!track || track.expectedPackets === 0)
+    return 'The approved source has no readable audio packets.';
+  if (track.expectedPackets !== track.actualPackets)
+    return 'The approved audio packet count differs from the comparison track.';
+  if (!track.content.passed)
+    return (
+      'AAC packet payloads differ at packet ' +
+      (track.content.firstMismatch?.packet ?? 'unknown') +
+      '.'
+    );
+  const timing = track.timing?.firstMismatch;
+  return timing
+    ? 'AAC timing differs at packet ' +
+        timing.packet +
+        ' (' +
+        timing.field +
+        ').'
+    : 'Exact AAC timing could not be verified.';
+}
+
 export interface ExportFrameSample {
   frame: number;
   previewFrame: number;

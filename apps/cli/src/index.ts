@@ -148,6 +148,10 @@ async function executeCommand(
           values.preflight ||
           values.fallback)
       ) {
+        if (values['audio-from'] !== undefined)
+          throw new UsageError(
+            '--audio-from is for a full render. Use render plan to check it before exporting.',
+          );
         const { runPictureRevision } = await import('./revision.js');
         return runPictureRevision(...input);
       }

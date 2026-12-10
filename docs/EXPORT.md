@@ -65,6 +65,12 @@ with the intended export options to check composition and delivery specs,
 shot cadence, cache reuse, required encoders, available scratch space, and
 collisions with an existing MP4 or delivery report.
 
+When the picture needs a full render and the dialogue and music are already
+approved, pass `--audio-from approved-review.mp4` to both `render plan` and
+`render` alongside the desired picture settings. OpenCut checks that the mix
+matches before encoding picture and verifies the copied AAC before publishing
+the master. [Copy an approved audio mix](CLI.md#copy-an-approved-audio-mix)
+
 During rendering, the CLI reports the current stage, elapsed
 time, and time since the last reported progress. It reports **Ready** after
 verification and publication.

@@ -13,7 +13,9 @@ import type { RenderControls } from '@opencut/media';
 import { authoredInputs, checkpointRender } from './video-build.js';
 import { withDefaultVideoCacheRetention } from './video-cache-retention.js';
 import { withRenderSources } from './render-sources.js';
+import { compiledExecutionPlan } from './video-compiler.js';
 import type { CompiledVideo } from './video-compiler.js';
+import type { VerifiedAudioSource } from './video-audio-reuse.js';
 import type { VideoProcessingOptions } from './video-processing.js';
 import { compileVideo } from './video-files.js';
 import type { VideoBuild, VideoCompileOptions } from './video-files.js';
@@ -52,7 +54,7 @@ export type VideoRenderOptions = Omit<
   revisionEvidence?: boolean | 'best-effort' | undefined;
   publishOutput?: PublishVideoDelivery | undefined;
   pictureFrom?: VideoTimelineOptions['pictureFrom'] | undefined;
-  audioFrom?: VideoTimelineOptions['audioFrom'] | undefined;
+  audioFrom?: VerifiedAudioSource | undefined;
 };
 
 export type CompiledVideoRenderOptions = Omit<
@@ -132,6 +134,11 @@ async function executeCompiledRender(
 ) {
   const { onProgress, signal, overwrite, ...settings } = options;
   video = await video.forQuality(quality, !burnSubtitles, signal, true);
+  const checkTimeline = audioFrom?.checkTimeline;
+  const checkAudioTimeline =
+    checkTimeline &&
+    checkTimeline.bind(undefined, video, await compiledExecutionPlan(video));
+  checkAudioTimeline?.();
   const sourceCoverage = await inspectVideoSourceCoverage(video, {
     ...settings,
     signal,
@@ -355,6 +362,7 @@ async function executeCompiledRender(
             publishOutput: (result, publish) => {
               const publishChecked = () => {
                 checkSources();
+                checkAudioTimeline?.();
                 return publish();
               };
               return publishOutput

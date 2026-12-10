@@ -13,6 +13,7 @@ import {
   inspectVideoSourceCoverage,
   isVideoDefinitionPath,
   planVideoRender,
+  preflightVideoAudioReuse,
   renderCompiledVideo,
   withVideoDeliveryReport,
 } from '@opencut/core/video';
@@ -124,6 +125,7 @@ async function executeVideoCommand(
     output,
     'picture-cache': pictureCacheDirectory,
     'picture-version': pictureVersion,
+    'audio-from': approvedAudio,
   } = values;
   await withCommandCancellation(async (signal) => {
     const params = await readParams(values.params, signal);
@@ -183,6 +185,7 @@ async function executeVideoCommand(
           pictureCacheDirectory,
           pictureVersion,
           scratchBudgetBytes,
+          approvedAudio,
           sourceSamples: values['source-samples'],
           skipEncoderProbe: values['skip-encoder-probe'],
         }),
@@ -191,7 +194,7 @@ async function executeVideoCommand(
       if (!plan.ok) process.exitCode = 1;
       return;
     }
-    const video = await loadVideo(file, {
+    const compileOptions = {
       signal,
       params,
       preview: controls.burnSubtitles === false,
@@ -200,7 +203,20 @@ async function executeVideoCommand(
       processing,
       audioMixEdit,
       musicSelection,
-    });
+    };
+    let approvedAudioOptions:
+      Awaited<ReturnType<typeof preflightVideoAudioReuse>> | undefined;
+    if (approvedAudio !== undefined) {
+      await checkDeliveryReportDestination(output!, controls.overwrite);
+      approvedAudioOptions = await withDefinitionConsole(() =>
+        preflightVideoAudioReuse(file, output!, approvedAudio, compileOptions, {
+          ...controls,
+          ...mixControls,
+          signal,
+        }),
+      );
+    }
+    const video = await loadVideo(file, compileOptions);
     const beauty = beautyReports(video.recipes);
     if (command === 'mix analyze') {
       const report = await analyzeVideoMix(video, {
@@ -291,6 +307,7 @@ async function executeVideoCommand(
             pictureCacheDirectory,
             pictureVersion,
             ...mixControls,
+            ...approvedAudioOptions,
             signal,
             ...(onProgress && { onProgress }),
           });
@@ -335,6 +352,10 @@ async function executeVideoCommand(
               `  Previous deliveries: ${candidate.previouslyUsedIn.join(', ')}`,
             );
         }
+        if (result.audioReuse)
+          console.log(
+            'Verified audio copy from ' + result.audioReuse.approvedMaster,
+          );
         if (result.audioMix) {
           const { integratedLufs, truePeakDbtp } = result.audioMix.output;
           console.log(

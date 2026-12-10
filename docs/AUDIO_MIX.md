@@ -109,6 +109,10 @@ console.log(report.automation, rendered.audioMix?.output);
 
 Pass `audioMixEdit` to `compileVideo` or `renderVideo` for the same JSON override. Set `audioComparison: 'before'` on analysis, render or clip preview for A/B playback.
 
+Once the mix is approved, you can carry its exact AAC into a new master
+with different picture settings. Use the approved MP4 and the same mix
+settings for preflight. [Copy an approved audio mix](CLI.md#copy-an-approved-audio-mix)
+
 For a delivery that intentionally changes the mix, use `verify export
 --audio-checks` on the finished MP4. Declare the ranges that should be silent
 and the dialogue or effects that should still be audible at specific

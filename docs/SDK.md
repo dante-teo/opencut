@@ -381,6 +381,11 @@ compute a structural plan with `encoderReadiness: "not-checked"`. A blocked save
 returns `ok: false`. See the [CLI render plan](CLI.md#read-only-render-plan)
 for the report fields.
 
+Pass `approvedAudio: 'approved-review.mp4'` to `planVideoRender` to check
+whether the approved AAC matches the timeline mix on the requested delivery
+clock. The plan reports its decision in `audioReuse`. Use `render --audio-from`
+to deliver the verified copy. [Approved audio workflow](CLI.md#copy-an-approved-audio-mix)
+
 ## Recovery and portable projects
 
 ```ts

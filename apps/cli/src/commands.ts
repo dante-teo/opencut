@@ -24,6 +24,7 @@ const optionTypes = {
     'picture-workers',
     'picture-version',
     'picture-from',
+    'audio-from',
   ]),
   'source-samples': { type: 'boolean' },
   'skip-encoder-probe': { type: 'boolean' },
@@ -171,11 +172,11 @@ const commands = {
     `${definition} ${position} [--metadata-only] [--recipe-cache <directory>] ${qualityOption} ${params}`,
   ),
   render: command(
-    `${definition} --output <new.mp4> [--scratch-budget-bytes <bytes>] [--picture-cache <directory> [--picture-version <save|id>] [--picture-workers <1..4>]] [--retry-source-change] [--revision-evidence] [--picture-from <baseline.mp4> [--render-report <report.json> | --render-report-dir <directory> ...] [--preflight | --fallback]] ${qualityOption} ${mixUsage} ${params}`,
+    `${definition} --output <new.mp4> [--scratch-budget-bytes <bytes>] [--picture-cache <directory> [--picture-version <save|id>] [--picture-workers <1..4>]] [--retry-source-change] [--revision-evidence] [--audio-from <approved.mp4> | --picture-from <baseline.mp4> [--render-report <report.json> | --render-report-dir <directory> ...] [--preflight | --fallback]] ${qualityOption} ${mixUsage} ${params}`,
     deliveryOptions,
   ),
   'render plan': command(
-    `${definition} --output <delivery.mp4> [--scratch-budget-bytes <bytes>] [--picture-cache <directory> [--picture-version <save|id>] [--picture-workers <1..4>]] [--source-samples] [--skip-encoder-probe] ${qualityOption} ${mixUsage} ${params}`,
+    `${definition} --output <delivery.mp4> [--audio-from <approved.mp4>] [--scratch-budget-bytes <bytes>] [--picture-cache <directory> [--picture-version <save|id>] [--picture-workers <1..4>]] [--source-samples] [--skip-encoder-probe] ${qualityOption} ${mixUsage} ${params}`,
     deliveryOptions,
   ),
   batch: command(

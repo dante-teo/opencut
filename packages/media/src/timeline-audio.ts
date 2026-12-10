@@ -1,10 +1,18 @@
+import { join } from 'node:path';
+import { aacEncoderArguments, renderAudioFile } from './audio-mastering.js';
+import { probeMedia } from './probe.js';
 import {
   audioSampleAtFrame,
   buildAudioGraph,
   centeredChannelWarnings,
+  groupAudioRuns,
+  hasAudibleSamples,
   planAudioSamples,
 } from './audio-graph.js';
-import { prepareMusicComparison } from './music-comparison.js';
+import {
+  prepareMusicComparison,
+  selectedMusicClips,
+} from './music-comparison.js';
 import { prepareProfessionalMix } from './professional-mix.js';
 import { renderProgress } from './render-progress.js';
 import type { VideoTimelineOptions } from './render.js';
@@ -14,18 +22,16 @@ type AudioInputs = Pick<
   'filters' | 'readSource' | 'openInput'
 >;
 
+interface AudioWindow {
+  startFrame: number;
+  endFrame: number;
+  outputFrameCount: number;
+}
+
 /** Prepare a mastered audio input or append the live mix to the delivery filters. */
 export async function prepareTimelineAudio(
   options: VideoTimelineOptions,
-  {
-    startFrame,
-    endFrame,
-    outputFrameCount,
-  }: {
-    startFrame: number;
-    endFrame: number;
-    outputFrameCount: number;
-  },
+  { startFrame, endFrame, outputFrameCount }: AudioWindow,
   {
     scratch,
     warnings,
@@ -110,4 +116,69 @@ export async function prepareTimelineAudio(
     },
   );
   return { musicLoudness: music.musicLoudness };
+}
+
+/** Keep whole tempo runs when any piece can affect the mix. */
+export function audioReuseDependencies(
+  options: Pick<
+    VideoTimelineOptions,
+    'audioClips' | 'frameRate' | 'musicComparison'
+  >,
+) {
+  const { audioClips = [], musicComparison } = options;
+  const selected = selectedMusicClips(audioClips, musicComparison);
+  const samples = planAudioSamples({ ...options, audioClips: selected });
+  // Professional mastering may split a run for analysis, but still depends on
+  // the source and boundaries of all pieces in its contiguous tempo window.
+  const runs = groupAudioRuns(selected, () => true).filter((run) =>
+    run.some((clip) => hasAudibleSamples(clip, samples)),
+  );
+  // Matching measures every candidate, including tracks outside the final mix.
+  const candidates = new Set(
+    musicComparison?.matchLoudness ? musicComparison.candidates : [],
+  );
+  const loudnessClips = audioClips.filter(({ trackId }) =>
+    candidates.has(trackId ?? ''),
+  );
+  return { runs, loudnessClips };
+}
+
+/** Reproduce the mix in an audio-only MP4 with the same mux step as delivery. */
+export async function renderTimelineAudioReference(
+  options: VideoTimelineOptions,
+  window: AudioWindow,
+  openScratch: () => Promise<string>,
+) {
+  const inputs: string[] = [];
+  const filters: string[] = [];
+  let input = 0;
+  const { mastered } = await prepareTimelineAudio(options, window, {
+    scratch: openScratch,
+    filters,
+    warnings: [],
+    async readSource({ path }) {
+      return (
+        options.sourceMetadata?.get(path) ?? probeMedia(path, options.signal)
+      );
+    },
+    openInput(_clip, path) {
+      inputs.push('-threads', '1', '-i', path);
+      return input++;
+    },
+  });
+  const args = mastered
+    ? ['-i', mastered.path, '-map', '0:a:0', '-c:a', 'copy']
+    : [
+        ...inputs,
+        '-filter_complex_threads',
+        '1',
+        '-filter_complex',
+        filters.join(';'),
+        '-map',
+        '[audio]',
+        ...aacEncoderArguments(options),
+      ];
+  const reference = join(await openScratch(), 'reference.m4a');
+  await renderAudioFile([...args, '-f', 'mp4'], reference, options.signal);
+  return reference;
 }

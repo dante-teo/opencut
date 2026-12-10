@@ -12,12 +12,19 @@ import {
   runPictureCommand,
   useRustPicture,
 } from './picture-backend.js';
-import { compareAudioPackets } from './export-verification.js';
+import {
+  audioPacketMismatch,
+  compareAudioPackets,
+} from './export-verification.js';
 import { verifyStagedDelivery } from './delivery-verification.js';
 import { prepareProfessionalMix } from './professional-mix.js';
 import type { AudioMixCache } from './professional-mix.js';
+import { aacEncoderArguments } from './audio-mastering.js';
 import type { AudioMixReport } from './audio-mastering.js';
-import { prepareTimelineAudio } from './timeline-audio.js';
+import {
+  prepareTimelineAudio,
+  renderTimelineAudioReference,
+} from './timeline-audio.js';
 import { audioSampleAtFrame } from './audio-graph.js';
 import type { AudioRenderClip } from './audio-graph.js';
 import { decodeStillFrame } from './frame.js';
@@ -51,6 +58,7 @@ import {
 } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import type { Stats } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
 import { probeMedia, isStillImage, videoSourceDuration } from './probe.js';
 import type { MediaMetadata } from './probe.js';
@@ -65,6 +73,7 @@ import {
   copyVerifiedSource,
   findSourceChange,
   assertSourceIdentity,
+  fileIdentity,
 } from './source-integrity.js';
 import {
   accountRenderBytes,
@@ -409,11 +418,11 @@ async function pinReusedSource(
 async function protectSourceFiles(
   options: VideoTimelineOptions,
   destination: Stats | undefined,
-  cachedPicture?: string,
+  ...externalSources: (string | undefined)[]
 ) {
   if (!options.overwrite || !destination) return;
   const paths = new Set<string>();
-  if (cachedPicture) paths.add(cachedPicture);
+  for (const path of externalSources) if (path) paths.add(path);
   for (const clip of options.visualClips ?? options.segments ?? [])
     if ('path' in clip && clip.path) paths.add(clip.path);
   for (const transition of options.visualTransitions ?? [])
@@ -494,6 +503,31 @@ function scalePreviewLayer<T extends VisualTimelineClip>(
   };
 }
 
+function deliveryGeometry(options: VideoTimelineOptions, singleFrame = false) {
+  try {
+    return nativeKernels().planDeliveryGeometry({
+      canvas: options,
+      resolution: options.resolution ?? 'project',
+      codec: options.codec ?? 'h264',
+      singleFrame,
+      outputSize: options.outputSize,
+      maxDimension: options.maxDimension,
+      range: options.range,
+      outputFrameRate: options.outputFrameRate,
+      keyframeInterval: options.keyframeInterval,
+      videoBitrateKbps: options.videoBitrateKbps,
+      audioBitrateKbps: options.audioBitrateKbps ?? 192,
+      audioSampleRate: options.audioSampleRate ?? 48000,
+      audioChannels: options.audioChannels ?? 2,
+    });
+  } catch (cause) {
+    throw new MediaError(
+      cause instanceof Error ? cause.message : String(cause),
+      { cause },
+    );
+  }
+}
+
 /** Prepare filters and stage unique held frames when executing a render. */
 async function prepareTimeline(
   options: VideoTimelineOptions,
@@ -525,34 +559,8 @@ async function prepareTimeline(
     keyframeInterval,
     reusePreviewPicture,
   } = options;
-  const audioBitrateKbps = options.audioBitrateKbps ?? 192;
-  const audioSampleRate = options.audioSampleRate ?? 48000;
-  const audioChannels = options.audioChannels ?? 2;
   const outputRate = options.outputFrameRate ?? frameRate;
-  const geometry = (() => {
-    try {
-      return nativeKernels().planDeliveryGeometry({
-        canvas: options,
-        resolution,
-        codec,
-        singleFrame: png,
-        outputSize,
-        maxDimension: options.maxDimension,
-        range: options.range,
-        outputFrameRate: options.outputFrameRate,
-        keyframeInterval,
-        videoBitrateKbps,
-        audioBitrateKbps,
-        audioSampleRate,
-        audioChannels,
-      });
-    } catch (cause) {
-      throw new MediaError(
-        cause instanceof Error ? cause.message : String(cause),
-        { cause },
-      );
-    }
-  })();
+  const geometry = deliveryGeometry(options, png);
   const {
     outputWidth,
     outputHeight,
@@ -591,7 +599,8 @@ async function prepareTimeline(
     throw new MediaError(
       `Refusing to overwrite existing output '${path}'. Use --overwrite for a regular file.`,
     );
-  await protectSourceFiles(options, existing);
+  await protectSourceFiles(options, existing, options.audioFrom?.path);
+  if (options.audioFrom) checkExternalSource(options.audioFrom, 'audio reuse');
   try {
     if (!(await stat(dirname(path))).isDirectory())
       throw new Error('Not a directory');
@@ -650,7 +659,12 @@ async function prepareTimeline(
       : undefined;
   const external = mode === 'mp4' && options.pictureFrom;
   const encoders = new Set(
-    encoder ? (external ? ['aac'] : [encoder.name, 'aac']) : [],
+    encoder
+      ? [
+          ...(external ? [] : [encoder.name]),
+          ...(options.audioFrom ? [] : ['aac']),
+        ]
+      : [],
   );
   const prepared = {
     args,
@@ -1645,7 +1659,6 @@ async function prepareTimeline(
   let audioMap = '[audio]';
   try {
     if (reusedAudio) {
-      await protectSourceFiles(options, existing, reusedAudio.path);
       checkExternalSource(reusedAudio, 'audio reuse');
       const suffix = extname(reusedAudio.path);
       if (
@@ -1744,16 +1757,7 @@ async function prepareTimeline(
     String(outputRate.numerator),
     ...(prepared.audioMix || reusedAudio
       ? ['-c:a', 'copy']
-      : [
-          '-c:a',
-          'aac',
-          '-b:a',
-          `${audioBitrateKbps}k`,
-          '-ar',
-          String(audioSampleRate),
-          '-ac',
-          String(audioChannels),
-        ]),
+      : aacEncoderArguments(options)),
     '-movflags',
     metadataInput < 0 ? '+faststart' : '+faststart+use_metadata_tags',
     '-f',
@@ -2037,7 +2041,8 @@ async function executeVideoTimeline(
       );
       if (!audioReuse.passed)
         throw new MediaError(
-          'The approved audio packets did not survive the mux.',
+          'The approved audio packets did not survive the mux. ' +
+            audioPacketMismatch(audioReuse),
         );
       audioReuse.approvedMaster = options.audioFrom.path;
     }
@@ -2102,7 +2107,14 @@ async function executeVideoTimeline(
             throw new MediaError(
               `Refusing to overwrite non-regular output '${path}'.`,
             );
-          await protectSourceFiles(options, destination, picture?.path);
+          await protectSourceFiles(
+            options,
+            destination,
+            picture?.path,
+            options.audioFrom?.path,
+          );
+          if (options.audioFrom)
+            checkExternalSource(options.audioFrom, 'audio reuse');
           checkStagedOutput();
           checkRenderBudget();
           // Same-filesystem rename replaces a complete file atomically.
@@ -2126,6 +2138,108 @@ async function executeVideoTimeline(
     }).update(frameCount);
     return result;
   });
+}
+
+/** Reproduce the candidate mix with no picture inputs and compare it on the audio clock. */
+export async function preflightTimelineAudio(
+  options: VideoTimelineOptions,
+  approvedPath: string,
+) {
+  const path = resolve(approvedPath);
+  const info = await ifPresent(stat(path, { bigint: true }));
+  const identity = info && fileIdentity(info);
+  const stage = 'approved audio preflight';
+  if (!info || !identity)
+    throw new MediaError('Cannot read approved audio source ' + path + '.');
+  const checkSource = () => assertSourceIdentity(path, identity, stage);
+  const source = await probeMedia(path, options.signal, { stage });
+  checkSource();
+  const audio = source.audio;
+  if (
+    !audio ||
+    audio.codec !== 'aac' ||
+    source.streams.filter(({ type }) => type === 'audio').length !== 1
+  )
+    throw new MediaError(
+      'The approved source must contain exactly one AAC audio stream.',
+    );
+  const { sampleRate, channels } = audio;
+  if (
+    (sampleRate !== 44100 && sampleRate !== 48000) ||
+    (channels !== 1 && channels !== 2)
+  )
+    throw new MediaError(
+      'Approved AAC must be mono or stereo at 44.1 or 48 kHz.',
+    );
+  if (
+    (options.audioSampleRate !== undefined &&
+      options.audioSampleRate !== sampleRate) ||
+    (options.audioChannels !== undefined && options.audioChannels !== channels)
+  )
+    throw new MediaError(
+      'The requested audio sample rate or channel count differs from the approved AAC stream.',
+    );
+
+  const audioControls = {
+    audioSampleRate: sampleRate,
+    audioChannels: channels,
+  } as const;
+  const candidate = {
+    ...options,
+    ...audioControls,
+    scratchDirectory: tmpdir(),
+  };
+  const geometry = deliveryGeometry(candidate);
+  if (audio.startTimeSeconds !== 0)
+    throw new MediaError(
+      'The approved audio must start at zero on the audio clock.',
+    );
+  if (
+    audio.durationSeconds === null ||
+    Math.abs(audio.durationSeconds - geometry.durationSeconds) > 0.0011
+  )
+    throw new MediaError(
+      'Approved audio duration is ' +
+        (audio.durationSeconds ?? 'unavailable') +
+        ' seconds. The requested delivery needs ' +
+        geometry.durationSeconds +
+        ' seconds.',
+    );
+  await protectSourceFiles(
+    candidate,
+    await ifPresent(stat(resolve(options.output))),
+    path,
+  );
+  const comparison = await withRenderScratch(
+    candidate,
+    'opencut-audio-preflight-',
+    async ({ open }) => {
+      const reference = await renderTimelineAudioReference(
+        candidate,
+        geometry,
+        open,
+      );
+      const result = await compareAudioPackets(
+        path,
+        reference,
+        candidate.signal,
+        { includeTiming: true },
+      );
+      checkSource();
+      return result;
+    },
+  );
+  if (!comparison.passed || comparison.tracks[0]?.expectedPackets === 0)
+    throw new MediaError(
+      'The timeline mix could not be matched to the approved audio. ' +
+        audioPacketMismatch(comparison),
+    );
+  return {
+    audioFrom: { path, identity },
+    audioControls,
+    comparison,
+    approvedBytes: Number(info.size),
+  };
 }
 
 /** Analyze and verify a mix without composing or encoding picture. */

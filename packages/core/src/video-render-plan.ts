@@ -36,6 +36,7 @@ import { deliveryReportPath } from './video-render-report.js';
 import { checkVideoSourceCoverage } from './video-source-coverage.js';
 import { resolvePictureFraming } from './timeline-framing.js';
 import { frameTime } from './time.js';
+import { inspectVideoAudioReuse } from './video-audio-reuse.js';
 
 async function freeSpace(directory: string) {
   let path = resolve(directory);
@@ -69,6 +70,7 @@ export async function planVideoRender(
     audioMixEdit,
     musicSelection,
     audioMixCacheDirectory,
+    approvedAudio,
     burnSubtitles = true,
     pictureCacheDirectory,
     sourceSamples,
@@ -77,6 +79,7 @@ export async function planVideoRender(
     quality = 'quality',
     ...controls
   }: VideoRenderOptions & {
+    approvedAudio?: string | undefined;
     sourceSamples?: boolean | undefined;
     skipEncoderProbe?: boolean | undefined;
     scratchBudgetBytes?: number | undefined;
@@ -98,9 +101,21 @@ export async function planVideoRender(
     authoredPaths,
     recipePlan: { steps: recipeSteps, pendingSources },
   });
+  const compiled = await compiledExecutionPlan(video);
+  const audioReuse =
+    approvedAudio === undefined
+      ? undefined
+      : await inspectVideoAudioReuse(
+          video,
+          compiled,
+          { ...controls, output, signal },
+          approvedAudio,
+          pendingSources,
+        );
+  const audioBlocked = audioReuse?.report.status === 'blocked';
   const { plan: bound } = bindGraphicAudio(
     video,
-    await compiledExecutionPlan(video),
+    compiled,
     async () => {
       throw new Error('Planning cannot sample graphic audio.');
     },
@@ -132,10 +147,17 @@ export async function planVideoRender(
   if (cache && /[\r\n]/.test(cache))
     throw new MediaError('Picture cache paths cannot contain line breaks.');
   const timeline = await inspectTimelineRender(
-    { ...plan, ...controls, output, quality, signal },
+    {
+      ...plan,
+      ...controls,
+      ...audioReuse?.audioControls,
+      output,
+      quality,
+      signal,
+    },
     {
       pendingSources,
-      skipEncoderProbe,
+      skipEncoderProbe: skipEncoderProbe || audioBlocked,
       ...(cache && {
         cache: {
           backend: await recipeBackendVersion(signal),
@@ -261,12 +283,13 @@ export async function planVideoRender(
       (range.status === 'rebuild' ? range.endFrame - range.startFrame : 0),
     0,
   );
-  const checkEncoders = !skipEncoderProbe && savedPicture?.status !== 'blocked';
+  const deliveryBlocked = audioBlocked || savedPicture?.status === 'blocked';
+  const checkEncoders = !deliveryBlocked && !skipEncoderProbe;
   if (checkEncoders)
     await checkRenderEncoders(
       [
         ...(savedPicture?.status === 'reuse' ? [] : [timeline.encoder.name]),
-        'aac',
+        ...(audioReuse ? [] : ['aac']),
         ...((cache ? pictureFramesToBuild > 0 : timeline.requiresFfv1)
           ? ['ffv1']
           : []),
@@ -345,6 +368,7 @@ export async function planVideoRender(
   const transformIntermediates =
     pictureFramesToBuild && plan.width * plan.height * 4 * transformedFrames;
   const audioIntermediates =
+    !audioReuse &&
     plan.professionalMix?.enabled !== false &&
     (plan.professionalMix || plan.musicComparison?.matchLoudness)
       ? Math.ceil(
@@ -355,8 +379,10 @@ export async function planVideoRender(
             (plan.audioClips.length + 2),
         )
       : 0;
+  const approvedAudioSnapshot = audioReuse?.approvedBytes ?? 0;
   const components = {
     sourceCopies,
+    ...(audioReuse && { approvedAudioSnapshot }),
     recipeOutputs,
     pictureIntermediates,
     transformIntermediates,
@@ -394,6 +420,17 @@ export async function planVideoRender(
       lifecycle: temporary,
       reclaim: 'automatic',
     },
+    ...(approvedAudioSnapshot
+      ? [
+          {
+            stage: 'approved-audio-snapshot',
+            directory: scratchDirectory,
+            estimatedBytes: approvedAudioSnapshot,
+            lifecycle: temporary,
+            reclaim: 'automatic',
+          },
+        ]
+      : []),
     {
       stage: 'recipe-outputs',
       directory: recipeRoot,
@@ -486,7 +523,7 @@ export async function planVideoRender(
     },
   ].map((stage) => ({
     ...stage,
-    writes: savedPicture?.status !== 'blocked' && stage.estimatedBytes !== 0,
+    writes: !deliveryBlocked && stage.estimatedBytes !== 0,
   }));
   const [existingDelivery, existingReport] = await Promise.all(
     [resolve(output), deliveryReportPath(output)].map((path) =>
@@ -705,7 +742,7 @@ export async function planVideoRender(
   return {
     planVersion: 1,
     ok:
-      savedPicture?.status !== 'blocked' &&
+      !deliveryBlocked &&
       (sourceCoverage?.ok ?? true) &&
       timeline.color.sources.every((source) => !source.issue),
     definitionPath: video.path,
@@ -718,6 +755,7 @@ export async function planVideoRender(
     color: timeline.color,
     shots,
     stills,
+    ...(audioReuse && { audioReuse: audioReuse.report }),
     ...(sourceCoverage && { sourceCoverage }),
     encoder,
     encoderReadiness: checkEncoders

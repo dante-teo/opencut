@@ -639,6 +639,271 @@ test('render plan rejects overwriting an original used exclusively by a recipe',
   assert.deepEqual(await readFile(original), before);
 });
 
+test('full render copies approved AAC across picture settings and blocks an incompatible mix', async (t) => {
+  const directory = await mkdtemp(join(fixtureDirectory, 'approved-aac-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = (name: string) => join(directory, name);
+  for (const [name, frequency] of [
+    ['voice', 660],
+    ['music', 220],
+  ] as const)
+    ffmpeg([
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=frequency=' + frequency + ':sample_rate=48000:duration=1',
+      path(name + '.wav'),
+    ]);
+  const definition = path('edit.video.ts');
+  const write = (frameRate: number, frames: number, volume = 0.3) =>
+    writeFile(
+      definition,
+      'export default ' +
+        JSON.stringify({
+          canvas: {
+            width: 1080,
+            height: 1920,
+            frameRate,
+            durationFrames: frames,
+          },
+          assets: {
+            voice: { kind: 'audio', path: 'voice.wav' },
+            music: { kind: 'audio', path: 'music.wav' },
+          },
+          tracks: [
+            {
+              type: 'audio',
+              clips: [
+                { id: 'voice-line', asset: 'voice', at: 0, sourceOut: frames },
+              ],
+            },
+            {
+              type: 'audio',
+              clips: [
+                {
+                  id: 'music-bed',
+                  asset: 'music',
+                  at: 0,
+                  sourceOut: frames,
+                  volume,
+                },
+              ],
+            },
+          ],
+        }),
+    );
+
+  await write(30, 15);
+  const review = path('review.mp4');
+  json(
+    'render',
+    definition,
+    '-o',
+    review,
+    '--codec',
+    'h264',
+    '--encoder',
+    'software',
+  );
+  const approved = path('approved.mp4');
+  // A matching render report is not required for the approved MP4.
+  await rename(review, approved);
+
+  const master = path('master.mp4');
+  const pictureArgs = [
+    definition,
+    '-o',
+    master,
+    '--codec',
+    'hevc',
+    '--encoder',
+    'software',
+    '--width',
+    '2160',
+    '--height',
+    '3840',
+    '--fps',
+    '60',
+  ];
+  const args = [...pictureArgs, '--audio-from', approved];
+  const beforePlan = await readdir(directory);
+  const plan = json('render', 'plan', ...args).data;
+  assert.equal(plan.audioReuse.status, 'eligible');
+  assert.equal(plan.audioReuse.comparison.passed, true);
+  assert.deepEqual(await readdir(directory), beforePlan);
+
+  const approvedBytes = (await readFile(approved)).length;
+  const { components, stages, peakScratchBytes } = plan.storage;
+  assert.equal(components.approvedAudioSnapshot, approvedBytes);
+  assert.equal(
+    stages.find(
+      ({ stage }: { stage: string }) => stage === 'approved-audio-snapshot',
+    )?.estimatedBytes,
+    approvedBytes,
+  );
+  const { storage: freshStorage } = json('render', 'plan', ...pictureArgs).data;
+  assert.equal(peakScratchBytes, freshStorage.peakScratchBytes + approvedBytes);
+
+  // The authored grid can change too when all audio edits keep the same timing.
+  await write(60, 30);
+  const masterResult = json('render', ...args).data;
+  assert.equal(masterResult.codec, 'hevc');
+  assert.equal(masterResult.width, 2160);
+  assert.equal(masterResult.height, 3840);
+  assert.equal(masterResult.frameCount, 30);
+  assert.deepEqual(masterResult.frameRate, { numerator: 60, denominator: 1 });
+
+  const { checks } = json(
+    'verify',
+    'export',
+    master,
+    '--against',
+    approved,
+    '--audio-master',
+    approved,
+    '--expect-fps',
+    '60',
+    '--output',
+    path('verification'),
+  ).data;
+  assert.equal(checks.aacPayload.status, 'passed');
+  assert.equal(checks.aacTiming.status, 'passed');
+
+  const report = JSON.parse(await readFile(master + '.render.json', 'utf8'));
+  assert.equal(report.audioReuse.approvedMaster, approved);
+  assert.equal(report.audioReuse.passed, true);
+  assert.equal(report.audioReuse.content.passed, true);
+  assert.equal(report.audioReuse.timing.passed, true);
+  const bytes = await readFile(master);
+  assert.deepEqual(report.outputFingerprint, {
+    bytes: bytes.length,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+  });
+
+  for (const [frames, volume, reason] of [
+    [30, 0.05, /AAC packet payloads differ/],
+    [24, 0.3, /Approved audio duration/],
+  ] as const) {
+    await write(60, frames, volume);
+    const changed = [...args, '--overwrite'];
+    const planned = run('render', 'plan', ...changed);
+    assert.equal(planned.status, 1, planned.stderr);
+    const blocked = JSON.parse(planned.stdout);
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.audioReuse.status, 'blocked');
+    assert.match(blocked.audioReuse.reason, reason);
+    const rendered = run('render', ...changed);
+    assert.equal(rendered.status, 1, rendered.stderr);
+    const diagnostics = rendered.stderr
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    assert.equal(diagnostics.at(-1).error.code, 'AUDIO_REUSE_PREFLIGHT_FAILED');
+    assert.match(diagnostics.at(-1).error.message, reason);
+    assert.ok(!diagnostics.some(({ stage }) => stage === 'encoding'));
+    assert.deepEqual(await readFile(master), bytes);
+    assert.deepEqual(
+      JSON.parse(await readFile(master + '.render.json', 'utf8')),
+      report,
+    );
+  }
+});
+
+test('approved audio can be reused with an uncached picture recipe on muted footage', async (t) => {
+  const directory = await mkdtemp(
+    join(fixtureDirectory, 'approved-aac-recipe-'),
+  );
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = (name: string) => join(directory, name);
+  ffmpeg([
+    '-f',
+    'lavfi',
+    '-i',
+    'testsrc2=s=96x128:r=30:d=1',
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=frequency=220:sample_rate=48000:duration=1',
+    '-c:v',
+    'libx264',
+    '-c:a',
+    'aac',
+    path('camera.mp4'),
+  ]);
+  ffmpeg([
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=frequency=660:sample_rate=48000:duration=1',
+    path('voice.wav'),
+  ]);
+
+  const definition = path('edit.video.ts');
+  const write = (recipe: boolean, muted: boolean) =>
+    writeFile(
+      definition,
+      'export default ' +
+        JSON.stringify({
+          canvas: { width: 96, height: 128, frameRate: 30, durationFrames: 15 },
+          assets: {
+            camera: {
+              kind: 'video',
+              path: 'camera.mp4',
+              ...(recipe && {
+                recipe: [{ type: 'resize', width: 48, height: 64 }],
+              }),
+            },
+            voice: { kind: 'audio', path: 'voice.wav' },
+          },
+          tracks: [
+            {
+              type: 'video',
+              clips: [
+                { id: 'shot', asset: 'camera', at: 0, sourceOut: 15, muted },
+              ],
+            },
+            {
+              type: 'audio',
+              clips: [{ id: 'dialogue', asset: 'voice', at: 0, sourceOut: 15 }],
+            },
+          ],
+        }),
+    );
+  const approved = path('review.mp4');
+  const args = [
+    definition,
+    '--encoder',
+    'software',
+    '--recipe-cache',
+    path('recipes'),
+  ];
+  await write(false, true);
+  json('render', ...args, '-o', approved);
+  const delivery = [
+    ...args,
+    '-o',
+    path('delivery.mp4'),
+    '--audio-from',
+    approved,
+  ];
+
+  await write(true, false);
+  const blocked = run('render', 'plan', ...delivery);
+  assert.equal(blocked.status, 1, blocked.stderr);
+  assert.match(
+    JSON.parse(blocked.stdout).audioReuse.reason,
+    /cached media.*camera/,
+  );
+
+  await write(true, true);
+  const plan = json('render', 'plan', ...delivery).data;
+  assert.equal(plan.recipes[0].reason, 'entry-missing');
+  assert.equal(plan.audioReuse.status, 'eligible');
+  const result = json('render', ...delivery).data;
+  assert.equal(result.audioReuse.content.passed, true);
+  assert.equal(result.audioReuse.timing.passed, true);
+});
+
 test('render plan checks the FFmpeg encoders used by the planned picture and audio', async (t) => {
   const directory = await mkdtemp(join(fixtureDirectory, 'plan-encoders-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

@@ -1,5 +1,6 @@
 /// <reference types="node" preserve="true" />
 export * from './reactive-audio.js';
+export { audioReuseDependencies } from './timeline-audio.js';
 export * from './graphic-exposure.js';
 export * from './probe.js';
 export { orientedSource, resolveSourceWindow } from './source-window.js';
@@ -31,6 +32,7 @@ export {
 export {
   renderVideoTimeline,
   renderTimelineFrame,
+  preflightTimelineAudio,
   analyzeTimelineAudioMix,
   validateVideoTimeline,
   checkRenderEncoders,

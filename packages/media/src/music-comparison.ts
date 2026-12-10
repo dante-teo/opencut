@@ -19,6 +19,18 @@ export interface MusicLoudnessReport {
   candidates: Record<string, LoudnessMeasurement>;
 }
 
+export function selectedMusicClips(
+  clips: AudioRenderClip[],
+  comparison: VideoTimelineOptions['musicComparison'],
+) {
+  if (!comparison) return clips;
+  const candidates = new Set(comparison.candidates);
+  return clips.filter(
+    ({ trackId }) =>
+      !candidates.has(trackId ?? '') || trackId === comparison.selected,
+  );
+}
+
 export async function prepareMusicComparison(
   options: VideoTimelineOptions,
   readSource: (clip: AudioRenderClip) => Promise<MediaMetadata>,
@@ -42,10 +54,7 @@ export async function prepareMusicComparison(
       'Choose one of two to eight distinct music candidate tracks.',
     );
   const allClips = options.audioClips ?? [];
-  const audioClips = allClips.filter(
-    (clip) =>
-      !candidateIds.has(clip.trackId ?? '') || clip.trackId === selected,
-  );
+  const audioClips = selectedMusicClips(allClips, musicComparison);
   if (!matchLoudness || !scratch)
     return { options: { ...options, audioClips } };
 
