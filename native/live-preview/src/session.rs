@@ -5,7 +5,7 @@ use crate::{
     revision_diff,
 };
 use opencut_source_watch::{self as watch, FileWatch, Inputs};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -261,10 +261,41 @@ enum AdapterState {
     Offline,
 }
 
+#[derive(Serialize)]
+pub struct EditRevision {
+    before: Arc<model::Timeline>,
+    version: Version,
+}
+
+type EditReceiver = mpsc::UnboundedReceiver<Arc<EditRevision>>;
+
+#[derive(Clone, Default)]
+pub struct EditStreams(Arc<Mutex<Vec<mpsc::UnboundedSender<Arc<EditRevision>>>>>);
+
+impl EditStreams {
+    pub fn subscribe(&self) -> EditReceiver {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        let mut streams = self.0.lock().unwrap();
+        streams.retain(|stream| !stream.is_closed());
+        streams.push(sender);
+        receiver
+    }
+
+    fn send(&self, edit: EditRevision) {
+        let edit = Arc::new(edit);
+        self.0
+            .lock()
+            .unwrap()
+            .retain(|stream| stream.send(edit.clone()).is_ok());
+    }
+}
+
 pub struct Session {
     launch: Launch,
     snapshot: Snapshot,
     updates: channel::Sender<Arc<PublishedSnapshot>>,
+    edits: EditStreams,
+    edit_base: Option<Version>,
     resources: Resources,
     admission: Arc<MediaAdmission>,
     background_after: Instant,
@@ -292,6 +323,7 @@ pub struct Session {
 
 pub struct Service {
     pub updates: channel::Receiver<Arc<PublishedSnapshot>>,
+    pub edits: EditStreams,
     pub resources: Resources,
     pub admission: Arc<MediaAdmission>,
     pub controls: mpsc::Sender<Control>,
@@ -310,6 +342,7 @@ impl Session {
         session.recording = recording;
         session.adapter = AdapterState::Running(Box::new(Adapter::start(&session.launch)?));
         let updates = session.updates.subscribe();
+        let edits = session.edits.clone();
         let resources = session.resources.clone();
         let admission = session.admission.clone();
         let (controls, control_rx) = mpsc::channel(64);
@@ -317,6 +350,7 @@ impl Session {
         let task = tokio::spawn(session.run(control_rx, changes, stop));
         Ok(Service {
             updates,
+            edits,
             resources,
             admission,
             controls,
@@ -352,6 +386,8 @@ impl Session {
             launch,
             snapshot,
             updates,
+            edits: EditStreams::default(),
+            edit_base: None,
             resources: Resources::default(),
             admission: Arc::default(),
             background_after: Instant::now(),
@@ -877,6 +913,7 @@ impl Session {
                     },
                 );
                 self.snapshot.candidate = Some(version.clone());
+                self.publish_edit(&version);
                 // Give the browser a chance to request the new revision's
                 // visible clip media before starting speculative playback.
                 self.background_after = Instant::now() + CLIP_BURST_GRACE;
@@ -943,6 +980,27 @@ impl Session {
             revision,
             timeline: Arc::new(timeline),
             full: None,
+        }
+    }
+
+    fn publish_edit(&mut self, version: &Version) {
+        let Some(base) = self.edit_base.replace(version.clone()) else {
+            return;
+        };
+        let mut edit = version.clone();
+        if edit.base_generation != Some(base.generation) {
+            edit.base_generation = Some(base.generation);
+            edit.diff = Arc::new(revision_diff::diff(
+                Some(base.timeline.as_ref()),
+                &edit.timeline,
+            ));
+        }
+        let diff = &edit.diff;
+        if !diff.items.is_empty() || !diff.tracks.is_empty() || diff.markers || diff.settings {
+            self.edits.send(EditRevision {
+                before: base.timeline,
+                version: edit,
+            });
         }
     }
 

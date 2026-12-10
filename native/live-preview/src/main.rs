@@ -97,6 +97,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     };
     let Service {
         updates,
+        edits,
         resources,
         admission,
         controls,
@@ -114,6 +115,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         origin,
         files: Arc::new(files),
         updates,
+        edits,
         controls,
         resources,
         streams: Arc::new(Semaphore::new(32)),

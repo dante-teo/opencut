@@ -1426,7 +1426,7 @@ opencut preview record edit.video.ts --output walkthrough.mp4 --json
 ```
 
 This command opens the actual Live Preview in headless Chromium and records
-its paused viewer and timeline in a silent 1280×800, 30 fps MP4. It uses
+its paused viewer and timeline in a silent 1280×720, 30 fps MP4. It uses
 FFmpeg and an existing Chromium installation. Set `--browser-path` or
 `OPENCUT_LIVE_BROWSER_PATH` to point to a Chromium or Chrome executable.
 With neither set, the command uses the browser in Playwright's local cache.
@@ -1434,7 +1434,10 @@ Use `--watch-file` to include extra saved inputs. Paths are relative to the
 definition.
 
 After `preview-recording-started`, send a JSON line such as
-`{"holdSeconds":1.5}` on stdin. The first mark captures the current saved
+`{"holdSeconds":1.5}` on stdin. Add an optional zero-based `frame` to
+point the viewer at a specific part of that revision. Timeline edits play through a
+first-in, first-out animation queue. The newest picture can arrive while
+earlier edits are still playing. The first mark captures the current saved
 definition. For each later mark, save the next revision and send the mark.
 Wait for `preview-revision-recorded` before saving again. The event includes
 `sourceRevision`, the `generation` acknowledged by the recording tab, and

@@ -12,6 +12,8 @@
   --accent: #b2ed9b;
   --label-width: 124px;
   --row-height: 42px;
+  --clip-top: 7px;
+  --clip-height: 28px;
 }
 
 * {
@@ -328,8 +330,8 @@ details button,
 .clip {
   --clip-fill: #274355;
   position: absolute;
-  top: 7px;
-  height: 28px;
+  top: var(--clip-top);
+  height: var(--clip-height);
   overflow: hidden;
   padding: 4px 6px;
   border: 1px solid #466373;
@@ -631,4 +633,205 @@ details button,
   .transport .volume {
     font-size: 0;
   }
+}
+
+.editor {
+  position: relative;
+}
+.recording main {
+  --row-height: 25px;
+  --clip-top: 3px;
+  --clip-height: 19px;
+  grid-template-rows: minmax(250px, 49fr) minmax(240px, 51fr);
+}
+.recording .clip {
+  padding-block: 2px;
+  line-height: 13px;
+}
+.recording .clip[data-kind='transition'] {
+  top: 18px;
+  height: 7px;
+}
+.clip[data-motion-pending] {
+  visibility: hidden;
+}
+.timeline-motion {
+  position: absolute;
+  z-index: 6;
+  inset: -168px 0 0;
+  overflow: clip;
+  pointer-events: none;
+}
+.motion-queue {
+  position: absolute;
+  z-index: 2;
+  top: 177px;
+  right: 155px;
+  padding: 4px 10px;
+  border: 1px solid #9ff6ec91;
+  border-radius: 3px;
+  background: #102c30;
+  color: #c6fff6;
+  font:
+    700 11px/1.2 ui-monospace,
+    monospace;
+  letter-spacing: 0.1em;
+  box-shadow: 0 0 13px #48e1d13d;
+}
+.motion-stage {
+  --motion-color: #43f2e0;
+  --edit-add: var(--motion-color);
+  --edit-cut: var(--motion-color);
+  --edit-change: var(--motion-color);
+  --edit-remove: var(--motion-color);
+  --edit-ripple: var(--motion-color);
+  --edit-join: var(--motion-color);
+  --edit-transition: var(--motion-color);
+  position: absolute;
+  inset: 0;
+}
+.motion-stage[data-action='removed'] {
+  --motion-color: #ff734b;
+}
+.motion-stage[data-action='split'],
+.motion-stage[data-action='joined'],
+.motion-stage[data-action='transition-added'] {
+  --motion-color: #ffd65f;
+}
+.motion-stage[data-action='replaced'],
+.motion-stage[data-action='changed'],
+.motion-stage[data-action='settings'] {
+  --motion-color: #bd91ff;
+}
+.motion-stage[data-action='moved'],
+.motion-stage[data-action='ripple'],
+.motion-stage[data-action='trimmed'],
+.motion-stage[data-action='slipped'] {
+  --motion-color: #69a7ff;
+}
+.motion-card {
+  position: absolute;
+  z-index: 4;
+  width: max-content;
+  max-width: min(290px, calc(100% - 55px));
+  padding: 8px 17px 9px;
+  border-left: 4px solid var(--motion-color);
+  border-bottom: 1px solid var(--motion-color);
+  border-radius: 3px;
+  color: #f4fbff;
+  background: linear-gradient(115deg, #131929f7 45%, #192335ec);
+  box-shadow: -5px 10px 45px
+    color-mix(in srgb, var(--motion-color), transparent 72%);
+}
+.motion-word {
+  color: var(--motion-color);
+  font:
+    italic 900 clamp(28px, 4.7vw, 65px)/0.95 -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
+  letter-spacing: -0.07em;
+  text-shadow: 0 0 21px color-mix(in srgb, var(--motion-color), transparent 55%);
+}
+.motion-caption {
+  margin-top: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 650;
+}
+.motion-beam,
+.motion-impact,
+.motion-ray {
+  position: absolute;
+  opacity: 0;
+}
+.motion-beam {
+  height: 10px;
+  border-radius: 50%;
+  transform-origin: left center;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--motion-color) 55%,
+    #fff
+  );
+  box-shadow: 0 0 22px 3px var(--motion-color);
+}
+.motion-impact {
+  width: 142px;
+  height: 74px;
+  border: 3px solid var(--motion-color);
+  border-radius: 50%;
+  box-shadow:
+    inset 0 0 24px var(--motion-color),
+    0 0 24px var(--motion-color);
+  background: radial-gradient(
+    ellipse,
+    color-mix(in srgb, var(--motion-color), transparent 80%),
+    transparent 68%
+  );
+}
+.motion-ray {
+  width: 34px;
+  height: 3px;
+  border-radius: 50%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--motion-color) 70%,
+    #fff
+  );
+  box-shadow: 0 0 9px var(--motion-color);
+}
+.clip.motion-proxy {
+  z-index: 1;
+  border-color: var(--motion-color);
+  outline: 1px solid color-mix(in srgb, var(--motion-color), transparent 45%);
+  background: color-mix(in srgb, var(--motion-color) 25%, #121a28);
+}
+@media (max-width: 560px) {
+  .motion-queue {
+    right: 118px;
+    font-size: 9px;
+  }
+}
+.motion-echo,
+.motion-sweep,
+.motion-flare {
+  position: absolute;
+  opacity: 0;
+}
+.motion-echo {
+  z-index: 1;
+  color: transparent;
+  -webkit-text-stroke: 1px var(--motion-color);
+  white-space: nowrap;
+  font:
+    italic 900 clamp(54px, 9.5vw, 135px)/1 -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
+  letter-spacing: -0.085em;
+}
+.motion-sweep {
+  inset: 169px 0 0;
+  background: linear-gradient(
+    90deg,
+    transparent 8%,
+    color-mix(in srgb, var(--motion-color), transparent 70%) 33%,
+    var(--motion-color) 45%,
+    transparent 47%
+  );
+}
+.motion-flare {
+  width: min(640px, 75vw);
+  height: 124px;
+  border-radius: 50%;
+  background: radial-gradient(
+    ellipse,
+    #fff 0%,
+    var(--motion-color) 4%,
+    transparent 59%
+  );
 }

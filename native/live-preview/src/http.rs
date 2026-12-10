@@ -2,7 +2,9 @@ use crate::{
     clip_decode::ClipDecodes,
     clip_preview_cache::ClipPreviewCache,
     model::Kind,
-    session::{ClipPreviewKind, Control, LeaseRequest, PreviewRequest, Rejection, Resources},
+    session::{
+        ClipPreviewKind, Control, EditStreams, LeaseRequest, PreviewRequest, Rejection, Resources,
+    },
 };
 use axum::{
     Json, Router,
@@ -30,6 +32,7 @@ pub struct Web {
     pub origin: String,
     pub files: Arc<HashMap<&'static str, (&'static str, Bytes)>>,
     pub updates: watch::Receiver<Arc<crate::model::PublishedSnapshot>>,
+    pub edits: EditStreams,
     pub controls: mpsc::Sender<Control>,
     pub resources: Resources,
     pub streams: Arc<Semaphore>,
@@ -121,7 +124,16 @@ async fn events(State(web): State<Web>) -> Response {
         let event = Event::default().data(std::str::from_utf8(value.json().ok()?).ok()?);
         Some((Ok::<_, Infallible>(event), (updates, false)))
     });
-    Sse::new(snapshots)
+    // Snapshot state can coalesce. Edit events are independent of picture presentation.
+    let edits = stream::unfold(web.edits.subscribe(), |mut edits| async move {
+        let edit = edits.recv().await?;
+        let event = Event::default()
+            .event("edit")
+            .json_data(edit.as_ref())
+            .ok()?;
+        Some((Ok::<_, Infallible>(event), edits))
+    });
+    Sse::new(stream::select(snapshots, edits))
         .keep_alive(KeepAlive::new().interval(Duration::from_secs(10)))
         .into_response()
 }

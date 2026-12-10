@@ -11,7 +11,7 @@ import type { CommandOptions } from './commands.js';
 import { livePreviewCommand, type LiveOptions } from './live-preview.js';
 import { UsageError } from './usage.js';
 
-const viewport = { width: 1280, height: 800 };
+const viewport = { width: 1280, height: 720 };
 const fps = 30;
 type Startup = { url: string; statusUrl: string };
 type Status = {
@@ -49,6 +49,7 @@ async function captureRevision(
   statusUrl: string,
   viewerId: string,
   after: number,
+  frame: number | undefined,
   signal: AbortSignal,
 ) {
   const expires = performance.now() + 120_000;
@@ -77,11 +78,14 @@ async function captureRevision(
       if (state.buildStatus === 'succeeded' && generation !== null) {
         if (armed !== generation) {
           armed = generation;
-          await page.evaluate((value) => {
-            (globalThis as unknown as EventTarget).dispatchEvent(
-              new CustomEvent('opencut-record-generation', { detail: value }),
-            );
-          }, generation);
+          await page.evaluate(
+            (detail) => {
+              (globalThis as unknown as EventTarget).dispatchEvent(
+                new CustomEvent('opencut-record-generation', { detail }),
+              );
+            },
+            { generation, frame },
+          );
         } else if (
           state.viewers.some(
             (viewer) =>
@@ -162,9 +166,14 @@ async function recordBrowser(
     signal.throwIfAborted();
     if (!line.trim()) continue;
     let hold: unknown;
+    let frame: unknown;
     try {
-      hold = (JSON.parse(line) as { holdSeconds?: unknown } | null)
-        ?.holdSeconds;
+      const mark = JSON.parse(line) as {
+        holdSeconds?: unknown;
+        frame?: unknown;
+      } | null;
+      hold = mark?.holdSeconds;
+      frame = mark?.frame;
     } catch {
       throw new UsageError('Send one JSON capture mark per line.');
     }
@@ -177,6 +186,13 @@ async function recordBrowser(
       throw new UsageError(
         'A capture mark needs holdSeconds between 0.1 and 30.',
       );
+    if (
+      frame !== undefined &&
+      (typeof frame !== 'number' || !Number.isSafeInteger(frame) || frame < 0)
+    )
+      throw new UsageError(
+        'A capture mark frame must be a nonnegative integer.',
+      );
     const current: Capture = { frames: [] };
     capture = current;
     const { time, generation, sourceRevision } = await captureRevision(
@@ -184,6 +200,7 @@ async function recordBrowser(
       statusUrl,
       viewerId,
       previousSource,
+      frame,
       signal,
     );
     current.displayedAt = time;

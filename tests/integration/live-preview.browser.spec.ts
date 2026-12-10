@@ -323,6 +323,134 @@ test(
 );
 
 test(
+  'Live Preview plays 100 edits in order even when a later save changes queued clips',
+  { timeout: 45_000 },
+  async (t) => {
+    await mkdir(fixtureDirectory, { recursive: true });
+    const directory = await mkdtemp(join(fixtureDirectory, 'live-edit-queue-'));
+    const file = join(directory, 'edit.video.ts');
+    const save = join(directory, 'save.tmp');
+    const clips = Array.from({ length: 100 }, (_, index) => ({
+      id: 'entry-' + index,
+      at: index * 3,
+      duration: 3,
+      text: { content: 'Caption ' + index },
+    }));
+    async function write(items: typeof clips) {
+      await writeFile(
+        save,
+        'export default ' +
+          JSON.stringify({
+            canvas: { width: 128, height: 72, frameRate: 30 },
+            tracks: items.length
+              ? [{ id: 'captions', type: 'text', clips: items }]
+              : [],
+          }),
+      );
+      await rename(save, file);
+    }
+    await write([]);
+    const child = spawn(process.execPath, [
+      cli,
+      'preview',
+      file,
+      '--watch',
+      '--ui',
+      '--no-open',
+      '--json',
+    ]);
+    const exited = once(child, 'close');
+    const lines = createInterface({ input: child.stdout });
+    t.after(async () => {
+      child.kill();
+      await exited;
+      lines.close();
+      await rm(directory, { recursive: true, force: true });
+    });
+    let stderr = '';
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
+    const { value } = await lines[Symbol.asyncIterator]().next();
+    assert.ok(value, stderr);
+    const { url } = JSON.parse(value);
+    const executablePath = process.env.OPENCUT_LIVE_BROWSER_PATH;
+    const browser = await chromium.launch(
+      executablePath ? { executablePath } : {},
+    );
+    t.after(() => browser.close());
+    const page = await browser.newPage({ reducedMotion: 'no-preference' });
+    await page.goto(url);
+    await page.getByText('The timeline is empty.').waitFor();
+    await page.evaluate(() => {
+      const updateRate = Animation.prototype.updatePlaybackRate;
+      Animation.prototype.updatePlaybackRate = function (rate) {
+        updateRate.call(this, rate * 5);
+      };
+      const wrapper = document.getElementById('timeline-motion')!;
+      const log = { edits: [] as string[][], maxActive: 0 };
+      new MutationObserver((records) => {
+        log.maxActive = Math.max(
+          log.maxActive,
+          wrapper.querySelectorAll('.motion-stage').length,
+        );
+        for (const record of records)
+          for (const node of record.addedNodes)
+            if (node instanceof HTMLElement && node.matches('.motion-stage'))
+              log.edits.push([
+                node.dataset.action!,
+                node.dataset.editId!,
+                node.querySelector('.motion-caption')!.textContent!,
+              ]);
+      }).observe(wrapper, { childList: true });
+      Object.assign(window, { motionLog: log });
+    });
+    await write(clips);
+    const stage = page.locator('.motion-stage[data-edit-id="clip:entry-0"]');
+    await stage.waitFor();
+    await write(
+      clips.flatMap((clip, index) =>
+        index === 72
+          ? []
+          : index === 70
+            ? [{ ...clip, text: { content: 'Corrected caption' } }]
+            : [clip],
+      ),
+    );
+    await page
+      .locator('#sheet [data-item="clip:entry-70"]')
+      .getByText('Corrected caption')
+      .waitFor({ state: 'attached' });
+    assert.ok(
+      Number(
+        await page.locator('#timeline-motion').getAttribute('data-remaining'),
+      ) > 0,
+    );
+    await page
+      .locator('#timeline-motion[data-remaining="0"]')
+      .waitFor({ state: 'attached' });
+    const log = await page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            motionLog: { edits: string[][]; maxActive: number };
+          }
+        ).motionLog,
+    );
+    assert.equal(log.maxActive, 1);
+    const itemEdits = log.edits.filter(([, id]) => id.startsWith('clip:'));
+    assert.deepEqual(
+      itemEdits.slice(0, 100),
+      clips.map((clip) => ['added', 'clip:' + clip.id, clip.text.content]),
+    );
+    assert.deepEqual(itemEdits.slice(100), [
+      ['changed', 'clip:entry-70', 'Corrected caption'],
+      ['removed', 'clip:entry-72', 'Caption 72'],
+    ]);
+  },
+);
+
+test(
   'preview record captures marked browser revisions and timeline animations',
   { timeout: 45_000 },
   async (t) => {
@@ -409,7 +537,8 @@ test(
           await appendFile(file, '\n// Keep the same picture.\n');
         else await write(duration, card);
       }
-      child.stdin.write(JSON.stringify({ holdSeconds }) + '\n');
+      const frame = duration === 30 ? 118 : undefined;
+      child.stdin.write(JSON.stringify({ holdSeconds, frame }) + '\n');
       const mark = await event('preview-revision-recorded');
       assert.ok(mark.generation > previousGeneration);
       previousGeneration = mark.generation;
@@ -417,7 +546,7 @@ test(
       assert.equal(state.viewers[0].displayedGeneration, mark.generation);
       assert.equal(
         state.viewers[0].displayedFrame?.frame,
-        duration === 0 ? undefined : 0,
+        duration === 0 ? undefined : (frame ?? 0),
       );
       const picture = state.viewers[0].displayedFrame?.evidence.mediaUrl;
       if (duration === null) {
@@ -462,7 +591,7 @@ test(
         streams[0].nb_frames,
         Number(format.duration),
       ],
-      [1280, 800, '30/1', '90', 3],
+      [1280, 720, '30/1', '90', 3],
     );
     const decode = await run('ffmpeg', [
       '-v',
@@ -470,7 +599,7 @@ test(
       '-i',
       output,
       '-vf',
-      'crop=1100:200:20:590',
+      'crop=1100:200:20:494',
       '-f',
       'framemd5',
       '-',
@@ -1163,9 +1292,9 @@ async function traceTimelineMotion(page: Page) {
     const effects: TimelineEffect[] = [];
     const animate = HTMLElement.prototype.animate;
     HTMLElement.prototype.animate = function (frames, options) {
-      if (Array.isArray(frames) && this.closest('#sheet'))
+      if (Array.isArray(frames) && this.closest('.motion-stage'))
         effects.push({
-          id: this.dataset.item ?? '',
+          id: this.dataset.motionItem ?? '',
           kind: this.dataset.editMotion ?? this.className,
           frames,
           delay: typeof options === 'object' ? (options.delay ?? 0) : 0,
@@ -1967,6 +2096,11 @@ exec "$OPENCUT_TEST_FFMPEG" "$@"
     ]);
     await presented(one, motionRevision.generation);
     await presented(reduced, motionRevision.generation);
+    await one
+      .locator(
+        `#timeline-motion[data-queued-generation="${motionRevision.generation}"][data-remaining="0"]`,
+      )
+      .waitFor({ state: 'attached' });
     const effects = await motion();
     assert.ok(effects.some(({ kind }) => kind === 'motion-cut'));
     assert.deepEqual(
@@ -2088,6 +2222,11 @@ exec "$OPENCUT_TEST_FFMPEG" "$@"
     );
     await presented(one, secondMotion.generation);
     await presented(reduced, secondMotion.generation);
+    await one
+      .locator(
+        `#timeline-motion[data-queued-generation="${secondMotion.generation}"][data-remaining="0"]`,
+      )
+      .waitFor({ state: 'attached' });
     const nextEffects = (await motion()).slice(effects.length);
     assert.ok(
       nextEffects.some(
@@ -2100,7 +2239,7 @@ exec "$OPENCUT_TEST_FFMPEG" "$@"
         .map(({ id, delay }) => ({ id, delay })),
       [
         { id: 'clip:ripple-near', delay: 0 },
-        { id: 'clip:ripple-far', delay: 240 },
+        { id: 'clip:ripple-far', delay: 0 },
       ],
     );
     assert.ok(nextEffects.some(({ kind }) => kind === 'motion-wipe'));

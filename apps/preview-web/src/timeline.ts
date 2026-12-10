@@ -3,11 +3,7 @@ import type { Item, Position, Timeline, Version } from './protocol.js';
 import { layoutTimeline } from './timeline-layout.js';
 import type { TimelineItems } from './timeline-layout.js';
 import { TimelineMedia } from './timeline-media.js';
-import {
-  animateRevision,
-  captureTimeline,
-  reducedMotion,
-} from './timeline-motion.js';
+import { reducedMotion, TimelineMotion } from './timeline-motion.js';
 
 function element(className: string, text?: string) {
   const node = document.createElement('div');
@@ -37,19 +33,36 @@ export class TimelineView {
   private readonly markers = new Map<string, HTMLElement>();
   private readonly ticks = new Map<number, HTMLElement>();
   private readonly media = new TimelineMedia();
+  private readonly motion: TimelineMotion | undefined;
   private readonly ruler = element('ruler');
   private readonly head = element('head');
   private readonly goal = element('head target');
   private active = new Set<string>();
   private measurement:
-    { label: number; row: number; ruler: number } | undefined;
+    | {
+        label: number;
+        row: number;
+        ruler: number;
+        clipTop: number;
+        clipHeight: number;
+      }
+    | undefined;
   private pointer: number | null = null;
 
   constructor(
     private viewport: HTMLElement,
     private sheet: HTMLElement,
     private seek: (frame: number, timeline: Timeline, settled: boolean) => void,
+    layer?: HTMLElement,
   ) {
+    if (layer)
+      this.motion = new TimelineMotion(
+        layer,
+        viewport,
+        () => ({ ...this.measure(), pxPerSecond: this.pxPerSecond }),
+        (generation, id) => this.media.motionImages(generation, id),
+        (id) => this.items.get(id)?.node.removeAttribute('data-motion-pending'),
+      );
     this.ruler.append(element('label', 'Time'));
     sheet.append(this.ruler, this.head, this.goal);
     const redraw = () => {
@@ -90,6 +103,8 @@ export class TimelineView {
         label: Number.parseFloat(style.getPropertyValue('--label-width')),
         row: Number.parseFloat(style.getPropertyValue('--row-height')),
         ruler: this.ruler.offsetHeight || 29,
+        clipTop: Number.parseFloat(style.getPropertyValue('--clip-top')),
+        clipHeight: Number.parseFloat(style.getPropertyValue('--clip-height')),
       };
     }
     return this.measurement;
@@ -156,16 +171,13 @@ export class TimelineView {
     this.candidate = candidate;
     this.layout = layoutTimeline(shown, candidate);
     this.media.retain(shown?.generation, candidate?.generation);
-    this.draw(
-      !reducedMotion.matches &&
-        previous &&
-        shown &&
-        previous.generation !== shown.generation &&
-        previous.generation === shown.baseGeneration
-        ? shown
-        : undefined,
-      accepted,
-    );
+    this.draw(accepted);
+  }
+
+  enqueue(before: Timeline, version: Version) {
+    this.motion?.enqueue(before, version);
+    for (const { item, node } of this.items.values())
+      node.toggleAttribute('data-motion-pending', this.motion?.hides(item));
   }
 
   move(position: Position | null, target: Position | null) {
@@ -255,18 +267,7 @@ export class TimelineView {
     }
   }
 
-  private draw(animation?: Version, reset = false) {
-    const geometry = () =>
-      captureTimeline(
-        this.items,
-        new Map(
-          [...this.rows]
-            .filter(([, row]) => row.index)
-            .map(([id, row]) => [id, row.label]),
-        ),
-        this.markers,
-      );
-    const previous = animation ? geometry() : undefined;
+  private draw(reset = false) {
     if (reset || !this.layout) {
       for (const [id, row] of this.rows) this.removeRow(id, row);
       for (const marker of this.markers.values()) marker.remove();
@@ -376,6 +377,7 @@ export class TimelineView {
           if (this.shown)
             this.media.decorate(node, item, this.shown.generation, width);
           node.classList.toggle('removing', change === 'removed');
+          node.toggleAttribute('data-motion-pending', this.motion?.hides(item));
           this.items.set(item.id, clip);
         }
         if (lastNode.nextElementSibling !== node) lastNode.after(node);
@@ -420,17 +422,6 @@ export class TimelineView {
     this.move(this.position, this.target);
     this.markActive(clamp(this.position, model));
 
-    if (animation && previous)
-      animateRevision(
-        { sheet: this.sheet, viewport: this.viewport, labelWidth: label },
-        animation.diff,
-        previous,
-        geometry(),
-        (id) =>
-          this.items.get(id)?.item.hasThumbnails
-            ? this.media.motionImages(animation.generation, id)
-            : [],
-      );
     this.media.endDraw();
   }
 }

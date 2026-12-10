@@ -23,6 +23,8 @@ const connection = byId('connection');
 const clientId = crypto.randomUUID();
 const recording = new URLSearchParams(location.search).has('record');
 let recordingGeneration: number | undefined;
+let recordingFrame: number | undefined;
+let lastRecorded: Version | null = null;
 
 type Display = {
   node: HTMLVideoElement | HTMLImageElement;
@@ -67,12 +69,18 @@ const timeline = new TimelineView(
   (frame, model, settled) => {
     seek(frame, model, settled);
   },
+  byId('timeline-motion'),
 );
 if (recording) {
+  document.body.classList.add('recording');
   zoom.value = '0';
   picture.dataset.recordViewer = clientId;
   addEventListener('opencut-record-generation', (event) => {
-    recordingGeneration = (event as CustomEvent<number>).detail;
+    const { generation, frame } = (
+      event as CustomEvent<{ generation: number; frame?: number }>
+    ).detail;
+    recordingGeneration = generation;
+    recordingFrame = frame;
     update();
   });
 }
@@ -161,6 +169,9 @@ function sendPresence() {
 }
 function acknowledgeDisplay(version: Version) {
   if (recording) {
+    if (lastRecorded?.generation === version.baseGeneration)
+      timeline.enqueue(lastRecorded.timeline, version);
+    lastRecorded = version;
     picture.dataset.recordGeneration = String(version.generation);
     picture.dataset.recordTime = String(
       performance.timeOrigin + performance.now(),
@@ -261,6 +272,12 @@ function update() {
     clearLookahead();
   renderState();
   if (!version?.revision || task || activeSeek || localError) return;
+  if (
+    recordingFrame !== undefined &&
+    version.generation === recordingGeneration &&
+    shown?.generation !== version.generation
+  )
+    target = { frame: recordingFrame, rate: version.timeline.frameRate };
   if (
     shown?.generation !== version.generation &&
     shown?.revision === version.revision &&
@@ -881,6 +898,14 @@ byId('retry').addEventListener('click', () => {
 });
 
 const events = new EventSource('events');
+if (!recording)
+  events.addEventListener('edit', (event: MessageEvent<string>) => {
+    const { before, version } = JSON.parse(event.data) as {
+      before: Timeline;
+      version: Version;
+    };
+    timeline.enqueue(before, version);
+  });
 events.addEventListener('error', () => {
   connection.textContent = 'Reconnecting';
   connection.dataset.connected = 'false';

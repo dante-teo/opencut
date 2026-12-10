@@ -15,9 +15,9 @@ audio, add captions, and build motion graphics in a `.video.ts` file you can
 review in Git. Edit it yourself or work with a coding agent, then preview the
 timeline in your browser and export an MP4 from the terminal.
 
-![OpenCut Live Preview shows video clips entering the timeline and splitting, followed by four audio tracks with waveforms.](docs/media/live-preview-demo.gif)
+![OpenCut Live Preview builds Anna’s talking-head video from an empty timeline and animates each edit in sequence.](docs/media/live-preview-demo.webp)
 
-_An edit grows from an empty timeline into a layered cut. Recorded in OpenCut Live Preview at 2× speed._
+_Anna’s video goes from an empty timeline to a finished cut, with each edit animated in order. Recorded in OpenCut Live Preview at 2× speed._
 
 ## Quick start
 
