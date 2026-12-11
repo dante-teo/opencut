@@ -209,6 +209,15 @@ details button,
   border-color: var(--accent);
   font-size: 13px;
 }
+.transport #loop {
+  width: auto;
+  padding-inline: 7px;
+  font-size: 12px;
+}
+.transport #loop[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
 .transport output {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -632,6 +641,26 @@ details button,
   }
   .transport .volume {
     font-size: 0;
+  }
+}
+@media (max-width: 400px) {
+  .monitor {
+    grid-template-rows: minmax(0, 1fr) 64px;
+  }
+  .alerts {
+    bottom: 72px;
+  }
+  .transport {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 0 7px;
+  }
+  .transport .volume {
+    margin: 0;
+    font-size: inherit;
+  }
+  #volume {
+    justify-self: end;
   }
 }
 

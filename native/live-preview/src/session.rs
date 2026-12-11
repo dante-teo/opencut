@@ -72,6 +72,8 @@ pub struct PreviewRequest {
     pub generation: u64,
     pub kind: Kind,
     pub frame: u64,
+    // Frames the player can show while this window renders. Zero starts playback.
+    pub lead_frames: Option<u64>,
     pub wait_for_full_ms: Option<u64>,
 }
 
@@ -452,7 +454,7 @@ impl Session {
                 Some(()) = changes.recv() => self.notice_source_changes().await,
                 result = verify_inputs(&mut self.active) => self.complete_verification(result).await,
                 _ = admission.clip_activity() => {
-                    self.background_after = Instant::now() + CLIP_BURST_GRACE;
+                    self.background_after = self.background_after.max(Instant::now() + CLIP_BURST_GRACE);
                     Ok(())
                 },
                 _ = tick.tick() => self.maintain().await,
@@ -761,7 +763,7 @@ impl Session {
         if !resolved.handle || resolved.full == FullPlayback::Attempted {
             return None;
         }
-        let key = make_key(version, Kind::Full, 0)?;
+        let key = make_key(version, Kind::Full, 0, None)?;
         let cached = self.lookup(&key).is_some();
         if !cached {
             if Instant::now() < self.background_after {
@@ -1424,7 +1426,8 @@ impl Session {
     async fn enqueue(&mut self, request: PreviewRequest, answer: Answer<Media>) -> io::Result<()> {
         if request.protocol != PROTOCOL
             || request.kind == Kind::Full
-            || (request.wait_for_full_ms.is_some() && request.kind != Kind::Window)
+            || (request.kind != Kind::Window
+                && (request.wait_for_full_ms.is_some() || request.lead_frames.is_some()))
         {
             reject(answer, 400, "Invalid preview request.");
             return Ok(());
@@ -1450,28 +1453,41 @@ impl Session {
             return Ok(());
         };
         let version = &revision.version;
-        let Some(requested_key) = make_key(version, request.kind, request.frame) else {
+        let Some(mut key) = make_key(version, request.kind, request.frame, request.lead_frames)
+        else {
             reject(answer, 422, "Select a frame within the project.");
             return Ok(());
         };
-        if request.kind == Kind::Frame
-            && self.snapshot.candidate.as_ref().is_some_and(|candidate| {
-                candidate.generation == request.generation && candidate.full.is_none()
-            })
-        {
-            self.warm = if self.cached_window(version, request.frame).is_none() {
-                make_key(version, Kind::Window, request.frame)
-                    .map(|window| (request.generation, window))
-            } else {
-                None
-            };
-        }
-        let key = if request.kind == Kind::Window {
-            self.cached_window(version, request.frame)
+        if request.kind == Kind::Window {
+            key = self
+                .reusable_window(version, request.frame, &key, request.lead_frames.is_some())
                 .cloned()
-                .unwrap_or(requested_key)
+                .unwrap_or(key);
+        }
+        let window_to_warm = match request.kind {
+            Kind::Frame => Some((request.frame, 0)),
+            // Render the first continuation while the browser loads the opener.
+            Kind::Window
+                if request.lead_frames == Some(0)
+                    && key.start == request.frame
+                    && key.end - key.start <= model::opening_frames(&version.timeline) =>
+            {
+                Some((key.end, key.end - key.start))
+            }
+            _ => None,
+        };
+        let current_revision = self.snapshot.candidate.as_ref().is_some_and(|candidate| {
+            candidate.generation == request.generation && candidate.full.is_none()
+        });
+        let warming = if let Some((frame, lead)) =
+            window_to_warm.filter(|_| current_revision && !self.recording)
+        {
+            self.warm = make_key(version, Kind::Window, frame, Some(lead))
+                .filter(|next| self.reusable_window(version, frame, next, true).is_none())
+                .map(|next| (request.generation, next));
+            self.warm.is_some()
         } else {
-            requested_key
+            false
         };
         let now = Instant::now();
         let pending = Pending {
@@ -1497,12 +1513,23 @@ impl Session {
         });
         let full = self.ready_full_key(&pending);
         let cached = full.is_some() || self.lookup(&pending.key).is_some();
+        if let Some(lead) = request.lead_frames.filter(|lead| !cached && *lead != 0) {
+            // Avoid starting a speculative full render only to cancel it at
+            // the next short join. Cached windows still give it time to run.
+            let rate = &version.timeline.frame_rate;
+            let lead_seconds = lead as f64 * rate.denominator as f64 / rate.numerator as f64;
+            if lead_seconds < MIN_WINDOW_LEAD_SECONDS as f64 {
+                self.background_after = self
+                    .background_after
+                    .max(now + Duration::from_secs_f64(lead_seconds) + CLIP_BURST_GRACE);
+            }
+        }
         let preempt = self
             .active
             .as_ref()
             .is_some_and(|active| match &active.job {
                 Job::Render(RenderJob::Full(full)) => {
-                    self.warm.is_some()
+                    warming
                         || (!cached
                             && pending
                                 .full_deadline(full)
@@ -1533,29 +1560,43 @@ impl Session {
         Ok(())
     }
 
-    fn cached_window(&self, version: &Version, frame: u64) -> Option<&Key> {
-        let revision = version.revision.as_ref()?;
+    fn reusable_window(
+        &self,
+        version: &Version,
+        frame: u64,
+        requested: &Key,
+        adaptive: bool,
+    ) -> Option<&Key> {
         let rate = &version.timeline.frame_rate;
         // Leave enough playable material to prepare the next window. Near
         // the end of the timeline, a window that reaches the end suffices.
         let min_end = frame
             .saturating_add((MIN_WINDOW_LEAD_SECONDS * rate.numerator).div_ceil(rate.denominator))
             .min(version.timeline.frame_count);
-        self.cache
+        let matches = |key: &Key| key.revision == requested.revision && key.kind == Kind::Window;
+        let covers_start =
+            |key: &Key| adaptive && key.start == requested.start && key.end >= requested.end;
+        let cached = self
+            .cache
             .keys()
             .filter(|key| {
-                &key.revision == revision
-                    && key.kind == Kind::Window
-                    && key.start <= frame
-                    && key.end >= min_end
+                matches(key) && ((key.start <= frame && key.end >= min_end) || covers_start(key))
             })
-            .max_by_key(|key| (key.end, key.start))
+            .max_by_key(|key| (key.end, key.start));
+        cached.or_else(|| match &self.active {
+            Some(Active {
+                job: Job::Render(RenderJob::Warm(key)),
+                cancelled: None,
+                ..
+            }) if matches(key) && covers_start(key) => Some(key),
+            _ => None,
+        })
     }
 
     fn ready_full_key(&self, request: &Pending) -> Option<Key> {
         request.full_deadline?;
         let version = &self.revisions.get(&request.generation)?.version;
-        let key = make_key(version, Kind::Full, 0)?;
+        let key = make_key(version, Kind::Full, 0, None)?;
         self.cache.contains_key(&key).then_some(key)
     }
 
@@ -1721,14 +1762,14 @@ fn reserve(
     false
 }
 
-fn make_key(version: &Version, kind: Kind, frame: u64) -> Option<Key> {
+fn make_key(version: &Version, kind: Kind, frame: u64, lead_frames: Option<u64>) -> Option<Key> {
     let revision = version.revision.clone()?;
     if frame >= version.timeline.frame_count {
         return None;
     }
     let (start, end) = match kind {
         Kind::Frame => (frame, frame + 1),
-        Kind::Window => model::window(frame, &version.timeline),
+        Kind::Window => model::window(frame, &version.timeline, lead_frames),
         Kind::Full => (0, version.timeline.frame_count),
     };
     Some(Key {
@@ -2068,7 +2109,7 @@ mod tests {
         };
         let (mut session, _) = Session::new(launch, vec![], "test".into()).unwrap();
         resolve_revision(&mut session, 1);
-        let original = make_key(&session.revisions[&1].version, Kind::Window, 0).unwrap();
+        let original = make_key(&session.revisions[&1].version, Kind::Window, 0, None).unwrap();
         finish_output(&mut session, 1, 1, RenderJob::Warm(original.clone()), 128);
         let resource = session.lookup(&original).unwrap().0;
         let client_id = "1111111111111111";
@@ -2093,6 +2134,7 @@ mod tests {
                         generation,
                         kind,
                         frame,
+                        lead_frames: None,
                         wait_for_full_ms: None,
                     },
                     answer,
@@ -2108,11 +2150,58 @@ mod tests {
                 let pending = session.queue.pop().unwrap();
                 assert_eq!(
                     pending.key,
-                    make_key(&session.revisions[&generation].version, kind, frame).unwrap()
+                    make_key(&session.revisions[&generation].version, kind, frame, None).unwrap()
                 );
             }
             assert!(session.warm.is_none());
         }
+    }
+
+    #[tokio::test]
+    async fn an_opening_window_uses_ready_media_before_a_longer_warm_render() {
+        let temp = tempfile::tempdir().unwrap();
+        let launch = Launch {
+            node: PathBuf::new(),
+            script: PathBuf::new(),
+            settings: String::new(),
+            directory: temp.path().into(),
+        };
+        let (mut session, _) = Session::new(launch, vec![], "test".into()).unwrap();
+        resolve_revision(&mut session, 1);
+        let version = &session.revisions[&1].version;
+        let opening = make_key(version, Kind::Window, 60, Some(0)).unwrap();
+        let longer = make_key(version, Kind::Window, 60, Some(10)).unwrap();
+        finish_output(&mut session, 1, 1, RenderJob::Warm(opening.clone()), 128);
+        session.active = Some(Active {
+            id: 2,
+            generation: 1,
+            started: Instant::now(),
+            cancelled: None,
+            job: Job::Render(RenderJob::Warm(longer)),
+            phase: ActivePhase::Adapter,
+            full_slot: None,
+        });
+        let (answer, mut received) = oneshot::channel();
+        session
+            .enqueue(
+                PreviewRequest {
+                    protocol: PROTOCOL,
+                    client_id: "1111111111111111".into(),
+                    request_id: 1,
+                    generation: 1,
+                    kind: Kind::Window,
+                    frame: 60,
+                    lead_frames: Some(0),
+                    wait_for_full_ms: None,
+                },
+                answer,
+            )
+            .await
+            .unwrap();
+        let media = received.try_recv().unwrap().unwrap();
+        assert_eq!(media.resource, session.lookup(&opening).unwrap().0);
+        assert!(session.queue.is_empty());
+        assert!(session.active.as_ref().unwrap().cancelled.is_none());
     }
 
     #[tokio::test]
@@ -2143,6 +2232,7 @@ mod tests {
                         request_id: generation,
                         generation,
                         kind: Kind::Window,
+                        lead_frames: None,
                         frame: 210,
                         wait_for_full_ms: Some(2500),
                     },
@@ -2259,6 +2349,7 @@ mod tests {
                         generation: 2,
                         kind,
                         frame: 20,
+                        lead_frames: None,
                         wait_for_full_ms: None,
                     },
                     answer,

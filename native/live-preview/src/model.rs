@@ -321,13 +321,21 @@ pub struct Failure {
     pub retryable: bool,
 }
 
-pub fn window(frame: u64, timeline: &Timeline) -> (u64, u64) {
+pub fn opening_frames(timeline: &Timeline) -> u64 {
+    let rate = &timeline.frame_rate;
+    rate.numerator.div_ceil(3 * rate.denominator)
+}
+
+pub fn window(frame: u64, timeline: &Timeline, lead_frames: Option<u64>) -> (u64, u64) {
     let Rate {
         numerator,
         denominator,
     } = timeline.frame_rate;
-    let back = numerator / denominator;
-    let ahead = (7 * numerator / denominator).max(1);
+    let normal = (7 * numerator / denominator).max(1);
+    let short = lead_frames
+        .map(|lead| lead.saturating_mul(2).max(opening_frames(timeline)))
+        .filter(|&ahead| ahead < normal);
+    let (back, ahead) = short.map_or((numerator / denominator, normal), |ahead| (0, ahead));
     (
         frame.saturating_sub(back),
         frame.saturating_add(ahead).min(timeline.frame_count),
@@ -375,9 +383,13 @@ mod tests {
     #[test]
     fn fractional_windows_use_absolute_half_open_frame_ranges() {
         let timeline = timeline();
-        assert_eq!(window(0, &timeline), (0, 209));
-        assert_eq!(window(230, &timeline), (201, 439));
-        assert_eq!(window(2999, &timeline), (2970, 3000));
+        assert_eq!(window(0, &timeline, None), (0, 209));
+        assert_eq!(window(230, &timeline, None), (201, 439));
+        assert_eq!(window(2999, &timeline, None), (2970, 3000));
+        assert_eq!(window(230, &timeline, Some(0)), (230, 240));
+        assert_eq!(window(240, &timeline, Some(10)), (240, 260));
+        assert_eq!(window(230, &timeline, Some(200)), (201, 439));
+        assert_eq!(window(2999, &timeline, Some(10)), (2999, 3000));
     }
 
     #[test]

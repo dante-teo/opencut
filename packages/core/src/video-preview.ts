@@ -223,6 +223,7 @@ function createVideoPreview(
           pictureCacheDirectory?: string | undefined;
           quick?: boolean | undefined;
           burnSubtitles?: boolean | undefined;
+          maxFrameRate?: RenderControls['outputFrameRate'];
         } = {},
     ) {
       const { startFrame, endFrame } = range(
@@ -259,6 +260,7 @@ function createVideoPreview(
         path,
         width,
         height,
+        frameRate: playbackFrameRate,
         frameCount,
         durationSeconds,
         audioMix,
@@ -278,6 +280,7 @@ function createVideoPreview(
             signal,
             ...(onProgress && { onProgress }),
             maxDimension: options.maxDimension ?? 640,
+            previewFrameRateLimit: options.maxFrameRate,
             ...(quick && { previewAtSize: true }),
             ...(pinnedPlan && { indexedPictureSeek: true }),
             ...(pictureCacheDirectory !== undefined && {
@@ -306,6 +309,7 @@ function createVideoPreview(
         path,
         width,
         height,
+        frameRate: playbackFrameRate,
         frameCount,
         durationSeconds,
         quality,

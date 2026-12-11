@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { UsageError } from './usage.js';
+import { parseFrameRateOption } from './render-options.js';
 import type { CommandOptions } from './commands.js';
 import type { parseProcessingControls } from './recipe-options.js';
 import type { parseRenderQuality } from './render-options.js';
@@ -12,6 +13,7 @@ export interface LiveOptions {
   watchFiles: string[];
   values: CommandOptions;
   size: number;
+  frameRateLimit?: ReturnType<typeof parseFrameRateOption>;
   quality: ReturnType<typeof parseRenderQuality>;
   processing: ReturnType<typeof parseProcessingControls>;
   recording?: boolean;
@@ -61,6 +63,20 @@ export function livePreviewCommand(
   processing: LiveOptions['processing'],
   recording = false,
 ) {
+  const frameRateLimit =
+    recording || values.fps === 'project'
+      ? undefined
+      : parseFrameRateOption('fps', values.fps ?? '30');
+  if (frameRateLimit) {
+    const { numerator, denominator } = frameRateLimit;
+    if (
+      numerator > 0x7fffffff ||
+      denominator > 0x7fffffff ||
+      numerator < denominator ||
+      numerator > 120 * denominator
+    )
+      throw new UsageError('--fps must be between 1 and 120, or project.');
+  }
   const base = new URL(
     import.meta.url.endsWith('.ts') ? '../dist/' : './',
     import.meta.url,
@@ -86,6 +102,7 @@ export function livePreviewCommand(
     watchFiles,
     values,
     size,
+    ...(frameRateLimit && { frameRateLimit }),
     quality,
     processing,
     recording,

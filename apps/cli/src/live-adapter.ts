@@ -313,6 +313,7 @@ async function execute(command: Command, signal: AbortSignal) {
     const revision = hashJson([
       'live-preview-v1',
       config.size,
+      config.frameRateLimit,
       config.quality,
       audioComparison,
       plan,
@@ -349,6 +350,11 @@ async function execute(command: Command, signal: AbortSignal) {
     audioMixCacheDirectory,
   };
   const { preview, quick } = handle.render;
+  const playbackControls = {
+    ...controls,
+    quick,
+    maxFrameRate: config.frameRateLimit,
+  };
   try {
     await mkdir(runtime, { recursive: true, mode: 0o700 });
     const result = await withDefaultRenderBudget<{
@@ -363,11 +369,12 @@ async function execute(command: Command, signal: AbortSignal) {
               previewAtSize: quick,
             })
           : op === 'window'
-            ? preview.clip({ startFrame: start, endFrame: end }, output, {
-                ...controls,
-                quick,
-              })
-            : preview.full(output, { ...controls, quick }),
+            ? preview.clip(
+                { startFrame: start, endFrame: end },
+                output,
+                playbackControls,
+              )
+            : preview.full(output, playbackControls),
       { maxTemporaryBytes },
     );
     signal.throwIfAborted();

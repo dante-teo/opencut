@@ -186,7 +186,7 @@ const commands = {
     ),
   ),
   preview: command(
-    `${definition} --watch [--json] [--ui [--no-open] [--watch-file <path>]…] [--size <64..1920>] ${qualityOption} ${mixUsage} ${params}`,
+    `${definition} --watch [--json] [--ui [--no-open] [--watch-file <path>]… [--fps <n|n/d|project>]] [--size <64..1920>] ${qualityOption} ${mixUsage} ${params}`,
     processingOptions,
   ),
   'preview record': command(

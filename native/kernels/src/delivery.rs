@@ -39,6 +39,7 @@ pub struct DeliveryOptions {
     pub max_dimension: Option<f64>,
     pub range: Option<DeliveryRange>,
     pub output_frame_rate: Option<FrameRate>,
+    pub preview_frame_rate_limit: Option<FrameRate>,
     pub keyframe_interval: Option<f64>,
     pub video_bitrate_kbps: Option<f64>,
     pub audio_bitrate_kbps: f64,
@@ -53,6 +54,7 @@ pub struct DeliveryGeometry {
     pub start_frame: u32,
     pub end_frame: u32,
     pub output_frame_count: u32,
+    pub output_frame_rate: FrameRate,
     pub duration_seconds: f64,
 }
 
@@ -186,12 +188,17 @@ fn delivery_geometry(options: DeliveryOptions) -> Result<DeliveryGeometry, &'sta
     if options.codec == "hevc" && (output_width < 16 || output_height < 16) {
         return Err("HEVC requires output dimensions of at least 16 × 16 pixels.");
     }
-    let (out_n, out_d) = options
-        .output_frame_rate
-        .as_ref()
-        .map(|value| rate(value).ok_or("Output frame rate must be between 1 and 120 fps."))
-        .transpose()?
-        .unwrap_or((n, d));
+    let (out_n, out_d) = match (
+        &options.output_frame_rate,
+        &options.preview_frame_rate_limit,
+    ) {
+        (None, None) => (n, d),
+        (Some(requested), None) => {
+            rate(requested).ok_or("Output frame rate must be between 1 and 120 fps.")?
+        }
+        (None, Some(limit)) if !options.single_frame => playback_rate((n, d), end - start, limit)?,
+        _ => return Err("Set a preview frame rate limit for playback only."),
+    };
 
     let ticks = u128::from(end - start) * u128::from(d) * u128::from(out_n);
     let divisor = u128::from(n) * u128::from(out_d);
@@ -202,6 +209,42 @@ fn delivery_geometry(options: DeliveryOptions) -> Result<DeliveryGeometry, &'sta
         start_frame: start as u32,
         end_frame: end as u32,
         output_frame_count,
+        output_frame_rate: FrameRate {
+            numerator: out_n as f64,
+            denominator: out_d as f64,
+        },
         duration_seconds: f64::from(output_frame_count) * out_d as f64 / out_n as f64,
     })
+}
+
+fn playback_rate(
+    (n, d): (u64, u64),
+    project_frames: u64,
+    limit: &FrameRate,
+) -> Result<(u64, u64), &'static str> {
+    let (limit_n, limit_d) =
+        rate(limit).ok_or("Preview frame rate must be between 1 and 120 fps.")?;
+    if n * limit_d <= limit_n * d {
+        return Ok((n, d));
+    }
+
+    // Fit whole output frames into the exact authored window duration so audio
+    // and the next window still meet on the project clock.
+    let duration_ticks = project_frames * d;
+    let count = (u128::from(duration_ticks) * u128::from(limit_n)
+        / (u128::from(n) * u128::from(limit_d)))
+    .max(1) as u64;
+    let divisor = num_integer::gcd(count * n, duration_ticks);
+    let (numerator, denominator) = (count * n / divisor, duration_ticks / divisor);
+    // FFmpeg's time bases use signed 32-bit components.
+    if numerator <= i32::MAX as u64 && denominator <= i32::MAX as u64 {
+        return Ok((numerator, denominator));
+    }
+
+    // Round down so the cap still holds. At the supported timeline lengths
+    // this clock changes the window duration by less than an audio millisecond.
+    let scale = 10_000_000;
+    let scaled = (u128::from(count * n) * u128::from(scale) / u128::from(duration_ticks)) as u64;
+    let divisor = num_integer::gcd(scaled, scale);
+    Ok((scaled / divisor, scale / divisor))
 }

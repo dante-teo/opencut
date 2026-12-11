@@ -258,6 +258,8 @@ export interface VideoTimelineOptions extends RenderControls {
   encoderProbe?: RenderEncoderProbe | undefined;
   pictureCache?: PictureCache | undefined;
   previewAtSize?: boolean | undefined;
+  /** Reduce playback frames while keeping the exact project range duration. */
+  previewFrameRateLimit?: RenderControls['outputFrameRate'];
   /** Check a source's time grid before seeking past its lead-in for playback. */
   indexedPictureSeek?: boolean | undefined;
   reusePreviewPicture?: boolean | undefined;
@@ -516,6 +518,7 @@ function deliveryGeometry(options: VideoTimelineOptions, singleFrame = false) {
       maxDimension: options.maxDimension,
       range: options.range,
       outputFrameRate: options.outputFrameRate,
+      previewFrameRateLimit: options.previewFrameRateLimit,
       keyframeInterval: options.keyframeInterval,
       videoBitrateKbps: options.videoBitrateKbps,
       audioBitrateKbps: options.audioBitrateKbps ?? 192,
@@ -564,7 +567,6 @@ async function prepareTimeline(
     keyframeInterval,
     reusePreviewPicture,
   } = options;
-  const outputRate = options.outputFrameRate ?? frameRate;
   const geometry = deliveryGeometry(options, png);
   const {
     outputWidth,
@@ -572,9 +574,20 @@ async function prepareTimeline(
     startFrame,
     endFrame,
     outputFrameCount,
+    outputFrameRate: outputRate,
     durationSeconds,
   } = geometry;
   const rangeFrameCount = endFrame - startFrame;
+  const resamplePlayback =
+    options.previewFrameRateLimit !== undefined &&
+    outputFrameCount < rangeFrameCount;
+  const playbackStride =
+    resamplePlayback && rangeFrameCount % outputFrameCount === 0
+      ? rangeFrameCount / outputFrameCount
+      : 1;
+  const resample =
+    `fps=${outputRate.numerator}/${outputRate.denominator}:round=up:eof_action=pass,` +
+    `tpad=stop_mode=clone:stop=1,trim=end_frame=${outputFrameCount},settb=1/${outputRate.numerator},setpts=N*${outputRate.denominator}`;
   const width = options.previewAtSize ? outputWidth : projectWidth;
   const height = options.previewAtSize ? outputHeight : projectHeight;
   const previewScale = options.previewAtSize
@@ -861,6 +874,7 @@ async function prepareTimeline(
       opaqueCanvasColor(options.backgroundColor ?? '#000000'),
     );
   const heldFrames = new Map<string, HeldFrame>();
+  let parallelPreviewDecode = options.indexedPictureSeek;
   const transformsLayer = (clip: VisualTimelineClip) =>
     !!(clip.grade || clip.crop) ||
     usesLayerTransform(clip.rotation, !!clip.animation);
@@ -1298,23 +1312,35 @@ async function prepareTimeline(
       clip,
     );
     if (useIndexedSeek && !args.includes('-copyts')) args.push('-copyts');
+    // Spend the extra decoder threads on one active 4K source per job.
+    const largePreviewDecode =
+      parallelPreviewDecode &&
+      inRange &&
+      !still &&
+      (video.width ?? 0) * (video.height ?? 0) >= 3840 * 2160;
+    if (largePreviewDecode) parallelPreviewDecode = false;
     args.push(
       '-threads',
-      '1',
+      largePreviewDecode ? '4' : '1',
       ...(useIndexedSeek ? indexedSeekArgs(seekSeconds) : []),
       '-i',
       inputPath,
     );
     // Audio trims are measured from the original stream start.
     if (!held && !useIndexedSeek) inputs.set(clip.clipId, input);
+    // The output samples exact project ticks at an integer stride. For a
+    // layer covering the whole window, skip frames before scaling the source.
+    const stride =
+      !still && first === startFrame && last === endFrame ? playbackStride : 1;
     filters.push(
       `[${input++}:${stream}]${sampling},` +
+        (stride > 1 ? `select='not(mod(n,${stride}))',` : '') +
         (clip.sourceWindow
           ? sourceWindowFilter(clip.sourceWindow, matrix) + ','
           : '') +
         `${fitVisual(geometry, matrix)},format=rgba,` +
         ((clip.opacity ?? 1) === 1 ? '' : `lut=a=val*${clip.opacity},`) +
-        `settb=1/${numerator},setpts=(N+${layerStart})*${denominator}[${label}]`,
+        `settb=1/${numerator},setpts=(${stride > 1 ? `N*${stride}` : 'N'}+${layerStart})*${denominator}[${label}]`,
     );
     // A fitted still has identical pixels throughout its gated interval.
     return {
@@ -1457,9 +1483,8 @@ async function prepareTimeline(
   const toDeliveryColor =
     `${scale}:in_range=pc:out_range=${pictureColor.colorRange}:out_color_matrix=${pictureColor.colorSpace}` +
     `:out_chroma_loc=${pictureColor.chromaLocation},setsar=1,${deliveryColorFilter}`;
-  let picture =
-    `[${compositor.canvas}]settb=1/${numerator},setpts=N*${denominator},` +
-    (png ? `${scale},setsar=1,format=rgb24` : toDeliveryColor);
+  let picture = `[${compositor.canvas}]settb=1/${numerator},setpts=N*${denominator}`;
+  let pictureFormat = png ? `${scale},setsar=1,format=rgb24` : toDeliveryColor;
   let videoMap = '[video]';
   if (external && scratch) {
     await protectSourceFiles(options, existing, external.path);
@@ -1550,6 +1575,7 @@ async function prepareTimeline(
                   ))({ startFrame, endFrame }),
                   range: { startFrame, endFrame },
                   outputFrameRate: undefined,
+                  previewFrameRateLimit: undefined,
                 },
                 'picture',
                 staging,
@@ -1606,17 +1632,17 @@ async function prepareTimeline(
         : '';
       picture =
         `[${pictureInput}:v]${trim}settb=1/${numerator},setpts=N*${denominator},` +
-        `fps=${rate}:round=near:eof_action=pass,setsar=1,` +
-        (reusePreviewPicture ? `${scale},` : '') +
-        deliveryColorFilter;
+        `fps=${rate}:round=near:eof_action=pass,setsar=1`;
+      pictureFormat =
+        (reusePreviewPicture ? `${scale},` : '') + deliveryColorFilter;
     }
   }
   if (!prepared.sourcePicture)
     filters.push(
-      picture +
-        (options.outputFrameRate
-          ? `,fps=${outputRate.numerator}/${outputRate.denominator}:round=up:eof_action=pass,tpad=stop_mode=clone:stop=1,trim=end_frame=${outputFrameCount},settb=1/${outputRate.numerator},setpts=N*${outputRate.denominator}`
-          : '') +
+      `${picture},` +
+        (resamplePlayback ? `${resample},` : '') +
+        pictureFormat +
+        (options.outputFrameRate ? `,${resample}` : '') +
         '[video]',
     );
   if (mode !== 'mp4') {

@@ -26,12 +26,13 @@ interface AudioWindow {
   startFrame: number;
   endFrame: number;
   outputFrameCount: number;
+  outputFrameRate: VideoTimelineOptions['frameRate'];
 }
 
 /** Prepare a mastered audio input or append the live mix to the delivery filters. */
 export async function prepareTimelineAudio(
   options: VideoTimelineOptions,
-  { startFrame, endFrame, outputFrameCount }: AudioWindow,
+  { startFrame, endFrame, outputFrameCount, outputFrameRate }: AudioWindow,
   {
     scratch,
     warnings,
@@ -42,9 +43,8 @@ export async function prepareTimelineAudio(
   },
 ) {
   const { frameCount, frameRate, professionalMix, snapshotSource } = options;
-  const outputRate = options.outputFrameRate ?? frameRate;
   const from = audioSampleAtFrame(startFrame, frameRate);
-  const samples = audioSampleAtFrame(outputFrameCount, outputRate);
+  const samples = audioSampleAtFrame(outputFrameCount, outputFrameRate);
   const master =
     scratch && professionalMix && professionalMix.enabled !== false;
   const matchMusic = scratch && options.musicComparison?.matchLoudness;

@@ -1299,8 +1299,11 @@ browser. Keep that URL private. Closing a tab leaves the session running.
 Press Ctrl+C in the terminal to stop it.
 
 Click the timeline to seek, press Space to play or pause, and use the arrow
-keys to step one project frame. The timeline follows the authored track order
-and includes subtitles, transitions, and markers.
+keys to step one project frame. Pause shows the project frame at the current
+playback time. Play resumes from that time, even when the preview holds a
+picture across several project frames. Turn on **Loop** to repeat the entire
+edit until you pause or turn it off. The timeline follows the authored track
+order and includes subtitles, transitions, and markers.
 
 Video clips show frames sampled from their trimmed source range. Stills and
 freeze frames show a single source image. On audio tracks, waveforms show
@@ -1340,24 +1343,40 @@ JSON, subtitle fixtures, or text. These paths are relative to the definition
 directory. The existing JSON argument paths remain relative to the terminal's
 working directory.
 
-`--size` sets the preview's longest side (64–1920, default 640).
-`--quality`, recipe processing options, and audio mix options apply to the
-browser preview.
+### Playback quality and buffering
 
-The player shows an exact project frame while paused. Playback can start with
-a short rendered window while the complete preview is being prepared. The
-player requests the next window as soon as the current one plays. When there
-is enough time left, an in-progress render of the complete preview gets a
-short chance to finish before rendering the next window. A seek can reuse a
+`--size` sets the preview's longest side in pixels (64–1920, default 640).
+`--fps` caps playback at 30 fps by default. Choose a rate from 1 to 120 as an
+integer or a fraction such as `30000/1001`. Use `--fps project` to play at the
+authored rate. Both options are set when you launch the browser preview. For
+a 16:9 edit, this gives you up to 1920×1080 at 30 fps.
+
+```sh
+opencut preview edit.video.ts --watch --ui --size 1920 --fps 30
+```
+
+The frame-rate cap applies to short playback windows and the complete
+preview. OpenCut can use a slightly lower rate to fit whole frames into the
+edit's timing. A window shorter than one frame at the selected rate still
+shows a single picture. Frame stepping uses the project frame rate, and
+exports use their own render settings. `--quality`, recipe processing
+options, and audio mix options also apply to Live Preview.
+
+While paused, OpenCut prepares a short playback window around the playhead.
+On a cold start, about one third of a second of video is enough to begin
+playing. The player requests the next window as soon
+as the current one plays and asks for more footage as the buffer grows. When
+there is enough time left, an in-progress render of the complete preview gets
+a short chance to finish before rendering the next window. A seek can reuse a
 window from the same revision if it has at least five seconds left after the
 seek or reaches the end of the timeline. Seeking or switching revisions
 cancels obsolete preparation.
 
-Playback can still pause while an uncached window renders. If buffering
-frequently interrupts playback, try a smaller preview.
+Playback can still pause while an uncached window renders. A smaller
+preview with fewer frames per second takes less work to encode and display.
 
 ```sh
-opencut preview edit.video.ts --watch --ui --size 480
+opencut preview edit.video.ts --watch --ui --size 480 --fps 24
 ```
 
 Visible thumbnail and waveform decodes take priority over rendering the
@@ -1374,8 +1393,10 @@ short windows keep priority. If the complete file itself exceeds the cache
 limit, the player uses short windows for that revision. Try a smaller `--size` if
 you need the complete preview.
 
-In watch mode, `--ui` requires `--watch`, and `--no-open` and `--watch-file`
-require `--ui`.
+### Session status
+
+In watch mode, `--ui` requires `--watch`. Use `--no-open`, `--watch-file`,
+and `--fps` with `--ui`.
 Use `preview --watch --ui --json` to print a startup record with `url`
 and `statusUrl`. The status URL is also available by appending `status`
 to the printed preview URL.
@@ -1411,10 +1432,12 @@ watcher and can still be captured by the same session.
 
 After a tab commits a picture, its `displayedFrame.evidence.mediaUrl` points
 to the exact PNG or playback MP4 served to that tab. Resolve it relative
-to `url`. For a playback MP4, `frameOffset` is the zero-based frame in that
-file. Playback frame reports are sampled, so use a paused frame when
-checking a specific change. Keep the session URL private and retrieve the
-evidence while the tab is displaying it.
+to `url`. For a playback MP4, `frameOffset` measures the distance from the
+start of the MP4 in project frames. Divide it by the project frame rate to
+get the time in the MP4. With a playback cap, that offset can differ from
+the encoded frame index. Playback frame reports are sampled, so use a
+paused frame when checking a specific change. Keep the session URL private
+and retrieve the evidence while the tab is displaying it.
 
 Use `preview --watch --json` for machine-readable watch events without the
 browser UI.
@@ -1976,15 +1999,17 @@ system browser.
 
 ```sh
 cargo test --locked -p opencut-live-preview
-node --import tsx --test --test-name-pattern='^window playback' \
+node --import tsx --test \
+  --test-name-pattern='^(full preview keeps|pausing a 1 fps|cold playback|window playback)' \
   tests/integration/live-preview.browser.spec.ts
 ```
 
-The native tests check cached-window eligibility, the wait for an active
-full render, and fallback when that wait expires. The Chromium test seeks
-into a cached window and delays the next window by four seconds. It measures
-time to the first frame, gaps between presented frames at joins, and the
-longest audio dropout. It also checks the handoff to the complete preview.
+The native tests cover cached-window selection and how long a window request
+waits for a full render. The browser checks verify the full preview's FPS cap
+on a long fractional-rate edit, pause and resume at 1 fps, and looping with
+short windows or the complete preview. The continuity test delays a window by
+four seconds and measures startup time and gaps in picture and audio at window
+joins. It also checks the switch to the complete preview.
 
 Use the browser benchmark mode to measure warm Live Preview edits and
 seeks. Set `OPENCUT_LIVE_CLI` to compare with another built checkout.

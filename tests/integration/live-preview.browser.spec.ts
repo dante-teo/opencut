@@ -18,7 +18,7 @@ import {
 import { availableParallelism, cpus, release } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { chromium, webkit } from 'playwright-core';
@@ -770,6 +770,458 @@ function gate() {
   return { promise, open };
 }
 
+async function hideFullPlayback(page: Page) {
+  await page.addInitScript(() => {
+    const subscribe = EventSource.prototype.addEventListener;
+    EventSource.prototype.addEventListener = function (
+      type: string,
+      listener:
+        | EventListenerOrEventListenerObject
+        | ((this: EventSource, event: MessageEvent) => unknown),
+      options?: boolean | AddEventListenerOptions,
+    ) {
+      if (type !== 'message' || typeof listener !== 'function')
+        return subscribe.call(
+          this,
+          type,
+          listener as EventListenerOrEventListenerObject,
+          options,
+        );
+      return subscribe.call(
+        this,
+        type,
+        (event: Event) => {
+          const snapshot = JSON.parse((event as MessageEvent<string>).data);
+          if (snapshot.candidate) snapshot.candidate.full = null;
+          if (snapshot.lastGood) snapshot.lastGood.full = null;
+          listener.call(
+            this,
+            new MessageEvent('message', { data: JSON.stringify(snapshot) }),
+          );
+        },
+        options,
+      );
+    };
+  });
+}
+
+async function startFpsPreview(
+  t: TestContext,
+  directory: string,
+  edit: string,
+  fps: string,
+) {
+  const child = spawn(process.execPath, [
+    cli,
+    'preview',
+    edit,
+    '--watch',
+    '--ui',
+    '--no-open',
+    '--size',
+    '64',
+    '--fps',
+    fps,
+    '--json',
+  ]);
+  const exited = once(child, 'close');
+  const lines = createInterface({ input: child.stdout });
+  t.after(async () => {
+    child.kill();
+    await exited;
+    lines.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  let diagnostics = '';
+  child.stderr.on('data', (chunk: Buffer) => {
+    diagnostics += chunk.toString();
+  });
+  const { value } = await lines[Symbol.asyncIterator]().next();
+  assert.ok(value, diagnostics);
+  const { url } = JSON.parse(value) as { url: string };
+  const waitForFull = async () => {
+    const limit = Date.now() + 45_000;
+    for (;;) {
+      const response = await fetch(url + 'snapshot');
+      assert.ok(response.ok);
+      const state = (await response.json()) as Snapshot;
+      if (state.lastGood?.full) return state.lastGood.full;
+      assert.ok(Date.now() < limit, JSON.stringify(state) + '\n' + diagnostics);
+      await delay(100);
+    }
+  };
+  return { url, waitForFull };
+}
+
+test(
+  'full preview keeps the FPS cap when its exact frame rate exceeds the encoder time base',
+  { timeout: 60_000 },
+  async (t) => {
+    await mkdir(fixtureDirectory, { recursive: true });
+    const directory = await mkdtemp(
+      join(fixtureDirectory, 'live-preview-long-'),
+    );
+    const edit = join(directory, 'edit.video.ts');
+    const frameCount = 71_927;
+    const frameRate = { numerator: 120_000, denominator: 1001 };
+    await writeFile(
+      edit,
+      'export default ' +
+        JSON.stringify({
+          canvas: {
+            width: 64,
+            height: 64,
+            frameRate,
+            durationFrames: frameCount,
+          },
+          tracks: [
+            {
+              type: 'text',
+              clips: [
+                { at: 0, duration: frameCount, text: { content: 'FPS cap' } },
+              ],
+            },
+          ],
+        }),
+    );
+    const { url, waitForFull } = await startFpsPreview(
+      t,
+      directory,
+      edit,
+      '30',
+    );
+    const full = await waitForFull();
+    assert.deepEqual([full.start, full.end], [0, frameCount]);
+    const { stdout } = await run('ffprobe', [
+      '-v',
+      'error',
+      '-show_entries',
+      'stream=avg_frame_rate,nb_frames,duration',
+      '-of',
+      'json',
+      url + 'media/' + full.resource,
+    ]);
+    const [video, audio] = JSON.parse(stdout).streams;
+    const [n, d] = (video.avg_frame_rate as string).split('/').map(Number);
+    assert.ok(n! <= 30 * d!, video.avg_frame_rate);
+    const duration = (frameCount * frameRate.denominator) / frameRate.numerator;
+    assert.equal(Number(video.nb_frames), Math.floor(duration * 30));
+    assert.ok(Math.abs(Number(video.duration) - duration) < 0.001);
+    assert.ok(Math.abs(Number(audio.duration) - duration) < 0.001);
+  },
+);
+
+test(
+  'pausing a 1 fps preview resumes at the paused audio time',
+  { timeout: 35_000 },
+  async (t) => {
+    await mkdir(fixtureDirectory, { recursive: true });
+    const directory = await mkdtemp(
+      join(fixtureDirectory, 'live-preview-pause-'),
+    );
+    const edit = join(directory, 'edit.video.ts');
+    await run(process.env.FFMPEG_PATH ?? 'ffmpeg', [
+      '-v',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=frequency=440:duration=4',
+      join(directory, 'tone.wav'),
+    ]);
+    await writeFile(
+      edit,
+      'export default ' +
+        JSON.stringify({
+          canvas: {
+            width: 128,
+            height: 72,
+            frameRate: 60,
+            durationFrames: 240,
+          },
+          assets: { tone: { kind: 'audio', path: 'tone.wav' } },
+          tracks: [
+            {
+              type: 'audio',
+              clips: [{ asset: 'tone', at: 0, sourceOut: 240 }],
+            },
+          ],
+        }),
+    );
+    const { url, waitForFull } = await startFpsPreview(t, directory, edit, '1');
+    await waitForFull();
+    const browserType =
+      process.env.OPENCUT_LIVE_BROWSER === 'webkit' ? webkit : chromium;
+    const executablePath = process.env.OPENCUT_LIVE_BROWSER_PATH;
+    const browser = await browserType.launch(
+      executablePath ? { executablePath } : {},
+    );
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    await page.goto(url);
+    await page.locator(liveFrame).waitFor();
+    await page.getByRole('button', { name: 'Play', exact: true }).click();
+    const paused = await (
+      await page.waitForFunction(() => {
+        const video = document.querySelector<HTMLVideoElement>(
+          'video[data-kind="full"]',
+        );
+        if (
+          !video ||
+          video.paused ||
+          video.currentTime < 0.6 ||
+          video.currentTime >= 0.9 ||
+          video.dataset.frame !== '0'
+        )
+          return;
+        document.querySelector<HTMLButtonElement>('#play')!.click();
+        return video.currentTime;
+      })
+    ).jsonValue();
+    assert.ok(
+      typeof paused === 'number' && paused >= 0.6 && paused < 1,
+      String(paused),
+    );
+    const pausedFrame = Math.floor(paused / (1 / 60));
+    await page
+      .locator(liveFrame + '[data-frame="' + pausedFrame + '"]')
+      .waitFor();
+    await page.evaluate(() => {
+      const picture = document.querySelector<HTMLElement>('#picture')!;
+      picture.addEventListener(
+        'playing',
+        (event) => {
+          if (
+            event.target instanceof HTMLVideoElement &&
+            event.target.dataset.kind === 'full'
+          )
+            picture.dataset.resumedTime = String(event.target.currentTime);
+        },
+        true,
+      );
+    });
+    await page.getByRole('button', { name: 'Play', exact: true }).click();
+    const result = page.locator('#picture[data-resumed-time]');
+    await result.waitFor();
+    const resumed = Number(await result.getAttribute('data-resumed-time'));
+    assert.ok(
+      resumed >= paused - 0.005 && resumed < paused + 0.1,
+      JSON.stringify({ paused, resumed }),
+    );
+  },
+);
+
+test(
+  'cold playback honors the size and FPS settings and loops with either playback source',
+  { timeout: 35_000 },
+  async (t) => {
+    await mkdir(fixtureDirectory, { recursive: true });
+    const directory = await mkdtemp(
+      join(fixtureDirectory, 'live-preview-loop-'),
+    );
+    const file = join(directory, 'edit.video.ts');
+    const ffmpeg = process.env.FFMPEG_PATH ?? 'ffmpeg';
+    await run(ffmpeg, [
+      '-v',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      "color=red:s=128x72:r=60:d=1,drawbox=c=blue:t=fill:enable='mod(n,2)'",
+      '-c:v',
+      'libx264',
+      '-pix_fmt',
+      'yuv420p',
+      join(directory, 'source.mp4'),
+    ]);
+    await writeFile(
+      file,
+      'export default ' +
+        JSON.stringify({
+          canvas: {
+            width: 3840,
+            height: 2160,
+            frameRate: 60,
+            durationFrames: 31,
+          },
+          assets: { source: { kind: 'video', path: 'source.mp4' } },
+          tracks: [
+            {
+              type: 'video',
+              clips: [{ asset: 'source', at: 0, sourceIn: 0, sourceOut: 31 }],
+            },
+          ],
+        }),
+    );
+    const child = spawn(process.execPath, [
+      cli,
+      'preview',
+      file,
+      '--watch',
+      '--ui',
+      '--no-open',
+      '--size',
+      '1920',
+      '--fps',
+      '30',
+      '--json',
+    ]);
+    const exited = once(child, 'close');
+    const lines = createInterface({ input: child.stdout });
+    t.after(async () => {
+      child.kill();
+      await exited;
+      lines.close();
+      await rm(directory, { recursive: true, force: true });
+    });
+    const { value } = await lines[Symbol.asyncIterator]().next();
+    assert.ok(value);
+    const { url } = JSON.parse(value);
+    const executablePath = process.env.OPENCUT_LIVE_BROWSER_PATH;
+    const browserType =
+      process.env.OPENCUT_LIVE_BROWSER === 'webkit' ? webkit : chromium;
+    const browser = await browserType.launch(
+      executablePath ? { executablePath } : {},
+    );
+    t.after(() => browser.close());
+    const page = await browser.newPage({
+      viewport: { width: 320, height: 700 },
+    });
+    await hideFullPlayback(page);
+    const openings = [] as { start: number; end: number; resource: string }[];
+    let tail: string | undefined;
+    const requestedRestart = gate();
+    const allowRestart = gate();
+    t.after(allowRestart.open);
+    await page.route('**/preview', async (route) => {
+      const request = route.request().postDataJSON();
+      if (request.kind !== 'window') return route.continue();
+      delete request.waitForFullMs;
+      const response = await route.fetch({ postData: request });
+      if (response.ok()) {
+        const { start, end, resource } = await response.json();
+        if (start === 0) {
+          openings.push({ start, end, resource });
+          if (openings.length === 3) {
+            requestedRestart.open();
+            await allowRestart.promise;
+            await route.fulfill({ response }).catch(() => {});
+            return;
+          }
+        }
+        if (start === 20 && end === 31) tail = resource;
+      }
+      await route.fulfill({ response });
+    });
+    await page.goto(url);
+    await page.locator(liveFrame).waitFor();
+    const loopButton = page.getByRole('button', { name: 'Loop', exact: true });
+    assert.ok(
+      await page
+        .locator('.transport')
+        .evaluate((element) => element.scrollWidth <= element.clientWidth),
+    );
+    await loopButton.click();
+    assert.equal(await loopButton.getAttribute('aria-pressed'), 'true');
+    await page.getByRole('button', { name: 'Play', exact: true }).click();
+    await page.locator(liveVideo + '[data-end="20"]').waitFor();
+    await requestedRestart.promise;
+    await page.locator('#status').filter({ hasText: 'Buffering…' }).waitFor();
+    await loopButton.click();
+    allowRestart.open();
+    await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
+    await page.locator(liveFrame + '[data-frame="30"]').waitFor();
+    assert.equal(await loopButton.getAttribute('aria-pressed'), 'false');
+    assert.deepEqual(
+      openings,
+      Array.from({ length: 3 }, () => openings[0]),
+    );
+    assert.equal(openings[0]?.start, 0);
+    assert.equal(openings[0]?.end, 20);
+    assert.ok(tail);
+    const inspect = async (resource: string) => {
+      const { stdout } = await run('ffprobe', [
+        '-v',
+        'error',
+        '-show_entries',
+        'stream=codec_type,width,height,avg_frame_rate,duration,nb_frames',
+        '-of',
+        'json',
+        new URL('media/' + resource, url).href,
+      ]);
+      return JSON.parse(stdout).streams;
+    };
+    const [openingVideo] = await inspect(openings[0].resource);
+    assert.deepEqual(
+      [
+        openingVideo.width,
+        openingVideo.height,
+        openingVideo.avg_frame_rate,
+        openingVideo.nb_frames,
+      ],
+      [1920, 1080, '30/1', '10'],
+    );
+    const { stdout: pixels } = await run(
+      ffmpeg,
+      [
+        '-v',
+        'error',
+        '-i',
+        new URL('media/' + openings[0].resource, url).href,
+        '-vf',
+        'scale=2:2',
+        '-pix_fmt',
+        'rgb24',
+        '-f',
+        'rawvideo',
+        'pipe:1',
+      ],
+      { encoding: 'buffer' },
+    );
+    assert.equal(pixels.length, 10 * 12);
+    for (let index = 0; index < pixels.length; index += 3)
+      assert.ok(
+        pixels[index]! > pixels[index + 2]! + 80,
+        'expected even red frames',
+      );
+    const [tailVideo, tailAudio] = await inspect(tail);
+    assert.equal(tailVideo.nb_frames, '5');
+    assert.ok(Math.abs(Number(tailVideo.duration) - 11 / 60) < 0.000002);
+    assert.ok(Math.abs(Number(tailAudio.duration) - 11 / 60) < 0.0011);
+    const complete = await browser.newPage();
+    await complete.goto(url);
+    await complete.waitForFunction(async () => {
+      const snapshot = (await (await fetch('snapshot')).json()) as Snapshot;
+      return Boolean(snapshot.lastGood?.full);
+    });
+    await complete.getByRole('button', { name: 'Loop', exact: true }).click();
+    await complete.getByRole('button', { name: 'Play', exact: true }).click();
+    await complete.locator(liveVideo + '[data-kind="full"][loop]').evaluate(
+      (video: HTMLVideoElement) =>
+        new Promise<void>((resolve, reject) => {
+          let last = 0;
+          let wraps = 0;
+          const timeout = setTimeout(
+            () => reject(new Error('Full preview did not loop')),
+            4_000,
+          );
+          const monitor = {
+            sample(_: number, { mediaTime }: VideoFrameCallbackMetadata) {
+              if (mediaTime < last && ++wraps === 2) {
+                clearTimeout(timeout);
+                resolve();
+              } else {
+                last = mediaTime;
+                video.requestVideoFrameCallback(monitor.sample);
+              }
+            },
+          };
+          video.requestVideoFrameCallback(monitor.sample);
+        }),
+    );
+  },
+);
+
 test(
   'window playback stages the next range and preserves frame and audio continuity',
   { timeout: 65_000 },
@@ -849,38 +1301,7 @@ test(
     page.on('pageerror', (error) => {
       diagnostics += `\n${error.message}`;
     });
-    await page.addInitScript(() => {
-      const subscribe = EventSource.prototype.addEventListener;
-      EventSource.prototype.addEventListener = function (
-        type: string,
-        listener:
-          | EventListenerOrEventListenerObject
-          | ((this: EventSource, event: MessageEvent) => unknown),
-        options?: boolean | AddEventListenerOptions,
-      ) {
-        if (type !== 'message' || typeof listener !== 'function')
-          return subscribe.call(
-            this,
-            type,
-            listener as EventListenerOrEventListenerObject,
-            options,
-          );
-        return subscribe.call(
-          this,
-          type,
-          (event: Event) => {
-            const snapshot = JSON.parse((event as MessageEvent<string>).data);
-            if (snapshot.candidate) snapshot.candidate.full = null;
-            if (snapshot.lastGood) snapshot.lastGood.full = null;
-            listener.call(
-              this,
-              new MessageEvent('message', { data: JSON.stringify(snapshot) }),
-            );
-          },
-          options,
-        );
-      };
-    });
+    await hideFullPlayback(page);
     const fourth = gate();
     const requestedFourth = gate();
     t.after(fourth.open);
