@@ -1,3 +1,4 @@
+import { errorMessage } from '@opencut/shared';
 import manifest from '../package.json' with { type: 'json' };
 import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
@@ -424,11 +425,9 @@ export class OnlineMediaLibrary {
         : openverseSearch(input, signal));
     } catch (cause) {
       signal?.throwIfAborted();
-      throw new OnlineMediaError(
-        'PROCESSING_FAILED',
-        cause instanceof Error ? cause.message : String(cause),
-        { cause },
-      );
+      throw new OnlineMediaError('PROCESSING_FAILED', errorMessage(cause), {
+        cause,
+      });
     }
     return {
       nextPage: page.nextPage,
@@ -543,11 +542,9 @@ export class OnlineMediaLibrary {
     } catch (error) {
       if (directory) await rm(directory, { recursive: true, force: true });
       callerSignal?.throwIfAborted();
-      throw new OnlineMediaError(
-        'PROCESSING_FAILED',
-        error instanceof Error ? error.message : String(error),
-        { cause: error },
-      );
+      throw new OnlineMediaError('PROCESSING_FAILED', errorMessage(error), {
+        cause: error,
+      });
     } finally {
       await rm(scratch, { recursive: true, force: true });
     }

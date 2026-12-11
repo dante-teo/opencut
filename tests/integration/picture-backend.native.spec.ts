@@ -1,19 +1,15 @@
+import { cliEntry as cli } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { compileVideo, previewVideo } from '@opencut/sdk';
-import type { VideoDefinition } from '@opencut/sdk';
-import { fixtureDirectory } from '../fixture-paths.js';
+import { compileVideo, previewVideo, type VideoDefinition } from '@opencut/sdk';
+import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
 import { ffmpeg, verifyVideoTimestamps } from './media-comparison.js';
 
 const run = promisify(execFile);
-const cli = fileURLToPath(
-  new URL('../../apps/cli/dist/index.js', import.meta.url),
-);
 const rate = { numerator: 24000, denominator: 1001 };
 const width = 160;
 const height = 96;
@@ -21,8 +17,7 @@ const duration = 24;
 
 test('cold picture workers can render adjacent ranges of the same React graphic', async (t) => {
   await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(join(fixtureDirectory, 'picture-workers-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'picture-workers-');
   const path = (name: string) => join(directory, name);
   const project = path('edit.video.ts');
   await writeFile(
@@ -123,8 +118,7 @@ test('cold picture workers can render adjacent ranges of the same React graphic'
 
 test('quick clip and frame previews scale group crops and offsets into preview pixels', async (t) => {
   await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(join(fixtureDirectory, 'preview-group-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'preview-group-');
   const path = (name: string) => join(directory, name);
   const project = path('edit.video.ts');
   const output = path('preview.mp4');
@@ -216,8 +210,7 @@ test('quick clip and frame previews scale group crops and offsets into preview p
 
 test('bounded quick preview applies the same clip transforms as a single frame', async (t) => {
   await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(join(fixtureDirectory, 'preview-bounded-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'preview-bounded-');
   const path = (name: string) => join(directory, name);
   const project = path('edit.video.ts');
   const frameCount = 34;
@@ -281,8 +274,7 @@ test('bounded quick preview applies the same clip transforms as a single frame',
 
 test('bounded readback preserves rotated video pixels and timestamps at canvas edges', async (t) => {
   await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(join(fixtureDirectory, 'rotate-readback-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'rotate-readback-');
   const path = (name: string) => join(directory, name);
   ffmpeg([
     '-f',
@@ -432,8 +424,7 @@ test('bounded readback preserves rotated video pixels and timestamps at canvas e
 
 test('a held transformed title preserves the reference pixels through preview and export', async (t) => {
   await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(join(fixtureDirectory, 'held-title-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'held-title-');
   const path = (name: string) => join(directory, name);
   const project = path('edit.video.ts');
   const definition: VideoDefinition = {
@@ -529,8 +520,7 @@ test('a held transformed title preserves the reference pixels through preview an
 
 test('held still overlays preserve translucent pixels without intermediate video encoding', async (t) => {
   await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(join(fixtureDirectory, 'held-overlay-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'held-overlay-');
   const path = (name: string) => join(directory, name);
   const project = path('edit.video.ts');
   await writeFile(
@@ -669,8 +659,7 @@ exec "$OPENCUT_TEST_FFMPEG" "$@"
 
 test('a fixed crop and zoom preserves visible detail from an oversized source', async (t) => {
   await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(join(fixtureDirectory, 'zoom-detail-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'zoom-detail-');
   const path = (name: string) => join(directory, name);
   const width = 1280;
   const height = 720;
@@ -806,8 +795,7 @@ test(
   { timeout: 120_000 },
   async (t) => {
     await mkdir(fixtureDirectory, { recursive: true });
-    const directory = await mkdtemp(join(fixtureDirectory, 'picture-backend-'));
-    t.after(() => rm(directory, { recursive: true, force: true }));
+    const directory = await testDirectory(t, 'picture-backend-');
     const path = (name: string) => join(directory, name);
     const project = path('edit.video.ts');
     const poster =

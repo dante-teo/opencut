@@ -1,6 +1,5 @@
 import { createContext, useContext, useId } from 'react';
-import { seededVariation } from '@opencut/shared';
-import type { GraphicAudioSample } from '@opencut/shared';
+import { seededVariation, type GraphicAudioSample } from '@opencut/shared';
 
 export interface GraphicTiming {
   frame: number;

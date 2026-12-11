@@ -1,3 +1,4 @@
+import { errorMessage } from '@opencut/shared';
 import { resolve } from 'node:path';
 import {
   audioReuseDependencies,
@@ -12,8 +13,7 @@ import {
   compiledSourceAliases,
 } from './video-compiler.js';
 import type { CompiledVideo } from './video-compiler.js';
-import { compileVideoInput } from './video-files.js';
-import type { VideoCompileOptions } from './video-files.js';
+import { compileVideoInput, type VideoCompileOptions } from './video-files.js';
 import { hashJson } from './video-integrity.js';
 import { assertSourceIdentity } from './video-input.js';
 
@@ -115,7 +115,7 @@ export async function inspectVideoAudioReuse(
       report: {
         approvedMaster,
         status: 'blocked' as const,
-        reason: error instanceof Error ? error.message : String(error),
+        reason: errorMessage(error),
       },
       audioFrom: undefined,
       audioControls: undefined,

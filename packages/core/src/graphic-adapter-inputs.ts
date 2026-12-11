@@ -1,5 +1,4 @@
-import { canvasColorPattern } from '@opencut/shared';
-import type { ThreeScene } from '@opencut/shared';
+import { canvasColorPattern, type ThreeScene } from '@opencut/shared';
 import { z } from 'zod';
 import { animatedNumber, bounded as limit } from './motion-schema.js';
 import { entityIdSchema } from './project.js';

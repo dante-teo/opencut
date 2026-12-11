@@ -1,8 +1,7 @@
 import type { CSSProperties, ReactNode } from 'react';
 import { graphicProgress, useGraphicTiming } from './react.js';
 
-import { parseTemplateProps } from './template-props.js';
-import type { TemplateProps } from './template-props.js';
+import { parseTemplateProps, type TemplateProps } from './template-props.js';
 
 type Colors = Pick<
   TemplateProps<'LowerThird'>,

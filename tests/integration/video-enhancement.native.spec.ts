@@ -1,19 +1,11 @@
+import { cliEntry as cli } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import {
-  mkdir,
-  mkdtemp,
-  readFile,
-  readdir,
-  rm,
-  writeFile,
-} from 'node:fs/promises';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { arch, platform, release } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
-import type { TestContext } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { test, type TestContext } from 'node:test';
 import { promisify } from 'node:util';
 import {
   compileVideo,
@@ -22,21 +14,16 @@ import {
   probeMedia,
   renderVideo,
   watchVideo,
-} from '@opencut/sdk';
-import type {
-  VideoDefinition,
-  VideoProcessingProgress,
-  VideoRecipe,
-  VideoWatchRevision,
-  VideoWatchStatus,
+  type VideoDefinition,
+  type VideoProcessingProgress,
+  type VideoRecipe,
+  type VideoWatchRevision,
+  type VideoWatchStatus,
 } from '@opencut/sdk';
 import { auditSuperResolution } from '../../packages/media/src/media-engine.js';
-import { fixtureDirectory } from '../fixture-paths.js';
+import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
 
 const exec = promisify(execFile);
-const cli = fileURLToPath(
-  new URL('../../apps/cli/dist/index.js', import.meta.url),
-);
 const hasWorker =
   platform() === 'darwin' &&
   arch() === 'arm64' &&
@@ -98,8 +85,7 @@ const preset = {
 
 async function scratch(t: TestContext) {
   await mkdir(fixtureDirectory, { recursive: true });
-  const dir = await mkdtemp(join(fixtureDirectory, 't50-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await testDirectory(t, 't50-');
   return dir;
 }
 

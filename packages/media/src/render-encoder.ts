@@ -1,5 +1,10 @@
-import { checkRenderSignal, MediaError, runMediaTool } from './process.js';
-import { renderQualityProfiles } from '@opencut/shared';
+import { errorMessage, renderQualityProfiles } from '@opencut/shared';
+import {
+  quietFfmpeg,
+  checkRenderSignal,
+  MediaError,
+  runMediaTool,
+} from './process.js';
 import { renderEncoders } from './render-options.js';
 import type {
   RenderCodec,
@@ -182,9 +187,7 @@ export async function selectRenderEncoder(
         'ffmpeg',
         [
           '-hide_banner',
-          '-v',
-          'error',
-          '-nostdin',
+          ...quietFfmpeg,
           '-f',
           'lavfi',
           '-i',
@@ -207,7 +210,7 @@ export async function selectRenderEncoder(
       );
     } catch (cause) {
       checkRenderSignal(signal);
-      const reason = cause instanceof Error ? cause.message : String(cause);
+      const reason = errorMessage(cause);
       throw new EncoderProbeError(
         `Encoder probe for ${report.name} failed for ${codec} at ${width}×${height}, ${rate.numerator}/${rate.denominator} fps. ` +
           (report.selected === 'videotoolbox'

@@ -1,3 +1,4 @@
+import { errorMessage } from '@opencut/shared';
 import { createOutputScratch } from '@opencut/media';
 import { nativeKernels } from '@opencut/media/native-kernels';
 import { link, lstat, rm, writeFile } from 'node:fs/promises';
@@ -73,9 +74,9 @@ export class PictureRevisionTimingError extends MediaError {
 
 const length = ({ startFrame, endFrame }: Range) => endFrame - startFrame;
 
-function merge(ranges: Range[]) {
+function merge(ranges: readonly Range[]) {
   const result: Range[] = [];
-  for (const range of ranges.sort((a, b) => a.startFrame - b.startFrame)) {
+  for (const range of ranges.toSorted((a, b) => a.startFrame - b.startFrame)) {
     const last = result.at(-1);
     if (last && range.startFrame <= last.endFrame)
       last.endFrame = Math.max(last.endFrame, range.endFrame);
@@ -235,7 +236,7 @@ export async function planPictureRevision(
         );
     } catch (error) {
       signal?.throwIfAborted();
-      reasons.push(error instanceof Error ? error.message : String(error));
+      reasons.push(errorMessage(error));
     }
   }
   check('baseline-packet-grid-and-identity', packetGrid);

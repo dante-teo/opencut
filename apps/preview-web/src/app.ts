@@ -1,4 +1,13 @@
-import { clamp, clock, contains, protocol, seconds } from './protocol.js';
+import {
+  clamp,
+  clock,
+  contains,
+  protocol,
+  seconds,
+  preferredVersion,
+  previewState,
+  nextPlaybackFrame,
+} from './protocol.js';
 import type {
   Media,
   Position,
@@ -169,8 +178,33 @@ function release(media: Media) {
     void lease([], [media.resource]).catch(() => {});
   }
 }
-function sendPresence() {
-  void lease([...own.keys()], [], true).catch(() => {});
+async function sendPresence() {
+  try {
+    await lease([...own.keys()], [], true);
+  } catch (cause) {
+    if (!(cause instanceof RequestFailure) || cause.status !== 410) return;
+    // Any expired neighbour can cause the entire renewal to fail. Retry
+    // with just the displayed resource before discarding its image or video.
+    clearFrames();
+    const current = display;
+    try {
+      await lease(current ? [current.media.resource] : [], [], true);
+    } catch (cause) {
+      if (
+        !(cause instanceof RequestFailure) ||
+        cause.status !== 410 ||
+        !current ||
+        display !== current
+      )
+        return;
+      display = null;
+      clearLookahead();
+      dispose(current);
+      target ??= actual;
+      localError = '';
+      update();
+    }
+  }
 }
 function acknowledgeDisplay(version: Version) {
   if (recording) {
@@ -204,16 +238,17 @@ addEventListener('pagehide', (event) => {
 addEventListener('pageshow', sendPresence);
 
 function renderState() {
-  const pending = recording ? null : (snapshot?.candidate ?? null);
-  const model =
-    shown?.timeline ??
-    pending?.timeline ??
-    (recording ? null : snapshot?.lastGood?.timeline);
+  const view = previewState({
+    snapshot,
+    shown,
+    recording,
+    localError,
+    message,
+  });
+  const { model, pending, diagnostics } = view;
   timeline.show(shown, pending);
   byId('project').textContent = model?.name ?? 'Live Preview';
-  picture.dataset.pending = String(
-    Boolean(shown && pending && shown.generation !== pending.generation),
-  );
+  picture.dataset.pending = String(view.updating);
   const hasFrames = Boolean(model?.frameCount);
   play.disabled = !hasFrames;
   loop.disabled = !hasFrames;
@@ -222,25 +257,12 @@ function renderState() {
   next.disabled = !hasFrames;
   play.textContent = playing ? 'Ⅱ' : '▶';
   play.setAttribute('aria-label', playing ? 'Pause' : 'Play');
-  const diagnostics = localError || snapshot?.error?.message || '';
   if (!diagnostics) error.open = false;
   byId('diagnostics').textContent = diagnostics;
   error.hidden = !diagnostics;
-  status.textContent =
-    message ||
-    (shown &&
-    pending?.generation !== shown.generation &&
-    pending &&
-    !diagnostics
-      ? 'Preparing updated preview…'
-      : '');
+  status.textContent = view.status;
   placeholder.hidden = display !== null;
-  placeholder.textContent =
-    shown && !shown.timeline.frameCount
-      ? 'The timeline is empty.'
-      : diagnostics
-        ? 'Preview unavailable'
-        : 'Preparing a preview…';
+  placeholder.textContent = view.placeholder;
   if (model) renderPosition(model);
   else timeline.move(actual, target);
 }
@@ -255,15 +277,7 @@ function renderPosition(model: Timeline) {
 }
 
 function preferred() {
-  const candidate = snapshot?.candidate;
-  const good = snapshot?.lastGood;
-  if (recording)
-    return candidate && candidate.generation === recordingGeneration
-      ? candidate
-      : shown;
-  if (!shown && good?.full && candidate?.generation !== good.generation)
-    return good;
-  return (candidate?.revision ? candidate : null) ?? good ?? shown;
+  return preferredVersion(snapshot, shown, recording, recordingGeneration);
 }
 
 function invalidateTask() {
@@ -326,6 +340,14 @@ function update() {
     });
 }
 
+function matchesVersion(media: Media, version: Version) {
+  return (
+    media.sessionId === snapshot?.sessionId &&
+    media.generation === version.generation &&
+    media.revision === version.revision
+  );
+}
+
 async function request(
   version: Version,
   frame: number,
@@ -353,10 +375,8 @@ async function request(
     signal.aborted ||
     id !== requestId ||
     media.protocol !== protocol ||
-    media.sessionId !== snapshot?.sessionId ||
-    media.generation !== version.generation ||
     media.requestId !== id ||
-    media.revision !== version.revision ||
+    !matchesVersion(media, version) ||
     !contains(media, frame)
   ) {
     release(media);
@@ -398,28 +418,66 @@ function dispose(current: Display | null) {
   release(current.media);
 }
 
-function commit(version: Version, frame: number, next: Display | null) {
-  const previous = display;
-  const edit = shown?.revision && shown.revision !== version.revision;
-  display = next;
-  failedLookahead = null;
-  shown = version;
-  actual = version.timeline.frameCount
-    ? { frame, rate: version.timeline.frameRate }
-    : null;
-  if (isPlaybackDisplay(next) || !actual) pausedTime = null;
-  target = null;
-  message = '';
-  if (next) {
-    next.node.dataset.generation = String(version.generation);
-    next.node.dataset.frame = String(frame);
-    next.node.dataset.kind = next.media.kind;
-    next.node.dataset.start = String(next.media.start);
-    next.node.dataset.end = String(next.media.end);
-    delete next.node.dataset.staged;
+// A parked image keeps its lease. Limit decoded pixels and leave space in
+// the eight-resource heartbeat for playback and in-flight requests.
+const recentFrames = new Map<number, Display>();
+const maxFramePixels = 6 * 1024 * 1024;
+
+function clearFrames() {
+  for (const entry of recentFrames.values()) dispose(entry);
+  recentFrames.clear();
+}
+
+function parkFrame(entry: Display) {
+  entry.node.remove();
+  recentFrames.set(entry.media.start, entry);
+  let pixels = 0;
+  for (const { media } of recentFrames.values())
+    pixels += media.width * media.height;
+  for (const [frame, oldest] of recentFrames) {
+    if (recentFrames.size <= 3 && pixels <= maxFramePixels) break;
+    recentFrames.delete(frame);
+    pixels -= oldest.media.width * oldest.media.height;
+    dispose(oldest);
   }
+}
+
+function takeFrame(version: Version, frame: number) {
   if (
-    edit &&
+    !display ||
+    isPlaybackDisplay(display) ||
+    !matchesVersion(display.media, version)
+  )
+    return;
+  if (display.media.start === frame) return display;
+  const cached = recentFrames.get(frame);
+  if (cached) {
+    recentFrames.delete(frame);
+    stage(cached.node);
+  }
+  return cached;
+}
+
+function retireDisplay(
+  previous: Display | null,
+  next: Display | null,
+  version: Version,
+) {
+  if (previous === next) return;
+  // All parked frames belong to the same version as the displayed image.
+  if (
+    previous &&
+    next &&
+    !isPlaybackDisplay(previous) &&
+    !isPlaybackDisplay(next) &&
+    matchesVersion(previous.media, version)
+  ) {
+    parkFrame(previous);
+    return;
+  }
+  clearFrames();
+  if (
+    previous?.media.revision !== version.revision &&
     !playing &&
     !recording &&
     !reducedMotion.matches &&
@@ -437,6 +495,28 @@ function commit(version: Version, frame: number, next: Display | null) {
         () => dispose(previous),
       );
   } else dispose(previous);
+}
+
+function commit(version: Version, frame: number, next: Display | null) {
+  const previous = display;
+  display = next;
+  failedLookahead = null;
+  shown = version;
+  actual = version.timeline.frameCount
+    ? { frame, rate: version.timeline.frameRate }
+    : null;
+  if (isPlaybackDisplay(next) || !actual) pausedTime = null;
+  target = null;
+  message = '';
+  if (next) {
+    next.node.dataset.generation = String(version.generation);
+    next.node.dataset.frame = String(frame);
+    next.node.dataset.kind = next.media.kind;
+    next.node.dataset.start = String(next.media.start);
+    next.node.dataset.end = String(next.media.end);
+    delete next.node.dataset.staged;
+  }
+  retireDisplay(previous, next, version);
   renderState();
   acknowledgeDisplay(version);
 }
@@ -484,6 +564,8 @@ function waitFor(
 
 async function showFrame(version: Version, signal: AbortSignal) {
   const frame = targetFrame(version);
+  const cached = takeFrame(version, frame);
+  if (cached) return commit(version, frame, cached);
   const media = await request(version, frame, 'frame', signal);
   const image = stage(new Image());
   image.alt = '';
@@ -551,11 +633,6 @@ function syncVideoLoop() {
       display.media.end === shown?.timeline.frameCount;
 }
 
-function nextPlaybackFrame(media: Media, timeline: Timeline) {
-  if (media.end < timeline.frameCount) return media.end;
-  return looping ? 0 : null;
-}
-
 async function startPlayback(video: HTMLVideoElement, signal?: AbortSignal) {
   video.volume = Number(volume.value);
   video.muted = video.volume === 0;
@@ -591,8 +668,11 @@ function promoteLookahead(current: Lookahead) {
     target ||
     display !== current.owner ||
     preferred()?.generation !== current.version.generation ||
-    nextPlaybackFrame(current.owner.media, current.version.timeline) !==
-      current.frame
+    nextPlaybackFrame(
+      current.owner.media,
+      current.version.timeline,
+      looping,
+    ) !== current.frame
   )
     return false;
   lookahead = null;
@@ -619,7 +699,7 @@ function prepareNextWindow(video: HTMLVideoElement) {
     owner.node.loop
   )
     return;
-  const frame = nextPlaybackFrame(owner.media, version.timeline);
+  const frame = nextPlaybackFrame(owner.media, version.timeline, looping);
   if (frame === null) return;
   const { frameRate } = version.timeline;
   // Start early because a cached window can be much quicker than its successor.
@@ -769,7 +849,7 @@ function advancePlayback(video: HTMLVideoElement) {
   const { media } = display;
   const { frameRate: rate } = shown.timeline;
   actual = { frame: media.end - 1, rate };
-  const frame = nextPlaybackFrame(media, shown.timeline);
+  const frame = nextPlaybackFrame(media, shown.timeline, looping);
   if (frame !== null && lookahead?.owner === display) {
     if (!promoteLookahead(lookahead)) {
       message = 'Buffering…';
@@ -874,14 +954,15 @@ function seek(frame: number, model: Timeline, settled: boolean) {
   localError = '';
   invalidateTask();
   stopAtCurrentFrame();
-  renderState();
   clearTimeout(seekTimer);
   if (settled) update();
-  else
+  else {
+    renderState();
     seekTimer = window.setTimeout(() => {
       activeSeek = false;
       update();
     }, 85);
+  }
 }
 
 function toggle() {

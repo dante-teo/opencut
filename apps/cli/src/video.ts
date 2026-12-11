@@ -1,7 +1,6 @@
 import { formatJson } from './format-json.js';
 import { Console } from 'node:console';
-import { withExportProgress } from '@opencut/media';
-import type { RenderProgress } from '@opencut/media';
+import { withExportProgress, type RenderProgress } from '@opencut/media';
 import {
   analyzeVideoMix,
   beautyReports,

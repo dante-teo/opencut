@@ -1,3 +1,4 @@
+import { errorMessage } from '@opencut/shared';
 import { constants } from 'node:fs';
 import { access, mkdir, realpath } from 'node:fs/promises';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
@@ -88,7 +89,7 @@ export async function localEnhancer(signal?: AbortSignal) {
       } catch (cause) {
         checkRenderSignal(signal);
         throw new MediaError(
-          `DeepFilterNet could not process the local dialogue. ${cause instanceof Error ? cause.message : String(cause)}`,
+          `DeepFilterNet could not process the local dialogue. ${errorMessage(cause)}`,
           { cause },
         );
       }

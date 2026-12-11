@@ -19,11 +19,9 @@ import { clipIdAt, trackIdResolver } from './video-compiler.js';
 import {
   parseVideoDefinition,
   VideoDefinitionError,
-} from './video-definition.js';
-import type {
-  ParsedVideoDefinition,
-  VideoAssetDefinition,
-  VideoDefinition,
+  type ParsedVideoDefinition,
+  type VideoAssetDefinition,
+  type VideoDefinition,
 } from './video-definition.js';
 
 export interface Delivery4K60Options {

@@ -1,3 +1,4 @@
+import { errorMessage } from '@opencut/shared';
 import {
   findSourceChange,
   MediaError,
@@ -158,7 +159,7 @@ export async function checkVideoSourceCoverage(
         ...assertion,
         status: 'unverified' as const,
         reason: 'source-frame-clock-unavailable' as const,
-        detail: error instanceof Error ? error.message : String(error),
+        detail: errorMessage(error),
       });
       continue;
     }

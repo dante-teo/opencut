@@ -1,3 +1,4 @@
+import { cliEntry as cli } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import {
@@ -21,12 +22,9 @@ import {
   ffmpeg,
   verifyVideoTimestamps,
 } from './media-comparison.js';
-import { fixtureDirectory } from '../fixture-paths.js';
+import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
 
 const exec = promisify(execFile);
-const cli = fileURLToPath(
-  new URL('../../apps/cli/dist/index.js', import.meta.url),
-);
 const readFont = (name: string) =>
   fileURLToPath(new URL('../../packages/media/fonts/' + name, import.meta.url));
 const width = 384;
@@ -475,10 +473,7 @@ test(
 test('graphic import failures retain source-change details through esbuild', async (t) => {
   const { compileReactGraphic, findSourceChange, SourceChangedError } =
     await import('../../packages/media/src/index.js');
-  const directory = await mkdtemp(
-    join(fixtureDirectory, 'graphics-source-change-'),
-  );
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'graphics-source-change-');
   const component = join(directory, 'Graphic.jsx');
   const helper = join(directory, 'helper.js');
   await Promise.all([

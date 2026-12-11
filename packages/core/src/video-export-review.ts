@@ -5,8 +5,7 @@ import { basename, join, resolve } from 'node:path';
 import { compareAudioPackets, MediaError, probeMedia } from '@opencut/media';
 import { z } from 'zod';
 import { parseSubtitleTime } from './subtitle-formats.js';
-import { frameRateSchema } from './time.js';
-import type { FrameRate } from './time.js';
+import { frameRateSchema, type FrameRate } from './time.js';
 import { deliveryReportPath } from './video-render-report.js';
 import { videoInputIdentity } from './video-input.js';
 import {

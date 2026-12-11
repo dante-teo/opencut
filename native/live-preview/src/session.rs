@@ -1735,31 +1735,45 @@ fn can_reserve(
     fits(bytes, count, additional)
 }
 
+// Compute the whole eviction plan first. Dropping a Resource removes its file.
+fn eviction_plan(
+    resources: &HashMap<String, Arc<Resource>>,
+    protected: &HashSet<&str>,
+    additional: u64,
+) -> Option<Vec<String>> {
+    let mut bytes: u64 = resources.values().map(|file| file.length).sum();
+    if fits(bytes, resources.len(), additional) {
+        return Some(Vec::new());
+    }
+    let mut free: Vec<_> = resources
+        .iter()
+        .filter(|(id, file)| evictable(id, file, protected))
+        .map(|(id, file)| (file.touched, id, file.length))
+        .collect();
+    free.sort_unstable();
+    let mut victims = Vec::new();
+    for (_, id, length) in free {
+        bytes -= length;
+        victims.push(id.clone());
+        if fits(bytes, resources.len() - victims.len(), additional) {
+            return Some(victims);
+        }
+    }
+    None
+}
+
 fn reserve(
     resources: &mut HashMap<String, Arc<Resource>>,
     protected: &HashSet<&str>,
     additional: u64,
 ) -> bool {
-    let mut bytes: u64 = resources.values().map(|file| file.length).sum();
-    if fits(bytes, resources.len(), additional) {
-        return true;
-    }
-    if !can_reserve(resources, protected, additional) {
+    let Some(victims) = eviction_plan(resources, protected, additional) else {
         return false;
+    };
+    for id in victims {
+        resources.remove(&id);
     }
-    let mut free: Vec<_> = resources
-        .iter()
-        .filter(|(id, file)| evictable(id, file, protected))
-        .map(|(id, file)| (file.touched, id.clone()))
-        .collect();
-    free.sort_unstable();
-    for (_, id) in free {
-        bytes -= resources.remove(&id).unwrap().length;
-        if fits(bytes, resources.len(), additional) {
-            return true;
-        }
-    }
-    false
+    true
 }
 
 fn make_key(version: &Version, kind: Kind, frame: u64, lead_frames: Option<u64>) -> Option<Key> {
@@ -2410,6 +2424,14 @@ mod tests {
         }
         let in_flight = resources["streamed"].clone();
         let protected = HashSet::from(["leased"]);
+        assert_eq!(eviction_plan(&resources, &protected, 0), Some(vec![]));
+        assert_eq!(
+            eviction_plan(&resources, &protected, MEDIA_BYTES / 3),
+            Some(vec!["free".to_owned()])
+        );
+        assert!(!reserve(&mut resources, &protected, MEDIA_BYTES));
+        assert_eq!(resources.len(), 3);
+        assert!(temp.path().join("free").exists());
         assert!(reserve(&mut resources, &protected, MEDIA_BYTES / 3));
         assert!(!temp.path().join("free").exists());
         assert!(!reserve(&mut resources, &protected, MEDIA_BYTES));

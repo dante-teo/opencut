@@ -1,9 +1,7 @@
-import { createElement } from 'react';
-import type { ComponentType } from 'react';
+import { createElement, type ComponentType } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { graphicContext } from './react.js';
-import type { GraphicTiming } from './react.js';
+import { graphicContext, type GraphicTiming } from './react.js';
 import type { GraphicAudioSample } from '@opencut/shared';
 
 const nextPaint = window.requestAnimationFrame.bind(window);

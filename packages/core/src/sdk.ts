@@ -65,7 +65,14 @@ export type {
   VideoBuildInspection,
   VideoCompileOptions,
 } from './video-files.js';
-export * from './video-batch.js';
+export {
+  batchRenderVideo,
+  type VideoBatchOptions,
+  type VideoBatchProgress,
+  type VideoBatchResult,
+  type VideoVariant,
+  type VideoVariantResult,
+} from './video-batch.js';
 
 export * from './video-package.js';
 

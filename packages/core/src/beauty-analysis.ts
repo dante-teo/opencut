@@ -1,3 +1,4 @@
+import { errorMessage } from '@opencut/shared';
 import {
   lstat,
   mkdir,
@@ -173,7 +174,7 @@ export async function discoverBeauty(signal?: AbortSignal) {
     signal?.throwIfAborted();
     return {
       status: 'unavailable' as const,
-      error: error instanceof Error ? error.message : String(error),
+      error: errorMessage(error),
       hint: beautyRuntimeHint,
     };
   }

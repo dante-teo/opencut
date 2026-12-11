@@ -11,10 +11,13 @@ export const pictureColor = Object.freeze({
 } as const);
 
 /** Use a scale-filter name understood by every supported FFmpeg version. */
-export function pictureInputMatrix(
-  ...source: Parameters<typeof sourceColorMatrix>
-) {
-  const matrix = sourceColorMatrix(...source);
+export function pictureInputMatrix({
+  colorSpace,
+  width,
+  height,
+  codec,
+}: Pick<MediaStream, 'width' | 'height' | 'codec' | 'colorSpace'>) {
+  const matrix = sourceColorMatrix(colorSpace, width ?? 0, height ?? 0, codec);
   return matrix === 'bt470bg' ? 'bt601' : matrix;
 }
 
@@ -37,14 +40,7 @@ export function inspectPictureColor(
     matrix: video.colorSpace ?? null,
     range: video.colorRange ?? null,
     chromaLocation: video.chromaLocation ?? null,
-    workingInputMatrix: issue
-      ? null
-      : pictureInputMatrix(
-          video.colorSpace,
-          video.width ?? 0,
-          video.height ?? 0,
-          video.codec,
-        ),
+    workingInputMatrix: issue ? null : pictureInputMatrix(video),
     ...(issue && { issue }),
     ...(imageIcc && {
       imageIcc,

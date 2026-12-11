@@ -1,3 +1,4 @@
+import { errorMessage } from '@opencut/shared';
 import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { compareEncodedAudio } from './media-engine.js';
@@ -124,7 +125,7 @@ export class ExportFrameDecodeError extends MediaError {
     readonly input: 'preview' | 'export',
     cause: unknown,
   ) {
-    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    super(errorMessage(cause), { cause });
   }
 }
 

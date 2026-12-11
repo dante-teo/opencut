@@ -1,3 +1,5 @@
+import { indexById, evaluateVisual } from '@opencut/shared';
+import { estimateStorage, storageStages } from './render-storage.js';
 import { lstat, realpath, statfs } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -12,14 +14,13 @@ import {
   outputScratchRoot,
   SourceChangedError,
 } from '@opencut/media';
-import { evaluateVisual, usesLayerTransform } from '@opencut/shared';
 import { compileVideoInput } from './video-files.js';
 import { compiledExecutionPlan } from './video-compiler.js';
 import { findMediaEntry, mediaCacheMissReason } from './video-media-cache.js';
+import { inspectPictureRanges } from './render-range-plan.js';
 import { ifPresent, missing } from './video-integrity.js';
 import { videoInputIdentity } from './video-input.js';
-import { processingSettings } from './video-processing.js';
-import type { RecipePlanStep } from './video-processing.js';
+import { processingSettings, type RecipePlanStep } from './video-processing.js';
 import { clipSpeed } from './clip-timing.js';
 import { isInterpolationStep } from './video-recipe-schema.js';
 import type { VideoRenderOptions } from './video-render.js';
@@ -228,61 +229,14 @@ export async function planVideoRender(
             };
     }
   }
-  const lookups = new Map<
-    string,
-    { status: 'reuse' | 'rebuild'; reason: string }
-  >();
-  const pictureRanges = [];
-  for (const { key, pending, startFrame, endFrame } of timeline.ranges) {
-    signal.throwIfAborted();
-    let decision: { status: 'reuse' | 'rebuild'; reason: string };
-    if (savedPicture?.status === 'reuse')
-      decision = { status: 'reuse', reason: 'verified-saved-picture' };
-    else if (pending)
-      decision = {
-        status: 'rebuild',
-        reason: 'recipe-artifact-needed-for-key',
-      };
-    else if (!cache || !key)
-      decision = { status: 'rebuild', reason: 'picture-cache-disabled' };
-    else {
-      const earlier = lookups.get(key);
-      if (earlier)
-        decision =
-          earlier.status === 'rebuild'
-            ? { status: 'reuse', reason: 'scheduled-earlier-range' }
-            : earlier;
-      else {
-        const found = await findMediaEntry(cache, key, 'mkv', signal);
-        if (found)
-          observedPictureBytes += (await lstat(found.entry.metadata.path)).size;
-        decision = found
-          ? { status: 'reuse', reason: 'verified-cache-entry' }
-          : {
-              status: 'rebuild',
-              reason: await mediaCacheMissReason(cache, key),
-            };
-        lookups.set(key, decision);
-      }
-    }
-    pictureRanges.push({
-      startFrame,
-      endFrame,
-      ...decision,
-      ...(key && !pending && { key }),
-      ...(pending && { recipeAssets: pending }),
-      ...(decision.status === 'rebuild' &&
-        endFrame - startFrame > timeline.pictureRangeLimit && {
-          timeoutRisk: 'large-picture-range',
-        }),
-    });
-  }
-  const pictureFramesToBuild = pictureRanges.reduce(
-    (total, range) =>
-      total +
-      (range.status === 'rebuild' ? range.endFrame - range.startFrame : 0),
-    0,
-  );
+  const { pictureRanges, pictureFramesToBuild, observedBytes } =
+    await inspectPictureRanges(
+      timeline,
+      cache,
+      savedPicture?.status === 'reuse',
+      signal,
+    );
+  observedPictureBytes += observedBytes;
   const deliveryBlocked = audioBlocked || savedPicture?.status === 'blocked';
   const checkEncoders = !deliveryBlocked && !skipEncoderProbe;
   if (checkEncoders)
@@ -339,192 +293,37 @@ export async function planVideoRender(
     outputFrameRate,
     encoder,
   } = timeline;
-  const rateControl = encoder.settings.rateControl;
-  const delivery = Math.ceil(
-    (rateControl.mode === 'bitrate'
-      ? rateControl.bitrateKbps * 125 * durationSeconds
-      : (outputWidth * outputHeight * outputFrameCount * 0.1) / 8) +
-      (controls.audioBitrateKbps ?? 192) * 125 * durationSeconds,
-  );
-  const pictureIntermediates =
-    cache || pictureRanges.length > 1
-      ? outputWidth * outputHeight * 1.5 * pictureFramesToBuild
-      : 0;
-  const transformedFrames = [
-    ...plan.visualClips,
-    ...(plan.visualTransitions?.flatMap(({ layers }) => layers) ?? []),
-  ].reduce(
-    (sum, clip) =>
-      sum +
-      (clip.graphic ||
-      clip.grade ||
-      clip.crop ||
-      'ramp' in clip ||
-      usesLayerTransform(clip.rotation, !!clip.animation)
-        ? clip.frameCount
-        : 0),
-    0,
-  );
-  const transformIntermediates =
-    pictureFramesToBuild && plan.width * plan.height * 4 * transformedFrames;
-  const audioIntermediates =
-    !audioReuse &&
-    plan.professionalMix?.enabled !== false &&
-    (plan.professionalMix || plan.musicComparison?.matchLoudness)
-      ? Math.ceil(
-          durationSeconds *
-            (controls.audioSampleRate ?? 48000) *
-            (controls.audioChannels ?? 2) *
-            4 *
-            (plan.audioClips.length + 2),
-        )
-      : 0;
-  const approvedAudioSnapshot = audioReuse?.approvedBytes ?? 0;
-  const components = {
+  const { delivery, components, peakScratchBytes } = estimateStorage({
+    plan,
+    timeline,
+    controls,
     sourceCopies,
-    ...(audioReuse && { approvedAudioSnapshot }),
     recipeOutputs,
-    pictureIntermediates,
-    transformIntermediates,
-    audioIntermediates,
-    graphicsCache:
-      cache &&
-      pictureFramesToBuild &&
-      [
-        ...plan.visualClips,
-        ...(plan.visualTransitions?.flatMap(({ layers }) => layers) ?? []),
-      ].some(({ graphic }) => graphic)
-        ? Math.min(256 * 1024 ** 2, transformIntermediates)
-        : 0,
-    stagedDelivery: delivery * (savedPicture?.status === 'save' ? 2 : 1),
-  };
-  const peakScratchBytes = Object.values(components).reduce(
-    (sum, bytes) => sum + bytes,
-    0,
-  );
-  const temporary = {
-    success: 'removed',
-    failure: 'removed',
-    cancellation: 'removed',
-  };
-  const persistent = {
-    success: 'retained',
-    failure: 'completed-entries-retained',
-    cancellation: 'completed-entries-retained',
-  };
-  const stages = [
-    {
-      stage: 'source-snapshots',
-      directory: scratchDirectory,
-      estimatedBytes: sourceCopies,
-      lifecycle: temporary,
-      reclaim: 'automatic',
-    },
-    ...(approvedAudioSnapshot
-      ? [
-          {
-            stage: 'approved-audio-snapshot',
-            directory: scratchDirectory,
-            estimatedBytes: approvedAudioSnapshot,
-            lifecycle: temporary,
-            reclaim: 'automatic',
-          },
-        ]
-      : []),
-    {
-      stage: 'recipe-outputs',
-      directory: recipeRoot,
-      estimatedBytes: recipeOutputs,
-      lifecycle: persistent,
-      reclaim: 'reviewed-recipe-cleanup',
-    },
-    {
-      stage: 'build-receipts',
-      directory: buildReceiptsDirectory(recipeRoot),
-      estimatedBytes: null,
-      lifecycle: persistent,
-      reclaim: 'protected',
-    },
-    {
-      stage: 'layer-and-audio-intermediates',
-      directory: scratchDirectory,
-      estimatedBytes: transformIntermediates + audioIntermediates,
-      lifecycle: temporary,
-      reclaim: 'automatic',
-    },
-    {
-      stage: 'picture-ranges',
-      directory: cache || scratchDirectory,
-      estimatedBytes: pictureIntermediates,
-      lifecycle: cache ? persistent : temporary,
-      reclaim: cache ? 'manual-review' : 'automatic',
-    },
-    ...(cache
-      ? [
-          {
-            stage: 'graphic-frame-cache',
-            directory: resolve(pictureCacheDirectory!, 'graphics-v1'),
-            estimatedBytes: components.graphicsCache,
-            lifecycle: persistent,
-            reclaim: 'manual-review',
-          },
-        ]
-      : []),
-    ...(savedPicture?.status === 'save'
-      ? [
-          {
-            stage: 'saved-picture',
-            directory: cache,
-            estimatedBytes: delivery,
-            lifecycle: persistent,
-            reclaim: 'manual-review',
-          },
-        ]
-      : []),
-    ...(audioMixCacheDirectory && audioIntermediates
-      ? [
-          {
-            stage: 'audio-mix-cache',
-            directory: resolve(audioMixCacheDirectory, 'audio-mix-v1'),
-            estimatedBytes: null,
-            lifecycle: persistent,
-            reclaim: 'manual-review',
-          },
-        ]
-      : []),
-    ...(video.layoutAssertions?.length
-      ? [
-          {
-            stage: 'layout-checks',
-            directory: tmpdir(),
-            estimatedBytes: null,
-            lifecycle: temporary,
-            reclaim: 'automatic',
-          },
-        ]
-      : []),
-    {
-      stage: 'delivery-staging',
-      directory: scratchDirectory,
-      estimatedBytes: delivery,
-      lifecycle: temporary,
-      reclaim: 'automatic',
-    },
-    {
-      stage: 'delivery',
-      paths: [resolve(output), deliveryReportPath(output)],
-      estimatedBytes: delivery,
-      lifecycle: {
-        success: 'published',
-        failure: 'previous-delivery-preserved',
-        cancellation: 'previous-delivery-preserved',
-      },
-      reclaim: 'protected',
-    },
-  ].map((stage) => ({
-    ...stage,
-    writes: !deliveryBlocked && stage.estimatedBytes !== 0,
-  }));
+    audioReuse,
+    pictureFramesToBuild,
+    splitPicture: pictureRanges.length > 1,
+    cache,
+    savePicture: savedPicture?.status === 'save',
+  });
+  const stages = storageStages({
+    components,
+    delivery,
+    deliveryBlocked,
+    savePicture: savedPicture?.status === 'save',
+    scratchDirectory,
+    recipeRoot,
+    receipts: buildReceiptsDirectory(recipeRoot),
+    cache,
+    graphics: cache
+      ? resolve(pictureCacheDirectory!, 'graphics-v1')
+      : undefined,
+    audioMix:
+      audioMixCacheDirectory && components.audioIntermediates
+        ? resolve(audioMixCacheDirectory, 'audio-mix-v1')
+        : undefined,
+    layout: video.layoutAssertions?.length ? tmpdir() : undefined,
+    paths: [resolve(output), deliveryReportPath(output)],
+  });
   const [existingDelivery, existingReport] = await Promise.all(
     [resolve(output), deliveryReportPath(output)].map((path) =>
       ifPresent(lstat(path)),
@@ -545,7 +344,7 @@ export async function planVideoRender(
     frameCount: outputFrameCount,
     durationSeconds,
   };
-  const clips = new Map(video.project.clips.map((clip) => [clip.id, clip]));
+  const clips = indexById(video.project.clips);
   const recipes = new Map(
     video.recipes.map((recipe) => [recipe.assetId, recipe]),
   );
@@ -761,7 +560,7 @@ export async function planVideoRender(
     encoderReadiness: checkEncoders
       ? ('checked' as const)
       : ('not-checked' as const),
-    recipes: recipeSteps.sort(
+    recipes: recipeSteps.toSorted(
       (a, b) => a.assetId.localeCompare(b.assetId) || a.step - b.step,
     ),
     pictureRanges,

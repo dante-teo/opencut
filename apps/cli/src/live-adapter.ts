@@ -18,11 +18,9 @@ import {
   liveTimeline,
   previewPinnedVideo,
   videoInputIdentity,
-} from '@opencut/core/video-live';
-import type {
-  ClipPreviewSource,
-  VideoInput,
-  VideoSourceProbes,
+  type ClipPreviewSource,
+  type VideoInput,
+  type VideoSourceProbes,
 } from '@opencut/core/video-live';
 import { readParams } from './json-argument.js';
 import { readMixControls } from './mix-options.js';

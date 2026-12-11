@@ -1,9 +1,9 @@
+import { cliEntry as cli } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import {
   access,
   mkdir,
-  mkdtemp,
   readFile,
   readdir,
   rm,
@@ -11,8 +11,7 @@ import {
 } from 'node:fs/promises';
 import { arch, platform, release } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
-import type { TestContext } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -24,20 +23,15 @@ import {
   probeMedia,
   renderCompiledVideo,
   watchVideo,
+  type VideoDefinition,
+  type VideoProcessingProgress,
+  type VideoRecipe,
 } from '@opencut/sdk';
-import type {
-  VideoDefinition,
-  VideoProcessingProgress,
-  VideoRecipe,
-} from '@opencut/sdk';
-import { fixtureDirectory } from '../fixture-paths.js';
+import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
 import { verifyGuestFrameProcessors } from '../../apps/cli/src/frame-processor-probe.js';
 import type { FrameProcessorProbe } from '../../apps/cli/src/system.js';
 
 const exec = promisify(execFile);
-const cli = fileURLToPath(
-  new URL('../../apps/cli/dist/index.js', import.meta.url),
-);
 const worker = fileURLToPath(
   new URL('../../packages/media/dist/video-interpolate', import.meta.url),
 );
@@ -98,8 +92,7 @@ test('the VideoToolbox guest probe interpolates a sample without a report path',
 
 async function scratch(t: TestContext) {
   await mkdir(fixtureDirectory, { recursive: true });
-  const dir = await mkdtemp(join(fixtureDirectory, 't49-test-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await testDirectory(t, 't49-test-');
   return dir;
 }
 

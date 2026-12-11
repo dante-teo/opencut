@@ -1,5 +1,4 @@
-import type { MediaMetadata } from '@opencut/media';
-import { sameFrameRate } from '@opencut/media';
+import { type MediaMetadata, sameFrameRate } from '@opencut/media';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { CommandOptions } from './commands.js';

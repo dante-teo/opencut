@@ -1,3 +1,4 @@
+import { cliEntry as entry } from './cli-entry.js';
 import { spawnSync } from 'node:child_process';
 import {
   copyFileSync,
@@ -12,9 +13,6 @@ import { totalmem, tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
-const entry = fileURLToPath(
-  new URL('../../apps/cli/dist/index.js', import.meta.url),
-);
 const helper = new URL('../../apps/cli/dist/system-probe', import.meta.url);
 const runNode = (...args: string[]) =>
   spawnSync(process.execPath, args, {

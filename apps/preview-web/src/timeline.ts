@@ -1,16 +1,8 @@
 import { clamp, clock, seconds } from './protocol.js';
 import type { Item, Position, Timeline, Version } from './protocol.js';
-import { layoutTimeline } from './timeline-layout.js';
-import type { TimelineItems } from './timeline-layout.js';
+import { layoutTimeline, type TimelineItems } from './timeline-layout.js';
 import { TimelineMedia } from './timeline-media.js';
-import { reducedMotion, TimelineMotion } from './timeline-motion.js';
-
-function element(className: string, text?: string) {
-  const node = document.createElement('div');
-  node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
+import { element, reducedMotion, TimelineMotion } from './timeline-motion.js';
 
 type ClipNode = { node: HTMLElement; caption: HTMLElement; item: Item };
 type RowNode = {
@@ -27,6 +19,8 @@ export class TimelineView {
   private position: Position | null = null;
   private target: Position | null = null;
   private pxPerSecond = 80;
+  private viewportWidth = 0;
+  private scrollLeft = 0;
   private queued = 0;
   private readonly items = new Map<string, ClipNode>();
   private readonly rows = new Map<string, RowNode>();
@@ -198,9 +192,10 @@ export class TimelineView {
       const head = x(frame);
       this.head.style.left = head + 'px';
       if (follow && this.pointer === null) {
-        const { clientWidth, scrollLeft } = this.viewport;
-        const visible = clientWidth - label;
-        const offset = head - scrollLeft - label;
+        // draw() refreshes these on scroll and resize. Reading geometry
+        // after moving the playhead forces layout on every video frame.
+        const visible = this.viewportWidth - label;
+        const offset = head - this.scrollLeft - label;
         // Leave room ahead of the playhead and redraw the virtualized clips
         // once per page instead of on every video frame.
         if (visible > 0 && (offset < 0 || offset > visible * 0.85))
@@ -298,8 +293,10 @@ export class TimelineView {
     const width = this.resizeSheet();
     const left = this.viewport.scrollLeft;
     const top = this.viewport.scrollTop;
+    this.scrollLeft = left;
+    this.viewportWidth = this.viewport.clientWidth;
     const first = left + label - 90;
-    const last = left + this.viewport.clientWidth + 90;
+    const last = left + this.viewportWidth + 90;
     const x = (frame: number, timeline: Timeline) =>
       label + seconds(frame, timeline.frameRate) * this.pxPerSecond;
     const visibleItems = (index: TimelineItems, timeline: Timeline) => {

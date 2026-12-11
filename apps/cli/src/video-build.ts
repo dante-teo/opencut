@@ -5,8 +5,7 @@ import {
   verifyVideoPackage,
 } from '@opencut/core/video';
 import { withCommandCancellation } from './cancellation.js';
-import { commandUsage } from './commands.js';
-import type { CommandOptions } from './commands.js';
+import { commandUsage, type CommandOptions } from './commands.js';
 import { readParams } from './json-argument.js';
 import { parseProcessingControls } from './recipe-options.js';
 import { parseRenderQuality } from './render-options.js';

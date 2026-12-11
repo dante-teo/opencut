@@ -2,13 +2,13 @@ import type { MediaToolControl } from './process.js';
 import type { AudioPacketComparison } from './export-verification.js';
 import type { DialogueProfile } from './dialogue-analysis.js';
 import type { EncodedPacket } from './revision-media.js';
-import { spawn } from 'node:child_process';
-import type { ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { endianness } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import manifest from '../package.json' with { type: 'json' };
 import { inspectNativeExecutable } from './native-executable.js';
 import {
+  videoToolboxDiagnostics,
   checkRenderSignal,
   MediaError,
   onlyMissingChapterDiagnostic,
@@ -444,15 +444,7 @@ async function runMediaJob(
       { cause: spawnError },
     );
   const details = controls?.videoToolboxEncoder
-    ? diagnostics
-        .split(/\r?\n/)
-        .filter(
-          (line) =>
-            line.trim() !==
-            'IOServiceMatchingfailed for: AppleM2ScalerParavirtDriver',
-        )
-        .join('\n')
-        .trim()
+    ? videoToolboxDiagnostics(diagnostics)
     : diagnostics;
   if (code !== 0 && exceededFileLimit(killedBy, details))
     throw renderDiskBudgetError(stage);

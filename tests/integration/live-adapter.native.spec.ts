@@ -5,7 +5,6 @@ import {
   copyFile,
   link,
   mkdir,
-  mkdtemp,
   readFile,
   readdir,
   rm,
@@ -15,12 +14,11 @@ import {
 } from 'node:fs/promises';
 import { delimiter, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
-import { test } from 'node:test';
-import type { TestContext } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import type { Snapshot } from '../../apps/preview-web/src/protocol.js';
-import { fixtureDirectory } from '../fixture-paths.js';
+import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
 import { command, ffmpeg } from './media-comparison.js';
 
 async function thumbnailService(
@@ -78,10 +76,7 @@ test(
   { timeout: 30_000 },
   async (t) => {
     await mkdir(fixtureDirectory, { recursive: true });
-    const directory = await mkdtemp(
-      join(fixtureDirectory, 'live-vfr-thumbnail-'),
-    );
-    t.after(() => rm(directory, { recursive: true, force: true }));
+    const directory = await testDirectory(t, 'live-vfr-thumbnail-');
     ffmpeg([
       '-f',
       'lavfi',
@@ -156,10 +151,7 @@ test(
   { timeout: 30_000 },
   async (t) => {
     await mkdir(fixtureDirectory, { recursive: true });
-    const directory = await mkdtemp(
-      join(fixtureDirectory, 'live-thumbnail-index-'),
-    );
-    t.after(() => rm(directory, { recursive: true, force: true }));
+    const directory = await testDirectory(t, 'live-thumbnail-index-');
     ffmpeg([
       '-f',
       'lavfi',
@@ -278,10 +270,7 @@ test(
   },
   async (t) => {
     await mkdir(fixtureDirectory, { recursive: true });
-    const directory = await mkdtemp(
-      join(fixtureDirectory, 'live-source-alias-'),
-    );
-    t.after(() => rm(directory, { recursive: true, force: true }));
+    const directory = await testDirectory(t, 'live-source-alias-');
     const path = (name: string) => join(directory, name);
     ffmpeg([
       '-f',
@@ -340,10 +329,7 @@ test(
   },
   async (t) => {
     await mkdir(fixtureDirectory, { recursive: true });
-    const directory = await mkdtemp(
-      join(fixtureDirectory, 'live-codec-owner-'),
-    );
-    t.after(() => rm(directory, { recursive: true, force: true }));
+    const directory = await testDirectory(t, 'live-codec-owner-');
     ffmpeg([
       '-f',
       'lavfi',
@@ -493,8 +479,7 @@ test(
   { timeout: 30_000 },
   async (t) => {
     await mkdir(fixtureDirectory, { recursive: true });
-    const directory = await mkdtemp(join(fixtureDirectory, 'live-pinned-'));
-    t.after(() => rm(directory, { recursive: true, force: true }));
+    const directory = await testDirectory(t, 'live-pinned-');
     const source = join(directory, 'source.mp4');
     ffmpeg([
       '-f',
@@ -564,10 +549,7 @@ test(
       return;
     }
     await mkdir(fixtureDirectory, { recursive: true });
-    const directory = await mkdtemp(
-      join(fixtureDirectory, 'live-recipe-budget-'),
-    );
-    t.after(() => rm(directory, { recursive: true, force: true }));
+    const directory = await testDirectory(t, 'live-recipe-budget-');
     ffmpeg([
       '-f',
       'lavfi',

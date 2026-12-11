@@ -1,7 +1,12 @@
 import { nativeKernels } from './native-kernels.js';
 import { probeRecipeMedia, recipeInputArguments } from './probe.js';
 import type { MediaStream } from './probe.js';
-import { checkRenderSignal, MediaError, runMediaTool } from './process.js';
+import {
+  quietFfmpeg,
+  checkRenderSignal,
+  MediaError,
+  runMediaTool,
+} from './process.js';
 import {
   assertSourceIdentity,
   findSourceChange,
@@ -108,9 +113,7 @@ async function decodeWindow(
   const pcm = await runMediaTool(
     'ffmpeg',
     [
-      '-v',
-      'error',
-      '-nostdin',
+      ...quietFfmpeg,
       '-xerror',
       '-copyts',
       ...recipeInputArguments(),

@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import { dialoguePython, inspectDialogueModel } from './dialogue-model.js';
 import { probeMedia } from './probe.js';
 import {
+  quietFfmpeg,
   checkRenderSignal,
   localFile,
   MediaError,
@@ -70,9 +71,7 @@ export async function separateDialogue(
     await runMediaTool(
       'ffmpeg',
       [
-        '-v',
-        'error',
-        '-nostdin',
+        ...quietFfmpeg,
         '-n',
         '-protocol_whitelist',
         'file',
@@ -125,9 +124,7 @@ export async function separateDialogue(
     await runMediaTool(
       'ffmpeg',
       [
-        '-v',
-        'error',
-        '-nostdin',
+        ...quietFfmpeg,
         '-n',
         '-i',
         input,

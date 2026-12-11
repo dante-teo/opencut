@@ -16,6 +16,24 @@ The largest measured improvements were in operations that repeated the same work
 
 Three circular chains in the TypeScript dependency graph were removed. Frame decoding now belongs with the MP4 frame index, so export verification can decode pictures without importing contact-sheet rendering. Memory monitoring imports its error type directly. Binding sources to a render plan now lives beside plan construction, so compilation can build layers without importing the code that executes them.
 
+## Separating decisions from side effects
+
+Render planning takes a snapshot of inputs before it estimates resource use. The following boundaries let tests exercise decisions without launching a renderer or opening a browser.
+
+- [Storage estimates](../packages/core/src/render-storage.ts) take measured byte counts and output settings. Each stage describes what it writes and which files survive failure or cancellation. The caller supplies paths and measures free space.
+- [Picture range planning](../packages/core/src/render-range-plan.ts) decides whether a range needs a cache lookup. The inspector checks the filesystem only when requested. A repeated key can reuse an earlier scheduled rebuild.
+- [Preview layers](../packages/media/src/preview-layers.ts) keep authored geometry available for child renders. [Playback timing](../packages/media/src/playback-timing.ts) selects a decode stride only when the requested cadence divides the range evenly.
+- [Browser state](../apps/preview-web/src/protocol.ts) selects a revision and derives status text from a snapshot. The browser adapter owns the DOM and playback requests. The Rust session plans evictions before dropping resources because dropping a resource removes its backing file.
+- [Batch planning](../packages/core/src/video-batch.ts) shares the host budget across admitted jobs. The batch runner samples memory pressure and owns cancellation, progress callbacks and output publication.
+
+The [picture sampler](../packages/media/src/picture-seek.ts) selects a filter and its matching seek together. It shares timestamp probes across repeated cuts in one render. Ordinary exports verify eligible cuts starting at ten seconds or later. Cached ranges and live playback verify every eligible seek. An inconclusive check keeps sequential decoding.
+
+The browser keeps up to three recently displayed images within a budget of about six million decoded pixels. Each cached image keeps a server lease. Switching to playback or a different revision releases the cached images. If the server rejects a lease renewal because a resource expired, the browser clears the cached images and retries with just the displayed resource. If that resource has also expired, the browser requests new media at the current position. [Browser cache and lease handling](../apps/preview-web/src/app.ts)
+
+Single-frame renders check the staged PNG's format and dimensions and decode its pixels before publishing. This catches a truncated pixel stream even when the header is intact. Live Preview can use faster lossless compression for previews rendered at display size. [Frame rendering](../packages/media/src/render.ts)
+
+The SDK keeps these helpers internal. Render preparation still owns input numbering, staging, source probing and the order in which FFmpeg filters run.
+
 ## Measurements
 
 The baseline was built from commit `c89cee1`. Both checkouts used the same locked dependencies, Node 24.12.0 and FFmpeg 9.1 on the same 10-logical-CPU Apple Silicon host. Export numbers are medians of three separate CLI invocations and include startup and verification.
@@ -88,6 +106,18 @@ Run the SDK and export measurements after building the checkout.
 pnpm build
 python3 scripts/media-engine-benchmark.py --case layout --case planning --case render --runs 3
 ```
+
+### Source seeks and export performance
+
+The export performance pass compared the working tree immediately before and after the optimization on the same Apple Silicon host. Each project delivered six seconds of synthetic 1080p30 footage using software H.264 and the `fast` preset. Times are medians of three complete CLI invocations, including startup and delivery verification.
+
+| Workload                                                       |  Before |  After | Speedup |
+| -------------------------------------------------------------- | ------: | -----: | ------: |
+| One continuous clip                                            |  2.40 s | 1.83 s |   1.31× |
+| Six reverse-order cuts                                         |  3.24 s | 2.54 s |   1.28× |
+| Six-second trim starting at frame 7000 of a four-minute source | 23.76 s | 2.24 s |   10.6× |
+
+All nine MP4s matched their corresponding baseline output byte for byte. The late trim benefits most because the renderer can avoid decoding most of the source before the cut. The other workloads show the smaller gains from bounded decoder and filter parallelism. To sample these workloads on another machine, run the `cut-export` benchmark. [Benchmark instructions](CLI.md#performance-benchmarks)
 
 ## Implementation size
 

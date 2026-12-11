@@ -48,5 +48,32 @@ export default tseslint.config(
       ],
     },
   },
+  {
+    files: [
+      'apps/preview-web/src/protocol.ts',
+      'packages/core/src/render-storage.ts',
+      'packages/media/src/playback-timing.ts',
+      'packages/media/src/preview-layers.ts',
+    ],
+    rules: {
+      'no-param-reassign': ['error', { props: true }],
+      'no-restricted-globals': [
+        'error',
+        'document',
+        'window',
+        'process',
+        'fetch',
+      ],
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            "ImportDeclaration[source.value=/^node:/][importKind!='type']",
+          message:
+            'Read platform state in the caller and pass it into the calculation.',
+        },
+      ],
+    },
+  },
   prettier,
 );

@@ -1,3 +1,4 @@
+import { cliEntry as cli } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
@@ -16,13 +17,10 @@ import { before, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { compileVideo, previewVideo, watchVideo } from '@opencut/sdk';
 import type { VideoDefinition, VideoWatchStatus } from '@opencut/sdk';
-import { fixtureDirectory } from '../fixture-paths.js';
+import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
 import { requireTool, runTool } from '../../scripts/fixture-lib.js';
 
 const adapterFixtures = join(fixtureDirectory, 'reference-motion', 'assets');
-const cli = fileURLToPath(
-  new URL('../../apps/cli/dist/index.js', import.meta.url),
-);
 
 before(() => {
   runTool('python3', [
@@ -661,10 +659,7 @@ test('parameterized TypeScript watch preserves a kinetic preset through an inval
 });
 
 test('media-frame offsets select the frame at an exact rational boundary', async (t) => {
-  const directory = await mkdtemp(
-    join(fixtureDirectory, 'media-frame-offset-'),
-  );
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'media-frame-offset-');
   runTool('ffmpeg', [
     '-v',
     'error',
@@ -742,8 +737,7 @@ test('media-frame offsets select the frame at an exact rational boundary', async
 });
 
 test('dense overlapping stacks preserve ordering and the group backdrop in preview and export', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 'dense-stack-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'dense-stack-');
   const colors = { backdrop: '#be8046', overlay: '#3988f0', tint: '#80ff80' };
   await Promise.all(
     Object.entries(colors).map(([id, color]) =>
@@ -839,8 +833,7 @@ test('dense overlapping stacks preserve ordering and the group backdrop in previ
 });
 
 test('professional mix delivery controls invalidate audio-reactive picture and reuse identical settings', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 'reactive-delivery-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'reactive-delivery-');
   runTool('ffmpeg', [
     '-v',
     'error',

@@ -1,3 +1,4 @@
+import { cliEntry as entry } from './cli-entry.js';
 import { spawnSync } from 'node:child_process';
 import {
   mkdirSync,
@@ -15,9 +16,6 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { getApplicationInfo } from '@opencut/core';
 
-const entry = fileURLToPath(
-  new URL('../../apps/cli/dist/index.js', import.meta.url),
-);
 const runIn = (cwd: string, ...args: string[]) =>
   spawnSync(process.execPath, [entry, ...args], {
     encoding: 'utf8',

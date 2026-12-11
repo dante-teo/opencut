@@ -1,16 +1,15 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { compileVideo, defineVideo, renderVideo } from '@opencut/sdk';
 import { planProjectRender } from '@opencut/core';
-import { fixtureDirectory } from '../fixture-paths.js';
+import { testDirectory } from '../fixture-paths.js';
 import { decodeAudio } from './audio-comparison.js';
 import { ffmpeg, verifyVideoTimestamps } from './media-comparison.js';
 
 test('music candidates match their authored excerpts, retain dialogue, and reuse the encoded picture', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 'music-comparison-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'music-comparison-');
   const rate = { numerator: 30, denominator: 1 };
   const file = join(directory, 'scene.video.ts');
   for (const [name, gain, hz] of [

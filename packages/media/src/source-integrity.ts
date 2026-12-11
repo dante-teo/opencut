@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
-import { constants, statSync } from 'node:fs';
-import type { BigIntStats } from 'node:fs';
+import { constants, statSync, type BigIntStats } from 'node:fs';
 import { copyFile, open } from 'node:fs/promises';
 import type { PictureRange } from './picture-cache.js';
 import { findErrorCause, MediaError } from './media-error.js';

@@ -1,3 +1,4 @@
+import { errorMessage } from '@opencut/shared';
 import { concurrentMap } from './concurrent-map.js';
 import { lstat, mkdir, realpath } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -158,27 +159,27 @@ function planVariants(variants: unknown, only: readonly string[] | undefined) {
   return plan.filter(({ id }) => selected.has(id));
 }
 
-/** Compile and render independent variants with bounded foreground work. */
-export async function batchRenderVideo(
-  file: string,
-  variants: unknown,
-  options: VideoBatchOptions,
-): Promise<VideoBatchResult> {
-  if (!isVideoDefinitionPath(file))
-    throw new VideoDefinitionError('Expected a .video.ts file.');
-  if (process.platform !== 'darwin' && process.platform !== 'linux')
-    throw new MediaError('Bounded batch rendering requires macOS or Linux.');
-  const plan = planVariants(variants, options.only);
-  const host = hostRenderResources();
-  const pressure = options.signal?.aborted
-    ? 'unavailable'
-    : await sampleMemoryPressure();
+/** Divide a single resource snapshot among variants, without sampling the host again. */
+export function planBatchResources(
+  count: number,
+  options: Readonly<
+    Pick<
+      VideoBatchOptions,
+      'concurrency' | 'maxTemporaryBytes' | 'maxNativeBytes' | 'processing'
+    >
+  >,
+  host: Pick<
+    ReturnType<typeof hostRenderResources>,
+    'batchWorkers' | 'nativeBudgetBytes'
+  >,
+  pressure: Awaited<ReturnType<typeof sampleMemoryPressure>>,
+) {
   if (pressure === 'critical')
     throw new MediaError(
       'System memory pressure is critical. Free memory and retry the batch.',
     );
   const concurrency = Math.min(
-    plan.length,
+    count,
     boundedInteger('concurrency', options.concurrency ?? 1, 1, 8),
     pressure === 'warning' ? 1 : host.batchWorkers,
   );
@@ -217,6 +218,26 @@ export async function batchRenderVideo(
     256,
     Math.floor(limits.maxNativeBytes / MiB),
   );
+  return { concurrency, limits, processing, authoringHeapMb };
+}
+
+/** Compile and render independent variants with bounded foreground work. */
+export async function batchRenderVideo(
+  file: string,
+  variants: unknown,
+  options: VideoBatchOptions,
+): Promise<VideoBatchResult> {
+  if (!isVideoDefinitionPath(file))
+    throw new VideoDefinitionError('Expected a .video.ts file.');
+  if (process.platform !== 'darwin' && process.platform !== 'linux')
+    throw new MediaError('Bounded batch rendering requires macOS or Linux.');
+  const plan = planVariants(variants, options.only);
+  const host = hostRenderResources();
+  const pressure = options.signal?.aborted
+    ? 'unavailable'
+    : await sampleMemoryPressure();
+  const { concurrency, limits, processing, authoringHeapMb } =
+    planBatchResources(plan.length, options, host, pressure);
   const render = { ...options.render, overwrite: false };
   const probes: VideoSourceProbes = new Map();
   const controller = new AbortController();
@@ -323,7 +344,7 @@ export async function batchRenderVideo(
           : phase === 'compiling'
             ? 'COMPILE_FAILED'
             : 'RENDER_FAILED';
-      const message = error instanceof Error ? error.message : String(error);
+      const message = errorMessage(error);
       if (failFast) controller.abort();
       return {
         ...timed(),

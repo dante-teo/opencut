@@ -1,3 +1,4 @@
+import { errorMessage, type RenderQuality } from '@opencut/shared';
 import {
   lstat,
   mkdir,
@@ -14,7 +15,6 @@ import {
   outputScratchRoot,
   SourceChangedError,
 } from '@opencut/media';
-import type { RenderQuality } from '@opencut/shared';
 import { VideoDefinitionError } from './video-definition.js';
 import { graphicBundleKeys } from './video-graphics.js';
 import type {
@@ -41,9 +41,8 @@ import type {
   CompiledVideo,
   DefinitionSources,
 } from './video-compiler.js';
-import { processingSettings } from './video-processing.js';
+import { processingSettings, type RecipeRecovery } from './video-processing.js';
 import type { FileFingerprint } from './video-integrity.js';
-import type { RecipeRecovery } from './video-processing.js';
 import { findMediaEntry, readMediaEntry } from './video-media-cache.js';
 import type { MediaFingerprint } from './video-media-cache.js';
 import {
@@ -114,8 +113,6 @@ type BuildInputs = Pick<
   files: ReadonlyMap<string, Fingerprint>;
   identities: ReadonlyMap<string, string>;
 };
-const errorMessage = (error: unknown) =>
-  error instanceof Error ? error.message : String(error);
 const scratchPrefix = 'opencut-build-render-';
 
 export function buildReceiptsDirectory(cache: string) {

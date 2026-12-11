@@ -1,20 +1,18 @@
 import { readFile } from 'node:fs/promises';
+import { pictureRetiming } from '@opencut/shared';
 import {
   interpolationSampleBytes,
   MediaError,
   readMp4FrameIndex,
   videoSourceDuration,
-} from '@opencut/media';
-import type {
-  VisualTimelineClip,
-  MediaMetadata,
-  Mp4FrameIndex,
+  type VisualTimelineClip,
+  type MediaMetadata,
+  type Mp4FrameIndex,
 } from '@opencut/media';
 import { nativeKernels } from '@opencut/media/native-kernels';
 import type { CompiledVideo } from './video-compiler.js';
 import type { VideoRecipeInspection } from './video-recipe.js';
-import { frameTime } from './time.js';
-import type { FrameRate, RationalTime } from './time.js';
+import { frameTime, type FrameRate, type RationalTime } from './time.js';
 import { fingerprintFile, missing } from './video-integrity.js';
 import { videoInputIdentity } from './video-input.js';
 
@@ -31,15 +29,7 @@ export function pictureSampleWindow(
     sourceStart: layer.sourceStartFrame,
     still: false,
     canSeek: false,
-    ...(retiming && {
-      retiming: {
-        ...retiming.speed,
-        sourceOriginNs: retiming.sourceOriginNs,
-        ...(retiming.localSourceOriginNs !== undefined && {
-          localSourceOriginNs: retiming.localSourceOriginNs,
-        }),
-      },
-    }),
+    ...(retiming && { retiming: pictureRetiming(retiming) }),
   };
 }
 

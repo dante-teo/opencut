@@ -1,8 +1,7 @@
 import { release } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { MediaError } from './process.js';
-import { recipeInputArguments } from './probe.js';
-import type { MediaMetadata } from './probe.js';
+import { recipeInputArguments, type MediaMetadata } from './probe.js';
 import { nativeRecipeFingerprint, runRecipeProcess } from './recipe-process.js';
 import {
   recipeColorSpace,

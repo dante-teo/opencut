@@ -1,3 +1,4 @@
+import { indexById } from '@opencut/shared';
 import { z } from 'zod';
 import { professionalMixSchema } from './professional-mix.js';
 import type { MediaAsset, Project } from './project.js';
@@ -43,7 +44,7 @@ export type MusicSelection = z.infer<typeof musicSelectionSchema>;
 export function describeMusicComparison(project: Project) {
   const { musicComparison } = project;
   if (!musicComparison) return;
-  const assets = new Map(project.assets.map((asset) => [asset.id, asset]));
+  const assets = indexById(project.assets);
   const uses = new Map<string, number>();
   const sourcesByTrack = new Map(
     musicComparison.candidates.map(

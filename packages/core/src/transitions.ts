@@ -1,3 +1,4 @@
+import { indexById } from '@opencut/shared';
 import { nativeKernels } from '@opencut/media/native-kernels';
 import { z } from 'zod';
 import {
@@ -155,8 +156,8 @@ export function validateTransitions(
   deferUnknownDuration = false,
 ) {
   if (!project.transitions?.length) return;
-  const clips = new Map(project.clips.map((clip) => [clip.id, clip]));
-  const assets = new Map(project.assets.map((asset) => [asset.id, asset]));
+  const clips = indexById(project.clips);
+  const assets = indexById(project.assets);
   const videoTracks = new Set(
     project.tracks
       .filter((track) => track.type === 'video')

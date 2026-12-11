@@ -47,56 +47,82 @@ function validFrameRange(
   );
 }
 
-export function validateRenderOptions(options: VideoTimelineOptions): void {
+function validSegment(
+  segment: NonNullable<VideoTimelineOptions['segments']>[number],
+) {
+  if (!Number.isSafeInteger(segment.frameCount) || segment.frameCount <= 0)
+    return false;
+  if (segment.kind === 'gap') return true;
+  return (
+    segment.kind === 'clip' &&
+    Number.isSafeInteger(segment.sourceStartFrame) &&
+    segment.sourceStartFrame >= 0 &&
+    Number.isSafeInteger(segment.sourceStartFrame + segment.frameCount)
+  );
+}
+
+function validVisualPlan(options: VideoTimelineOptions) {
   const { width, height, frameCount } = options;
-  const segments = options.segments ?? [];
+  if (options.visualClips === undefined) {
+    const segments = options.segments ?? [];
+    return (
+      segments.length > 0 &&
+      segments.length <= maxTimelineClips &&
+      segments.every(validSegment) &&
+      segments.reduce((sum, segment) => sum + segment.frameCount, 0) ===
+        frameCount
+    );
+  }
+  if (options.segments !== undefined) return false;
+  const layers = options.visualClips;
+  if (layers.filter((clip) => !clip.subtitle).length > maxTimelineClips)
+    return false;
+  return layers.every((clip) => {
+    if (!validFrameRange(clip, frameCount, 1)) return false;
+    if (
+      clip.retiming !== undefined &&
+      (!clip.retiming || !validSourceOrigin(clip.retiming))
+    )
+      return false;
+    if (
+      clip.sourceWindow !== undefined &&
+      (clip.fit === undefined || clip.text || clip.graphic)
+    )
+      return false;
+    if (!validTransform(clip)) return false;
+    if (
+      !clip.text &&
+      Math.max(width, height) *
+        maximumVisualScale(clip, clip.animation?.keyframes) >
+        8192
+    )
+      return false;
+    return ['contain', 'cover', 'stretch'].includes(clip.fit ?? 'contain');
+  });
+}
+
+function validAudioClip(clip: AudioRenderClip, frameCount: number) {
+  return (
+    validFrameRange(clip, frameCount, clip.retiming ? 0 : 1) &&
+    clip.retiming !== null &&
+    clip.fadeIn !== null &&
+    clip.fadeOut !== null &&
+    inRange(clip.volume, 0, 1) &&
+    typeof clip.muted === 'boolean' &&
+    typeof clip.required === 'boolean' &&
+    (clip.channelMode === undefined || clip.channelMode === 'mono-center')
+  );
+}
+
+export function validateRenderOptions(options: VideoTimelineOptions): void {
   if (
     !nativeKernels().validRenderCanvas(options) ||
     (options.backgroundColor !== undefined &&
       !canvasColorPattern.test(options.backgroundColor)) ||
-    (options.visualClips !== undefined && options.segments !== undefined) ||
-    (options.visualClips === undefined &&
-      (segments.length === 0 ||
-        segments.length > maxTimelineClips ||
-        segments.some(
-          (s) =>
-            !Number.isSafeInteger(s.frameCount) ||
-            s.frameCount <= 0 ||
-            (s.kind !== 'gap' &&
-              (s.kind !== 'clip' ||
-                !Number.isSafeInteger(s.sourceStartFrame) ||
-                s.sourceStartFrame < 0 ||
-                !Number.isSafeInteger(s.sourceStartFrame + s.frameCount))),
-        ) ||
-        segments.reduce((sum, s) => sum + s.frameCount, 0) !== frameCount)) ||
-    (options.visualClips !== undefined &&
-      (options.visualClips.filter((clip) => !clip.subtitle).length >
-        maxTimelineClips ||
-        options.visualClips.some(
-          (clip) =>
-            !validFrameRange(clip, frameCount, 1) ||
-            (clip.retiming !== undefined &&
-              (!clip.retiming || !validSourceOrigin(clip.retiming))) ||
-            (clip.sourceWindow !== undefined &&
-              (clip.fit === undefined || !!clip.text || !!clip.graphic)) ||
-            !validTransform(clip) ||
-            (!clip.text &&
-              Math.max(width, height) *
-                maximumVisualScale(clip, clip.animation?.keyframes) >
-                8192) ||
-            !['contain', 'cover', 'stretch'].includes(clip.fit ?? 'contain'),
-        ))) ||
+    !validVisualPlan(options) ||
     (options.audioClips?.length ?? 0) > maxTimelineClips ||
     options.audioClips?.some(
-      (clip) =>
-        !validFrameRange(clip, frameCount, clip.retiming ? 0 : 1) ||
-        clip.retiming === null ||
-        clip.fadeIn === null ||
-        clip.fadeOut === null ||
-        !inRange(clip.volume, 0, 1) ||
-        typeof clip.muted !== 'boolean' ||
-        typeof clip.required !== 'boolean' ||
-        (clip.channelMode !== undefined && clip.channelMode !== 'mono-center'),
+      (clip) => !validAudioClip(clip, options.frameCount),
     ) ||
     !validTimelineClocks(options)
   )

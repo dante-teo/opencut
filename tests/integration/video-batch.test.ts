@@ -1,14 +1,11 @@
+import { cliEntry as cli } from './cli-entry.js';
 import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { batchRenderVideo, compileVideo, videoId } from '@opencut/sdk';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { generatedFixtures } from '../fixture-paths.js';
 
-const cli = fileURLToPath(
-  new URL('../../apps/cli/dist/index.js', import.meta.url),
-);
 let directory: string;
 let file: string;
 

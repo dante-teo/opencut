@@ -1,3 +1,4 @@
+import { cliEntry } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -8,7 +9,6 @@ import {
   link,
   lstat,
   mkdir,
-  mkdtemp,
   readFile,
   readdir,
   rename,
@@ -19,8 +19,7 @@ import {
 } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { test } from 'node:test';
-import type { TestContext } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import {
@@ -32,13 +31,10 @@ import {
   verifyVideoPackage,
 } from '@opencut/sdk';
 import type { VideoDefinition } from '@opencut/sdk';
-import { fixtureDirectory } from '../fixture-paths.js';
+import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
 import { assertSimilarExports } from './conformance-support.js';
 
 const exec = promisify(execFile);
-const cliEntry = fileURLToPath(
-  new URL('../../apps/cli/dist/index.js', import.meta.url),
-);
 const cli = (
   args: string[],
   options: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
@@ -50,8 +46,7 @@ const fontPath = fileURLToPath(
 
 async function scratch(t: TestContext) {
   await mkdir(fixtureDirectory, { recursive: true });
-  const root = await mkdtemp(join(fixtureDirectory, 't53-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await testDirectory(t, 't53-');
   return root;
 }
 

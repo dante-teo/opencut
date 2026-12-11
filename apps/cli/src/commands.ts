@@ -250,7 +250,25 @@ const commands = {
   'system inspect': command(''),
 };
 
-type Command = keyof typeof commands;
+export type Command = keyof typeof commands;
+const readOnlyCacheCommands = new Set<Command>([
+  'inspect dependencies',
+  'build inspect',
+  'render plan',
+  'recipes inspect',
+  'recipes validate',
+]);
+
+export function usesPictureRevision(command: Command, values: CommandOptions) {
+  return (
+    command === 'render' &&
+    (values['picture-from'] !== undefined ||
+      values['render-report'] !== undefined ||
+      values['render-report-dir'] !== undefined ||
+      !!values.preflight ||
+      !!values.fallback)
+  );
+}
 const commandNames = Object.keys(commands) as Command[];
 
 export function parseCommandLine(args: string[]) {
@@ -299,7 +317,11 @@ export function resolveCommand(positionals: string[], options: CommandOptions) {
   return {
     command,
     file: operands[0] ?? '',
-    usesRecipeCache: allowed.has('recipe-cache'),
+    retainCache:
+      allowed.has('recipe-cache') &&
+      !readOnlyCacheCommands.has(command) &&
+      !options['metadata-only'] &&
+      !options.preflight,
   };
 }
 

@@ -214,6 +214,22 @@ export interface RenderTimeMapping {
   speed: { numerator: number; denominator: number };
 }
 
+/** Render and inspection must agree on whether a local clock origin was supplied. */
+export function pictureRetiming({
+  speed,
+  sourceOriginNs,
+  localSourceOriginNs,
+}: Pick<RenderTimeMapping, 'speed'> & {
+  sourceOriginNs: number;
+  localSourceOriginNs?: number;
+}) {
+  return {
+    ...speed,
+    sourceOriginNs,
+    ...(localSourceOriginNs !== undefined && { localSourceOriginNs }),
+  };
+}
+
 /** Draw a fitted layer with the same crop, rotation pivot and alpha in both Canvas engines. */
 export function drawMediaLayer<Image>(
   ctx: {
@@ -293,3 +309,11 @@ export * from './transition.js';
 export * from './render-quality.js';
 
 export * from './professional-mix.js';
+
+export function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export function indexById<T extends { id: string }>(items: readonly T[]) {
+  return new Map(items.map((item) => [item.id, item]));
+}

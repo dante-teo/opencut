@@ -26,8 +26,7 @@ import {
 } from '@opencut/media';
 import type { InterpolationPlan, RecipeProcessLimits } from '@opencut/media';
 import { fingerprintFile, hashJson, missing } from './video-integrity.js';
-import { assertSourceIdentity } from './video-input.js';
-import type { IdentifiedMedia } from './video-input.js';
+import { assertSourceIdentity, type IdentifiedMedia } from './video-input.js';
 import {
   isEnhancementStep,
   isInterpolationStep,

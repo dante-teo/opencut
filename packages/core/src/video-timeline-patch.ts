@@ -1,10 +1,10 @@
+import { indexById } from '@opencut/shared';
 import { z } from 'zod';
 import { audioSourceDuration, videoSourceDuration } from '@opencut/media';
 import type { MediaMetadata } from '@opencut/media';
 import { nativeKernels } from '@opencut/media/native-kernels';
 import { clipTimelineEnd, exceedsSourceDuration } from './clip-timing.js';
-import { entityIdSchema } from './project.js';
-import type { Project } from './project.js';
+import { entityIdSchema, type Project } from './project.js';
 import { subtitleCueInputSchema } from './subtitles.js';
 import {
   addTimes,
@@ -114,7 +114,7 @@ function frameRange(
 
 function describe(project: Project, plan: RenderPlan) {
   const { frameRate } = project.settings;
-  const clips = new Map(project.clips.map((clip) => [clip.id, clip]));
+  const clips = indexById(project.clips);
   const items: Item[] = project.clips.map((clip) => ({
     id: clip.id,
     kind: 'clip',
@@ -201,6 +201,143 @@ function relocate(time: RationalTime, delta: number, rate: FrameRate) {
   return delta < 0 ? subtractTimes(time, offset) : addTimes(time, offset);
 }
 
+type Step = z.infer<typeof operation> & {
+  before: Range;
+  after: Range;
+  wordTimingsCleared?: boolean;
+  rippleFrames?: number;
+  moved?: string[];
+  replacement?: {
+    previousAsset: string;
+    sourceIn: RationalTime;
+    sourceOut: RationalTime;
+    sourceDuration: RationalTime | null;
+    sourceWindow:
+      NonNullable<Project['clips'][number]['visual']>['sourceWindow'] | null;
+    crop: NonNullable<Project['clips'][number]['visual']>['crop'] | null;
+    transitionIds: string[];
+    embeddedAudio: 'unchanged' | 'replace' | 'mute';
+    linkedAudioClipIds: string[];
+  };
+  source?: {
+    before: Range;
+    after: Range;
+    availableThroughFrame: number | null;
+  };
+};
+
+function patchReport(
+  original: readonly Item[],
+  changed: readonly Item[],
+  touched: ReadonlySet<string>,
+  steps: Step[],
+  rate: FrameRate,
+  beforeFrames: number,
+  afterFrames: number,
+) {
+  const itemKey = ({ kind, id }: Pick<Item, 'kind' | 'id'>) => `${kind}:${id}`;
+  const originalByKey = new Map(original.map((item) => [itemKey(item), item]));
+  const changedByKey = new Map(changed.map((item) => [itemKey(item), item]));
+  const insertChecks = steps.flatMap((step) => {
+    if (step.operation !== 'insert-dialogue') return [];
+    const inserted = changedByKey.get(itemKey({ id: step.id, kind: 'clip' }))!;
+    const lanes = [
+      {
+        kind: 'picture',
+        items: changed.filter(
+          (item) => item.kind === 'clip' && item.trackId === step.picture.track,
+        ),
+      },
+      { kind: 'audio', items: changed.filter((item) => item.kind === 'audio') },
+      {
+        kind: 'caption',
+        items: changed.filter((item) => item.kind === 'caption'),
+      },
+    ];
+    return [
+      {
+        id: step.id,
+        lanes: lanes.map(({ kind, items }) => ({
+          kind,
+          ...inspectInsertLane(items, inserted, afterFrames),
+        })),
+      },
+    ];
+  });
+  const updated = changed.flatMap<{
+    id: string;
+    kind: Item['kind'];
+    before: Item | null;
+    after: Item | null;
+    movementFrames: number | null;
+  }>((after) => {
+    const before = originalByKey.get(itemKey(after));
+    if (
+      before &&
+      !touched.has(after.id) &&
+      before.startFrame === after.startFrame &&
+      before.endFrame === after.endFrame
+    )
+      return [];
+    return [
+      {
+        id: after.id,
+        kind: after.kind,
+        before: before ?? null,
+        after,
+        movementFrames: before ? after.startFrame - before.startFrame : null,
+      },
+    ];
+  });
+  const removed = original
+    .filter(
+      (before) => touched.has(before.id) && !changedByKey.has(itemKey(before)),
+    )
+    .map((before) => ({
+      id: before.id,
+      kind: before.kind,
+      before,
+      after: null,
+      movementFrames: null,
+    }));
+  const affected = [...updated, ...removed];
+  const affectedKeys = new Set(affected.map(itemKey));
+  // Show adjacent boundaries and anything playing through either side of an edit.
+  const neighbors = original.filter(
+    (item) =>
+      !affectedKeys.has(itemKey(item)) &&
+      steps.some(
+        ({ before, after }) =>
+          item.startFrame <= Math.max(before.endFrame, after.endFrame) &&
+          item.endFrame >= Math.min(before.startFrame, after.startFrame),
+      ),
+  );
+  const changedFrames = affected
+    .flatMap(({ before, after }) => [before, after])
+    .filter((range) => range !== null);
+  return {
+    ok: true,
+    frameRate: rate,
+    operations: steps,
+    affected,
+    neighbors,
+    ...(insertChecks.length > 0 && { insertChecks }),
+    duration: {
+      before: beforeFrames,
+      after: afterFrames,
+      deltaFrames: afterFrames - beforeFrames,
+    },
+    affectedRange: changedFrames.length
+      ? {
+          startFrame: Math.min(
+            ...changedFrames.map(({ startFrame }) => startFrame),
+          ),
+          endFrame: Math.max(...changedFrames.map(({ endFrame }) => endFrame)),
+        }
+      : null,
+  };
+}
+
 export async function patchVideoTimeline(
   video: CompiledVideo,
   input: Patch,
@@ -258,7 +395,7 @@ export async function patchVideoTimeline(
     }
     return moved;
   }
-  let assets = new Map(project.assets.map((asset) => [asset.id, asset]));
+  let assets = indexById(project.assets);
   const insertedAssets = new Set<string>();
   async function compileRevision() {
     const revision = parseVideoDefinition(definition);
@@ -269,30 +406,6 @@ export async function patchVideoTimeline(
       }),
     };
   }
-  type Step = z.infer<typeof operation> & {
-    before: Range;
-    after: Range;
-    wordTimingsCleared?: boolean;
-    rippleFrames?: number;
-    moved?: string[];
-    replacement?: {
-      previousAsset: string;
-      sourceIn: RationalTime;
-      sourceOut: RationalTime;
-      sourceDuration: RationalTime | null;
-      sourceWindow:
-        NonNullable<Project['clips'][number]['visual']>['sourceWindow'] | null;
-      crop: NonNullable<Project['clips'][number]['visual']>['crop'] | null;
-      transitionIds: string[];
-      embeddedAudio: 'unchanged' | 'replace' | 'mute';
-      linkedAudioClipIds: string[];
-    };
-    source?: {
-      before: Range;
-      after: Range;
-      availableThroughFrame: number | null;
-    };
-  };
   const steps: Step[] = [];
   for (const operation of edit.operations) {
     signal?.throwIfAborted();
@@ -457,9 +570,7 @@ export async function patchVideoTimeline(
       (clip.assetId && insertedAssets.has(clip.assetId) && !media.has(id))
     ) {
       const { compiled } = await compileRevision();
-      assets = new Map(
-        compiled.project.assets.map((asset) => [asset.id, asset]),
-      );
+      assets = indexById(compiled.project.assets);
       bindNewMedia(await compiled.resolveRender());
     }
     const asset =
@@ -653,105 +764,15 @@ export async function patchVideoTimeline(
     if (!layout.ok) throw new VideoLayoutError(layout);
   }
   const changed = describe(compiled.project, await compiled.resolveRender());
-  const itemKey = ({ kind, id }: Pick<Item, 'kind' | 'id'>) => `${kind}:${id}`;
-  const originalByKey = new Map(original.map((item) => [itemKey(item), item]));
-  const changedByKey = new Map(changed.map((item) => [itemKey(item), item]));
-  const insertChecks = steps.flatMap((step) => {
-    if (step.operation !== 'insert-dialogue') return [];
-    const inserted = changedByKey.get(itemKey({ id: step.id, kind: 'clip' }))!;
-    const lanes = [
-      {
-        kind: 'picture',
-        items: changed.filter(
-          (item) => item.kind === 'clip' && item.trackId === step.picture.track,
-        ),
-      },
-      { kind: 'audio', items: changed.filter((item) => item.kind === 'audio') },
-      {
-        kind: 'caption',
-        items: changed.filter((item) => item.kind === 'caption'),
-      },
-    ];
-    return [
-      {
-        id: step.id,
-        lanes: lanes.map(({ kind, items }) => ({
-          kind,
-          ...inspectInsertLane(items, inserted, compiled.frameCount),
-        })),
-      },
-    ];
-  });
-  const affected = changed.flatMap<{
-    id: string;
-    kind: Item['kind'];
-    before: Item | null;
-    after: Item | null;
-    movementFrames: number | null;
-  }>((after) => {
-    const before = originalByKey.get(itemKey(after));
-    if (
-      before &&
-      !touched.has(after.id) &&
-      before.startFrame === after.startFrame &&
-      before.endFrame === after.endFrame
-    )
-      return [];
-    return [
-      {
-        id: after.id,
-        kind: after.kind,
-        before: before ?? null,
-        after,
-        movementFrames: before ? after.startFrame - before.startFrame : null,
-      },
-    ];
-  });
-  for (const before of original) {
-    if (touched.has(before.id) && !changedByKey.has(itemKey(before)))
-      affected.push({
-        id: before.id,
-        kind: before.kind,
-        before,
-        after: null,
-        movementFrames: null,
-      });
-  }
-  const affectedKeys = new Set(affected.map(itemKey));
-  // Show adjacent boundaries and anything playing through either side of an edit.
-  const neighbors = original.filter(
-    (item) =>
-      !affectedKeys.has(itemKey(item)) &&
-      steps.some(
-        ({ before, after }) =>
-          item.startFrame <= Math.max(before.endFrame, after.endFrame) &&
-          item.endFrame >= Math.min(before.startFrame, after.startFrame),
-      ),
+  const report = patchReport(
+    original,
+    changed,
+    touched,
+    steps,
+    rate,
+    video.frameCount,
+    compiled.frameCount,
   );
-  const changedFrames = affected
-    .flatMap(({ before, after }) => [before, after])
-    .filter((range) => range !== null);
-  const report = {
-    ok: true,
-    frameRate: rate,
-    operations: steps,
-    affected,
-    neighbors,
-    ...(insertChecks.length > 0 && { insertChecks }),
-    duration: {
-      before: video.frameCount,
-      after: compiled.frameCount,
-      deltaFrames: compiled.frameCount - video.frameCount,
-    },
-    affectedRange: changedFrames.length
-      ? {
-          startFrame: Math.min(
-            ...changedFrames.map(({ startFrame }) => startFrame),
-          ),
-          endFrame: Math.max(...changedFrames.map(({ endFrame }) => endFrame)),
-        }
-      : null,
-  };
   if (!options.output) return report;
   const publish = await prepareRevisionOutput(video.path, options.output);
   return { ...report, path: await publish(revision, signal) };

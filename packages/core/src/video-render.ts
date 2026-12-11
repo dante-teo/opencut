@@ -13,8 +13,7 @@ import type { RenderControls } from '@opencut/media';
 import { authoredInputs, checkpointRender } from './video-build.js';
 import { withDefaultVideoCacheRetention } from './video-cache-retention.js';
 import { withRenderSources } from './render-sources.js';
-import { compiledExecutionPlan } from './video-compiler.js';
-import type { CompiledVideo } from './video-compiler.js';
+import { compiledExecutionPlan, type CompiledVideo } from './video-compiler.js';
 import type { VerifiedAudioSource } from './video-audio-reuse.js';
 import type { VideoProcessingOptions } from './video-processing.js';
 import { compileVideo } from './video-files.js';
@@ -157,40 +156,38 @@ async function executeCompiledRender(
   };
   // Record the controls the shared renderer receives, including runtime callers.
   const { range, maxDimension }: RenderControls = settings;
+  const { encoder, pictureVersion, audioComparison } = settings;
+  const { outputSize, outputFrameRate } = settings;
+  const { keyframeInterval, videoBitrateKbps } = settings;
+  const mix = {
+    ...(video.audioMixEdit && { audioMixEdit: video.audioMixEdit }),
+    ...(musicSelection && { musicSelection }),
+  };
   const build: VideoRenderBuild | undefined = video.build && {
     version: 1,
     ...video.build,
     render: {
       quality,
       codec: settings.codec ?? 'h264',
-      ...(settings.encoder && { encoder: settings.encoder }),
+      ...(encoder && { encoder }),
       resolution: settings.resolution ?? 'project',
       ...(range !== undefined && { range: structuredClone(range) }),
       ...(maxDimension !== undefined && { maxDimension }),
-      ...(settings.outputSize !== undefined && {
-        outputSize: structuredClone(settings.outputSize),
+      ...(outputSize !== undefined && {
+        outputSize: structuredClone(outputSize),
       }),
-      ...(settings.outputFrameRate !== undefined && {
-        outputFrameRate: structuredClone(settings.outputFrameRate),
+      ...(outputFrameRate !== undefined && {
+        outputFrameRate: structuredClone(outputFrameRate),
       }),
-      ...(settings.keyframeInterval !== undefined && {
-        keyframeInterval: settings.keyframeInterval,
-      }),
-      ...(settings.videoBitrateKbps !== undefined && {
-        videoBitrateKbps: settings.videoBitrateKbps,
-      }),
+      ...(keyframeInterval !== undefined && { keyframeInterval }),
+      ...(videoBitrateKbps !== undefined && { videoBitrateKbps }),
       audioBitrateKbps: settings.audioBitrateKbps ?? 192,
       audioSampleRate: settings.audioSampleRate ?? 48000,
       audioChannels: settings.audioChannels ?? 2,
       burnSubtitles,
-      ...(settings.pictureVersion && {
-        pictureVersion: settings.pictureVersion,
-      }),
-      ...(settings.audioComparison && {
-        audioComparison: settings.audioComparison,
-      }),
-      ...(video.audioMixEdit && { audioMixEdit: video.audioMixEdit }),
-      ...(musicSelection && { musicSelection }),
+      ...(pictureVersion && { pictureVersion }),
+      ...(audioComparison && { audioComparison }),
+      ...mix,
     },
   };
   const buildMetadata = build && JSON.stringify(build);
@@ -203,8 +200,7 @@ async function executeCompiledRender(
       ...settings,
       quality,
       burnSubtitles,
-      ...(video.audioMixEdit && { audioMixEdit: video.audioMixEdit }),
-      ...(musicSelection && { musicSelection }),
+      ...mix,
     },
     signal,
     (scratchDirectory, onVerifiedOutput) =>

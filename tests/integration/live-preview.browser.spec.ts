@@ -24,12 +24,22 @@ import { promisify } from 'node:util';
 import { chromium, webkit } from 'playwright-core';
 import type { Page, Response as BrowserResponse, Route } from 'playwright-core';
 import type { Snapshot, Version } from '../../apps/preview-web/src/protocol.js';
-import { fixtureDirectory } from '../fixture-paths.js';
+import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
 
 const run = promisify(execFile);
 const cli = resolve(process.env.OPENCUT_LIVE_CLI ?? 'apps/cli/dist/index.js');
 const liveFrame = '#picture img[data-generation]';
 const liveVideo = '#picture video[data-generation]';
+
+async function launchBrowser(
+  t: TestContext,
+  engine: typeof chromium | typeof webkit = chromium,
+) {
+  const executablePath = process.env.OPENCUT_LIVE_BROWSER_PATH;
+  const browser = await engine.launch(executablePath ? { executablePath } : {});
+  t.after(() => browser.close());
+  return browser;
+}
 
 function writePreviewTitle(file: string, content: string) {
   return writeFile(
@@ -109,11 +119,7 @@ test(
     );
     assert.equal(disconnected.viewerConnected, false);
     assert.deepEqual(disconnected.viewers, []);
-    const { OPENCUT_LIVE_BROWSER_PATH: executablePath } = process.env;
-    const browser = await chromium.launch(
-      executablePath ? { executablePath } : {},
-    );
-    t.after(() => browser.close());
+    const browser = await launchBrowser(t);
     const page = await browser.newPage();
     await page.goto(url);
     const iconPath = await page
@@ -142,6 +148,62 @@ test(
       new URL(displayed(initial).evidence.mediaUrl, url),
     );
     const originalPng = Buffer.from(await firstFrame.arrayBuffer());
+    const frameRequests: number[] = [];
+    page.on('request', (request) => {
+      if (!request.url().endsWith('/preview')) return;
+      const body = request.postDataJSON();
+      if (body.kind === 'frame') frameRequests.push(body.frame);
+    });
+    let currentFrame = 0;
+    const stepTo = async (frame: number) => {
+      await page.keyboard.press(
+        frame > currentFrame ? 'ArrowRight' : 'ArrowLeft',
+      );
+      await page.locator(liveFrame + '[data-frame="' + frame + '"]').waitFor();
+      currentFrame = frame;
+    };
+    for (const frame of [1, 0, 1, 0]) await stepTo(frame);
+    await waitForStatus((state) => displayed(state)?.frame === 0);
+    assert.deepEqual(frameRequests, [1]);
+    // Three detached neighbours fit. Visiting frame four evicts frame zero.
+    for (const frame of [1, 2, 3, 4, 3, 2, 1, 0]) await stepTo(frame);
+    await waitForStatus((state) => displayed(state)?.frame === 0);
+    assert.deepEqual(frameRequests, [1, 2, 3, 4, 0]);
+
+    // Frame one is parked in the browser. Simulate its eviction on the
+    // server and reject renewals until the browser requests the frame again.
+    const expiredHolds: string[][] = [];
+    const requestsBeforeExpiry = frameRequests.length;
+    const expireFrame = async (route: Route) => {
+      const { hold, presence } = route.request().postDataJSON();
+      if (
+        presence?.displayed?.frame === 1 &&
+        frameRequests.length === requestsBeforeExpiry
+      ) {
+        expiredHolds.push(hold);
+        await route.fulfill({
+          status: 410,
+          json: { message: 'Preview file expired.' },
+        });
+      } else await route.continue();
+    };
+    await page.route('**/lease', expireFrame);
+    const replacement = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/preview') &&
+        response.request().postDataJSON().frame === 1 &&
+        response.ok(),
+    );
+    await stepTo(1);
+    await replacement;
+    await waitForStatus((state) => displayed(state)?.frame === 1);
+    assert.ok(expiredHolds[0]!.length > 1);
+    assert.equal(expiredHolds[1]!.length, 1);
+    assert.deepEqual(frameRequests.slice(requestsBeforeExpiry), [1]);
+    await page.unroute('**/lease', expireFrame);
+    await stepTo(0);
+    await waitForStatus((state) => displayed(state)?.frame === 0);
+
     const gateEdit = gate();
     t.after(gateEdit.open);
     await page.route('**/preview', async (route) => {
@@ -271,11 +333,7 @@ test(
     const { value } = await lines[Symbol.asyncIterator]().next();
     assert.ok(value, stderr);
     const { url, statusUrl } = JSON.parse(value);
-    const { OPENCUT_LIVE_BROWSER_PATH: executablePath } = process.env;
-    const browser = await chromium.launch(
-      executablePath ? { executablePath } : {},
-    );
-    t.after(() => browser.close());
+    const browser = await launchBrowser(t);
     const page = await browser.newPage();
     await page.goto(url);
     const until = statusPoller(statusUrl, () => stderr);
@@ -384,11 +442,7 @@ test(
     const { value } = await lines[Symbol.asyncIterator]().next();
     assert.ok(value, stderr);
     const { url } = JSON.parse(value);
-    const executablePath = process.env.OPENCUT_LIVE_BROWSER_PATH;
-    const browser = await chromium.launch(
-      executablePath ? { executablePath } : {},
-    );
-    t.after(() => browser.close());
+    const browser = await launchBrowser(t);
     const page = await browser.newPage({ reducedMotion: 'no-preference' });
     await page.goto(url);
     await page.getByText('The timeline is empty.').waitFor();
@@ -952,11 +1006,7 @@ test(
     await waitForFull();
     const browserType =
       process.env.OPENCUT_LIVE_BROWSER === 'webkit' ? webkit : chromium;
-    const executablePath = process.env.OPENCUT_LIVE_BROWSER_PATH;
-    const browser = await browserType.launch(
-      executablePath ? { executablePath } : {},
-    );
-    t.after(() => browser.close());
+    const browser = await launchBrowser(t, browserType);
     const page = await browser.newPage();
     await page.goto(url);
     await page.locator(liveFrame).waitFor();
@@ -1077,13 +1127,9 @@ test(
     const { value } = await lines[Symbol.asyncIterator]().next();
     assert.ok(value);
     const { url } = JSON.parse(value);
-    const executablePath = process.env.OPENCUT_LIVE_BROWSER_PATH;
     const browserType =
       process.env.OPENCUT_LIVE_BROWSER === 'webkit' ? webkit : chromium;
-    const browser = await browserType.launch(
-      executablePath ? { executablePath } : {},
-    );
-    t.after(() => browser.close());
+    const browser = await launchBrowser(t, browserType);
     const page = await browser.newPage({
       viewport: { width: 320, height: 700 },
     });
@@ -1227,10 +1273,7 @@ test(
   { timeout: 65_000 },
   async (t) => {
     await mkdir(fixtureDirectory, { recursive: true });
-    const directory = await mkdtemp(
-      join(fixtureDirectory, 'live-window-playback-'),
-    );
-    t.after(() => rm(directory, { recursive: true, force: true }));
+    const directory = await testDirectory(t, 'live-window-playback-');
     await run('ffmpeg', [
       '-v',
       'error',
@@ -1292,11 +1335,7 @@ test(
         throw new Error(diagnostics);
       }),
     ]);
-    const executablePath = process.env.OPENCUT_LIVE_BROWSER_PATH;
-    const browser = await chromium.launch(
-      executablePath ? { executablePath } : {},
-    );
-    t.after(() => browser.close());
+    const browser = await launchBrowser(t);
     const page = await browser.newPage();
     page.on('pageerror', (error) => {
       diagnostics += `\n${error.message}`;
@@ -1775,8 +1814,7 @@ test(
   },
   async (t) => {
     await mkdir(fixtureDirectory, { recursive: true });
-    const directory = await mkdtemp(join(fixtureDirectory, 'live-preview-'));
-    t.after(() => rm(directory, { recursive: true, force: true }));
+    const directory = await testDirectory(t, 'live-preview-');
     const file = join(directory, 'edit.video.ts');
     const source = join(directory, 'source.mp4');
     const ffmpeg = process.env.FFMPEG_PATH ?? 'ffmpeg';

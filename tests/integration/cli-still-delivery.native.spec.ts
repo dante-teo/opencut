@@ -1,22 +1,11 @@
+import { cliEntry as entry } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import {
-  mkdir,
-  mkdtemp,
-  readFile,
-  rename,
-  rm,
-  writeFile,
-} from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { runTool } from '../../scripts/fixture-lib.js';
-import { fixtureDirectory } from '../fixture-paths.js';
-
-const entry = fileURLToPath(
-  new URL('../../apps/cli/dist/index.js', import.meta.url),
-);
+import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
 
 function cli(args: string[], status = 0) {
   const result = spawnSync(process.execPath, [entry, ...args, '--json'], {
@@ -49,8 +38,7 @@ sKQAACZmAAAPXA==`,
 
 test('plans a Display P3 still and reviews the original and the selected delivery frame', async (t) => {
   await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(join(fixtureDirectory, 'still-delivery-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'still-delivery-');
   const path = (name: string) => join(directory, name);
   const factor = process.env.OPENCUT_HAT_FIXTURE_4K === '1' ? 20 : 2;
   const width = 108 * factor;
@@ -240,8 +228,7 @@ test('plans a Display P3 still and reviews the original and the selected deliver
 
 test('discovers a moved baseline by fingerprint and keeps revision reuse checks', async (t) => {
   await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(join(fixtureDirectory, 'moved-delivery-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'moved-delivery-');
   const path = (name: string) => join(directory, name);
   await mkdir(path('moved'));
   await mkdir(path('archive'));

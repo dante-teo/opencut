@@ -13,15 +13,13 @@ import {
   transitionProgress,
   visualGeometry,
   visualDefaults,
+  type KeyframeTime,
+  type VisualAnimation,
+  type VisualTransform,
+  type ColorGrade,
+  type TransitionRamp,
 } from '@opencut/shared';
-import type {
-  KeyframeTime,
-  VisualAnimation,
-  VisualTransform,
-  ColorGrade,
-  TransitionRamp,
-} from '@opencut/shared';
-import { checkRenderSignal, MediaError } from './process.js';
+import { quietFfmpeg, checkRenderSignal, MediaError } from './process.js';
 import {
   accountRenderBytes,
   renderToolCommand,
@@ -127,14 +125,14 @@ function ffmpeg(
   checkRenderSignal(signal);
   if (useRustPicture())
     return startPictureCodec(
-      ['-v', 'error', '-nostdin', '-xerror', ...args],
+      [...quietFfmpeg, '-xerror', ...args],
       signal,
       decode,
       progress,
     );
   const command = renderToolCommand(
     'ffmpeg',
-    ['-v', 'error', '-nostdin', '-xerror', ...args],
+    [...quietFfmpeg, '-xerror', ...args],
     !decode,
   );
   const child = spawn(command.tool, command.args, {

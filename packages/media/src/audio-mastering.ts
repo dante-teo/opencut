@@ -1,17 +1,18 @@
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { deliveryTargets } from '@opencut/shared';
-import type { MixGainPoint, ProfessionalMix } from '@opencut/shared';
+import {
+  deliveryTargets,
+  type MixGainPoint,
+  type ProfessionalMix,
+} from '@opencut/shared';
 import { clamp } from './dialogue-analysis.js';
-import { MediaError, runMediaTool } from './process.js';
+import { quietFfmpeg, MediaError, runMediaTool } from './process.js';
 import { accountRenderFile } from './render-budget.js';
 import type { RenderControls } from './render.js';
 
 const ffmpeg = [
   '-hide_banner',
-  '-v',
-  'error',
-  '-nostdin',
+  ...quietFfmpeg,
   '-n',
   '-xerror',
   '-filter_threads',

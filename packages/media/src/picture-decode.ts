@@ -1,5 +1,4 @@
-import type { SourceWindow } from '@opencut/shared';
-import { visualGeometry } from '@opencut/shared';
+import { type SourceWindow, visualGeometry } from '@opencut/shared';
 import { nativeKernels } from './native-kernels.js';
 import { useRustPicture } from './picture-backend.js';
 import { sourceWindowFilter } from './source-window.js';

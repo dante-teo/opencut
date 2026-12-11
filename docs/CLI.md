@@ -720,8 +720,9 @@ Use a private local cache directory with room for lossless video. Cache files
 are kept under `picture-v1` until removed. Stop active renders before clearing
 the cache. The first render can take longer while it populates the cache.
 For eligible MP4 and MOV footage, cache misses can seek into the source.
-OpenCut falls back to sequential decoding when a seek cannot preserve frame
-selection.
+Standard exports also check for a safe seek when a cut starts at least ten
+seconds into the source. OpenCut falls back to sequential decoding if it
+cannot verify that the seek preserves frame selection.
 
 ### Audio-only revisions
 
@@ -1416,6 +1417,10 @@ first picture. A displayed empty timeline has a generation and a null
 `displayedFrame`. A closed tab reports its departure. Missing heartbeats
 expire after 15 seconds.
 
+If a tab returns to a running session after its displayed preview file has
+expired, it requests fresh media at the current position. The session reports
+the replacement in `displayedFrame` after the browser displays it.
+
 To confirm that a specific tab has caught up, wait for `buildStatus` to be
 `succeeded`, `latestBuildSourceRevision` to match `sourceRevision`, and that
 tab's `displayedGeneration` to match `latestSuccessfulBuildGeneration`. A
@@ -1936,6 +1941,7 @@ python3 scripts/media-engine-benchmark.py --runs 3 --cli /path/to/other/dist/ind
 python3 scripts/media-engine-benchmark.py --case watch-idle --runs 3
 python3 scripts/media-engine-benchmark.py --case live-timeline --runs 3
 python3 scripts/media-engine-benchmark.py --case render-cancellation --runs 3
+python3 scripts/media-engine-benchmark.py --case cut-export --runs 3
 ```
 
 Both benchmark drivers record the CLI entry's SHA-256 and the Git revision of
@@ -1947,6 +1953,11 @@ that require packages or capabilities absent from that build report a skip.
 
 The idle watch case uses Linux and strace to count source stat calls while
 a synthetic project with local imports sits ready in Live Preview.
+The `cut-export` case renders six seconds of 1080p30 footage three ways.
+It uses one continuous shot, six one-second cuts in reverse order, and a
+late trim starting at frame 7000 of a four-minute video-only source.
+Compare the median `elapsedSeconds` and the decoded picture hashes across
+runs. Use `--cli` with a separately built baseline to measure the change.
 The `live-timeline` case times projection of 128 clips and 20,000 subtitles
 at 60000/1001 fps. It hashes the resulting display timeline across repetitions.
 The `render-process-starts` case uses strace to count tool starts and

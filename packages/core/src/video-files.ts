@@ -1,4 +1,4 @@
-import type { VideoMixEdit } from '@opencut/shared';
+import { indexById, type VideoMixEdit } from '@opencut/shared';
 import { SourceChangedError } from '@opencut/media';
 import { realpath } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
@@ -25,10 +25,8 @@ import {
   parseVideoDefinition,
   validateVideoParameters,
   VideoDefinitionError,
-} from './video-definition.js';
-import type {
-  ParsedVideoDefinition,
-  VideoParameters,
+  type ParsedVideoDefinition,
+  type VideoParameters,
 } from './video-definition.js';
 import type { CompilationOptions, CompiledVideo } from './video-compiler.js';
 import { inspectTimeline, previewFrameIndex } from './inspection.js';
@@ -244,7 +242,7 @@ export async function inspectDeclaredTimeline(
     path,
     previewFrameIndex(position, project.settings.frameRate),
   );
-  const clips = new Map(project.clips.map((clip) => [clip.id, clip]));
+  const clips = indexById(project.clips);
   const annotate = (clip: (typeof report.activeClips)[number]) => {
     const asset = clip.assetId ? definition.assets?.[clip.assetId] : undefined;
     return {

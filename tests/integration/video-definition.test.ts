@@ -1,3 +1,4 @@
+import { cliEntry as entry } from './cli-entry.js';
 import { spawn, spawnSync } from 'node:child_process';
 import {
   mkdir,
@@ -12,7 +13,6 @@ import {
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { evaluateTimelineFrame } from '@opencut/core';
 import {
@@ -29,9 +29,6 @@ import {
 import type { VideoDefinition } from '@opencut/sdk';
 import { fixtureDirectory } from '../fixture-paths.js';
 
-const entry = fileURLToPath(
-  new URL('../../apps/cli/dist/index.js', import.meta.url),
-);
 let directory: string;
 
 beforeEach(async () => {

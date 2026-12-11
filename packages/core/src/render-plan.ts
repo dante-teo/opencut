@@ -1,12 +1,14 @@
+import {
+  indexById,
+  maximumVisualScale,
+  maxTimelineClips,
+  type ProfessionalMix,
+  type RenderTimeMapping,
+  type TransitionRamp,
+  type VisualAnimation,
+} from '@opencut/shared';
 import { nativeKernels } from '@opencut/media/native-kernels';
 import { checkVisualGroups } from './visual-groups.js';
-import { maximumVisualScale, maxTimelineClips } from '@opencut/shared';
-import type {
-  ProfessionalMix,
-  RenderTimeMapping,
-  TransitionRamp,
-  VisualAnimation,
-} from '@opencut/shared';
 import type { GraphicProps } from './video-graphics-contract.js';
 import type {
   GraphicLayer,
@@ -18,8 +20,7 @@ import {
   clipSpeed,
   sourceOriginNanoseconds,
 } from './clip-timing.js';
-import { requireProject } from './project.js';
-import type { Project, TimelineClip } from './project.js';
+import { requireProject, type Project, type TimelineClip } from './project.js';
 import { continuesMediaRun, resolveValidatedTimeline } from './evaluation.js';
 import { stillAsset } from './transitions.js';
 import type { ResolvedMediaClip } from './evaluation.js';
@@ -31,11 +32,7 @@ export class RenderError extends Error {
   override name = 'RenderError';
 }
 
-interface VisualRenderProperties {
-  sourceWindow?: NonNullable<
-    NonNullable<TimelineClip['visual']>['sourceWindow']
-  >;
-  crop?: NonNullable<NonNullable<TimelineClip['visual']>['crop']>;
+type VisualRenderProperties = ResolvedMediaClip['visual'] & {
   grade?: NonNullable<TimelineClip['grade']>;
   clipId: string;
   trackId?: string;
@@ -46,14 +43,8 @@ interface VisualRenderProperties {
     localSourceOriginNs: number;
   };
   frameCount: number;
-  x: number;
-  y: number;
-  scale: number;
-  opacity: number;
-  rotation?: number;
   animation?: VisualAnimation;
-  fit: 'contain' | 'cover' | 'stretch';
-}
+};
 
 export type VisualRenderClip = VisualRenderProperties &
   (
@@ -164,7 +155,7 @@ export function planValidatedProjectRender(
     );
   const visualClips: VisualRenderClip[] = [];
   const audioClips: AudioRenderClip[] = [];
-  const audioTracks = new Map(project.tracks.map((track) => [track.id, track]));
+  const audioTracks = indexById(project.tracks);
   if (compareTimes(timeline.duration, { numerator: 600, denominator: 1 }) > 0)
     throw new RenderError(
       'Rendering supports at most 600 seconds. Shorten the timeline.',
@@ -229,19 +220,12 @@ export function planValidatedProjectRender(
       throw new RenderError(
         `Clip '${clip.id}' ${unsafeEdge} exceeds the supported frame range.`,
       );
-    const retiming: RenderTimeMapping | undefined = retimed
-      ? {
-          timelineStart: clip.timelineStart,
-          timelineEnd: clip.timelineEnd,
-          sourceIn: clip.sourceIn,
-          sourceOut: clip.sourceOut,
-          speed: clipSpeed(clip),
-        }
-      : undefined;
+    const speed = clipSpeed(clip);
+    const { timelineStart, timelineEnd, sourceIn, sourceOut } = clip;
+    const mapping = { timelineStart, timelineEnd, sourceIn, sourceOut, speed };
     const freezeFrame = freezes.get(clip.assetId);
     if (clip.kind === 'graphic') previousMedia = undefined;
     if (!freezeFrame && clip.kind !== 'graphic') {
-      const speed = clipSpeed(clip);
       if (
         !previousMedia ||
         !continuesMediaRun(previousMedia, clip) ||
@@ -265,17 +249,7 @@ export function planValidatedProjectRender(
         timelineStartFrame: start,
         sourceStartFrame: sourceStart,
         frameCount: count,
-        ...(retiming || clip.effects?.length
-          ? {
-              retiming: retiming ?? {
-                timelineStart: clip.timelineStart,
-                timelineEnd: clip.timelineEnd,
-                sourceIn: clip.sourceIn,
-                sourceOut: clip.sourceOut,
-                speed,
-              },
-            }
-          : {}),
+        ...((retimed || clip.effects?.length) && { retiming: mapping }),
         ...(tempoRunId && { tempoRunId }),
         volume: clip.volume * (clip.trackVolume ?? 1),
         muted: clip.muted || (track?.muted ?? false),
@@ -305,9 +279,9 @@ export function planValidatedProjectRender(
         timelineStartFrame: start,
         sourceStartFrame: sourceStart,
         frameCount: count,
-        ...(retiming && {
+        ...(retimed && {
           retiming: {
-            ...retiming,
+            ...mapping,
             sourceOriginNs: sourceOriginNanoseconds(clip),
             localSourceOriginNs: sourceOriginNanoseconds(
               clip,

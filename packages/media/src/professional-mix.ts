@@ -5,18 +5,15 @@ import { localEnhancer } from './deepfilter.js';
 import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { dialoguePresetControls } from '@opencut/shared';
-import type { ProfessionalMix } from '@opencut/shared';
+import { dialoguePresetControls, type ProfessionalMix } from '@opencut/shared';
 import {
   buildAudioGraph,
   centeredChannelWarnings,
   groupAudioRuns,
   planAudioSamples,
-} from './audio-graph.js';
-import type {
-  AudioRenderClip,
-  AudioSampleLookup,
-  StagedDialogue,
+  type AudioRenderClip,
+  type AudioSampleLookup,
+  type StagedDialogue,
 } from './audio-graph.js';
 import {
   clamp,

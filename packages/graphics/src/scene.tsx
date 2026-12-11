@@ -1,19 +1,16 @@
-import { Fragment, useLayoutEffect, useRef } from 'react';
-import type { CSSProperties } from 'react';
+import { Fragment, useLayoutEffect, useRef, type CSSProperties } from 'react';
 import {
   graphicNodeTime,
   interpolate,
   interpolateColor,
   sceneNumberAt,
   staggerTime,
-} from '@opencut/shared';
-import type {
-  GraphicAudioSample,
-  GraphicScene,
-  GraphicSceneNode,
-  SceneColor,
-  SceneMask,
-  ScenePaint,
+  type GraphicAudioSample,
+  type GraphicScene,
+  type GraphicSceneNode,
+  type SceneColor,
+  type SceneMask,
+  type ScenePaint,
 } from '@opencut/shared';
 import { svgPathProperties } from 'svg-path-properties';
 import {
@@ -411,6 +408,21 @@ function drawContent(
   }
 }
 
+function sceneFilter(effects: GraphicSceneNode['effects'], at: NumberAtTime) {
+  if (!effects) return undefined;
+  const { blur, brightness, saturation, shadow } = effects;
+  const filters = [
+    blur === undefined ? undefined : `blur(${at(blur, 0, 128)}px)`,
+    brightness === undefined
+      ? undefined
+      : `brightness(${at(brightness, 0, 4)})`,
+    saturation === undefined ? undefined : `saturate(${at(saturation, 0, 4)})`,
+    shadow &&
+      `drop-shadow(${at(shadow.x)}px ${at(shadow.y)}px ${at(shadow.blur, 0, 128)}px ${color(shadow.color, at)})`,
+  ];
+  return filters.filter(Boolean).join(' ') || undefined;
+}
+
 function drawNode(
   node: GraphicSceneNode,
   parentTime: number,
@@ -429,20 +441,6 @@ function drawNode(
     y += path.y;
     if (node.follow.orient)
       rotation += (Math.atan2(path.tangentY, path.tangentX) * 180) / Math.PI;
-  }
-  const { effects } = node;
-  const filters = [];
-  if (effects?.blur !== undefined)
-    filters.push(`blur(${at(effects.blur, 0, 128)}px)`);
-  if (effects?.brightness !== undefined)
-    filters.push(`brightness(${at(effects.brightness, 0, 4)})`);
-  if (effects?.saturation !== undefined)
-    filters.push(`saturate(${at(effects.saturation, 0, 4)})`);
-  if (effects?.shadow) {
-    const { x, y, blur, color: shade } = effects.shadow;
-    filters.push(
-      `drop-shadow(${at(x)}px ${at(y)}px ${at(blur, 0, 128)}px ${color(shade, at)})`,
-    );
   }
   const { origin = [0, 0] } = node;
   const transform = ['translate(' + x + 'px,' + y + 'px)'];
@@ -469,7 +467,7 @@ function drawNode(
         transformOrigin: `${origin[0]}px ${origin[1]}px`,
         opacity: at(node.opacity ?? 1, 0, 1),
         mixBlendMode: node.blend,
-        filter: filters.join(' ') || undefined,
+        filter: sceneFilter(node.effects, at),
       }}
     >
       {node.mask ? (

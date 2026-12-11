@@ -1,3 +1,4 @@
+import { indexById, errorMessage } from '@opencut/shared';
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import {
@@ -127,7 +128,7 @@ export async function prepareExportDialogue(
     ).catch((error: unknown) => {
       signal?.throwIfAborted();
       if (findSourceChange(error)) throw error;
-      evidenceError = error instanceof Error ? error.message : String(error);
+      evidenceError = errorMessage(error);
       return undefined;
     }));
   const verifiedPicture = Boolean(
@@ -171,7 +172,7 @@ export async function prepareExportDialogue(
       !clip.freezeFrame &&
       (mapping ? clip.clipId === mapping.clipId : verifiedPicture),
   );
-  const authored = new Map(video.project.clips.map((clip) => [clip.id, clip]));
+  const authored = indexById(video.project.clips);
   const recipes = new Map(
     video.recipes.map((recipe) => [recipe.assetId, recipe]),
   );

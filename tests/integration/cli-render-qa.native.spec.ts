@@ -1,3 +1,4 @@
+import { cliEntry as cli } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -20,10 +21,10 @@ import { delimiter, dirname, join, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import { probeMedia, renderVideo } from '@opencut/sdk';
 import { startPictureCodec } from '../../packages/media/src/media-engine.js';
-import { fixtureDirectory } from '../fixture-paths.js';
+import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
 import {
   command,
   decodeFrames,
@@ -33,9 +34,6 @@ import {
 
 await mkdir(fixtureDirectory, { recursive: true });
 
-const cli = fileURLToPath(
-  new URL('../../apps/cli/dist/index.js', import.meta.url),
-);
 const run = (...args: string[]) => runCli(args);
 const runCli = (args: string[], environment: NodeJS.ProcessEnv = {}) =>
   spawnSync(process.execPath, [cli, ...args, '--json'], {
@@ -147,8 +145,7 @@ function worst(a: Buffer, b: Buffer) {
 }
 
 test('layout assertions check subtitle ink and panel placement and stop a failing render', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 'layout-assertions-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'layout-assertions-');
   patches(directory, 24, 12);
   const definition = join(directory, 'layout.video.ts');
   const output = join(directory, 'layout.mp4');
@@ -271,8 +268,7 @@ test('layout assertions check subtitle ink and panel placement and stop a failin
 });
 
 test('layout checks count the frames after a static reference disappears', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 'relative-layout-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'relative-layout-');
   const definition = join(directory, 'relative.video.ts');
   const track = (id: string, duration: number) => ({
     type: 'text',
@@ -303,8 +299,7 @@ test('layout checks count the frames after a static reference disappears', async
 });
 
 test('layout assertions measure visible title frames across an opacity fade', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 'title-fade-layout-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'title-fade-layout-');
   const definition = join(directory, 'title.video.ts');
   const sidecar = join(directory, 'captions.srt');
   const caption = 'Québec · 今夜再见 Taipei';
@@ -397,8 +392,7 @@ test('layout assertions measure visible title frames across an opacity fade', as
 });
 
 test('coverage assertions report an animated shot off-canvas during a fade', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 'fade-coverage-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'fade-coverage-');
   patches(directory, 24, 3);
   const definition = join(directory, 'coverage.video.ts');
   await writeFile(
@@ -452,8 +446,7 @@ test('coverage assertions report an animated shot off-canvas during a fade', asy
 });
 
 test('render plan leaves cold caches untouched and predicts exact warm recipe and picture reuse', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 'render-plan-qa-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'render-plan-qa-');
   patches(directory, 24, 12);
   const definition = join(directory, 'cache.video.ts');
   const output = join(directory, 'planned.mp4');
@@ -588,10 +581,7 @@ test('render plan leaves cold caches untouched and predicts exact warm recipe an
 });
 
 test('render plan rejects overwriting an original used exclusively by a recipe', async (t) => {
-  const directory = await mkdtemp(
-    join(fixtureDirectory, 'plan-protect-input-'),
-  );
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'plan-protect-input-');
   const original = join(directory, 'original.mp4');
   const alias = join(directory, 'alias.mp4');
   ffmpeg(['-i', patches(directory, 24, 6), '-c', 'copy', original]);
@@ -640,8 +630,7 @@ test('render plan rejects overwriting an original used exclusively by a recipe',
 });
 
 test('full render copies approved AAC across picture settings and blocks an incompatible mix', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 'approved-aac-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'approved-aac-');
   const path = (name: string) => join(directory, name);
   for (const [name, frequency] of [
     ['voice', 660],
@@ -810,10 +799,7 @@ test('full render copies approved AAC across picture settings and blocks an inco
 });
 
 test('approved audio can be reused with an uncached picture recipe on muted footage', async (t) => {
-  const directory = await mkdtemp(
-    join(fixtureDirectory, 'approved-aac-recipe-'),
-  );
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'approved-aac-recipe-');
   const path = (name: string) => join(directory, name);
   ffmpeg([
     '-f',
@@ -905,8 +891,7 @@ test('approved audio can be reused with an uncached picture recipe on muted foot
 });
 
 test('render plan checks the FFmpeg encoders used by the planned picture and audio', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 'plan-encoders-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'plan-encoders-');
   const bin = join(directory, 'bin');
   await mkdir(bin);
   const realFfmpeg = command('which', ['ffmpeg']).toString().trim();
@@ -1016,10 +1001,7 @@ exec "$OPENCUT_TEST_REAL_FFMPEG" "$@"
 });
 
 test('export verification distinguishes silence, missing passages and one-frame audio shifts', async (t) => {
-  const directory = await mkdtemp(
-    join(fixtureDirectory, 'decoded-export-audio-'),
-  );
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'decoded-export-audio-');
   const speech = join(directory, 'speech.wav');
   const muxedSpeech = join(directory, 'speech.mka');
   const card = join(directory, 'card.mp4');
@@ -1233,8 +1215,7 @@ test('export verification distinguishes silence, missing passages and one-frame 
 });
 
 test('export verification trims a silence check at the first exact sample boundary', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 'audio-trim-sample-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'audio-trim-sample-');
   const delivery = join(directory, 'impulse.mp4');
   ffmpeg([
     '-f',
@@ -1325,10 +1306,7 @@ test('export verification trims a silence check at the first exact sample bounda
 });
 
 test('export verification publishes paired samples, checks boundary luma and compares packet payloads', async (t) => {
-  const directory = await mkdtemp(
-    join(fixtureDirectory, 'export-verification-'),
-  );
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'export-verification-');
   const preview = join(directory, 'approved.mp4');
   const delivery = join(directory, 'delivery.mp4');
   const broken = join(directory, 'broken.mp4');
@@ -1472,10 +1450,7 @@ test('export verification publishes paired samples, checks boundary luma and com
 });
 
 test('30-to-60 interpolation exposes actual presentation times and cut and caption evidence', async (t) => {
-  const directory = await mkdtemp(
-    join(fixtureDirectory, 'interpolated-verification-'),
-  );
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'interpolated-verification-');
   const file = (name: string) => join(directory, name);
   const cache = file('recipes');
   const moving = file('moving.mp4');
@@ -1770,8 +1745,7 @@ test('30-to-60 interpolation exposes actual presentation times and cut and capti
 });
 
 test('export verification matches an MP4 with a pipe in the audio handler name against itself', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 'audio-handler-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'audio-handler-');
   const path = join(directory, 'video.mp4');
   const handler = 'News|index=42';
   ffmpeg([
@@ -1829,10 +1803,7 @@ test('export verification matches an MP4 with a pipe in the audio handler name a
 });
 
 test('export verification pairs 30 and 60 fps by time and detects unsampled clock and audio shifts', async (t) => {
-  const directory = await mkdtemp(
-    join(fixtureDirectory, 'cross-rate-verification-'),
-  );
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'cross-rate-verification-');
   const preview = join(directory, 'approved.mp4');
   const delivery = join(directory, 'delivery.mp4');
   ffmpeg([
@@ -1966,8 +1937,7 @@ test('export verification pairs 30 and 60 fps by time and detects unsampled cloc
 });
 
 test('export verification retains large sparse requests and overlapping report boundaries', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 'verify-many-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'verify-many-');
   const media = join(directory, 'media.mp4');
   ffmpeg([
     '-f',
@@ -2045,10 +2015,7 @@ test('export verification retains large sparse requests and overlapping report b
 });
 
 test('export verification flags intermediate motion for review at a correctly timed caption', async (t) => {
-  const directory = await mkdtemp(
-    join(fixtureDirectory, 'verify-caption-motion-'),
-  );
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'verify-caption-motion-');
   const delivered = join(directory, 'delivery.mp4');
   const box = (x: number, enable: string) =>
     `drawbox=x=${x}:y=2:w=8:h=8:color=white:t=fill:enable='${enable}'`;
@@ -2189,8 +2156,7 @@ test('export verification flags intermediate motion for review at a correctly ti
 });
 
 test('export verification reports a decode failure independently of review', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 'verify-decode-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'verify-decode-');
   const preview = join(directory, 'preview.mp4');
   const damaged = join(directory, 'damaged.mp4');
   ffmpeg([
@@ -2223,10 +2189,7 @@ test('export verification reports a decode failure independently of review', asy
 });
 
 test('export verification accepts the renderer’s rounded delivery duration', async (t) => {
-  const directory = await mkdtemp(
-    join(fixtureDirectory, 'rounded-export-verification-'),
-  );
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'rounded-export-verification-');
   const definition = join(directory, 'rounded.video.ts');
   await writeFile(
     definition,
@@ -2264,10 +2227,7 @@ test('export verification accepts the renderer’s rounded delivery duration', a
 });
 
 test('export verification validates reported cadence, snaps quantized frames, and rejects a shifted preview', async (t) => {
-  const directory = await mkdtemp(
-    join(fixtureDirectory, 'quantized-export-verification-'),
-  );
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'quantized-export-verification-');
   const preview = join(directory, 'approved.mp4');
   const quantized = join(directory, 'quantized.mp4');
   const shifted = join(directory, 'shifted-preview.mp4');
@@ -2352,10 +2312,7 @@ test('export verification validates reported cadence, snaps quantized frames, an
 });
 
 test('picture-clock trim keeps the covering frame and picture duration when audio leads', async (t) => {
-  const directory = await mkdtemp(
-    join(fixtureDirectory, 'picture-clock-trim-'),
-  );
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'picture-clock-trim-');
   const source = join(directory, 'camera.mov');
   ffmpeg([
     '-itsoffset',
@@ -2428,8 +2385,7 @@ test('picture-clock trim keeps the covering frame and picture duration when audi
 });
 
 test('4K60 preflight and trim retain MP4 edit-list preroll and the exclusive out-point', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, '4k60-edit-list-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, '4k60-edit-list-');
   const original = join(directory, 'original.mp4');
   const source = join(directory, 'edited.mp4');
   ffmpeg([
@@ -2648,8 +2604,7 @@ exec "$OPENCUT_TEST_FFPROBE" "$@"
 });
 
 test('4K60 delivery renders a scaled backdrop blur above 48 pixels', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, '4k60-blur-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, '4k60-blur-');
   patches(directory, 30, 2);
   await writeFile(
     join(directory, 'glass.svg'),
@@ -2712,8 +2667,7 @@ test('4K60 delivery plan distinguishes shot interpolation, native frames, and re
   } catch {
     return t.skip('Build the macOS VideoToolbox interpolation worker.');
   }
-  const directory = await mkdtemp(join(fixtureDirectory, '4k60-preset-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, '4k60-preset-');
   patches(directory, 30, 18);
   ffmpeg([
     '-f',
@@ -2796,10 +2750,7 @@ export default create4K60Delivery(approved, ${JSON.stringify({
 });
 
 test('full picture coverage reports an omitted source tail before encoding', async (t) => {
-  const directory = await mkdtemp(
-    join(fixtureDirectory, 'source-coverage-tail-'),
-  );
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'source-coverage-tail-');
   const source = join(directory, 'behind-the-scenes.mp4');
   ffmpeg([
     '-f',
@@ -2871,10 +2822,7 @@ test('full picture coverage reports an omitted source tail before encoding', asy
 });
 
 test('full picture coverage finds gaps between retained endpoints', async (t) => {
-  const directory = await mkdtemp(
-    join(fixtureDirectory, 'source-coverage-gap-'),
-  );
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'source-coverage-gap-');
   patches(directory, 30, 12);
   const definition = join(directory, 'edit.video.ts');
   await writeFile(
@@ -2927,10 +2875,7 @@ test('full picture coverage finds gaps between retained endpoints', async (t) =>
 });
 
 test('split full source stays complete when delivered with repeated frames', async (t) => {
-  const directory = await mkdtemp(
-    join(fixtureDirectory, 'source-coverage-complete-'),
-  );
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'source-coverage-complete-');
   patches(directory, 30, 12);
   const definition = join(directory, 'edit.video.ts');
   const output = join(directory, 'delivery.mp4');
@@ -2983,10 +2928,7 @@ test('split full source stays complete when delivered with repeated frames', asy
 });
 
 test('full picture coverage reports unverified recipe frame mapping', async (t) => {
-  const directory = await mkdtemp(
-    join(fixtureDirectory, 'source-coverage-recipe-'),
-  );
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'source-coverage-recipe-');
   patches(directory, 30, 12);
   const definition = join(directory, 'edit.video.ts');
   const output = join(directory, 'delivery.mp4');
@@ -3024,8 +2966,7 @@ test('full picture coverage reports unverified recipe frame mapping', async (t) 
 });
 
 test('structural render planning skips an unavailable hardware encoder', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 'encoder-probe-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'encoder-probe-');
   patches(directory, 30, 12);
   const definition = join(directory, 'edit.video.ts');
   await writeFile(
@@ -3123,8 +3064,7 @@ exec "$OPENCUT_TEST_REAL_FFMPEG" "$@"
 });
 
 test('limited BT.709 picture stays continuous across cache and bounded picture seams', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 'cli-weak-seams-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'cli-weak-seams-');
   patches(directory);
   const definition = join(directory, 'seams.video.ts');
   const recipe = join(directory, 'recipes');
@@ -3300,8 +3240,7 @@ test('hardware delivery exercises limited BT.709 at 2160×3840, 60 fps and separ
     '-',
   ]);
   if (probe.status !== 0) return t.skip('HEVC hardware session unavailable');
-  const directory = await mkdtemp(join(fixtureDirectory, 'hardware-4k60-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'hardware-4k60-');
   patches(directory, 60, 8);
   const definition = join(directory, 'hardware.video.ts');
   await writeFile(
@@ -3404,8 +3343,7 @@ test('hardware delivery exercises limited BT.709 at 2160×3840, 60 fps and separ
 });
 
 test('source framing resolves left-anchored pixels in preview and export and keeps legacy crop semantics', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 'source-framing-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'source-framing-');
   const source = join(directory, 'asymmetric.png');
   ffmpeg([
     '-f',
@@ -3496,8 +3434,7 @@ test('source framing resolves left-anchored pixels in preview and export and kee
 });
 
 test('contact sheets sample both sides of cuts and read the finished MP4 independently of source files', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 'frame-qa-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'frame-qa-');
   const definition = join(directory, 'qa.video.ts');
   const image = join(directory, 'shot.png');
   ffmpeg([
@@ -3677,8 +3614,7 @@ test('contact sheets sample both sides of cuts and read the finished MP4 indepen
 });
 
 test('MP4 timestamps select by variable-frame-rate presentation time', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 'vfr-frame-qa-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'vfr-frame-qa-');
   const media = join(directory, 'vfr.mp4');
   ffmpeg([
     '-f',
@@ -3719,8 +3655,7 @@ test('MP4 timestamps select by variable-frame-rate presentation time', async (t)
 });
 
 test('dependency inspection reads nested graphic resources and known artifacts without tree changes', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 'dependencies-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'dependencies-');
   const cache = join(directory, 'cache');
   patches(directory, 60, 8);
   const definition = join(directory, 'deps.video.ts');
@@ -3965,10 +3900,7 @@ test('dependency inspection reads nested graphic resources and known artifacts w
 });
 
 test('MP4 boundary QA samples rendered cuts and captions on a different delivery frame rate', async (t) => {
-  const directory = await mkdtemp(
-    join(fixtureDirectory, 'resampled-frame-qa-'),
-  );
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'resampled-frame-qa-');
   const definition = join(directory, 'edit.video.ts');
   const exportPath = join(directory, 'edit.mp4');
   const reportPath = join(directory, 'render.json');
@@ -4075,8 +4007,7 @@ test('MP4 boundary QA samples rendered cuts and captions on a different delivery
 });
 
 test('report fingerprints follow unchanged copies and reject an overwritten export of the same length', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 'export-identity-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'export-identity-');
   const first = join(directory, 'first.video.ts');
   const second = join(directory, 'second.video.ts');
   const cache = join(directory, 'recipes');
@@ -4251,8 +4182,7 @@ test('report fingerprints follow unchanged copies and reject an overwritten expo
 });
 
 test('cleanup applies a reviewed plan and preserves shared cache, active delivery and inputs', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 'cleanup-plan-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'cleanup-plan-');
   const cache = join(directory, 'recipes');
   patches(directory, 60, 4);
   const take = join(directory, 'selected-take.wav');
@@ -4856,10 +4786,7 @@ test(
   'a throwing encode observer leaves the previous MP4 and report intact',
   { timeout: 15_000 },
   async (t) => {
-    const directory = await mkdtemp(
-      join(fixtureDirectory, 'progress-failure-'),
-    );
-    t.after(() => rm(directory, { recursive: true, force: true }));
+    const directory = await testDirectory(t, 'progress-failure-');
     const definition = join(directory, 'edit.video.ts');
     const output = join(directory, 'delivery.mp4');
     await writeFile(
@@ -4903,8 +4830,7 @@ test(
   'preflight and render agree on unsupported HDR and wide-gamut sources',
   { timeout: 30_000 },
   async (t) => {
-    const directory = await mkdtemp(join(fixtureDirectory, 'picture-color-'));
-    t.after(() => rm(directory, { recursive: true, force: true }));
+    const directory = await testDirectory(t, 'picture-color-');
     const file = join(directory, 'edit.video.ts');
     const output = join(directory, 'delivery.mp4');
     const cache = join(directory, 'cache');
@@ -5001,8 +4927,7 @@ test(
 );
 
 test('BT.470BG and SMPTE 170M sources agree across direct and transformed SDR rendering', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 'sdr-matrix-alias-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'sdr-matrix-alias-');
   const path = (name: string) => join(directory, name);
   const decoded = (name: string) =>
     ffmpeg([
@@ -5083,8 +5008,7 @@ test('BT.470BG and SMPTE 170M sources agree across direct and transformed SDR re
 });
 
 test('scratch budget stops an export and preserves a previous delivery', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 'scratch-limit-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'scratch-limit-');
   const definition = join(directory, 'edit.video.ts');
   const output = join(directory, 'delivery.mp4');
   await writeFile(
@@ -5231,10 +5155,7 @@ exec "$OPENCUT_TEST_FFMPEG" "$@"
 );
 
 test('dependency inspection traces nested project modules resolved through package imports', async (t) => {
-  const directory = await mkdtemp(
-    join(fixtureDirectory, 'alias-dependencies-'),
-  );
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'alias-dependencies-');
   const definitions = join(directory, 'definitions');
   await mkdir(definitions);
   const definition = join(definitions, 'edit.video.ts');

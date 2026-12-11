@@ -1,13 +1,10 @@
+import { cliEntry as entry } from './cli-entry.js';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { fixtureDirectory } from '../fixture-paths.js';
 
-const entry = fileURLToPath(
-  new URL('../../apps/cli/dist/index.js', import.meta.url),
-);
 const audioProbe = {
   format: { format_name: 'wav', duration: '1' },
   streams: [{ index: 0, codec_type: 'audio', codec_name: 'pcm_s16le' }],

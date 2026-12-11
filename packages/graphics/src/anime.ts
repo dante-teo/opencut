@@ -1,7 +1,5 @@
-import { useLayoutEffect } from 'react';
-import type { RefObject } from 'react';
-import { createScope, createTimeline, engine } from 'animejs';
-import type { Timeline } from 'animejs';
+import { useLayoutEffect, type RefObject } from 'react';
+import { createScope, createTimeline, engine, type Timeline } from 'animejs';
 import { useGraphicContext } from './react.js';
 
 // OpenCut samples the JavaScript engine. Browser paint never advances its clock.

@@ -1,3 +1,4 @@
+import { errorMessage } from '@opencut/shared';
 import type { VideoParameters } from './video-authoring.js';
 
 export const parameterized = Symbol('videoParameters');
@@ -31,7 +32,7 @@ export class VideoDefinitionError extends Error {
 
 export function definitionLoadError(path: string, cause: unknown) {
   return new VideoDefinitionError(
-    `Cannot load '${path}': ${cause instanceof Error ? cause.message : String(cause)}`,
+    `Cannot load '${path}': ${errorMessage(cause)}`,
     { cause },
   );
 }

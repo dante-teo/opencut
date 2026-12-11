@@ -27,10 +27,8 @@ import {
   withVideoDeliveryReport,
   parseSubtitleTime,
   previewVideo,
-} from '@opencut/core/video';
-import type {
-  ReviewVersion,
-  RevisionRenderSettings,
+  type ReviewVersion,
+  type RevisionRenderSettings,
 } from '@opencut/core/video';
 import { findRenderDiskBudgetError, findSourceChange } from '@opencut/media';
 import { nativeKernels } from '@opencut/media/native-kernels';

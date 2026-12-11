@@ -8,19 +8,16 @@ import {
   MediaError,
   renderReviewClip,
   SourceChangedError,
-} from '@opencut/media';
-import type {
-  RenderControls,
-  RenderProgress,
-  RenderQuality,
+  type RenderControls,
+  type RenderProgress,
+  type RenderQuality,
 } from '@opencut/media';
 import { compareRevisionTimelines } from './video-revision.js';
 import type { RevisionTimeline } from './video-revision.js';
 import { previewVideo } from './video-preview.js';
 import type { CompiledVideo } from './video-compiler.js';
 import { parseSubtitleTime } from './subtitle-formats.js';
-import { compareTimes, frameTime } from './time.js';
-import type { FrameRate } from './time.js';
+import { compareTimes, frameTime, type FrameRate } from './time.js';
 import { videoInputIdentity } from './video-input.js';
 
 const time = z.union([z.string().min(1), z.number().finite().nonnegative()]);

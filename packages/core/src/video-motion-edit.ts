@@ -1,15 +1,15 @@
 import {
+  indexById,
+  errorMessage,
   animatedProperties,
   clampVisualValue,
   ease,
   keyframeProgress,
   lerp,
   sampleKeyframes,
-} from '@opencut/shared';
-import type {
-  AnimatedProperty,
-  VisualKeyframe,
-  VisualKeyframes,
+  type AnimatedProperty,
+  type VisualKeyframe,
+  type VisualKeyframes,
 } from '@opencut/shared';
 import { randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
@@ -87,7 +87,7 @@ interface TransitionSplitLimits {
 function transitionSplitLimits(project: Project) {
   const limits = new Map<string, TransitionSplitLimits>();
   if (!project.transitions?.length) return limits;
-  const clips = new Map(project.clips.map((clip) => [clip.id, clip]));
+  const clips = indexById(project.clips);
   for (const transition of project.transitions) {
     const { layers, startFrame, endFrame } = resolveTransition(
       transition,
@@ -438,10 +438,7 @@ export async function saveMotionDefinition(
       source,
     );
   } catch (cause) {
-    throw new VideoDefinitionError(
-      cause instanceof Error ? cause.message : String(cause),
-      { cause },
-    );
+    throw new VideoDefinitionError(errorMessage(cause), { cause });
   }
   await compileRevisionDefinition(video.path, revision, {
     preview: true,

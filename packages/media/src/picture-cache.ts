@@ -3,11 +3,14 @@ import { useRustPicture } from './picture-backend.js';
 import { nativeKernels } from './native-kernels.js';
 import { visiblePictureRegion } from './picture-decode.js';
 import { createHash } from 'node:crypto';
-import { opaqueCanvasColor } from '@opencut/shared';
-import type { TextLayer } from '@opencut/shared';
-import { MediaError, checkRenderSignal, runMediaTool } from './process.js';
-import { isStillImage, probeMedia } from './probe.js';
-import type { MediaMetadata } from './probe.js';
+import { opaqueCanvasColor, type TextLayer } from '@opencut/shared';
+import {
+  quietFfmpeg,
+  MediaError,
+  checkRenderSignal,
+  runMediaTool,
+} from './process.js';
+import { isStillImage, probeMedia, type MediaMetadata } from './probe.js';
 import type { TextRaster } from './text.js';
 import type { VideoTimelineOptions, VisualTimelineClip } from './render.js';
 import { accountRenderFile, renderNativeResources } from './render-budget.js';
@@ -315,9 +318,7 @@ export async function saveEncodedPicture(
 ) {
   const ffmpeg = [
     '-hide_banner',
-    '-v',
-    'error',
-    '-nostdin',
+    ...quietFfmpeg,
     '-n',
     '-xerror',
     '-i',

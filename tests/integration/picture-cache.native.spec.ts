@@ -1,3 +1,4 @@
+import { cliEntry as entry } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { unlinkSync, utimesSync, writeFileSync } from 'node:fs';
@@ -12,7 +13,6 @@ import {
 } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { frameTime } from '@opencut/core';
 import {
   compileVideo,
@@ -29,19 +29,14 @@ import {
   renderFileLimit,
   renderVideoTimeline,
   withRenderBudget,
+  type PictureCache,
+  type PictureRange,
+  type VideoTimelineOptions,
 } from '../../packages/media/src/index.js';
-import type {
-  PictureCache,
-  PictureRange,
-  VideoTimelineOptions,
-} from '../../packages/media/src/index.js';
-import { fixtureDirectory } from '../fixture-paths.js';
+import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
 import { decodeAudio, sampleOnsets } from './audio-comparison.js';
 import { ffmpeg, verifyVideoTimestamps } from './media-comparison.js';
 
-const entry = fileURLToPath(
-  new URL('../../apps/cli/dist/index.js', import.meta.url),
-);
 const rate = { numerator: 60, denominator: 1 };
 const picture = (path: string) =>
   ffmpeg([
@@ -61,8 +56,7 @@ const picture = (path: string) =>
   ]);
 
 test('CLI saves verified picture packets and stream copies them into an audio-only revision', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 'audio-revision-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'audio-revision-');
   const file = join(directory, 'edit.video.ts');
   const cache = join(directory, 'cache');
   const writeEdit = (volume: number, scale: number) =>
@@ -185,10 +179,7 @@ test('CLI saves verified picture packets and stream copies them into an audio-on
 });
 
 test('an audio source change after composition preserves verified cached picture ranges', async (t) => {
-  const directory = await mkdtemp(
-    join(fixtureDirectory, 'changed-render-source-'),
-  );
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'changed-render-source-');
   const file = join(directory, 'edit.video.ts');
   const wav = join(directory, 'music.wav');
   const output = join(directory, 'render.mp4');
@@ -292,10 +283,7 @@ test('an audio source change after composition preserves verified cached picture
 });
 
 test('MP4 frame inspection identifies metadata-only and content changes', async (t) => {
-  const directory = await mkdtemp(
-    join(fixtureDirectory, 'changed-mp4-source-'),
-  );
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'changed-mp4-source-');
   const path = join(directory, 'input.mp4');
   const source = join(fixtureDirectory, 'video-medium.mp4');
   await copyFile(source, path);
@@ -642,6 +630,55 @@ test('picture cache preserves cross-dissolves when shifted on a fractional proje
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test('late export seeks preserve fractional frame boundaries and the original audio clock', async (t) => {
+  const directory = await testDirectory(t, 'late-export-');
+  const source = join(directory, 'source.mp4');
+  ffmpeg([
+    '-f',
+    'lavfi',
+    '-i',
+    'testsrc2=s=160x90:r=24:d=16',
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=frequency=433:sample_rate=48000:duration=16',
+    '-c:v',
+    'libx264',
+    '-g',
+    '24',
+    '-threads',
+    '1',
+    '-c:a',
+    'aac',
+    source,
+  ]);
+  // Same input bytes under a non-indexed extension force sequential decoding.
+  const sequential = join(directory, 'reference.mkv');
+  await copyFile(source, sequential);
+  const render = (path: string, name: string) => {
+    const clip = {
+      clipId: 'late',
+      path,
+      sourceStartFrame: 305,
+      timelineStartFrame: 0,
+      frameCount: 36,
+    };
+    return renderVideoTimeline({
+      width: 160,
+      height: 90,
+      frameRate: { numerator: 24000, denominator: 1001 },
+      frameCount: clip.frameCount,
+      visualClips: [clip],
+      audioClips: [{ ...clip, muted: false, volume: 1, required: true }],
+      output: join(directory, name),
+    });
+  };
+  const reference = await render(sequential, 'reference.mp4');
+  const actual = await render(source, 'actual.mp4');
+  assert.deepEqual(picture(actual.path), picture(reference.path));
+  assert.deepEqual(decodeAudio(actual.path), decodeAudio(reference.path));
 });
 
 test('ordinary footage uses the same frames in cached and sequential renders across a VFR gap', async () => {

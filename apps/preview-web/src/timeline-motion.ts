@@ -1,5 +1,4 @@
-import { seconds } from './protocol.js';
-import type { Item, Timeline, Version } from './protocol.js';
+import { seconds, type Item, type Timeline, type Version } from './protocol.js';
 import {
   cut,
   enter,
@@ -178,7 +177,7 @@ type Size = {
   pxPerSecond: number;
 };
 
-function element(className: string, text?: string) {
+export function element(className: string, text?: string) {
   const node = document.createElement('div');
   node.className = className;
   if (text !== undefined) node.textContent = text;

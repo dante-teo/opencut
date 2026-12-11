@@ -2,10 +2,9 @@ import { createOutputScratch } from './output-scratch.js';
 import { LRUCache } from 'lru-cache';
 import { link, rm, writeFile } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
-import { probeMedia } from './probe.js';
-import type { MediaMetadata } from './probe.js';
+import { probeMedia, type MediaMetadata } from './probe.js';
 import { readEmbeddedFrameWindow } from './media-engine.js';
-import { MediaError, runMediaTool } from './process.js';
+import { quietFfmpeg, MediaError, runMediaTool } from './process.js';
 import { fitDisplayScale } from './video-filter.js';
 import { pictureInputMatrix } from './picture-color.js';
 
@@ -228,14 +227,7 @@ export function createEmbeddedMediaSampler() {
     const { video } = source;
     const timeBase = video && videoTimeBase(video);
     const originMicros = Math.round((source.startTimeSeconds ?? 0) * 1_000_000);
-    const matrix =
-      video &&
-      pictureInputMatrix(
-        video.colorSpace,
-        video.width ?? 0,
-        video.height ?? 0,
-        video.codec,
-      );
+    const matrix = video && pictureInputMatrix(video);
     const sourceKey = JSON.stringify([
       source.path,
       identity,
@@ -400,20 +392,13 @@ export async function decodeStillFrame(
   const presentation = (presentationTicks * numerator) / denominator;
   // Seek just before the chosen PTS so microsecond rounding cannot skip it.
   const seek = Math.max(0, presentation - origin - 0.000001);
-  const matrix = pictureInputMatrix(
-    video.colorSpace,
-    video.width ?? 0,
-    video.height ?? 0,
-    video.codec,
-  );
+  const matrix = pictureInputMatrix(video);
   const fullWidth = `min(${maxDimension ?? 3840},iw*sar)`;
   const fullHeight = `min(${maxDimension ?? 3840},ih)`;
   const png = await runMediaTool(
     'ffmpeg',
     [
-      '-v',
-      'error',
-      '-nostdin',
+      ...quietFfmpeg,
       '-threads',
       '2',
       '-ss',

@@ -1,4 +1,4 @@
-import type { VideoMixEdit } from '@opencut/shared';
+import { errorMessage, type VideoMixEdit } from '@opencut/shared';
 import { videoMixEditSchema } from './professional-mix.js';
 import { createHash } from 'node:crypto';
 import { basename, dirname, resolve } from 'node:path';
@@ -10,11 +10,9 @@ import {
   validateEmbeddedFont,
   validateSubtitleBurnIn,
   renderQualities,
-} from '@opencut/media';
-import type {
-  GraphicBundle,
-  MediaMetadata,
-  RenderQuality,
+  type GraphicBundle,
+  type MediaMetadata,
+  type RenderQuality,
 } from '@opencut/media';
 import { compileVideoAssets, readEmbeddedFont } from './video-assets.js';
 import type { CompiledVideoAsset, VideoAssetOptions } from './video-assets.js';
@@ -35,10 +33,8 @@ import type { FrameRate, RationalTime } from './time.js';
 import {
   definitionLoadError,
   VideoDefinitionError,
-} from './video-definition.js';
-import type {
-  ParsedVideoDefinition,
-  VideoDefinition,
+  type ParsedVideoDefinition,
+  type VideoDefinition,
 } from './video-definition.js';
 import {
   assertSourceIdentity,
@@ -285,10 +281,7 @@ export async function compileDefinition(
         : { path: assets.get(id)!.media!.metadata.path };
     });
   } catch (cause) {
-    throw new VideoDefinitionError(
-      cause instanceof Error ? cause.message : String(cause),
-      { cause },
-    );
+    throw new VideoDefinitionError(errorMessage(cause), { cause });
   }
   signal?.throwIfAborted();
   const sourceMetadata = new Map<string, MediaMetadata>();

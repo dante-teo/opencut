@@ -1,6 +1,5 @@
 import { z } from 'zod';
-import { timeSchema } from './time.js';
-import type { FrameRate, RationalTime } from './time.js';
+import { timeSchema, type FrameRate, type RationalTime } from './time.js';
 import { audioAnalysisSchema } from './graphic-audio-schema.js';
 import { presetSceneSchema } from './scene-presets.js';
 import { graphicSceneSchema } from './graphic-scene-schema.js';

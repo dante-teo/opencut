@@ -58,6 +58,26 @@ def make_projects(cases):
             "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30000/1001:d=3",
             "-threads", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "plate.mp4",
         )
+    if "cut-export" in cases:
+        ffmpeg("-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=30:d=6",
+               "-f", "lavfi", "-i", "sine=d=6", "-c:v", "libx264",
+               "-preset", "veryfast", "cuts.mp4")
+        ffmpeg("-stream_loop", "39", "-i", "cuts.mp4", "-map", "0:v",
+               "-c", "copy", "late.mp4")
+        # Compare equal output work while varying decoder lead-in and input count.
+        for name, starts in (("single", [0]), ("reverse-cuts", [150, 120, 90, 60, 30, 0]),
+                             ("late", [7000])):
+            length = 180 // len(starts)
+            source = "late.mp4" if name == "late" else "cuts.mp4"
+            write_definition(Path(name + ".video.ts"), {
+                "version": 3,
+                "canvas": {"width": 1920, "height": 1080, "frameRate": 30, "durationFrames": 180},
+                "assets": {"plate": {"kind": "video", "path": source}},
+                "tracks": [{"id": "picture", "type": "video", "clips": [
+                    {"asset": "plate", "at": i * length, "sourceIn": start, "sourceOut": start + length}
+                    for i, start in enumerate(starts)
+                ]}],
+            })
     if "portrait-render" in cases:
         ffmpeg(
             "-f", "lavfi", "-i", "testsrc2=s=360x640:r=30000/1001:d=3",
@@ -912,6 +932,11 @@ def benchmark(entry, repeats, work, cases):
             run("index", repeat, [
                 "preview", "contact-sheet", "long.mp4", "--frames", "0,4500,8999",
             ], "png")
+        if "cut-export" in cases:
+            for name in ("single", "reverse-cuts", "late"):
+                run(name, repeat, [
+                    "render", name + ".video.ts", "--encoder", "software", "--quality", "fast",
+                ], "mp4")
         if "render" in cases:
             for name, width, height in [("1080p", "1920", "1080"), ("4K", "3840", "2160")]:
                 run(name + "-render", repeat, [
@@ -973,6 +998,7 @@ def benchmark(entry, repeats, work, cases):
     fixtures = {}
     for name in ("tōne.wav", "plate.mp4", "long.mp4", "spectrum.video.ts", "media.video.ts", "held-transform.video.ts",
                  "portrait.mp4", "portrait.video.ts", "cancellation.video.ts", "codec-waits.video.ts",
+                 "cuts.mp4", "late.mp4", "single.video.ts", "reverse-cuts.video.ts", "late.video.ts",
                  "held-overlay.video.ts", "overlay.png", "overlay.svg",
                  "rotated-video-1080.video.ts", "rotated-video-2160.video.ts",
                  "animated-video-1080.video.ts", "animated-video-2160.video.ts",
@@ -1000,7 +1026,7 @@ def main():
     parser.add_argument("--source-revision", help="Git commit of a CLI built from a source archive.")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--case", action="append", choices=(*CASES, "layout", "timeline-samples", "live-timeline", "watch-idle", "watch-decodes", "watch-source-queue",
-                        "render-process-starts", "render-cancellation", "held-transform", "held-overlay",
+                        "render-process-starts", "render-cancellation", "held-transform", "held-overlay", "cut-export",
                         "portrait-render", "codec-waits", "asset-probes", "rotated-video", "animated-video", "recipe-pipe"),
                         help="Select a workload. Repeat to run several (default: core workloads).")
     args = parser.parse_args()

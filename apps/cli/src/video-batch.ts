@@ -1,8 +1,7 @@
 import { formatJson } from './format-json.js';
 import { batchRenderVideo } from '@opencut/core/video';
 import { withCommandCancellation } from './cancellation.js';
-import { commandUsage } from './commands.js';
-import type { CommandOptions } from './commands.js';
+import { commandUsage, type CommandOptions } from './commands.js';
 import { readJsonArgument } from './json-argument.js';
 import { parseProcessingControls } from './recipe-options.js';
 import { parseRenderControls } from './render-options.js';

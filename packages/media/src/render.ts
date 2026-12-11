@@ -1,12 +1,25 @@
+import {
+  errorMessage,
+  opaqueCanvasColor,
+  pictureRetiming,
+  visualGeometry,
+  usesLayerTransform,
+  type RenderTimeMapping,
+  type ProfessionalMix,
+  type TextLayer,
+  type VisualAnimation,
+  type VisualGroup,
+  type TransitionRamp,
+  maxRenderedSubtitleCues,
+} from '@opencut/shared';
 import { ifPresent } from './file-status.js';
+import { playbackTiming } from './playback-timing.js';
+import { previewLayers } from './preview-layers.js';
 import {
   validateRenderOptions,
   indexRenderTransitions,
 } from './render-validation.js';
-import {
-  schedulePictureDecode,
-  visiblePictureRegion,
-} from './picture-decode.js';
+import { visiblePictureRegion } from './picture-decode.js';
 import {
   openPictureCompositor,
   runPictureCommand,
@@ -19,32 +32,14 @@ import {
 import { verifyStagedDelivery } from './delivery-verification.js';
 import { prepareProfessionalMix } from './professional-mix.js';
 import type { AudioMixCache } from './professional-mix.js';
-import { aacEncoderArguments } from './audio-mastering.js';
-import type { AudioMixReport } from './audio-mastering.js';
+import { aacEncoderArguments, type AudioMixReport } from './audio-mastering.js';
 import {
   prepareTimelineAudio,
   renderTimelineAudioReference,
 } from './timeline-audio.js';
-import { audioSampleAtFrame } from './audio-graph.js';
-import type { AudioRenderClip } from './audio-graph.js';
+import { audioSampleAtFrame, type AudioRenderClip } from './audio-graph.js';
 import { decodeStillFrame } from './frame.js';
 import { createOutputScratch } from './output-scratch.js';
-import {
-  opaqueCanvasColor,
-  visualGeometry,
-  usesLayerTransform,
-  DEFAULT_TEXT_SIZE,
-  scaleTextStyle,
-  scalePositionKeys,
-} from '@opencut/shared';
-import type {
-  RenderTimeMapping,
-  ProfessionalMix,
-  TextLayer,
-  VisualAnimation,
-  VisualGroup,
-  TransitionRamp,
-} from '@opencut/shared';
 import {
   access,
   link,
@@ -56,8 +51,8 @@ import {
   stat,
   writeFile,
 } from 'node:fs/promises';
-import { constants } from 'node:fs';
-import type { Stats } from 'node:fs';
+import { constants, type Stats } from 'node:fs';
+import sharp from 'sharp';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
 import { probeMedia, isStillImage, videoSourceDuration } from './probe.js';
@@ -80,17 +75,16 @@ import {
   accountRenderFile,
   checkRenderBudget,
   hasRenderWriteLimit,
+  renderNativeResources,
 } from './render-budget.js';
 import {
   renderCodecs,
   renderQualities,
   renderResolutions,
-} from './render-options.js';
-import type {
-  RenderCodec,
-  RenderEncoder,
-  RenderQuality,
-  RenderResolution,
+  type RenderCodec,
+  type RenderEncoder,
+  type RenderQuality,
+  type RenderResolution,
 } from './render-options.js';
 import {
   renderCompositionProgress,
@@ -102,10 +96,8 @@ import {
   EncoderProbeError,
   encoderArguments,
   selectRenderEncoder,
-} from './render-encoder.js';
-import type {
-  RenderEncoderProbe,
-  RenderEncoderReport,
+  type RenderEncoderProbe,
+  type RenderEncoderReport,
 } from './render-encoder.js';
 import {
   orientedSource,
@@ -113,7 +105,7 @@ import {
   sourceWindowFilter,
 } from './source-window.js';
 import { fitVisual, indexedSeekArgs } from './video-filter.js';
-import { pictureSeekCheck } from './picture-seek.js';
+import { createPictureSampler } from './picture-seek.js';
 import {
   stageTransformLayer,
   transformedMediaReadback,
@@ -143,7 +135,6 @@ import {
   indexPictureInputs,
   maxPictureInputs,
 } from './bounded-picture.js';
-import { maxRenderedSubtitleCues } from '@opencut/shared';
 
 interface VisualTimelineProperties {
   trackId?: string;
@@ -476,35 +467,10 @@ interface TimelineInspection {
 }
 
 interface TimelinePreparation {
-  checkPictureSeek?: ReturnType<typeof pictureSeekCheck>;
+  samplePicture?: ReturnType<typeof createPictureSampler>;
   inspect?: TimelineInspection;
   onCompositionRange?:
     ((range: NonNullable<RenderProgress['range']>) => void) | undefined;
-}
-
-function scalePreviewLayer<T extends VisualTimelineClip>(
-  clip: T,
-  scale: number,
-): T {
-  const { x, y, animation } = clip;
-  const text = clip.text && scaleTextStyle(clip.text, scale);
-  return {
-    ...clip,
-    ...(x !== undefined && { x: x * scale }),
-    ...(y !== undefined && { y: y * scale }),
-    ...(text && {
-      text: {
-        ...text,
-        fontSize: Math.max(1, text.fontSize ?? DEFAULT_TEXT_SIZE * scale),
-      },
-    }),
-    ...(animation && {
-      animation: {
-        ...animation,
-        keyframes: scalePositionKeys(animation.keyframes, scale),
-      },
-    }),
-  };
 }
 
 function deliveryGeometry(options: VideoTimelineOptions, singleFrame = false) {
@@ -526,10 +492,7 @@ function deliveryGeometry(options: VideoTimelineOptions, singleFrame = false) {
       audioChannels: options.audioChannels ?? 2,
     });
   } catch (cause) {
-    throw new MediaError(
-      cause instanceof Error ? cause.message : String(cause),
-      { cause },
-    );
+    throw new MediaError(errorMessage(cause), { cause });
   }
 }
 
@@ -538,12 +501,13 @@ async function prepareTimeline(
   options: VideoTimelineOptions,
   mode: 'mp4' | 'png' | 'picture' = 'mp4',
   scratch?: RenderScratch,
-  { checkPictureSeek, inspect, onCompositionRange }: TimelinePreparation = {},
+  {
+    samplePicture: sharedSampler,
+    inspect,
+    onCompositionRange,
+  }: TimelinePreparation = {},
 ) {
   const png = mode === 'png';
-  checkPictureSeek ??= options.indexedPictureSeek
-    ? pictureSeekCheck(options.signal)
-    : undefined;
   checkRenderSignal(options.signal);
   validateRenderOptions(options);
   const codec = options.codec ?? 'h264';
@@ -577,34 +541,17 @@ async function prepareTimeline(
     outputFrameRate: outputRate,
     durationSeconds,
   } = geometry;
-  const rangeFrameCount = endFrame - startFrame;
-  const resamplePlayback =
-    options.previewFrameRateLimit !== undefined &&
-    outputFrameCount < rangeFrameCount;
-  const playbackStride =
-    resamplePlayback && rangeFrameCount % outputFrameCount === 0
-      ? rangeFrameCount / outputFrameCount
-      : 1;
-  const resample =
-    `fps=${outputRate.numerator}/${outputRate.denominator}:round=up:eof_action=pass,` +
-    `tpad=stop_mode=clone:stop=1,trim=end_frame=${outputFrameCount},settb=1/${outputRate.numerator},setpts=N*${outputRate.denominator}`;
-  const width = options.previewAtSize ? outputWidth : projectWidth;
-  const height = options.previewAtSize ? outputHeight : projectHeight;
-  const previewScale = options.previewAtSize
-    ? Math.min(width / projectWidth, height / projectHeight)
-    : 1;
-  let cursor = 0;
-  const authoredVisuals: VisualTimelineClip[] =
-    options.visualClips ??
-    (options.segments ?? []).flatMap((segment) => {
-      const timelineStartFrame = cursor;
-      cursor += segment.frameCount;
-      return segment.kind === 'gap' ? [] : [{ ...segment, timelineStartFrame }];
-    });
-  const visualClips =
-    previewScale === 1
-      ? authoredVisuals
-      : authoredVisuals.map((clip) => scalePreviewLayer(clip, previewScale));
+  const { rangeFrameCount, resamplePlayback, playbackStride, resample } =
+    playbackTiming(geometry, options.previewFrameRateLimit);
+  const {
+    width,
+    height,
+    previewScale,
+    authoredVisuals,
+    authoredTransitions,
+    visualClips,
+    transitions,
+  } = previewLayers(options, outputWidth, outputHeight);
   const { numerator, denominator } = frameRate;
   const rate = `${numerator}/${denominator}`;
   const path = resolve(options.output);
@@ -725,7 +672,7 @@ async function prepareTimeline(
       } catch (cause) {
         checkRenderSignal(options.signal);
         throw new MediaError(
-          `Clip '${clip.clipId}' cannot read/probe media '${clip.path}'. Restore a readable source file. ${cause instanceof Error ? cause.message : String(cause)}`,
+          `Clip '${clip.clipId}' cannot read/probe media '${clip.path}'. Restore a readable source file. ${errorMessage(cause)}`,
           { cause },
         );
       }
@@ -737,26 +684,6 @@ async function prepareTimeline(
     }
     return source;
   };
-  const authoredTransitions = options.visualTransitions ?? [];
-  const transitions =
-    previewScale === 1
-      ? authoredTransitions
-      : authoredTransitions.map((transition) => ({
-          ...transition,
-          layers: transition.layers.map((layer) => ({
-            ...scalePreviewLayer(layer, previewScale),
-            ramp:
-              layer.ramp.style?.kind === 'blur'
-                ? {
-                    ...layer.ramp,
-                    style: {
-                      ...layer.ramp.style,
-                      radius: layer.ramp.style.radius * previewScale,
-                    },
-                  }
-                : layer.ramp,
-          })),
-        }));
   const { byOwner, windows } = indexRenderTransitions(
     transitions,
     visualClips,
@@ -874,7 +801,20 @@ async function prepareTimeline(
       opaqueCanvasColor(options.backgroundColor ?? '#000000'),
     );
   const heldFrames = new Map<string, HeldFrame>();
-  let parallelPreviewDecode = options.indexedPictureSeek;
+  const { parallelism, nativeBudgetBytes } = renderNativeResources();
+  const pictureThreads =
+    nativeBudgetBytes >= 1024 ** 3 ? Math.min(4, parallelism) : 1;
+  let parallelDecode = true;
+  const samplePicture =
+    sharedSampler ??
+    createPictureSampler(
+      options.indexedPictureSeek
+        ? 'verify'
+        : mode === 'mp4' && scratch && options.indexedPictureSeek === undefined
+          ? 'late-cuts'
+          : 'sequential',
+      options.signal,
+    );
   const transformsLayer = (clip: VisualTimelineClip) =>
     !!(clip.grade || clip.crop) ||
     usesLayerTransform(clip.rotation, !!clip.animation);
@@ -1219,13 +1159,13 @@ async function prepareTimeline(
     const stream = held ? 0 : video.index;
     // Follow the same RGB conversion as the existing media pipeline.
     const matrix = held
-      ? pictureInputMatrix(null, physical.width, physical.height, 'png')
-      : pictureInputMatrix(
-          video.colorSpace,
-          video.width ?? 0,
-          video.height ?? 0,
-          video.codec,
-        );
+      ? pictureInputMatrix({
+          colorSpace: null,
+          width: physical.width,
+          height: physical.height,
+          codec: 'png',
+        })
+      : pictureInputMatrix(video);
     const sourceEnd = clip.sourceStartFrame + clip.frameCount;
     const sourceOutSeconds = clip.retiming
       ? seconds(clip.retiming.sourceOut)
@@ -1241,42 +1181,25 @@ async function prepareTimeline(
       );
     const { retiming } = clip;
     const inputPath = held?.path ?? (await inputPathFor(source.path));
-    const { sequential, indexed, seekSeconds, sourceFirst } =
-      schedulePictureDecode({
+    const sampling = await samplePicture(
+      inputPath,
+      stream,
+      {
         clock,
         timelineStart: clip.timelineStartFrame,
         layerStart,
         layerFrames,
         sourceStart: clip.sourceStartFrame,
         still,
-        // Preserve preroll so indexed and sequential decoding agree across VFR gaps.
         canSeek:
-          !!(png || transformed || checkPictureSeek) &&
           inRange &&
           source.startTimeSeconds === 0 &&
           video.startTimeSeconds === 0 &&
           /\.(mp4|mov)$/i.test(source.path),
-        ...(retiming && {
-          retiming: {
-            ...retiming.speed,
-            sourceOriginNs: retiming.sourceOriginNs,
-            ...(retiming.localSourceOriginNs !== undefined && {
-              localSourceOriginNs: retiming.localSourceOriginNs,
-            }),
-          },
-        }),
-      });
-    const useIndexedSeek =
-      indexed !== undefined &&
-      (!checkPictureSeek ||
-        (await checkPictureSeek(
-          inputPath,
-          stream,
-          seekSeconds,
-          sourceFirst,
-          frameRate,
-        )));
-    const sampling = useIndexedSeek ? indexed : sequential;
+        ...(retiming && { retiming: pictureRetiming(retiming) }),
+      },
+      png || transformed,
+    );
     if (transformed) {
       const visibleRegion = ramp
         ? undefined
@@ -1291,17 +1214,7 @@ async function prepareTimeline(
         matrix,
         ...(clip.sourceWindow && { window: clip.sourceWindow }),
         ...(visibleRegion && { visibleRegion }),
-        ...(!still && {
-          sampling: {
-            filter: sampling,
-            ...(useIndexedSeek && {
-              seek: {
-                seconds: seekSeconds,
-                fallbackFilter: sequential,
-              },
-            }),
-          },
-        }),
+        ...(!still && { sampling }),
       });
     }
     const geometry = visualGeometry(
@@ -1311,29 +1224,29 @@ async function prepareTimeline(
       displayHeight,
       clip,
     );
-    if (useIndexedSeek && !args.includes('-copyts')) args.push('-copyts');
-    // Spend the extra decoder threads on one active 4K source per job.
-    const largePreviewDecode =
-      parallelPreviewDecode &&
+    if (sampling.seek && !args.includes('-copyts')) args.push('-copyts');
+    // Bound additional decoded surfaces across multi-input timelines.
+    const largeDecode =
+      parallelDecode &&
       inRange &&
       !still &&
-      (video.width ?? 0) * (video.height ?? 0) >= 3840 * 2160;
-    if (largePreviewDecode) parallelPreviewDecode = false;
+      (video.width ?? 0) * (video.height ?? 0) >= 1280 * 720;
+    if (largeDecode) parallelDecode = false;
     args.push(
       '-threads',
-      largePreviewDecode ? '4' : '1',
-      ...(useIndexedSeek ? indexedSeekArgs(seekSeconds) : []),
+      largeDecode ? String(pictureThreads) : '1',
+      ...(sampling.seek ? indexedSeekArgs(sampling.seek.seconds) : []),
       '-i',
       inputPath,
     );
     // Audio trims are measured from the original stream start.
-    if (!held && !useIndexedSeek) inputs.set(clip.clipId, input);
+    if (!held && !sampling.seek) inputs.set(clip.clipId, input);
     // The output samples exact project ticks at an integer stride. For a
     // layer covering the whole window, skip frames before scaling the source.
     const stride =
       !still && first === startFrame && last === endFrame ? playbackStride : 1;
     filters.push(
-      `[${input++}:${stream}]${sampling},` +
+      `[${input++}:${stream}]${sampling.filter},` +
         (stride > 1 ? `select='not(mod(n,${stride}))',` : '') +
         (clip.sourceWindow
           ? sourceWindowFilter(clip.sourceWindow, matrix) + ','
@@ -1553,7 +1466,7 @@ async function prepareTimeline(
         delete segmentOptions.maxDimension;
         delete segmentOptions.reusePreviewPicture;
       }
-      let checkSeek: ReturnType<typeof pictureSeekCheck> | undefined;
+      let rangeSampler: ReturnType<typeof createPictureSampler> | undefined;
       const persisted: PictureRange[] = [];
       const { concat, ranges } = await cachePicture(
         planned,
@@ -1565,21 +1478,25 @@ async function prepareTimeline(
             options,
             '.opencut-picture-',
             async (staging) => {
+              // Initialize once on the first cache miss, using the workers' shared cancellation signal.
+              selectInputs ??= indexPictureInputs(
+                authoredVisuals,
+                authoredTransitions,
+              );
+              rangeSampler ??= createPictureSampler('verify', signal);
+              const range = { startFrame, endFrame };
               const segment = await prepareTimeline(
                 {
                   ...segmentOptions,
                   signal,
-                  ...(selectInputs ??= indexPictureInputs(
-                    authoredVisuals,
-                    authoredTransitions,
-                  ))({ startFrame, endFrame }),
-                  range: { startFrame, endFrame },
+                  ...selectInputs(range),
+                  range,
                   outputFrameRate: undefined,
                   previewFrameRateLimit: undefined,
                 },
                 'picture',
                 staging,
-                { checkPictureSeek: (checkSeek ??= pictureSeekCheck(signal)) },
+                { samplePicture: rangeSampler },
               );
               await staging.stage(segment, signal);
               const count = endFrame - startFrame;
@@ -1648,7 +1565,7 @@ async function prepareTimeline(
   if (mode !== 'mp4') {
     args.push(
       '-filter_complex_threads',
-      '1',
+      png ? String(pictureThreads) : '1',
       '-filter_complex',
       filters.join(';'),
       '-map',
@@ -1661,6 +1578,7 @@ async function prepareTimeline(
         '1',
         '-c:v',
         'png',
+        ...(options.previewAtSize ? ['-compression_level', '1'] : []),
         '-threads',
         '1',
         '-f',
@@ -1760,7 +1678,12 @@ async function prepareTimeline(
   }
   args.push(
     ...(filters.length
-      ? ['-filter_complex_threads', '1', '-filter_complex', filters.join(';')]
+      ? [
+          '-filter_complex_threads',
+          String(pictureThreads),
+          '-filter_complex',
+          filters.join(';'),
+        ]
       : []),
     '-map',
     videoMap,
@@ -1821,7 +1744,7 @@ export async function checkRenderEncoders(
     { signal },
   ).catch((cause: unknown) => {
     checkRenderSignal(signal);
-    const detail = cause instanceof Error ? cause.message : String(cause);
+    const detail = errorMessage(cause);
     throw new EncoderProbeError(
       `Could not query FFmpeg encoders. ${detail}`,
       {
@@ -2317,17 +2240,29 @@ export async function renderTimelineFrame(options: VideoTimelineOptions) {
       signal: options.signal,
       writesFile: true,
     });
-    const metadata = await probeMedia(rendered, options.signal, {
-      stage: 'verifying rendered PNG',
+    const png = sharp(rendered, {
+      failOn: 'warning',
+      limitInputPixels: prepared.outputWidth * prepared.outputHeight,
     });
+    const metadata = await png.metadata();
     if (
-      metadata.video?.codec !== 'png' ||
-      metadata.video.width !== prepared.outputWidth ||
-      metadata.video.height !== prepared.outputHeight
+      metadata.format !== 'png' ||
+      metadata.width !== prepared.outputWidth ||
+      metadata.height !== prepared.outputHeight
     )
       throw new MediaError(
         'Frame verification failed: unexpected PNG dimensions or codec.',
       );
+    // Metadata reads the header. Decode the pixels before publishing so a
+    // truncated write with a valid header cannot pass verification.
+    await png
+      .raw()
+      .toBuffer()
+      .catch((cause: unknown) => {
+        throw new MediaError('Frame verification failed: cannot decode PNG.', {
+          cause,
+        });
+      });
     checkRenderSignal(options.signal);
     checkRenderBudget();
     await link(rendered, prepared.path).catch((cause: unknown) => {

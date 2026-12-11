@@ -1,7 +1,7 @@
+import { indexById, canvasColorPattern } from '@opencut/shared';
 import { visualGroupsSchema } from './visual-groups.js';
 import { z } from 'zod';
 import { transitionSchema, validateTransitions } from './transitions.js';
-import { canvasColorPattern } from '@opencut/shared';
 import { textLayerSchema } from './text-style.js';
 import { subtitleTrackSchema, validSubtitleWords } from './subtitles.js';
 import { visualKeyframesSchema, visualValueSchema } from './keyframes.js';
@@ -365,8 +365,8 @@ function collectSemanticIssues(
       'updatedAt must not precede createdAt.',
     );
   }
-  const assets = new Map(project.assets.map((asset) => [asset.id, asset]));
-  const tracks = new Map(project.tracks.map((track) => [track.id, track]));
+  const assets = indexById(project.assets);
+  const tracks = indexById(project.tracks);
   const mix = project.professionalMix;
   const references = new Set(Object.keys(mix?.automation?.dialogue ?? {}));
   const reference = mix?.matching?.referenceClip;

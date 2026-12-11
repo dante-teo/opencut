@@ -1,10 +1,9 @@
+import { indexById, transitionOpacity, visualDefaults } from '@opencut/shared';
 import {
   createRenderVisualSampler,
   nativeKernels,
 } from '@opencut/media/native-kernels';
-import { transitionOpacity, visualDefaults } from '@opencut/shared';
-import { requireProject } from './project.js';
-import type { Project, TimelineClip } from './project.js';
+import { requireProject, type Project, type TimelineClip } from './project.js';
 import {
   audioFadeGain,
   baseAudioGain,
@@ -82,7 +81,7 @@ export function resolveTimeline(project: Project) {
 
 export function resolveValidatedTimeline(project: Project) {
   const timeline = listValidatedTimeline(project);
-  const assets = new Map(project.assets.map((asset) => [asset.id, asset]));
+  const assets = indexById(project.assets);
   const inactiveMusic = new Set(
     project.musicComparison?.candidates
       .filter(({ trackId }) => trackId !== project.musicComparison?.selected)

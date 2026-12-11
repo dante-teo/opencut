@@ -1,3 +1,4 @@
+import { errorMessage } from '@opencut/shared';
 import { nativeKernels } from '@opencut/media/native-kernels';
 import { recipeCleanupLeasePath, withRecipeCacheUse } from './video-build.js';
 import { fileLease } from './video-integrity.js';
@@ -67,9 +68,7 @@ export async function withDefaultVideoCacheRetention<T>(
         }
       }
     } catch (error) {
-      warn(
-        `Could not trim OpenCut's cache: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      warn(`Could not trim OpenCut's cache: ${errorMessage(error)}`);
     }
   }
 }

@@ -1,3 +1,4 @@
+import { errorMessage } from '@opencut/shared';
 import { inspectNativeExecutable } from './native-executable.js';
 import { MediaError } from './media-error.js';
 import { nativeKernels } from './native-kernels.js';
@@ -39,7 +40,7 @@ export async function sampleProcessMemory(
     });
     return await Promise.race([sample, deadline]);
   } catch (cause) {
-    const message = cause instanceof Error ? cause.message : String(cause);
+    const message = errorMessage(cause);
     throw new MediaError(`Cannot sample native memory: ${message}`, { cause });
   } finally {
     clearTimeout(timer);

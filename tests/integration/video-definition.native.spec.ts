@@ -1,3 +1,4 @@
+import { cliEntry as entry } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -23,13 +24,13 @@ import {
   renderVideoTimeline,
 } from '../../packages/media/src/index.js';
 import { decodeFrames } from './media-comparison.js';
-import { requireTool, runTool } from '../../scripts/fixture-lib.js';
-import type { Probe } from '../../scripts/fixture-lib.js';
-import { fixtureDirectory, videoExample } from '../fixture-paths.js';
+import { requireTool, runTool, type Probe } from '../../scripts/fixture-lib.js';
+import {
+  testDirectory,
+  fixtureDirectory,
+  videoExample,
+} from '../fixture-paths.js';
 
-const entry = fileURLToPath(
-  new URL('../../apps/cli/dist/index.js', import.meta.url),
-);
 const example = videoExample('showcase.video.ts');
 const hash = async (path: string) =>
   createHash('sha256')
@@ -38,8 +39,7 @@ const hash = async (path: string) =>
 
 test('source preparation reports the first invalid asset in stable order', async (t) => {
   await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(join(fixtureDirectory, 'probe-order-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'probe-order-');
   await writeFile(join(directory, 'corrupt.mp4'), 'invalid video fixture');
   await writeFile(
     join(directory, 'other.mp4'),

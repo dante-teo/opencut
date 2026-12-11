@@ -88,7 +88,7 @@ export const normalizeSubtitleText = (text: string) =>
 export function sortSubtitleCues<T extends SubtitleCueInput>(
   cues: readonly T[],
 ): T[] {
-  return [...cues].sort((a, b) => compareTimes(a.start, b.start));
+  return cues.toSorted((a, b) => compareTimes(a.start, b.start));
 }
 
 export function effectiveSubtitleStyle(

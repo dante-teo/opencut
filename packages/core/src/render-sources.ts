@@ -1,3 +1,4 @@
+import { errorMessage } from '@opencut/shared';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
@@ -323,7 +324,7 @@ function bindGraphicFrames(
     } catch (cause) {
       signal?.throwIfAborted();
       throw new MediaError(
-        `Clip '${clipId}' graphic '${path}', timeline frame ${timelineFrame}, ${sampleContext}: ${cause instanceof Error ? cause.message : String(cause)}`,
+        `Clip '${clipId}' graphic '${path}', timeline frame ${timelineFrame}, ${sampleContext}: ${errorMessage(cause)}`,
         { cause },
       );
     }

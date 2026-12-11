@@ -1,3 +1,4 @@
+import { cliEntry as cli } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -10,23 +11,13 @@ import {
   randomAccessFrames,
 } from '../../packages/media/dist/index.js';
 import { once } from 'node:events';
-import {
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  stat,
-  writeFile,
-} from 'node:fs/promises';
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { fixtureDirectory } from '../fixture-paths.js';
+import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
 
-const cli = fileURLToPath(
-  new URL('../../apps/cli/dist/index.js', import.meta.url),
-);
 const engine = fileURLToPath(
   new URL('../../packages/media/dist/opencut-media-engine', import.meta.url),
 );
@@ -36,8 +27,7 @@ const sample = fileURLToPath(
 
 test('native embedded windows preserve the VFR sample oracle and reuse codec starts', async (t) => {
   await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(join(fixtureDirectory, 'embedded-window-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'embedded-window-');
   const tools = join(directory, 'tools');
   await mkdir(tools);
   const count = join(directory, 'starts');
@@ -160,8 +150,7 @@ test('native media jobs reject an incompatible protocol before opening inputs', 
 
 test('picture render consumes one plan while its owner pipe stays open', async (t) => {
   await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(join(fixtureDirectory, 'picture-plan-pipe-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'picture-plan-pipe-');
   const path = join(directory, 'picture.mp4');
   const [release, protocol] = execFileSync(engine, ['--protocol'], {
     encoding: 'utf8',
@@ -220,8 +209,7 @@ test('picture render consumes one plan while its owner pipe stays open', async (
 
 test('packet inspection retains legacy delivery hashes and safe access frames', async (t) => {
   await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(join(fixtureDirectory, 'engine-packets-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'engine-packets-');
   const path = join(directory, 'picture.mp4');
   execFileSync('ffmpeg', [
     '-v',
@@ -332,8 +320,7 @@ test(
   { timeout: 15_000 },
   async (t) => {
     await mkdir(fixtureDirectory, { recursive: true });
-    const directory = await mkdtemp(join(fixtureDirectory, 'picture-codec-'));
-    t.after(() => rm(directory, { recursive: true, force: true }));
+    const directory = await testDirectory(t, 'picture-codec-');
     const marker = join(directory, 'flushed');
     await writeFile(
       join(directory, 'ffmpeg'),
@@ -403,8 +390,7 @@ test(
     assert.equal(lookup.status, 0, lookup.stderr);
     const realProbe = lookup.stdout.trim();
     await mkdir(fixtureDirectory, { recursive: true });
-    const directory = await mkdtemp(join(fixtureDirectory, 'engine-'));
-    t.after(() => rm(directory, { recursive: true, force: true }));
+    const directory = await testDirectory(t, 'engine-');
     await writeFile(
       join(directory, 'ffprobe'),
       `#!/usr/bin/env node
@@ -496,8 +482,7 @@ if (args.includes('-count_frames')) {
 
 test('software recipe jobs enforce file, memory, and time limits and reap their codec', async (t) => {
   await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(join(fixtureDirectory, 'recipe-owner-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'recipe-owner-');
   const marker = join(directory, 'codec.pid');
   const output = join(directory, 'media.bin');
   await writeFile(
@@ -574,8 +559,7 @@ if (mode === 'write') {
 
 test('native recipe pipeline pairs scene timing with lossless frames and reaps every stage', async (t) => {
   await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(join(fixtureDirectory, 'recipe-pipeline-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'recipe-pipeline-');
   const worker = join(directory, 'worker.mjs');
   const timing = join(directory, 'timing');
   const starts = join(directory, 'starts');

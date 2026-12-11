@@ -1,4 +1,4 @@
-import type { VideoMixEdit } from '@opencut/shared';
+import { errorMessage, type VideoMixEdit } from '@opencut/shared';
 import { openAudioMixCache } from './video-audio-mix.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
@@ -122,7 +122,7 @@ export async function watchVideo(file: string, options: VideoWatchOptions) {
             status,
             generation,
             current,
-            error: error instanceof Error ? error.message : String(error),
+            error: errorMessage(error),
           }
         : { status, generation, current };
     try {
@@ -253,7 +253,7 @@ export async function watchVideo(file: string, options: VideoWatchOptions) {
               } catch (cause) {
                 await rm(snapshot, { force: true });
                 throw new VideoDefinitionError(
-                  `Cannot snapshot media '${file}': ${cause instanceof Error ? cause.message : String(cause)}`,
+                  `Cannot snapshot media '${file}': ${errorMessage(cause)}`,
                   { cause },
                 );
               }

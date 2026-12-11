@@ -1,3 +1,4 @@
+import { errorMessage } from '@opencut/shared';
 import { nativeKernels } from '@opencut/media/native-kernels';
 import { z } from 'zod';
 import {
@@ -7,11 +8,9 @@ import {
   recipeBackendVersion,
   sameFrameRate,
   SourceChangedError,
-} from '@opencut/media';
-import type {
-  RenderControls,
-  VideoTimelineOptions,
-  VisualTimelineClip,
+  type RenderControls,
+  type VideoTimelineOptions,
+  type VisualTimelineClip,
 } from '@opencut/media';
 import { frameRateSchema } from './time.js';
 import type { CompiledVideo } from './video-compiler.js';
@@ -96,6 +95,8 @@ type EvidenceControls = RenderControls & { burnSubtitles?: boolean };
 export function revisionRenderSettings(
   controls: EvidenceControls,
 ): RevisionRenderSettings {
+  const { encoder, outputSize, outputFrameRate } = controls;
+  const { keyframeInterval, videoBitrateKbps, audioComparison } = controls;
   return {
     codec: controls.codec ?? 'h264',
     quality: controls.quality ?? 'quality',
@@ -104,20 +105,12 @@ export function revisionRenderSettings(
     audioBitrateKbps: controls.audioBitrateKbps ?? 192,
     audioSampleRate: controls.audioSampleRate ?? 48000,
     audioChannels: controls.audioChannels ?? 2,
-    ...(controls.encoder && { encoder: controls.encoder }),
-    ...(controls.outputSize && { outputSize: controls.outputSize }),
-    ...(controls.outputFrameRate && {
-      outputFrameRate: controls.outputFrameRate,
-    }),
-    ...(controls.keyframeInterval && {
-      keyframeInterval: controls.keyframeInterval,
-    }),
-    ...(controls.videoBitrateKbps && {
-      videoBitrateKbps: controls.videoBitrateKbps,
-    }),
-    ...(controls.audioComparison && {
-      audioComparison: controls.audioComparison,
-    }),
+    ...(encoder && { encoder }),
+    ...(outputSize && { outputSize }),
+    ...(outputFrameRate && { outputFrameRate }),
+    ...(keyframeInterval && { keyframeInterval }),
+    ...(videoBitrateKbps && { videoBitrateKbps }),
+    ...(audioComparison && { audioComparison }),
   };
 }
 
@@ -459,7 +452,7 @@ export async function preflightPictureReuse(
       reasons.push('The supplied MP4 changed during preflight.');
   } catch (error) {
     signal?.throwIfAborted();
-    reasons.push(error instanceof Error ? error.message : String(error));
+    reasons.push(errorMessage(error));
   }
   const affectedRanges = comparison.ranges.filter(
     ({ affects }) => affects !== 'audio',

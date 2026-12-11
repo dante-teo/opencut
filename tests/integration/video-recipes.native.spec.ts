@@ -1,3 +1,4 @@
+import { cliEntry as entry } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -15,7 +16,6 @@ import {
 import { dirname, join, relative } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import {
   compileVideo,
@@ -33,9 +33,6 @@ import { assertSimilarExports } from './conformance-support.js';
 import { fixtureDirectory, videoExample } from '../fixture-paths.js';
 
 const example = videoExample('recipes.video.ts');
-const entry = fileURLToPath(
-  new URL('../../apps/cli/dist/index.js', import.meta.url),
-);
 const exec = promisify(execFile);
 const cli = (...args: string[]) =>
   exec(process.execPath, [entry, ...args], { timeout: 30_000 });

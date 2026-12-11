@@ -1,10 +1,10 @@
+import { cliEntry as cli } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import {
   access,
   copyFile,
   mkdir,
-  mkdtemp,
   readFile,
   readdir,
   rename,
@@ -14,20 +14,15 @@ import {
 } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { compareRgb, decodeFrames } from './media-comparison.js';
-import { fixtureDirectory } from '../fixture-paths.js';
+import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
 
 const exec = promisify(execFile);
-const cli = fileURLToPath(
-  new URL('../../apps/cli/dist/index.js', import.meta.url),
-);
 const canvas = { width: 160, height: 90, frameRate: 12, durationFrames: 12 };
 async function fixture(t: { after(cleanup: () => Promise<void>): void }) {
   await mkdir(fixtureDirectory, { recursive: true });
-  const d = await mkdtemp(join(fixtureDirectory, 'graphics-release-check-'));
-  t.after(() => rm(d, { recursive: true, force: true }));
+  const d = await testDirectory(t, 'graphics-release-check-');
   return (name: string) => join(d, name);
 }
 function run(args: string[], env = process.env) {

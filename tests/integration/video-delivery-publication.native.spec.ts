@@ -1,3 +1,4 @@
+import { cliEntry as entry } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
@@ -15,13 +16,8 @@ import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import type { TestContext } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { runTool } from '../../scripts/fixture-lib.js';
 import { fixtureDirectory } from '../fixture-paths.js';
-
-const entry = fileURLToPath(
-  new URL('../../apps/cli/dist/index.js', import.meta.url),
-);
 
 async function project(t: TestContext) {
   await mkdir(fixtureDirectory, { recursive: true });

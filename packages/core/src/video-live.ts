@@ -1,3 +1,4 @@
+import { indexById } from '@opencut/shared';
 /** Internal bridge between the local preview service and the existing renderer. */
 import { resolve, dirname } from 'node:path';
 import { nativeKernels } from '@opencut/media/native-kernels';
@@ -128,7 +129,7 @@ export function liveTimeline(
       clips.flatMap(({ id }) => (id ? [id] : [])),
     ),
   );
-  const assets = new Map(project.assets.map((asset) => [asset.id, asset]));
+  const assets = indexById(project.assets);
   const sourceKeys = new Map(
     Object.entries(definition.assets ?? {}).map(([id, source]) => [
       id,
@@ -224,8 +225,8 @@ export function liveTimeline(
       items,
     });
   }
-  const clips = new Map(project.clips.map((clip) => [clip.id, clip]));
-  const trackById = new Map(tracks.map((track) => [track.id, track]));
+  const clips = indexById(project.clips);
+  const trackById = indexById(tracks);
   for (const authored of timeline.transitions ?? []) {
     const transition = resolveTransition(authored, clips, frameRate);
     trackById.get(transition.trackId)!.items.push({

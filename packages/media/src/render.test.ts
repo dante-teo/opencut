@@ -9,8 +9,13 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { renderVideoTimeline, validateVideoTimeline } from './render.js';
+import {
+  renderTimelineFrame,
+  renderVideoTimeline,
+  validateVideoTimeline,
+} from './render.js';
 import type { RenderProgress } from './render-progress.js';
 import type { VideoTimelineOptions } from './render.js';
 import { probeMedia } from './probe.js';
@@ -147,6 +152,44 @@ beforeEach(async () => {
 afterEach(async () => rm(directory, { recursive: true, force: true }));
 
 describe('video timeline executor safety', () => {
+  it.each([false, true])(
+    'verifies PNG pixels before publication (truncated: %s)',
+    async (truncated) => {
+      const { width, height } = options;
+      const png = await sharp({
+        create: { width, height, channels: 3, background: '#0066cc' },
+      })
+        .png()
+        .toBuffer();
+      const bytes = truncated
+        ? png.subarray(0, Math.floor(png.length / 2))
+        : png;
+      expect(await sharp(bytes).metadata()).toMatchObject({
+        format: 'png',
+        width,
+        height,
+      });
+      vi.mocked(runPictureRender).mockImplementation(async (args) => {
+        await writeFile(args.at(-1)!, bytes);
+      });
+      const output = join(directory, 'frame.png');
+      const frame = renderTimelineFrame({
+        ...options,
+        output,
+        range: { startFrame: 2, endFrame: 3 },
+      });
+      if (truncated) {
+        await expect(frame).rejects.toThrow(
+          'Frame verification failed: cannot decode PNG.',
+        );
+        expect(await readdir(directory)).toEqual([]);
+      } else {
+        await expect(frame).resolves.toEqual({ path: output, width, height });
+        expect(await readFile(output)).toEqual(png);
+      }
+    },
+  );
+
   it.each([false, true])(
     'uses stream offsets, exact sample positions and stable gain (with fades: %s)',
     async (faded) => {
@@ -721,7 +764,51 @@ describe('video timeline executor safety', () => {
   });
 });
 
-describe('indexed decoding for cached picture', () => {
+describe('indexed decoding', () => {
+  it.each([
+    [299, undefined, false],
+    [300, undefined, true],
+    [300, false, false],
+    [299, true, true],
+  ] as const)(
+    'shares probes across repeated cuts at frame %i (override %s)',
+    async (sourceStartFrame, indexedPictureSeek, seek) => {
+      vi.mocked(probeMedia).mockImplementation(async (path) =>
+        path.endsWith('render.mp4')
+          ? { ...verified, path }
+          : { ...source, path, video: { ...stream, durationSeconds: 20 } },
+      );
+      vi.mocked(runMediaTool).mockImplementation(async (_, args) => {
+        if (args.includes('framecrc')) {
+          const pts = args.includes('-ss') ? 210210 : 0;
+          return Buffer.from(
+            `#tb 0: 1/30000\n0, ${pts}, ${pts}, 1001, 6, 0x00000000\n`,
+          );
+        }
+        await writeFile(args.at(-1)!, 'rendered output');
+        return Buffer.alloc(0);
+      });
+      await renderVideoTimeline({
+        ...options,
+        indexedPictureSeek,
+        segments: ['first', 'second'].map((clipId) => ({
+          kind: 'clip',
+          clipId,
+          path: source.path,
+          sourceStartFrame,
+          frameCount: 6,
+        })),
+      });
+      const probes = vi
+        .mocked(runMediaTool)
+        .mock.calls.filter(([, args]) => args.includes('framecrc'));
+      expect(probes).toHaveLength(seek ? 2 : 0);
+      const [args] = vi.mocked(runPictureRender).mock.calls[0]!;
+      expect(args.filter((arg) => arg === '-ss')).toHaveLength(seek ? 2 : 0);
+      expect(args.includes('-copyts')).toBe(seek);
+    },
+  );
+
   it.each([
     { originPts: 0, seekPts: 149149, indexed: true },
     { originPts: 0, seekPts: 149150, indexed: false },

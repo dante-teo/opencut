@@ -1,5 +1,4 @@
-import { SourceMap } from 'node:module';
-import type { SourceMapPayload } from 'node:module';
+import { SourceMap, type SourceMapPayload } from 'node:module';
 
 const browserFrame =
   /https:\/\/graphics\.opencut\.invalid\/graphic\.js:(\d+):(\d+)/;

@@ -1,28 +1,16 @@
+import { cliEntry as entry } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import {
-  copyFile,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  writeFile,
-} from 'node:fs/promises';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { runTool } from '../../scripts/fixture-lib.js';
-import { fixtureDirectory } from '../fixture-paths.js';
-
-const entry = fileURLToPath(
-  new URL('../../apps/cli/dist/index.js', import.meta.url),
-);
+import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
 
 test('a caption revision ships a fresh delivery report and carries forward exact audio and timecoded review', async (t) => {
   await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(join(fixtureDirectory, 'delivery-review-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'delivery-review-');
   const path = (name: string) => join(directory, name);
   const definition = path('edit.video.ts');
   const baseline = path('first.mp4');
@@ -352,10 +340,7 @@ test('a caption revision ships a fresh delivery report and carries forward exact
 
 test('dialogue review follows a trimmed camera, processed voice and ducked delivery without changing remix picture', async (t) => {
   await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(
-    join(fixtureDirectory, 'dialogue-export-review-'),
-  );
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'dialogue-export-review-');
   const path = (name: string) => join(directory, name);
   const definition = path('dialogue.video.ts');
   const exportPath = path('dialogue.mp4');

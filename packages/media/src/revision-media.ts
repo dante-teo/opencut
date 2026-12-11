@@ -1,12 +1,10 @@
 import { countDecodedVideo, scanPicturePackets } from './media-engine.js';
 import { writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { MediaError, runMediaTool } from './process.js';
-import { probeMedia, sameFrameRate } from './probe.js';
-import type { MediaMetadata } from './probe.js';
+import { quietFfmpeg, MediaError, runMediaTool } from './process.js';
+import { probeMedia, sameFrameRate, type MediaMetadata } from './probe.js';
 import { rasterizeTextLayer } from './text.js';
-import { renderProgress } from './render-progress.js';
-import type { RenderProgress } from './render-progress.js';
+import { renderProgress, type RenderProgress } from './render-progress.js';
 
 type Rate = { numerator: number; denominator: number };
 
@@ -426,9 +424,7 @@ export async function renderReviewClip(options: ReviewClipOptions) {
   await runMediaTool(
     'ffmpeg',
     [
-      '-v',
-      'error',
-      '-nostdin',
+      ...quietFfmpeg,
       '-n',
       '-xerror',
       '-ss',

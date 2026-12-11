@@ -1,9 +1,9 @@
+import { cliEntry as entry } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { batchRenderVideo, renderVideo } from '@opencut/sdk';
 import type {
@@ -14,9 +14,6 @@ import type {
 } from '@opencut/sdk';
 import { fixtureDirectory, videoExample } from '../fixture-paths.js';
 
-const entry = fileURLToPath(
-  new URL('../../apps/cli/dist/index.js', import.meta.url),
-);
 const exec = promisify(execFile);
 const example = videoExample('short-batch.video.ts');
 const variants = videoExample('short-batch.variants.json');

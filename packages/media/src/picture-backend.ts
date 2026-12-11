@@ -1,9 +1,7 @@
 import { nativeKernels } from './native-kernels.js';
-import { legacyPictureCompositor } from './visual-group.js';
-import type { PictureClock } from './visual-group.js';
+import { legacyPictureCompositor, type PictureClock } from './visual-group.js';
 import { runPictureRender } from './media-engine.js';
-import { runMediaTool } from './process.js';
-import type { MediaToolControl } from './process.js';
+import { runMediaTool, type MediaToolControl } from './process.js';
 
 /** Keep the previous backend available for direct parity comparisons. */
 export function useRustPicture() {

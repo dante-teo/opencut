@@ -1,3 +1,4 @@
+import { mkdtemp, rm } from 'node:fs/promises';
 import { lstatSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,4 +42,13 @@ export function videoExample(filename: string) {
     process.env.OPENCUT_TEST_EXAMPLES ?? resolve('examples/video'),
     filename,
   );
+}
+
+export async function testDirectory(
+  t: { after(cleanup: () => Promise<void>): void },
+  prefix: string,
+) {
+  const directory = await mkdtemp(join(fixtureDirectory, prefix));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  return directory;
 }

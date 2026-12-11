@@ -12,8 +12,7 @@ import {
   previewFrameSchema,
   previewSheetSchema,
 } from './inspection.js';
-import { frameTime } from './time.js';
-import type { RationalTime } from './time.js';
+import { frameTime, type RationalTime } from './time.js';
 import type { CompiledVideo } from './video-compiler.js';
 import { openAudioMixCache } from './video-audio-mix.js';
 import { describeMusicComparison } from './music-comparison.js';

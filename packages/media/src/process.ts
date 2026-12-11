@@ -21,6 +21,20 @@ export {
 } from './media-error.js';
 export { fileIdentity } from './source-integrity.js';
 
+export const quietFfmpeg = ['-v', 'error', '-nostdin'] as const;
+
+export function videoToolboxDiagnostics(diagnostics: string) {
+  return diagnostics
+    .split(/\r?\n/)
+    .filter(
+      (line) =>
+        line.trim() !==
+        'IOServiceMatchingfailed for: AppleM2ScalerParavirtDriver',
+    )
+    .join('\n')
+    .trim();
+}
+
 export interface MediaToolControl {
   signal?: AbortSignal | undefined;
   env?: NodeJS.ProcessEnv;
@@ -144,15 +158,7 @@ export async function runMediaTool(
         // encoder succeeds. Keep all other diagnostics and nonzero exits fatal.
         const remainingDiagnostics =
           tool === 'ffmpeg' && control?.videoToolboxEncoder
-            ? diagnostics
-                .split(/\r?\n/)
-                .filter(
-                  (line) =>
-                    line.trim() !==
-                    'IOServiceMatchingfailed for: AppleM2ScalerParavirtDriver',
-                )
-                .join('\n')
-                .trim()
+            ? videoToolboxDiagnostics(diagnostics)
             : diagnostics;
         const missingChapters =
           (tool === 'ffprobe' || tool === 'ffmpeg') &&

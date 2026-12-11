@@ -1,3 +1,4 @@
+import { errorMessage } from '@opencut/shared';
 import { authoredFrameRate } from './time.js';
 import {
   lstat,
@@ -119,7 +120,7 @@ export async function inspectVideoDependencies(
     const path = await realpath(file);
     diagnostics.push({
       owner: basename(path),
-      message: error instanceof Error ? error.message : String(error),
+      message: errorMessage(error),
     });
     return { path, value: undefined, verified: undefined };
   });
@@ -226,7 +227,7 @@ export async function inspectVideoDependencies(
         signal?.throwIfAborted();
         diagnostics.push({
           owner,
-          message: error instanceof Error ? error.message : String(error),
+          message: errorMessage(error),
         });
       }
     }
@@ -551,8 +552,7 @@ async function planRecipeCleanup(
       });
     } catch (error) {
       signal?.throwIfAborted();
-      currentBuildError =
-        error instanceof Error ? error.message : String(error);
+      currentBuildError = errorMessage(error);
     }
   }
   const unknownSteps = new Set<string>();

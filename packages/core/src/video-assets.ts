@@ -1,3 +1,4 @@
+import { errorMessage } from '@opencut/shared';
 import { concurrentMap } from './concurrent-map.js';
 import { open, realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -24,14 +25,12 @@ import {
   inspectRecipe,
   preflightPictureTrim,
   recipeStepError,
+  type RecipeMedia,
+  type RecipeInput,
+  type VideoRecipeInspection,
 } from './video-recipe.js';
 import { isActiveBeautyStep } from './beauty-schema.js';
 import { inheritsRenderQuality } from './video-recipe-schema.js';
-import type {
-  RecipeMedia,
-  RecipeInput,
-  VideoRecipeInspection,
-} from './video-recipe.js';
 import { processVideoRecipes } from './video-processing.js';
 import type {
   RecipeRecovery,
@@ -366,7 +365,7 @@ async function probeAsset(
     signal?.throwIfAborted();
     if (identity) assertSourceIdentity(path, identity, 'media probe');
     throw new VideoDefinitionError(
-      `assets.${id}.path: Cannot probe '${path}': ${cause instanceof Error ? cause.message : String(cause)}`,
+      `assets.${id}.path: Cannot probe '${path}': ${errorMessage(cause)}`,
       { cause },
     );
   }

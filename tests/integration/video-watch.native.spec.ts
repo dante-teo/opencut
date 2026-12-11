@@ -32,7 +32,11 @@ import {
   verifyVideoTimestamps,
 } from './media-comparison.js';
 import { decodeAudio, sampleOnsets } from './audio-comparison.js';
-import { fixtureDirectory, videoExample } from '../fixture-paths.js';
+import {
+  testDirectory,
+  fixtureDirectory,
+  videoExample,
+} from '../fixture-paths.js';
 
 const cli = resolve('apps/cli/dist/index.js');
 const example = videoExample('review.video.ts');
@@ -125,8 +129,7 @@ test('watch falls back to authored music when an auditioned candidate is removed
 });
 
 test('TypeScript watch preserves playback through truncation and follows atomic saves', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 't46-atomic-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 't46-atomic-');
   const file = join(directory, 'blank.video.ts');
   const body = {
     name: 'First revision',
@@ -165,8 +168,7 @@ test('TypeScript watch preserves playback through truncation and follows atomic 
 });
 
 test('watch observes imports, missing files and in-place media changes without mixing revisions', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 't46-watch-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 't46-watch-');
   const file = join(directory, 'live.video.ts');
   const helper = join(directory, 'helper.ts');
   const still = join(directory, 'still.png');
@@ -317,8 +319,7 @@ test('watch observes imports, missing files and in-place media changes without m
 });
 
 test('CLI watch streams JSON revisions, cancels a superseded build and cleans up on SIGINT', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 't46-cli-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 't46-cli-');
   const file = join(directory, 'blank.video.ts');
   const body = (name: string) =>
     `export default { name: '${name}', canvas: { width: 64, height: 64, frameRate: 24, durationFrames: 4 }, tracks: [] };`;
@@ -386,8 +387,7 @@ test('CLI watch streams JSON revisions, cancels a superseded build and cleans up
 });
 
 test('watch tracks imports made while an async default export resolves', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 't46-async-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 't46-async-');
   const file = join(directory, 'async.video.ts');
   const helper = join(directory, 'helper.ts');
   await writeFile(helper, "export const name = 'First';");
@@ -430,8 +430,7 @@ test('watch tracks imports made while an async default export resolves', async (
 });
 
 test('definition previews stage media only when decoding it', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 't46-staging-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 't46-staging-');
   const file = join(directory, 'staging.video.ts');
   const image = join(directory, 'insert.png');
   const audio = join(directory, 'tone.wav');
@@ -495,8 +494,7 @@ test('definition previews stage media only when decoding it', async (t) => {
 });
 
 test('definition previews agree with final composited frames and audio timing', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 't46-accuracy-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 't46-accuracy-');
   async function run(...args: string[]) {
     return JSON.parse(
       (await promisify(execFile)(process.execPath, [cli, ...args, '--json']))

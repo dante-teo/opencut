@@ -1,6 +1,5 @@
 import ts from 'typescript';
-import { templatePropSchemas } from './template-props.js';
-import type { GraphicTemplate } from './template-props.js';
+import { templatePropSchemas, type GraphicTemplate } from './template-props.js';
 
 const templateModules = new Set([
   '@opencut/graphics/templates',

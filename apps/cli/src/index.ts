@@ -1,6 +1,12 @@
 #!/usr/bin/env node
-import { parseCommandLine, printHelp, resolveCommand } from './commands.js';
-import type { CommandOptions } from './commands.js';
+import {
+  parseCommandLine,
+  printHelp,
+  resolveCommand,
+  usesPictureRevision,
+  type Command,
+  type CommandOptions,
+} from './commands.js';
 import { positiveIntegerOption, UsageError } from './usage.js';
 
 async function run(args: string[]) {
@@ -20,10 +26,7 @@ async function run(args: string[]) {
     return console.log(json ? JSON.stringify(info) : info.version);
   }
 
-  const { command, file, usesRecipeCache } = resolveCommand(
-    positionals,
-    values,
-  );
+  const { command, file, retainCache } = resolveCommand(positionals, values);
   const executeCommandWithRetry = async () => {
     try {
       return await executeCommand(command, file, values);
@@ -50,17 +53,7 @@ async function run(args: string[]) {
     }
   };
   const execute = async () => {
-    if (
-      !usesRecipeCache ||
-      command === 'inspect dependencies' ||
-      command === 'build inspect' ||
-      command === 'render plan' ||
-      command === 'recipes inspect' ||
-      command === 'recipes validate' ||
-      values['metadata-only'] ||
-      values.preflight
-    )
-      return executeCommandWithRetry();
+    if (!retainCache) return executeCommandWithRetry();
     const { withDefaultVideoCacheRetention } =
       await import('@opencut/core/video');
     return withDefaultVideoCacheRetention(
@@ -90,7 +83,7 @@ async function run(args: string[]) {
 }
 
 async function executeCommand(
-  command: ReturnType<typeof resolveCommand>['command'],
+  command: Command,
   file: string,
   values: CommandOptions,
 ) {
@@ -140,14 +133,7 @@ async function executeCommand(
     case 'mix analyze':
     case 'render plan':
     case 'render': {
-      if (
-        command === 'render' &&
-        (values['picture-from'] !== undefined ||
-          values['render-report'] !== undefined ||
-          values['render-report-dir'] !== undefined ||
-          values.preflight ||
-          values.fallback)
-      ) {
+      if (usesPictureRevision(command, values)) {
         if (values['audio-from'] !== undefined)
           throw new UsageError(
             '--audio-from is for a full render. Use render plan to check it before exporting.',

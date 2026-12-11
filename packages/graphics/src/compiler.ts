@@ -11,8 +11,7 @@ import {
 import { realpath } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { context, version } from 'esbuild';
-import type { BuildFailure, Loader } from 'esbuild';
+import { context, version, type BuildFailure, type Loader } from 'esbuild';
 import { templateEntry } from './template-entry.js';
 import type { GraphicScene, ThreeScene } from '@opencut/shared';
 import type { IntrinsicRange } from './intrinsic-time.js';

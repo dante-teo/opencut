@@ -2,8 +2,7 @@ import { ifPresent } from './file-status.js';
 import { createOutputScratch } from './output-scratch.js';
 import { link, lstat, rm } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
-import { renderTimelineFrame } from './render.js';
-import type { VideoTimelineOptions } from './render.js';
+import { renderTimelineFrame, type VideoTimelineOptions } from './render.js';
 import { checkRenderSignal, MediaError } from './process.js';
 import {
   decodeMp4Tiles,

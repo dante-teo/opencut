@@ -1,9 +1,9 @@
+import { errorMessage } from '@opencut/shared';
 import { basename, dirname } from 'node:path';
 import { beautySource } from '@opencut/media';
 import { isActiveBeautyEffect, isActiveBeautyStep } from './beauty-schema.js';
 import type { BeautyRenderReport } from './beauty-report.js';
-import { addTimes, rationalTime } from './time.js';
-import type { RationalTime } from './time.js';
+import { addTimes, rationalTime, type RationalTime } from './time.js';
 import {
   interpolationTiming,
   isStillImage,
@@ -24,12 +24,10 @@ import type { IdentifiedMedia } from './video-input.js';
 import {
   isEnhancementStep,
   isInterpolationStep,
-} from './video-recipe-schema.js';
-import type {
-  EnhancementStep,
-  InterpolationStep,
-  RecipeFormat,
-  ResolvedVideoRecipe,
+  type EnhancementStep,
+  type InterpolationStep,
+  type RecipeFormat,
+  type ResolvedVideoRecipe,
 } from './video-recipe-schema.js';
 
 type ProfiledStep = Extract<
@@ -118,7 +116,7 @@ export function recipeStepError(
   cause: unknown,
 ) {
   return new MediaError(
-    `assets.${assetId}.recipe.${index}: ${cause instanceof Error ? cause.message : String(cause)}`,
+    `assets.${assetId}.recipe.${index}: ${errorMessage(cause)}`,
     { cause },
   );
 }

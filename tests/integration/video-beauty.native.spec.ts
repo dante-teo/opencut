@@ -1,12 +1,11 @@
+import { cliEntry as cli } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import {
   appendFile,
   mkdir,
-  mkdtemp,
   readFile,
-  rm,
   symlink,
   writeFile,
 } from 'node:fs/promises';
@@ -14,15 +13,11 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
-import { test } from 'node:test';
-import type { TestContext } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import type { VideoDefinition, VideoRecipe } from '@opencut/sdk';
-import { fixtureDirectory } from '../fixture-paths.js';
+import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
 
 const exec = promisify(execFile);
-const cli = fileURLToPath(
-  new URL('../../apps/cli/dist/index.js', import.meta.url),
-);
 const python = process.env.OPENCUT_BEAUTY_PYTHON;
 const models = process.env.OPENCUT_BEAUTY_MODELS;
 const face = join(fixtureDirectory, 'beauty-dev', 'face.mp4');
@@ -86,8 +81,7 @@ delete env.OPENCUT_BEAUTY_MODELS;
 
 async function scratch(t: TestContext) {
   await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(join(fixtureDirectory, 'beauty-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'beauty-');
   return directory;
 }
 

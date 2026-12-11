@@ -4,8 +4,7 @@ import {
   SourceChangedError,
 } from '@opencut/media';
 import { dirname, resolve } from 'node:path';
-import { visualGeometry } from '@opencut/shared';
-import type { VisualTransform } from '@opencut/shared';
+import { visualGeometry, type VisualTransform } from '@opencut/shared';
 import { compiledExecutionPlan, type CompiledVideo } from './video-compiler.js';
 import type { inspectTimeline } from './inspection.js';
 import { fingerprintFile } from './video-integrity.js';

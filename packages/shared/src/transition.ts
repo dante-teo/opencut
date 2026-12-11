@@ -1,5 +1,4 @@
-import { ease } from './motion.js';
-import type { MotionEasing } from './motion.js';
+import { ease, type MotionEasing } from './motion.js';
 
 export type TransitionStyle =
   | { kind: 'dip-to-color'; color: string }

@@ -1,3 +1,4 @@
+import { cliEntry as cli } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readdirSync, writeFileSync } from 'node:fs';
@@ -11,7 +12,6 @@ import {
 } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { Script } from 'node:vm';
 import {
   compareAudioPackets,
@@ -20,12 +20,9 @@ import {
 } from '../../packages/media/dist/index.js';
 import { sourceIdentity } from '../../packages/media/dist/source-integrity.js';
 import { maxRenderedSubtitleCues } from '../../packages/shared/dist/index.js';
-import { fixtureDirectory } from '../fixture-paths.js';
+import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
 import { runTool } from '../../scripts/fixture-lib.js';
 
-const cli = fileURLToPath(
-  new URL('../../apps/cli/dist/index.js', import.meta.url),
-);
 function command(args: string[], expected = 0) {
   const result = spawnSync(process.execPath, [cli, ...args, '--json'], {
     encoding: 'utf8',
@@ -145,10 +142,7 @@ exec "$OPENCUT_TEST_REAL_${tool.toUpperCase()}" "$@"
 
 test('approved picture and audio use private inputs and reject a changed source before publication', (t) =>
   fixture(async (dir) => {
-    const scratchDirectory = await mkdtemp(
-      join(fixtureDirectory, 'revision-scratch-'),
-    );
-    t.after(() => rm(scratchDirectory, { recursive: true, force: true }));
+    const scratchDirectory = await testDirectory(t, 'revision-scratch-');
     const definition = join(dir, 'edit.video.ts');
     const approved = join(dir, 'approved.mp4');
     const output = join(dir, 'delivery.mp4');

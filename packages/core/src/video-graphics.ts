@@ -1,4 +1,4 @@
-import type { GraphicScene } from '@opencut/shared';
+import { errorMessage, type GraphicScene } from '@opencut/shared';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, realpath } from 'node:fs/promises';
@@ -10,20 +10,16 @@ import {
   readFilePrefix,
   SourceChangedError,
   validateGraphicTemplate,
-} from '@opencut/media';
-import type {
-  BuiltinGraphic,
-  GraphicBundle,
-  GraphicLayer,
+  type BuiltinGraphic,
+  type GraphicBundle,
+  type GraphicLayer,
 } from '@opencut/media';
 import {
   graphicSurface,
   resolveGraphicProps,
   validateAnimationProps,
-} from './video-graphics-contract.js';
-import type {
-  GraphicAssetDefinition,
-  GraphicProps,
+  type GraphicAssetDefinition,
+  type GraphicProps,
 } from './video-graphics-contract.js';
 import {
   assertSourceIdentity,
@@ -31,7 +27,7 @@ import {
   videoInputIdentity,
 } from './video-input.js';
 import type { VideoInput, RecordVideoInput } from './video-input.js';
-import { authoredFrameRate, frameTime } from './time.js';
+import { authoredFrameRate, frameTime, type FrameRate } from './time.js';
 import { createPresetScene } from './scene-presets.js';
 import { validateSceneResources, walkScene } from './graphic-scene-schema.js';
 import {
@@ -39,7 +35,6 @@ import {
   validateGlb,
   validateThreeResources,
 } from './graphic-adapter-inputs.js';
-import type { FrameRate } from './time.js';
 import { hashJson } from './video-integrity.js';
 import type { MediaAsset, ProjectSettings } from './project.js';
 import {
@@ -98,7 +93,7 @@ export async function compileVideoGraphics(
         await validateGraphicTemplate(source.bundle.template, props);
     } catch (cause) {
       throw new VideoDefinitionError(
-        `${location}.props: ${cause instanceof Error ? cause.message : String(cause)}`,
+        `${location}.props: ${errorMessage(cause)}`,
         { cause },
       );
     }

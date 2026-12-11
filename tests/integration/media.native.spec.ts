@@ -1,3 +1,4 @@
+import { cliEntry as entry } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -18,9 +19,6 @@ import { renderVideoTimeline } from '../../packages/media/src/render.js';
 import type { MediaMetadata } from '../../packages/media/src/probe.js';
 import type { FrameResult } from '../../packages/media/src/frame.js';
 
-const entry = fileURLToPath(
-  new URL('../../apps/cli/dist/index.js', import.meta.url),
-);
 const generated = fileURLToPath(
   new URL('../fixtures/generated/', import.meta.url),
 );

@@ -117,3 +117,62 @@ export function clock(time: number, decimals = 3) {
 export function contains(media: Media, frame: number) {
   return media.start <= frame && frame < media.end;
 }
+
+export function preferredVersion(
+  snapshot: Snapshot | null,
+  shown: Version | null,
+  recording: boolean,
+  recordingGeneration: number | undefined,
+) {
+  const candidate = snapshot?.candidate;
+  const good = snapshot?.lastGood;
+  if (recording)
+    return candidate && candidate.generation === recordingGeneration
+      ? candidate
+      : shown;
+  if (!shown && good?.full && candidate?.generation !== good.generation)
+    return good;
+  return (candidate?.revision ? candidate : null) ?? good ?? shown;
+}
+
+export function previewState({
+  snapshot,
+  shown,
+  recording,
+  localError,
+  message,
+}: {
+  snapshot: Snapshot | null;
+  shown: Version | null;
+  recording: boolean;
+  localError: string;
+  message: string;
+}) {
+  const pending = recording ? null : (snapshot?.candidate ?? null);
+  const model =
+    shown?.timeline ??
+    pending?.timeline ??
+    (recording ? null : snapshot?.lastGood?.timeline);
+  const diagnostics = localError || snapshot?.error?.message || '';
+  const updating = Boolean(
+    shown && pending && pending.generation !== shown.generation,
+  );
+  const status =
+    message || (updating && !diagnostics ? 'Preparing updated preview…' : '');
+  const placeholder =
+    shown && !shown.timeline.frameCount
+      ? 'The timeline is empty.'
+      : diagnostics
+        ? 'Preview unavailable'
+        : 'Preparing a preview…';
+  return { model, pending, updating, status, diagnostics, placeholder };
+}
+
+export function nextPlaybackFrame(
+  media: Pick<Media, 'end'>,
+  timeline: Pick<Timeline, 'frameCount'>,
+  looping: boolean,
+) {
+  if (media.end < timeline.frameCount) return media.end;
+  return looping ? 0 : null;
+}

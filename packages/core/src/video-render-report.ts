@@ -1,3 +1,4 @@
+import { errorMessage } from '@opencut/shared';
 import { createOutputScratch } from '@opencut/media';
 import {
   link,
@@ -258,10 +259,7 @@ export async function withVideoDeliveryReport<T extends DeliveryResult>(
         release?.();
       }
     } catch (error) {
-      throw new DeliveryPublicationError(
-        error instanceof Error ? error.message : String(error),
-        { cause: error },
-      );
+      throw new DeliveryPublicationError(errorMessage(error), { cause: error });
     }
   };
   return decorate(await render(publish));

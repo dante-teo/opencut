@@ -1,3 +1,4 @@
+import { cliEntry as entry } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
@@ -12,18 +13,14 @@ import {
 } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { compileVideo } from '../../packages/core/dist/video-files.js';
 import {
   planPictureRevision,
   renderPictureRevision,
 } from '../../packages/core/dist/video-picture-revision.js';
-import { fixtureDirectory } from '../fixture-paths.js';
+import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
 import { runTool } from '../../scripts/fixture-lib.js';
 
-const entry = fileURLToPath(
-  new URL('../../apps/cli/dist/index.js', import.meta.url),
-);
 const large = process.env.OPENCUT_HAT_FIXTURE_4K === '1';
 const width = large ? 2160 : 108;
 const height = large ? 3840 : 192;
@@ -44,10 +41,7 @@ test('source comparison preserves the cut through a trimmed source at fractional
     return;
   }
   await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(
-    join(fixtureDirectory, 'source-review-clock-'),
-  );
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'source-review-clock-');
   const edit = join(directory, 'edit.video.ts');
   const delivery = join(directory, 'delivery.mp4');
   const review = join(directory, 'review');
@@ -181,10 +175,7 @@ test('source comparison preserves the cut through a trimmed source at fractional
 
 test('React prop spans reuse later coded picture and keep audio in sync', async (t) => {
   await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(
-    join(fixtureDirectory, 'react-title-splice-'),
-  );
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'react-title-splice-');
   const path = (file: string) => join(directory, file);
   const edit = path('edit.video.ts');
   const baseline = path('baseline.mp4');
@@ -330,8 +321,7 @@ test('React prop spans reuse later coded picture and keep audio in sync', async 
 
 test('HEVC revision moves a closed packet range past a 1.8 second insert', async (t) => {
   await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(join(fixtureDirectory, 'ripple-revision-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, 'ripple-revision-');
   const path = (file: string) => join(directory, file);
   runTool('ffmpeg', [
     '-v',
