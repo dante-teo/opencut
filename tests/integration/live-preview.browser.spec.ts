@@ -416,8 +416,9 @@ test(
       Object.assign(window, { motionLog: log });
     });
     await write(clips);
-    const stage = page.locator('.motion-stage[data-edit-id="clip:entry-0"]');
-    await stage.waitFor();
+    await page
+      .locator('#timeline-motion[data-queued-generation]')
+      .waitFor({ state: 'attached' });
     await write(
       clips.flatMap((clip, index) =>
         index === 72
