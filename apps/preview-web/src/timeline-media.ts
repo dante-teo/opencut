@@ -137,14 +137,21 @@ export class TimelineMedia {
   }
 
   decorate(node: HTMLElement, item: Item, generation: number, width: number) {
-    if (!item.hasThumbnails && !item.hasWaveform) return;
+    let decoration = this.decorations.get(node);
+    if (!item.hasThumbnails && !item.hasWaveform) {
+      if (decoration) {
+        decoration.element.remove();
+        node.classList.remove('has-preview');
+        this.decorations.delete(node);
+      }
+      return;
+    }
     const fullStrip = item.kind !== 'image' && width >= fullFilmstripWidth;
     const key = JSON.stringify([
       generation,
       item.id,
       item.hasThumbnails ? (fullStrip ? 'filmstrip' : 'thumbnail') : 'waveform',
     ]);
-    let decoration = this.decorations.get(node);
     if (decoration?.key !== key) {
       decoration?.element.remove();
       const preview = item.hasThumbnails

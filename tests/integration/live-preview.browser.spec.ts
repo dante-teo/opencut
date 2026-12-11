@@ -158,7 +158,17 @@ test(
     );
     assert.ok(built.sourceRevision > initial.sourceRevision);
     assert.equal(displayed(built).generation, generation);
+    const pictureFades = page.waitForFunction(() => {
+      const incoming = document.querySelector('#picture img[data-generation]');
+      return Boolean(
+        incoming?.getAnimations().length &&
+        document.querySelector(
+          '#picture img:not([data-generation]):not([data-staged])',
+        ),
+      );
+    });
     gateEdit.open();
+    await pictureFades;
     const edited = await waitForStatus(
       (state) =>
         displayed(state)?.generation === built.latestSuccessfulBuildGeneration,
@@ -438,7 +448,7 @@ test(
         ).motionLog,
     );
     assert.equal(log.maxActive, 1);
-    const itemEdits = log.edits.filter(([, id]) => id.startsWith('clip:'));
+    const itemEdits = log.edits.filter(([, id]) => id?.startsWith('clip:'));
     assert.deepEqual(
       itemEdits.slice(0, 100),
       clips.map((clip) => ['added', 'clip:' + clip.id, clip.text.content]),
@@ -936,6 +946,10 @@ test(
     await page
       .locator(liveFrame + '[data-frame="' + seekFrame + '"]')
       .waitFor();
+    await page.locator('#zoom').evaluate((slider: HTMLInputElement) => {
+      slider.value = slider.max;
+      slider.dispatchEvent(new Event('input'));
+    });
     const initialWindow = page.waitForResponse(
       (response) =>
         response.url().endsWith('/preview') &&
@@ -1035,6 +1049,20 @@ test(
       },
       undefined,
       { timeout: 35_000 },
+    );
+    const timelineScroll = await page.locator('#timeline').evaluate((view) => {
+      const viewport = view.getBoundingClientRect();
+      const head = view
+        .querySelector('.head:not(.target)')!
+        .getBoundingClientRect();
+      return {
+        left: view.scrollLeft,
+        visible: head.left >= viewport.left && head.right <= viewport.right,
+      };
+    });
+    assert.ok(
+      timelineScroll.left > 0 && timelineScroll.visible,
+      JSON.stringify(timelineScroll),
     );
     const evidence = await page.evaluate(
       () =>

@@ -279,6 +279,7 @@ function createVideoPreview(
             ...(onProgress && { onProgress }),
             maxDimension: options.maxDimension ?? 640,
             ...(quick && { previewAtSize: true }),
+            ...(pinnedPlan && { indexedPictureSeek: true }),
             ...(pictureCacheDirectory !== undefined && {
               pictureCache: await openPictureCache(
                 pictureCacheDirectory,

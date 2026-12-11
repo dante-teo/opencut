@@ -258,6 +258,8 @@ export interface VideoTimelineOptions extends RenderControls {
   encoderProbe?: RenderEncoderProbe | undefined;
   pictureCache?: PictureCache | undefined;
   previewAtSize?: boolean | undefined;
+  /** Check a source's time grid before seeking past its lead-in for playback. */
+  indexedPictureSeek?: boolean | undefined;
   reusePreviewPicture?: boolean | undefined;
   pictureVersion?: string | undefined;
   /** Parent for private scratch on the destination filesystem. */
@@ -536,6 +538,9 @@ async function prepareTimeline(
   { checkPictureSeek, inspect, onCompositionRange }: TimelinePreparation = {},
 ) {
   const png = mode === 'png';
+  checkPictureSeek ??= options.indexedPictureSeek
+    ? pictureSeekCheck(options.signal)
+    : undefined;
   checkRenderSignal(options.signal);
   validateRenderOptions(options);
   const codec = options.codec ?? 'h264';
@@ -1300,7 +1305,8 @@ async function prepareTimeline(
       '-i',
       inputPath,
     );
-    if (!held) inputs.set(clip.clipId, input);
+    // Audio trims are measured from the original stream start.
+    if (!held && !useIndexedSeek) inputs.set(clip.clipId, input);
     filters.push(
       `[${input++}:${stream}]${sampling},` +
         (clip.sourceWindow

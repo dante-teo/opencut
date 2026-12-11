@@ -6,6 +6,7 @@ import type {
   Timeline,
   Version,
 } from './protocol.js';
+import { reducedMotion } from './timeline-motion.js';
 import { TimelineView } from './timeline.js';
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) =>
@@ -244,7 +245,7 @@ function renderPosition(model: Timeline) {
   const duration = clock(seconds(model.frameCount, model.frameRate));
   byId('time').textContent =
     stamp + ' / ' + duration + (model.frameCount ? ' · F' + frame : '');
-  timeline.move(actual, target);
+  timeline.move(actual, target, playing && !target);
 }
 
 function preferred() {
@@ -312,7 +313,10 @@ function update() {
       renderState();
     })
     .finally(() => {
-      if (task?.abort === abort) task = null;
+      if (task?.abort !== abort) return;
+      task = null;
+      if (isPlaybackDisplay(display) && !display.node.paused)
+        prepareNextWindow(display.node);
     });
 }
 
@@ -374,6 +378,7 @@ function dispose(current: Display | null) {
 
 function commit(version: Version, frame: number, next: Display | null) {
   const previous = display;
+  const edit = shown?.revision && shown.revision !== version.revision;
   display = next;
   failedLookahead = null;
   shown = version;
@@ -390,7 +395,25 @@ function commit(version: Version, frame: number, next: Display | null) {
     next.node.dataset.end = String(next.media.end);
     delete next.node.dataset.staged;
   }
-  dispose(previous);
+  if (
+    edit &&
+    !playing &&
+    !recording &&
+    !reducedMotion.matches &&
+    previous?.node instanceof HTMLImageElement &&
+    next?.node instanceof HTMLImageElement
+  ) {
+    delete previous.node.dataset.generation;
+    void next.node
+      .animate([{ opacity: 0 }, { opacity: 1 }], {
+        duration: 160,
+        easing: 'ease-out',
+      })
+      .finished.then(
+        () => dispose(previous),
+        () => dispose(previous),
+      );
+  } else dispose(previous);
   renderState();
   acknowledgeDisplay(version);
 }
@@ -582,10 +605,9 @@ function prepareNextWindow(video: HTMLVideoElement) {
 async function loadNextWindow(current: Lookahead, waitForFullMs: number) {
   const { owner, version, frame } = current;
   const { frameRate } = version.timeline;
-  const signal = AbortSignal.any([
-    current.abort.signal,
-    AbortSignal.timeout(20_000),
-  ]);
+  // Keep an in-flight render when its owner reaches the join. Timing out
+  // here would make the fallback request render the same window again.
+  const signal = current.abort.signal;
   try {
     const next = await choosePlayback(version, frame, signal, waitForFullMs);
     if (signal.aborted || current !== lookahead) {
@@ -649,11 +671,7 @@ async function showPlayback(version: Version, signal: AbortSignal) {
   for (let attempt = 0; ; attempt++) {
     signal.throwIfAborted();
     const frame = targetFrame(version);
-    if (
-      attempt >= 2 ||
-      !display ||
-      (isPlaybackDisplay(display) && display.node.paused)
-    ) {
+    if (attempt >= 2 || !isPlaybackDisplay(display) || display.node.paused) {
       stopAtCurrentFrame();
       message = 'Buffering…';
       renderState();
@@ -763,6 +781,7 @@ function watchPlayback(video: HTMLVideoElement) {
       if (display?.node !== video) return;
       message = '';
       renderState();
+      prepareNextWindow(video);
     },
     options,
   );

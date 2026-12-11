@@ -171,7 +171,7 @@ export class TimelineView {
     this.candidate = candidate;
     this.layout = layoutTimeline(shown, candidate);
     this.media.retain(shown?.generation, candidate?.generation);
-    this.draw(accepted);
+    this.draw();
   }
 
   enqueue(before: Timeline, version: Version) {
@@ -180,7 +180,7 @@ export class TimelineView {
       node.toggleAttribute('data-motion-pending', this.motion?.hides(item));
   }
 
-  move(position: Position | null, target: Position | null) {
+  move(position: Position | null, target: Position | null, follow = false) {
     const moved =
       position?.frame !== this.position?.frame ||
       position?.rate !== this.position?.rate;
@@ -194,7 +194,19 @@ export class TimelineView {
     const label = this.measure().label;
     const x = (frame: number) =>
       label + seconds(frame, model.frameRate) * this.pxPerSecond;
-    if (!this.head.hidden) this.head.style.left = x(frame) + 'px';
+    if (!this.head.hidden) {
+      const head = x(frame);
+      this.head.style.left = head + 'px';
+      if (follow && this.pointer === null) {
+        const { clientWidth, scrollLeft } = this.viewport;
+        const visible = clientWidth - label;
+        const offset = head - scrollLeft - label;
+        // Leave room ahead of the playhead and redraw the virtualized clips
+        // once per page instead of on every video frame.
+        if (visible > 0 && (offset < 0 || offset > visible * 0.85))
+          this.viewport.scrollLeft = Math.max(0, head - label - visible * 0.2);
+      }
+    }
     if (!this.goal.hidden)
       this.goal.style.left = x(clamp(target, model)) + 'px';
     if (moved) this.markActive(frame);
@@ -267,8 +279,8 @@ export class TimelineView {
     }
   }
 
-  private draw(reset = false) {
-    if (reset || !this.layout) {
+  private draw() {
+    if (!this.layout) {
       for (const [id, row] of this.rows) this.removeRow(id, row);
       for (const marker of this.markers.values()) marker.remove();
       this.markers.clear();
