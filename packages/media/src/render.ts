@@ -1,3 +1,4 @@
+import { estimates } from './export-estimate.js';
 import {
   errorMessage,
   opaqueCanvasColor,
@@ -1407,6 +1408,15 @@ async function prepareTimeline(
     `:out_chroma_loc=${pictureColor.chromaLocation},setsar=1,${deliveryColorFilter}`;
   let picture = `[${compositor.canvas}]settb=1/${numerator},setpts=N*${denominator}`;
   let pictureFormat = png ? `${scale},setsar=1,format=rgb24` : toDeliveryColor;
+  const estimate =
+    mode === 'mp4' && options.onProgress
+      ? estimates.get(options.onProgress)
+      : undefined;
+  const costPlan = {
+    ...options,
+    encoder: encoder?.selected ?? options.encoder,
+  };
+  if (!pictureCache) estimate?.plan(costPlan, [], 1, geometry);
   let videoMap = '[video]';
   if (external && scratch) {
     await protectSourceFiles(options, existing, external.path);
@@ -1428,6 +1438,7 @@ async function prepareTimeline(
       : (await planCachedPicture(pictureCache)).filter(
           (range) => range.startFrame < endFrame && startFrame < range.endFrame,
         );
+    estimate?.plan(costPlan, planned, pictureWorkers, geometry);
     if (pictureVersion && encodedCache) {
       // Scheduling changes must not invalidate an existing encoded picture ID.
       const key = pictureVersionKey(
@@ -1451,6 +1462,8 @@ async function prepareTimeline(
           path: cached,
           status: 'reused',
         };
+        for (const range of planned)
+          estimate?.finish(range.startFrame, 'reused');
         prepared.pictureRanges = planned.map(({ startFrame, endFrame }) => ({
           startFrame,
           endFrame,
@@ -1483,6 +1496,7 @@ async function prepareTimeline(
         frameRate,
         options.signal,
         async (startFrame, endFrame, destination, signal) => {
+          estimate?.activate(startFrame);
           return withRenderScratch(
             options,
             '.opencut-picture-',
@@ -1525,6 +1539,7 @@ async function prepareTimeline(
           );
         },
         (range) => {
+          estimate?.finish(range.startFrame, range.status);
           if (options.pictureCache) persisted.push(range);
           const { startFrame, endFrame } = range;
           onCompositionRange?.({

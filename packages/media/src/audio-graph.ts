@@ -13,7 +13,7 @@ import type { AudioSampleWindow } from './native-kernels.js';
 
 type Rational = RenderTimeMapping['sourceIn'];
 
-interface RenderAudioFade {
+export interface RenderAudioFade {
   duration: Rational;
   from: number;
   to: number;

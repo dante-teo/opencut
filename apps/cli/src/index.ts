@@ -49,6 +49,7 @@ async function run(args: string[]) {
             }) + '\n'
           : `Retrying after verifying unchanged bytes in '${source.change.path}'.\n`,
       );
+      (await import('./render-progress.js')).restartProgress();
       return executeCommand(command, file, values);
     }
   };
@@ -184,6 +185,8 @@ async function executeCommand(
     }
     case 'batch':
       return (await import('./video-batch.js')).runBatch(...input);
+    case 'review audit':
+      return (await import('./audit.js')).runAudit(...input);
     case 'review export':
     case 'review notes':
       return (await import('./export-review.js')).runExportReview(

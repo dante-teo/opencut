@@ -18,7 +18,7 @@ import {
   withVideoDeliveryReport,
 } from '@opencut/core/video';
 import type { VideoProcessingProgress } from '@opencut/core/video';
-import { writeRenderProgress } from './render-progress.js';
+import { progressAttempt, writeRenderProgress } from './render-progress.js';
 import { withCommandCancellation } from './cancellation.js';
 import { commandUsage, type CommandOptions } from './commands.js';
 import { parseProcessingControls } from './recipe-options.js';
@@ -158,8 +158,18 @@ async function executeVideoCommand(
           recipeProcessing.push(event);
         if (command === 'render')
           process.stderr.write(
-            JSON.stringify({ event: 'progress', stage: 'recipe', ...event }) +
-              '\n',
+            JSON.stringify({
+              event: 'progress',
+              stage: 'recipe',
+              attempt: progressAttempt(),
+              overall: {
+                percent: null,
+                estimatedRemainingSeconds: null,
+                confidence: 'unknown',
+                reason: 'unbounded-stage',
+              },
+              ...event,
+            }) + '\n',
           );
       } else {
         const time =

@@ -36,7 +36,7 @@ export const exportSourceMappingSchema = z.strictObject({
 });
 export type ExportSourceMapping = z.infer<typeof exportSourceMappingSchema>;
 
-const reportSchema = z.object({
+export const dialogueReportSchema = z.object({
   outputFingerprint: fileFingerprintSchema,
   contactTimeline: contactTimelineSchema.optional(),
   revisionEvidence: revisionEvidenceSchema.optional(),
@@ -55,7 +55,7 @@ export async function readExportDialogueReport(
   const text = await ifPresent(
     readFile(reportPath, { encoding: 'utf8', signal }),
   );
-  const parsed = reportSchema.safeParse(text && parseJson(text));
+  const parsed = dialogueReportSchema.safeParse(text && parseJson(text));
   if (
     parsed.success &&
     matchesFingerprint(parsed.data.outputFingerprint, fingerprint)

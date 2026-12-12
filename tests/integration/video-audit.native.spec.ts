@@ -1,0 +1,439 @@
+import assert from 'node:assert/strict';
+import { spawnSync, spawn } from 'node:child_process';
+import { mkdir, writeFile, readFile, copyFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import { join } from 'node:path';
+import { fixtureDirectory, testDirectory } from '../fixture-paths.js';
+import { cliEntry } from './cli-entry.js';
+
+test('audit actual deliveries, reference timing, revision evidence and progress', async (t) => {
+  await mkdir(fixtureDirectory, { recursive: true });
+  const dir = await testDirectory(t, 'audit-');
+  const path = (s: string) => join(dir, s);
+  function run(args: string[], status = 0) {
+    const r = spawnSync(process.execPath, [cliEntry, ...args, '--json'], {
+      cwd: dir,
+      encoding: 'utf8',
+      timeout: 60000,
+    });
+    assert.equal(r.status, status, r.stderr + r.stdout);
+    return r;
+  }
+  function ff(...args: string[]) {
+    const r = spawnSync('ffmpeg', ['-v', 'error', ...args], {
+      cwd: dir,
+      encoding: 'utf8',
+    });
+    assert.equal(r.status, 0, r.stderr);
+  }
+  const generated = (src: string, file: string) =>
+    ff('-f', 'lavfi', '-i', src, file);
+  generated('testsrc2=size=320x180:rate=60:duration=3', 'shot.mp4');
+  generated('anoisesrc=r=44100:d=3:a=0.4:seed=123:color=pink', 'fx.wav');
+  generated('anoisesrc=r=48000:d=3:a=0.75:seed=12:color=pink', 'voice.wav');
+  const definition = (at: number) => ({
+    canvas: { width: 320, height: 180, frameRate: 60, durationFrames: 180 },
+    assets: {
+      shot: { kind: 'video', path: 'shot.mp4' },
+      voice: { kind: 'audio', path: 'voice.wav' },
+      fx: { kind: 'audio', path: 'fx.wav' },
+    },
+    tracks: [
+      {
+        type: 'video',
+        clips: [{ id: 'opening', asset: 'shot', at: 0, sourceOut: 180 }],
+      },
+      {
+        type: 'audio',
+        clips: [{ id: 'speech', asset: 'voice', at: 0, sourceOut: 180 }],
+      },
+      {
+        type: 'audio',
+        clips: [{ id: 'impact', asset: 'fx', at, sourceIn: 10, sourceOut: 40 }],
+      },
+    ],
+  });
+  async function render(name: string, project: object, ...args: string[]) {
+    const file = name + '.video.ts';
+    await writeFile(path(file), 'export default ' + JSON.stringify(project));
+    const r = run([
+      'render',
+      file,
+      '-o',
+      name + '.mp4',
+      '--encoder',
+      'software',
+      '--picture-cache',
+      'cache',
+      '--picture-workers',
+      '2',
+      ...args,
+    ]);
+    assert.equal(JSON.parse(r.stdout).width, 320);
+    const events = r.stderr
+      .trim()
+      .split('\n')
+      .map((s) => JSON.parse(s))
+      .filter((e) => e.event === 'progress');
+    for (const stage of ['composition', 'encoding', 'verification', 'ready'])
+      assert.ok(events.some((e) => e.stage === stage));
+    let prior = 0;
+    for (const e of events) {
+      const p = e.overall.percent;
+      if (p === null) {
+        assert.ok(e.overall.reason);
+        continue;
+      }
+      assert.ok(prior <= p && p <= 100);
+      prior = p;
+      assert.equal(p === 100, e.stage === 'ready');
+    }
+    return events.at(-1).overall;
+  }
+  const audit = (file: string, status = 0, ...args: string[]) =>
+    JSON.parse(run(['review', 'audit', file, ...args], status).stdout);
+  const cue = (a: ReturnType<typeof JSON.parse>) =>
+    a.findings.find((f: { clipId: string }) => f.clipId === 'impact');
+  const edit = ['--definition', 'mix.video.ts'];
+  assert.equal((await render('mix', definition(45))).reusedRanges, 0);
+  const clean = audit('mix.mp4', 0, ...edit, '--strict');
+  assert.equal(clean.status, 'pass');
+  assert.equal(clean.evidence.definition, 'verified');
+  assert.equal(clean.coverage.verifiedCues, 2);
+  assert.equal(cue(clean).initialMatch.confidence, 'low');
+  assert.equal(cue(clean).secondaryMatch.confidence, 'high');
+  assert.equal(cue(clean).offsetSamples, 0);
+  for (const [name, at] of [
+    ['late', 48],
+    ['early', 42],
+  ] as const) {
+    assert.equal((await render(name, definition(at))).reusedRanges, 1);
+    const shifted = audit(name + '.mp4', 1, ...edit);
+    assert.equal(shifted.evidence.definition, 'mismatched');
+    assert.equal(cue(shifted).secondaryMatch.confidence, 'high');
+    assert.equal(cue(shifted).offsetMilliseconds, ((at - 45) * 1000) / 60);
+    assert.equal(cue(shifted).reason, name);
+  }
+  // Whole-file references need search space on both sides of zero.
+  generated('sine=f=1000:r=48000:d=1', 'periodic.wav');
+  for (const [source, expected] of [
+    ['periodic.wav', 'inconclusive'],
+    ['voice.wav', 'fail'],
+  ] as const) {
+    const project = definition(45);
+    project.canvas.durationFrames = 60;
+    project.assets.voice.path = source;
+    project.tracks = project.tracks.slice(1, 2);
+    project.tracks[0]!.clips[0]!.sourceOut = 60;
+    await writeFile(
+      path(source + '.video.ts'),
+      'export default ' + JSON.stringify(project),
+    );
+    ff(
+      '-i',
+      'shot.mp4',
+      '-i',
+      source,
+      '-af',
+      'adelay=50:all=1,atrim=duration=1',
+      '-t',
+      '1',
+      '-c:v',
+      'copy',
+      '-c:a',
+      'aac',
+      source + '.mp4',
+    );
+    const report = audit(
+      source + '.mp4',
+      expected === 'fail' ? 1 : 0,
+      '--definition',
+      source + '.video.ts',
+    );
+    const speech = report.findings.find(
+      (f: { clipId: string }) => f.clipId === 'speech',
+    );
+    assert.equal(speech.status, expected);
+    assert.equal(speech.offsetSamples, expected === 'fail' ? 2400 : null);
+  }
+  const excerpt = definition(45);
+  Object.assign(excerpt.tracks[1]!, { id: 'alternative', audioRole: 'music' });
+  Object.assign(excerpt.tracks[2]!, { id: 'chosen', audioRole: 'music' });
+  Object.assign(excerpt, {
+    musicComparison: {
+      selected: 'chosen',
+      candidates: [{ trackId: 'chosen' }, { trackId: 'alternative' }],
+    },
+  });
+  await writeFile(
+    path('excerpt.video.ts'),
+    'export default ' + JSON.stringify(excerpt),
+  );
+  ff('-i', 'shot.mp4', '-t', '1', '-an', '-c:v', 'copy', 'silent.mp4');
+  for (const [projectStartFrame, exit] of [
+    [75, 0],
+    [60, 1],
+  ] as const) {
+    await writeFile(
+      path('mapping.json'),
+      JSON.stringify({
+        clipId: 'opening',
+        projectStartFrame,
+        deliveryStartFrame: 0,
+      }),
+    );
+    const report = audit(
+      'silent.mp4',
+      exit,
+      '--definition',
+      'excerpt.video.ts',
+      '--source-mapping',
+      'mapping.json',
+    );
+    assert.equal(report.evidence.definition, 'unverified');
+    assert.equal(report.coverage.audioCues, exit);
+    assert.equal(
+      report.findings.find((f: { check: string }) => f.check === 'audio-stream')
+        .status,
+      exit ? 'fail' : 'warning',
+    );
+  }
+  const bus = definition(45);
+  Object.assign(bus.tracks[2]!, {
+    audioBus: { id: 'pair', effects: [{ type: 'limiter', ceiling: -12 }] },
+  });
+  await render('bus', bus);
+  const unsupported = cue(audit('bus.mp4', 0, '--definition', 'bus.video.ts'));
+  assert.equal(unsupported.status, 'skipped');
+  assert.equal(unsupported.reason, 'shared-processing');
+  const cut = definition(45);
+  cut.tracks[0]!.clips = [
+    { id: 'opening', asset: 'shot', at: 0, sourceOut: 90 },
+    { id: 'outro', asset: 'shot', at: 90, sourceOut: 90 },
+  ];
+  Object.assign(cut, { markers: [{ id: 'land', name: 'Landing', frame: 45 }] });
+  await render('cut', cut);
+  await writeFile(
+    path('marker.json'),
+    JSON.stringify({
+      visualEvents: [{ clipId: 'impact', markerId: 'land', name: 'hit' }],
+    }),
+  );
+  const editorial = audit(
+    'cut.mp4',
+    0,
+    '--definition',
+    'cut.video.ts',
+    '--audit-options',
+    'marker.json',
+  );
+  assert.ok(
+    editorial.findings.some(
+      (f: { reason: string }) => f.reason === 'editorial-boundary',
+    ),
+  );
+  assert.ok(
+    editorial.findings.some(
+      (f: { observedInImage: boolean; status: string }) =>
+        f.observedInImage === false && f.status === 'pass',
+    ),
+  );
+  ff(
+    '-i',
+    'mix.mp4',
+    '-vf',
+    'trim=end_frame=132,tpad=stop_mode=clone:stop=48',
+    '-c:a',
+    'copy',
+    'hold.mp4',
+  );
+  const hold = audit('hold.mp4', 0, ...edit);
+  assert.ok(
+    hold.findings.some(
+      (f: { reason: string }) => f.reason === 'possible-freeze',
+    ),
+  );
+  const short = definition(45);
+  short.canvas.durationFrames = 90;
+  for (const track of short.tracks)
+    for (const c of track.clips) c.sourceOut = Math.min(c.sourceOut, 90);
+  await render('segment', short);
+  assert.equal(
+    audit(
+      'mix.mp4',
+      1,
+      '--strict',
+      '--render-report',
+      'segment.mp4.render.json',
+    ).evidence.renderReport,
+    'mismatched',
+  );
+  const repeated = definition(45);
+  repeated.tracks[2]!.clips = [
+    { id: 'impact', asset: 'fx', at: 45, sourceIn: 10, sourceOut: 13 },
+    { id: 'echo', asset: 'fx', at: 50, sourceIn: 10, sourceOut: 13 },
+  ];
+  await render('repeat', repeated);
+  assert.equal(
+    cue(audit('repeat.mp4', 0, '--definition', 'repeat.video.ts')).reason,
+    'repeated-reference',
+  );
+  const music = definition(45);
+  Object.assign(music.tracks[1]!, { audioRole: 'music' });
+  Object.assign(music.tracks[2]!.clips[0]!, { sourceOut: 15 });
+  await render('music', music);
+  const transient = audit('music.mp4', 0, '--definition', 'music.video.ts');
+  assert.equal(cue(transient).status, 'pass');
+  assert.equal(transient.coverage.musicCues, 1);
+  const quiet = definition(45);
+  Object.assign(quiet.tracks[2]!.clips[0]!, { volume: 0.001 });
+  await render('quiet', quiet);
+  assert.equal(
+    cue(audit('quiet.mp4', 0, '--definition', 'quiet.video.ts')).status,
+    'inconclusive',
+  );
+  const retry = path('retry.video.ts');
+  await writeFile(
+    retry,
+    `import {utimesSync,existsSync,writeFileSync} from 'node:fs';
+  if(!existsSync("attempted")){writeFileSync("attempted","");utimesSync(new URL(import.meta.url),1,1)}
+  export default ${JSON.stringify(definition(45))}`,
+  );
+  const retried = run([
+    'render',
+    'retry.video.ts',
+    '-o',
+    'retry.mp4',
+    '--retry-source-change',
+  ]);
+  assert.match(retried.stderr, /"source-change-retry"/);
+  assert.match(retried.stderr, /"stage":"ready".*"attempt":2/);
+  const failure = run(['render', 'retry.video.ts', '-o', 'retry.mp4'], 1);
+  assert.doesNotMatch(failure.stderr, /"stage":"ready"/);
+  const missing = definition(45);
+  missing.tracks.pop();
+  await render('missing', missing);
+  assert.equal(cue(audit('missing.mp4', 0, ...edit)).status, 'inconclusive');
+  const fractional = {
+    ...definition(45),
+    canvas: {
+      width: 320,
+      height: 180,
+      durationFrames: 175,
+      frameRate: { numerator: 60000, denominator: 1001 },
+    },
+  };
+  fractional.tracks.shift();
+  fractional.tracks.shift();
+  Object.assign(fractional.tracks[0]!.clips[0]!, {
+    speed: { numerator: 2, denominator: 1 },
+  });
+  await render('speed', fractional);
+  assert.equal(
+    cue(audit('speed.mp4', 0, '--definition', 'speed.video.ts')).offsetSamples,
+    0,
+  );
+  await copyFile(path('mix.mp4'), path('external.mp4'));
+  assert.equal(audit('external.mp4').evidence.renderReport, 'unavailable');
+  const stale = audit(
+    'external.mp4',
+    1,
+    '--strict',
+    '--render-report',
+    'late.mp4.render.json',
+  );
+  assert.equal(stale.evidence.renderReport, 'mismatched');
+  await writeFile(
+    path('options.json'),
+    JSON.stringify({
+      visualEvents: [{ clipId: 'impact', frame: 48, name: 'hit' }],
+      intentional: [{ startFrame: 110, endFrame: 116, reason: 'outro' }],
+    }),
+  );
+  ff(
+    '-i',
+    'external.mp4',
+    '-vf',
+    "drawbox=color=black:t=fill:enable='between(n,90,95)',drawbox=color=white:t=fill:enable='between(n,110,115)'",
+    '-c:a',
+    'copy',
+    'damaged.mp4',
+  );
+  const damaged = audit(
+    'damaged.mp4',
+    1,
+    ...edit,
+    '--audit-options',
+    'options.json',
+    '--strict',
+    '--boundaries',
+    '30,90',
+    '--output',
+    'review',
+  );
+  assert.ok(
+    damaged.findings.some((f: { reason: string }) => f.reason === 'near-black'),
+  );
+  assert.ok(
+    damaged.findings.some(
+      (f: { reason: string }) => f.reason === 'declared-intentional',
+    ),
+  );
+  assert.ok(
+    damaged.findings.some(
+      (f: { reason: string }) => f.reason === 'uniform-at-seam',
+    ),
+  );
+  assert.ok(
+    damaged.findings.some(
+      (f: { reason: string }) => f.reason === 'schedule-comparison',
+    ),
+  );
+  assert.equal(damaged.coverage.segmentBoundaries, 2);
+  assert.ok(
+    JSON.parse(await readFile(path('review/marks.json'), 'utf8')).length,
+  );
+  ff(
+    '-i',
+    'shot.mp4',
+    '-vf',
+    "select='not(between(n,40,50))'",
+    '-fps_mode',
+    'vfr',
+    'vfr.mp4',
+  );
+  assert.ok(
+    audit('vfr.mp4').findings.some(
+      (f: { reason: string }) => f.reason === 'possible-gap',
+    ),
+  );
+  await writeFile(path('broken.mp4'), 'not a movie');
+  assert.equal(run(['review', 'audit', 'broken.mp4'], 1).stdout, '');
+  assert.equal(
+    run(['review', 'audit', 'external.mp4', '--boundaries', '0'], 2).stdout,
+    '',
+  );
+  await writeFile(
+    path('missing.video.ts'),
+    'export default ' +
+      JSON.stringify(definition(45)).replace('fx.wav', 'gone.wav'),
+  );
+  const unavailable = audit(
+    'external.mp4',
+    0,
+    '--definition',
+    'missing.video.ts',
+  );
+  assert.equal(unavailable.evidence.definition, 'unavailable');
+  assert.equal(unavailable.summary.inconclusive, 1);
+  const child = spawn(
+    process.execPath,
+    [cliEntry, 'review', 'audit', 'mix.mp4', '--json'],
+    { cwd: dir },
+  );
+  let stdout = '';
+  child.stdout.on('data', (chunk) => (stdout += chunk));
+  child.stderr.once('data', () => child.kill('SIGINT'));
+  assert.equal(await new Promise((resolve) => child.on('close', resolve)), 130);
+  assert.equal(stdout, '');
+});

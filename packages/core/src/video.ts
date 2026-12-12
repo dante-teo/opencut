@@ -69,3 +69,4 @@ export {
   resolveBeautyReview,
 } from './beauty-render.js';
 export { beautyReports } from './video-recipe.js';
+export * from './video-audit.js';

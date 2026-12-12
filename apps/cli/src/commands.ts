@@ -70,6 +70,8 @@ const optionTypes = {
   ]),
   ...stringOptions(['render-report', 'against', 'boundaries']),
   'render-report-dir': { type: 'string', multiple: true },
+  strict: { type: 'boolean' },
+  ...stringOptions(['audit-options']),
   'require-visual': { type: 'boolean' },
   ...stringOptions([
     'luma-tolerance',
@@ -130,6 +132,10 @@ function command(args: string, additionalOptions: readonly string[] = []) {
 }
 
 const commands = {
+  'review audit': command(
+    `<export.mp4> [--definition <definition.video.ts> [--source-mapping <mapping.json>] ${params}] [--render-report <report.json>] [--boundaries <n,n>] [--audit-options <checks.json>] [--strict] [--output <new-directory>]`,
+    [...mixOptions, ...processingOptions],
+  ),
   'review export': command(
     `<export.mp4> --output <new-directory> [--marks <marks.json>] [--render-report <report.json>] [--definition <definition.video.ts> [--source-mapping <mapping.json>] ${params}]`,
     [...mixOptions, ...processingOptions],
@@ -268,6 +274,7 @@ const commands = {
 
 export type Command = keyof typeof commands;
 const readOnlyCacheCommands = new Set<Command>([
+  'review audit',
   'inspect dependencies',
   'build inspect',
   'render plan',

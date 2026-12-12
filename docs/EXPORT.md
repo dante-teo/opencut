@@ -79,7 +79,18 @@ when no frames move through the pipeline for ten minutes. See
 for the signals to check. The CLI reports **Ready** after verification and
 publication.
 
-After export, [`verify export`](CLI.md#post-export-verification) compares the
+For automation, read [whole-export estimates](CLI.md#whole-export-estimates)
+from stderr with `--json`. A temporary encode can reach 100% while a
+picture revision still has ranges to verify. Track `overall.percent` within
+one `attempt` and check the final process exit status before using the MP4.
+
+Run `opencut review audit final.mp4 --definition edit.video.ts --json`
+to check the delivered frames, joins and audio timing. Use the same
+parameters and music selection as the render. Inspect `coverage` and
+`evidence` before trusting a timing result. To watch flagged windows,
+[turn audit findings into review marks](REVIEW.md#audit-a-delivery-and-retest-a-finding).
+
+With an approved reference, [`verify export`](CLI.md#post-export-verification) compares the
 MP4 with an approved preview by timecode, including when their frame rates
 differ. It checks the full delivery frame clock and compares selected frame
 pairs. Add `--scan-picture all` to flag black or static spans even when the

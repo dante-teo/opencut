@@ -354,6 +354,27 @@ test('HEVC revision moves a closed packet range past a 1.8 second insert', async
       0,
       result.error?.message || result.stderr || result.stdout,
     );
+    if (args.includes('--picture-from') && !args.includes('--preflight')) {
+      const events = result.stderr
+        .split('\n')
+        .filter((line) => line.startsWith('{'))
+        .map((line) => JSON.parse(line))
+        .filter((e) => e.event === 'progress');
+      assert.equal(events.filter((e) => e.stage === 'ready').length, 1);
+      assert.equal(events.at(-1).stage, 'ready');
+      assert.equal(events.at(-1).overall.percent, 100);
+      assert.equal(
+        events.at(-1).overall.completedRanges,
+        JSON.parse(result.stdout).pictureRanges.length,
+      );
+      let prior = 0;
+      for (const e of events.slice(0, -1)) {
+        const percent = e.overall.percent;
+        if (percent === null) continue;
+        assert.ok(percent >= prior && percent < 100);
+        prior = percent;
+      }
+    }
     return JSON.parse(result.stdout);
   };
   const edit = path('edit.video.ts');
@@ -513,8 +534,13 @@ test('a changed picture revision stage cannot be published after verification', 
     'eligible',
     preflight.report.reasons.join('\n'),
   );
+  const stages: string[] = [];
   await assert.rejects(
     renderPictureRevision(video, output, revisionEvidence, preflight, {
+      onProgress(event) {
+        stages.push(event.stage!);
+        assert.notEqual(event.overall?.percent, 100);
+      },
       async publishOutput(_result, commit) {
         const scratch = (await readdir(scratchRoot)).find((name) =>
           name.startsWith('opencut-picture-revision-'),
@@ -532,6 +558,8 @@ test('a changed picture revision stage cannot be published after verification', 
       message: /changed during staged revision verification/,
     },
   );
+  assert.ok(stages.includes('encoding'));
+  assert.ok(!stages.includes('ready'));
   await assert.rejects(readFile(output), { code: 'ENOENT' });
 });
 

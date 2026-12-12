@@ -52,7 +52,7 @@ export * from './graphics.js';
 
 export type { RenderEncoderReport } from './render-encoder.js';
 export { EncoderProbeError, RenderEncoderProbe } from './render-encoder.js';
-export { withExportProgress } from './render-progress.js';
+export { withExportProgress, revisionProgress } from './render-progress.js';
 export type { RenderProgress } from './render-progress.js';
 export * from './contact-sheet.js';
 export { readMp4FrameIndex } from './media-frame-index.js';
@@ -109,3 +109,5 @@ export * from './file-status.js';
 export * from './output-scratch.js';
 export { readBoundedFile, readFilePrefix } from './bounded-file.js';
 export { inspectMediaWindow } from './media-window.js';
+export { auditPicture, pictureDefaults } from './audit-picture.js';
+export { auditAudio } from './audit-audio.js';

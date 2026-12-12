@@ -7,6 +7,27 @@
 5. Rank defects by viewer impact. Keep a short record of output time, expected result, evidence, smallest change and retest. Repair the definition, render a new version, recheck the failed range and both neighbors. Recalculate later marks after duration changes. Reuse approved picture for audio-only revisions when eligible. Stop when the checks pass or a repeated failure needs new evidence. Report unresolved issues with timecodes.
 6. Probe the delivery. If an approved reference exists, use `opencut verify export final.mp4 --against approved.mp4 --render-report final.mp4.render.json --output verification --json`. Read status and open flagged pairs. Verify the final file after any last change. Report actual dimensions, cadence, duration and review limits. Keep originals, decisions and reusable sidecars. Avoid saving redundant extracts or removing user files.
 
+## Audit a delivery and retest a finding
+
+```sh
+opencut review audit final.mp4 --definition edit.video.ts --output audit --json
+jq '.findings[] | select(.status != "pass") | {id,reason,reviewWindow}' audit/index.json
+opencut review export final.mp4 --marks audit/marks.json --output watch
+opencut preview contact-sheet final.mp4 --frames 599,600,601 --output join.png
+```
+
+Use the actual flagged frames for the sheet. Open the player, watch the
+window and listen before changing the edit. For a weak sound match, compare
+both correlation attempts and check for identical neighboring sounds.
+A repeating tone can match at several delays. If timing is inconclusive,
+listen for a distinct onset before moving the cue. For a silent excerpt,
+check the source mapping and selected music before diagnosing missing audio.
+Record notes in the player. After an authorized correction, render to a
+new path, audit it against the revised definition and compare cue IDs,
+offsets and evidence. A missing or skipped cue needs investigation even
+if the old warning disappeared. See [delivery audit](CLI.md#delivery-audit)
+for thresholds, external boundaries, marker declarations and strict mode.
+
 ## Prepare a cut for someone to watch
 
 Run this from the project directory and keep the process running.

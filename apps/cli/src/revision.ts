@@ -33,7 +33,7 @@ import {
 import { findRenderDiskBudgetError, findSourceChange } from '@opencut/media';
 import { nativeKernels } from '@opencut/media/native-kernels';
 import type { RenderProgress } from '@opencut/media';
-import { writeRenderProgress } from './render-progress.js';
+import { writeRenderProgress, restartProgress } from './render-progress.js';
 import { withCommandCancellation } from './cancellation.js';
 import { commandUsage, mixOptions, type CommandOptions } from './commands.js';
 import { readJsonArgument, readParams } from './json-argument.js';
@@ -874,6 +874,7 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
                 findSourceChange(error)
               )
                 throw error;
+              restartProgress();
               reasons = [
                 error instanceof Error ? error.message : String(error),
               ];

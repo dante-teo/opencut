@@ -102,7 +102,7 @@ export default defineVideo({
 - **一次剪辑，批量交付。** 给视频定义加上参数，从同一份源码批量渲染横版、竖版和方形视频。
   [批量渲染](CLI.md#batch-rendering)
 - **逐帧检查关键画面。** 导出指定帧，或把切点和字幕前后的画面汇总成一张缩略图总览。混合对白和配乐，再交付 MP4 和 SRT 字幕。
-  [帧缩略图总览](CLI.md#frame-targeted-contact-sheets) · [对白混音](AUDIO_MIX.md) · [导出指南](EXPORT.md)
+  [帧缩略图总览](CLI.md#frame-targeted-contact-sheets) · [对白混音](AUDIO_MIX.md) · [导出指南](EXPORT.md) · [导出进度](CLI.md#whole-export-estimates) · [成片检查](CLI.md#delivery-audit)
 
 ## 和编程助手一起剪
 

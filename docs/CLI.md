@@ -12,6 +12,7 @@ opencut timeline inspect edit.video.ts --frame 60 --json
 opencut preview edit.video.ts --watch --ui
 opencut preview frame edit.video.ts --frame 60 --output review.png
 opencut render edit.video.ts --output final.mp4
+opencut review audit final.mp4 --definition edit.video.ts --json
 opencut subtitles export edit.video.ts --output captions.srt
 ```
 
@@ -89,6 +90,60 @@ Composition events can include a `range` on the project frame grid. Its
 `startFrame` and exclusive `endFrame` identify the cache range, and its
 `processedFrames` counts work within that range. The event's top-level
 `processedFrames` counts only frames in the selected clip during preview.
+
+### Whole-export estimates
+
+```sh
+render_status=0
+opencut render edit.video.ts -o final.mp4 --picture-cache .picture \
+  --picture-workers 2 --retry-source-change --json >result.json 2>events.jsonl || render_status=$?
+jq -Rc 'fromjson? | objects | select(.event=="progress") | {attempt,stage,idleSeconds,overall}' events.jsonl
+test "$render_status" -eq 0 || exit "$render_status"
+```
+
+This script saves the render exit status before running `jq`. The filter skips non-JSON
+diagnostics on stderr. Check the final result in `result.json`. A stage can reach
+100% while other work remains. Only `ready` reports `overall.percent: 100`
+after publication. Compare determinate percentages within one `attempt`.
+A verified source-change retry starts a new attempt with fresh observations.
+For `--picture-from`, each temporary encode contributes to its own segment.
+A range completes after packet checks, and the revision emits one `ready`
+after publishing the final file. If a running revision falls back to a
+full render, the attempt number increases.
+Preparation, recipes and other unbounded work can report null progress.
+
+The estimate weights planned picture spans, layer density, pixels, animated
+capture vs still graphics, audio mastering and encoder cost. It reserves
+3% for preparation and 3% for finishing. These weights are heuristics.
+Direct composition, live mixing and encoding share a pass. Capture and its
+intermediate writer share credit. Browser work retains its serial cost
+even with parallel picture workers. The first uncached browser capture
+starts fresh throughput sampling. Later clips share that browser estimate
+at low confidence until a change in speed warrants recalibration.
+Throughput comes from elapsed wall
+time across workers. Verified cache hits add work credit without inflating
+the observed rate. Stage changes between picture, audio, encoding and
+verification reset the rate. Historical timing is not required.
+
+- `overall.estimatedRemainingSeconds` uses smoothed throughput and includes
+  an allowance for verification. Null means no usable estimate. Confidence
+  starts at `unknown`, becomes `low` after two samples at least 200 ms apart,
+  then `medium` and `high` at four and eight stable encoding samples.
+  This is a heuristic, not a probability. Early cross-stage projections can
+  change substantially. A browser capture can contain React and Three.js.
+  `bottleneckEvidence: "inferred"` names the active operation without
+  diagnosing the device.
+- Reasons include `unbounded-stage`, `unobserved-renderer`,
+  `insufficient-samples`, `unstable-throughput`, `waiting-for-dependency`
+  and `stalled-progress`. Heartbeats keep the last estimate fixed, withdraw
+  it after 10 idle seconds and flag `suspectedStall` at 30. Check the logs
+  and existing timeouts before intervening.
+- `completedRanges` includes `reusedRanges` once. `remainingRanges` includes
+  `activeRanges`. `plannedWorkers` is the scheduling ceiling. Only
+  `persistentRanges: true` describes a persistent cache. Future attempts
+  still verify entries. No range plan means null counts. Invalidations are
+  unavailable when a miss cannot be distinguished from a corrupt entry.
+
 Automation can follow the `stage` field in JSON progress lines on stderr.
 Stderr can also contain diagnostics. Cancellation emits
 `{"event":"render-status","status":"cancelled"}` and exits with status 130 for
@@ -566,6 +621,132 @@ previous report if the MP4 commit fails. If the process is forcibly stopped
 during publication, check the pair with
 [`inspect dependencies --render-report`](#read-only-dependency-inventory)
 before reusing it. A mismatched pair is reported as an unverified export.
+
+## Delivery audit
+
+```sh
+opencut review audit final.mp4 --json
+opencut review audit final.mp4 --definition edit.video.ts \
+  --render-report final.mp4.render.json --strict --json
+opencut review audit assembled.mp4 --definition edit.video.ts --params job.json \
+  --boundaries 600,1200 --audit-options checks.json --output audit --json
+opencut review export assembled.mp4 --marks audit/marks.json --output playback
+opencut preview contact-sheet assembled.mp4 --frames 599,600,601 --output seam.png
+```
+
+The MP4 is read-only. File-only runs inspect the actual streams and
+presentation clock. OpenCut discovers the adjacent `.render.json`. A report
+must match the file fingerprint and decoded frame count before contributing
+properties, ranges or timeline evidence. A segment sidecar cannot establish
+master provenance. Supply the trusted definition explicitly to resolve
+clips and check source-dependent revision keys. Pass the original parameters,
+music selection and mix controls. Compilation may prepare required recipes.
+No full picture render runs. A missing asset can prevent the whole
+definition from resolving. Check the revision diagnostic and remaining
+file-level results.
+
+`evidence` separates the report, definition, resolved timeline and assets.
+`verified` denotes matching evidence for that item. For a definition this
+means equality of the resolved revision description, including dependencies,
+rather than source text equality. `mismatched` means incompatible evidence,
+`unverified` means a comparison without a proven revision, and `unavailable`
+means no usable input. Treat offsets against an unverified or mismatched
+definition as relative to that candidate. For an excerpt, use the existing
+`--source-mapping` JSON with `clipId`, `projectStartFrame` and
+`deliveryStartFrame`. This anchors a single continuous time shift for all
+tracks. It does not verify an assembled revision.
+
+All frame intervals are zero-based and end-exclusive. Boundary numbers
+identify the first frame after a join. All fields in `checks.json` are
+optional. For example,
+
+```json
+{
+  "black": 5,
+  "white": 250,
+  "deviation": 2,
+  "duplicate": 0.25,
+  "freezeSeconds": 0.5,
+  "cut": 35,
+  "toleranceMs": 2,
+  "maxSamplePeakDbfs": 0,
+  "intentional": [{ "startFrame": 0, "endFrame": 12, "reason": "fade in" }],
+  "visualEvents": [
+    { "clipId": "bounce", "frame": 600, "name": "landing" },
+    { "clipId": "click", "markerId": "button", "name": "press" }
+  ]
+}
+```
+
+- A native decoded frame index preserves timestamps and VFR durations.
+  One additional streaming FFmpeg pass measures all visual checks together
+  at 96×54 grayscale. Black and white use mean luminance on 0–255,
+  uniformity uses standard deviation, and repeats use consecutive mean
+  absolute differences. Three-frame runs or holds reaching the time
+  threshold are flagged. VFR pacing changes, fades and minimalist graphics
+  can generate warnings. Declared intentional spans and inferred static
+  holds are marked skipped. Small moving details can disappear at this scale.
+- The scan compares both sides of picture ranges, clip edges, transitions
+  and supplied joins. A jump must exceed both the cut threshold and three
+  times neighboring changes to be flagged as an isolated picture jump.
+  Editorial edges permit hard cuts. Blank frames, possible duplicates,
+  clock issues and single-sample mono steps above 0.5 deserve inspection.
+  These checks cannot establish arbitrary shot order or semantic correctness.
+- FFmpeg decodes audio once to temporary presentation-aligned mono float
+  samples (about 192 kB/s at 48 kHz). Before downmixing, it measures
+  integrated LUFS, sample peak in dBFS and silence below −60 dB for 300 ms.
+  If audio is missing, only audible clips intersecting the delivery
+  window after music selection can turn that warning into a failure.
+  No true peak claim is made. End drift allows the larger of one frame or
+  1024 samples plus 1 ms. Check both decoded and stream durations.
+- For each eligible occurrence, the renderer’s audio graph reconstructs
+  up to the first four seconds with trims, speed, gain, fades and resampling.
+  The native FFT matcher searches ±150 ms. It requires RMS of at least
+  0.001, correlation ≥0.72 and a lead of ≥0.08 over competing peaks outside
+  the smaller of 2 ms and the configured tolerance. Near delivery edges,
+  the reference moves inward to leave room to search in both directions.
+  `referenceOffsetSamples` records the trim. Offsets still refer to cue
+  onset. Insufficient search margin gives an inconclusive result.
+  Positive offsets are late. The fractional frame offset uses
+  the average delivery rate. Frame indices use nearest presentation times.
+  A weak match can trigger local subtraction of other known clips, excluding
+  the target ID and path. Inspect `initialMatch` and `secondaryMatch`.
+  Nearby repeated references and ambiguous peaks remain inconclusive.
+  Muted, out-of-window, sub-10 ms, shared tempo runs and processed bus
+  clips can be skipped. Mastering and lossy audio can obscure a real cue.
+  Roles come from authored tracks. Untagged cues count as other.
+- Visual events compare scheduled audio with a delivery frame or project
+  marker. `observedInImage: false` means the declared action still needs
+  viewing. Listen for speech, masking and subjective mix quality.
+- The native index has a 32 MiB response limit. The report limits picture
+  spans and pacing details to 4096 each and reports omissions. Optional
+  `--output` publishes a new directory with `index.json` and up to 100
+  review marks, prioritizing failures. No media copies are created by audit.
+
+### Audit automation
+
+Read `auditVersion: 1`, `status`, `summary`, `coverage`, `evidence` and
+`findings` from stdout. Progress uses stderr `audit-progress` records.
+A file-only pass covers available media checks. Check `verifiedCues`
+and `eligibleCues` before claiming a timeline match. Status priority is
+fail, warning, inconclusive (including skipped checks), then pass.
+
+| Outcome                                                                 | Normal exit | Strict exit |
+| ----------------------------------------------------------------------- | ----------: | ----------: |
+| Completed pass                                                          |           0 |           0 |
+| Warning or insufficient evidence, including report or revision mismatch |           0 |           1 |
+| Confirmed check failure                                                 |           1 |           1 |
+| Invalid arguments                                                       |           2 |           2 |
+| Operational failure, source change, missing tool or unreadable media    |           1 |           1 |
+| SIGINT / SIGTERM                                                        |   130 / 143 |   130 / 143 |
+
+A completed audit has a report on stdout even on exit 1. Without a report,
+read stderr's error code, such as `INVALID_ARGUMENTS`, `MISSING_DEPENDENCY`,
+`SOURCE_CHANGED` or `INVALID_PRESENTATION_CLOCK`. A decoder failure can
+prevent indexing entirely. Never treat partial coverage as a pass.
+
+See [recorded progress, clean and damaged audits, and verification results](DELIVERY-AUDIT-RESULTS.md)
+for examples from synthetic exports.
 
 ## Post-export verification
 

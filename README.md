@@ -117,11 +117,11 @@ The CLI and SDK use the same timeline evaluator and renderer.
   [Graphics guide](docs/GRAPHICS.md#animejs-motion-graphics)
 - **Render a whole set of deliverables.** Parameterize a definition and batch
   render landscape, portrait, and square videos from the same source.
-  [Batch rendering](docs/CLI.md#batch-rendering)
+  [Batch rendering](docs/CLI.md#batch-rendering) · [Export progress](docs/CLI.md#whole-export-estimates)
 - **Review the frames that matter.** Export a specific frame or build a contact
   sheet around cuts and captions. Mix dialogue and music, then deliver an MP4
   and an SRT.
-  [Contact sheets](docs/CLI.md#frame-targeted-contact-sheets) · [Dialogue mix](docs/AUDIO_MIX.md) · [Export guide](docs/EXPORT.md)
+  [Contact sheets](docs/CLI.md#frame-targeted-contact-sheets) · [Dialogue mix](docs/AUDIO_MIX.md) · [Export guide](docs/EXPORT.md) · [Delivery audit](docs/CLI.md#delivery-audit)
 
 ## Edit with a coding agent
 

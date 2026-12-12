@@ -1,7 +1,9 @@
+import { estimates, ExportEstimate } from './export-estimate.js';
 import { performance } from 'node:perf_hooks';
 import { MediaError } from './process.js';
 
 export interface RenderProgress {
+  overall?: ReturnType<ExportEstimate['observe']>;
   event: 'progress';
   phase: 'rendering' | 'verifying';
   stage?:
@@ -61,6 +63,47 @@ export function renderCompositionProgress(
   };
 }
 
+/** Keep temporary files on their own stage clocks. Only the delivery
+ * observer may announce publication or complete a revision range. */
+export function revisionProgress(
+  report: ProgressReporter | undefined,
+  segments: Parameters<ExportEstimate['planRevision']>[0],
+  count: number,
+) {
+  if (!report) return;
+  const estimate = estimates.get(report)!;
+  estimate.planRevision(segments);
+  const composition = renderProgress(count, report, { stage: 'composition' });
+  const verification = renderProgress(count, report, {
+    stage: 'verification',
+    indeterminate: true,
+  });
+  return {
+    child(event: RenderProgress) {
+      if (event.stage !== 'ready' && !event.heartbeat) report(event);
+    },
+    start(start: number) {
+      estimate.startSegment(start);
+      composition.update(start);
+    },
+    finish(segment: (typeof segments)[number]) {
+      estimate.finish(
+        segment.startFrame,
+        segment.action === 'copy' ? 'reused' : 'rendered',
+      );
+      composition.update(segment.endFrame);
+    },
+    mux: () =>
+      renderProgress(count, report, {
+        stage: 'muxing',
+        indeterminate: true,
+      }).start(),
+    verifying: verification.verifying,
+    ready: () =>
+      renderProgress(count, report, { stage: 'ready' }).update(count),
+  };
+}
+
 /** Use the outermost render entry point's clock through every nested stage. */
 export async function withExportProgress<T>(
   onProgress: ProgressReporter | undefined,
@@ -72,6 +115,7 @@ export async function withExportProgress<T>(
 ) {
   if (!onProgress || trackedCallbacks.has(onProgress))
     return run(onProgress, signal);
+  const estimate = new ExportEstimate();
   const notify = onProgress;
   const controller = new AbortController();
   const active = signal
@@ -87,6 +131,11 @@ export async function withExportProgress<T>(
     try {
       notify({
         ...event,
+        overall: estimate.observe(
+          event,
+          (now - started) / 1000,
+          (now - lastVisible) / 1000,
+        ),
         exportElapsedSeconds: (now - started) / 1000,
         idleSeconds: (now - lastVisible) / 1000,
       });
@@ -136,6 +185,7 @@ export async function withExportProgress<T>(
     emit(event, now);
     if (observerFailure) throw observerFailure;
   }
+  estimates.set(report, estimate);
   trackedCallbacks.add(report);
   try {
     renderProgress(1, report, {
@@ -149,6 +199,7 @@ export async function withExportProgress<T>(
     throw observerFailure ?? error;
   } finally {
     clearInterval(timer);
+    estimates.delete(report);
     trackedCallbacks.delete(report);
   }
 }
@@ -167,6 +218,7 @@ export function renderProgress(
   let pending = '';
   let frames = 0;
   let processedFrames = 0;
+  let previousHits = 0;
   const emit = (
     phase: RenderProgress['phase'],
     range?: RenderProgress['range'],
@@ -195,6 +247,22 @@ export function renderProgress(
     });
   };
   function update(frames: number, range?: RenderProgress['range']) {
+    if (
+      onProgress &&
+      details?.clipId &&
+      details.detail !== 'intermediate-writing' &&
+      frames > processedFrames
+    ) {
+      const hits = cacheHits?.() ?? 0;
+      estimates
+        .get(onProgress)
+        ?.capture(
+          details.clipId,
+          frames - processedFrames,
+          hits - previousHits >= frames - processedFrames,
+        );
+      previousHits = hits;
+    }
     processedFrames = Math.max(processedFrames, Math.min(totalFrames, frames));
     emit('rendering', range);
   }

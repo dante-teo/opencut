@@ -13,6 +13,8 @@ import {
   probeMedia,
   randomAccessFrames,
   renderVideoTimeline,
+  withExportProgress,
+  revisionProgress,
   runMediaTool,
   sameFrameRate,
   SourceChangedError,
@@ -369,17 +371,49 @@ function orderedHashes(picture: PicturePackets) {
     .map(({ data_hash }) => data_hash);
 }
 
+type RevisionOptions = {
+  signal?: AbortSignal | undefined;
+  onProgress?: ((event: RenderProgress) => void) | undefined;
+  audioMixCacheDirectory?: string | undefined;
+  publishOutput?: PublishVideoDelivery;
+};
 export async function renderPictureRevision(
   video: CompiledVideo,
   output: string,
   evidence: RevisionEvidence,
   preflight: Preflight,
-  options: {
-    signal?: AbortSignal | undefined;
-    onProgress?: ((event: RenderProgress) => void) | undefined;
-    audioMixCacheDirectory?: string | undefined;
-    publishOutput?: PublishVideoDelivery;
-  } = {},
+  options: RevisionOptions = {},
+) {
+  return withExportProgress(
+    options.onProgress,
+    async (report, signal) => {
+      const progress = revisionProgress(
+        report,
+        preflight.segments,
+        preflight.timeline.frameCount,
+      );
+      const result = await executePictureRevision(
+        video,
+        output,
+        evidence,
+        preflight,
+        { ...options, signal, onProgress: progress?.child },
+        progress,
+      );
+      progress?.ready();
+      return result;
+    },
+    options.signal,
+  );
+}
+
+async function executePictureRevision(
+  video: CompiledVideo,
+  output: string,
+  evidence: RevisionEvidence,
+  preflight: Preflight,
+  options: RevisionOptions,
+  progress: ReturnType<typeof revisionProgress>,
 ) {
   const { report, picture, identity, segments } = preflight;
   if (report.status === 'blocked' || !picture)
@@ -462,6 +496,7 @@ export async function renderPictureRevision(
     for (const [i, segment] of segments.entries()) {
       timingLocation = { stage: 'segment', index: i };
       const { startFrame, endFrame, action } = segment;
+      progress?.start(startFrame);
       const sourceStart = segment.sourceStartFrame ?? startFrame;
       const name = `part-${i}.mp4`;
       const part = join(scratch, name);
@@ -520,9 +555,11 @@ export async function renderPictureRevision(
         throw new MediaError(
           `Packet copying changed frames [${startFrame}, ${endFrame}). Use a full render.`,
         );
+      progress?.finish(segment);
       expectedVideo.push(...hashes);
       lists.push(`file '${name}'`, 'duration ' + seconds(length(segment)));
     }
+    progress?.mux();
     timingLocation = { stage: 'join' };
     const list = join(scratch, 'parts.ffconcat');
     const concat = lists.join('\n') + '\n';
@@ -611,6 +648,7 @@ export async function renderPictureRevision(
         },
       });
 
+    progress?.verifying(false);
     const deliveryIdentity = videoInputIdentity(staged);
     const checkDelivery = () => {
       signal?.throwIfAborted();
@@ -739,6 +777,7 @@ export async function renderPictureRevision(
       checkDelivery();
       await link(staged, path);
     };
+    progress?.verifying();
     if (options.publishOutput) await options.publishOutput(result, publish);
     else await publish();
     return result;
