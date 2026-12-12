@@ -20,6 +20,8 @@ const SKILL_CONTENT: &str = include_str!("../../../skills/video-editor/SKILL.md"
 
 fn read_reference(reference: &OsStr) -> io::Result<(PathBuf, String)> {
     let filename = match reference.to_str() {
+        Some("references/editing.md") => "EDITING.md",
+        Some("references/review.md") => "REVIEW.md",
         Some("references/cli.md") => "CLI.md",
         Some("references/beauty.md") => "BEAUTY.md",
         Some("references/sdk.md") => "SDK.md",

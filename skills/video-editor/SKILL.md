@@ -1,11 +1,14 @@
 ---
 name: video-editor
-description: Edit, preview, and render OpenCut .video.ts projects.
+description: Select takes, edit raw footage, preview, render and review OpenCut .video.ts projects.
 ---
 
-Run `opencut --help` for available commands. See the [definition reference](https://github.com/dante-teo/opencut/blob/main/docs/VIDEO_DEFINITIONS.md) and [opening-card example](https://github.com/dante-teo/opencut/blob/main/examples/video/opening-card.video.ts).
+Follow the brief and cut restrictions. Preserve originals. Start with the smallest evidence that resolves a choice. Run `opencut --help` for commands. Load only the relevant guide.
 
-Use `opencut render plan --json` for picture-clock trim evidence and `opencut verify export --json` for frame, audio, and visual checks. Read `status` when verification exits 1 and open the paired images for `review-required`. See the [CLI verification reference](https://github.com/dante-teo/opencut/blob/main/docs/CLI.md#post-export-verification).
+- For raw footage, story, takes, captions or pacing, run `opencut skills show --reference references/editing.md`. Use `transcript digest` for timed speech, `media window` for short picture or audio questions, and `buildSpeechEdit` for selected words. Skip speech processing for visual-only work.
+- Before delivery or when fixing a cut, run `opencut skills show --reference references/review.md`. Inspect the rendered result, fix evidenced defects and retest. Report what you actually watched and heard.
+
+See the [definition reference](https://github.com/dante-teo/opencut/blob/main/docs/VIDEO_DEFINITIONS.md) and [opening-card example](https://github.com/dante-teo/opencut/blob/main/examples/video/opening-card.video.ts).
 
 For repeated groups of tracks, use [placeSequence](https://github.com/dante-teo/opencut/blob/main/docs/SDK.md#place-a-reusable-sequence) with unique scopes and the host frame rate. Keep asset references shared. When retiming a video track with source ranges for images or static SVGs, pass the host `assets` map to `placeSequence`.
 

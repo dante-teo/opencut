@@ -33,7 +33,7 @@ opencut skills show --reference references/cli.md
 opencut skills show --json
 ```
 
-The `references/` guide paths are `cli.md`, `sdk.md`, `workflow.md`,
+The `references/` guide paths are [editing.md](EDITING.md), [review.md](REVIEW.md), `cli.md`, `sdk.md`, `workflow.md`,
 `video-definitions.md`, and `beauty.md`. With `--json`, the response includes
 the skill `name`, the Markdown `content`, and a `path` of `SKILL.md` for the
 embedded skill or the absolute path for a guide.
@@ -1635,6 +1635,54 @@ motion, audio and subtitle fixtures.
 `probe`, `extract-frame`, and `separate-dialogue` accept local source paths.
 Choose a destination that supports hard links for `extract-frame` so it can
 publish the completed PNG atomically.
+
+### Inspect a short source or export window
+
+```sh
+opencut media window take.mov --start 3.2 --end 5 --output edge.png --compact
+opencut media window final.mp4 --start 4 --end 5 --min-rms-dbfs=-40 --json
+```
+
+Select 0.1–30 seconds on the first picture clock (first sample for audio only).
+`--count` selects 1–12 equal bins, default 8. The optional new PNG shows
+one thumbnail per bin and a peak envelope below when sound exists. Samples
+are approximate. Use contact sheets for exact frame boundaries. The command
+writes no files without `--output`. Local FFmpeg and ffprobe are required.
+
+Each bin reports its start, average RGB component (0–255 including black
+padding) for a sampled thumbnail, and sample count, peak and RMS in dBFS for
+available sound. Audio uses 16 kHz mono or stereo, with multichannel downmix.
+Null levels indicate digital silence or no samples. These are screening
+measurements, unsuitable for mastering. `--compact` omits ordinary bins.
+With `--min-mean-rgb` or `--min-rms-dbfs` every bin must meet the floor.
+A missing requested stream or low bin gives exit 1 and `review-required`
+with timecoded issues. Otherwise expect `passed` with thresholds or `sampled`
+without them. Use the equals sign for negative values.
+
+### Compare takes
+
+```sh
+opencut transcript digest a.json --candidate b.json --candidate c.json
+opencut transcript digest a.json --start 5 --end 8 --words --json
+```
+
+Each text row carries the segment ID, inclusive
+zero-based word range, source seconds and quote. The JSON form returns
+an array of paths with rows. Segment changes and gaps of at least `--gap`
+seconds (default 0.5) start new rows. The command accepts [local transcripts](#local-transcription-and-corrected-timing)
+and [external word timings](SDK.md#selected-speech). It reads the JSON
+files without opening the media or running a speech model.
+
+Time ranges include the start and exclude the end. OpenCut compares
+boundaries at microsecond precision. For `--start 5 --end 8`, a word
+ending at 5 or starting at 8 is excluded. A word spanning 5 is included
+in full. Word indices stay relative to the original segment, even with
+`--words`. A word spanning two adjacent windows can appear in both.
+Match by file, segment and word index before combining selections.
+
+A row marked `!` (the JSON `review` field) shows the whole uncertain
+segment. Check the recording and correct the timing before selecting
+individual words. See the [editing guide](EDITING.md) for a worked cut.
 
 ### Dialogue separation
 

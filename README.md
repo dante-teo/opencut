@@ -114,9 +114,16 @@ Run `opencut skills show` to read the skill on demand. For automatic discovery,
 run `opencut skills install` in your project folder. The skill lives at
 `.agents/skills/video-editor` inside that folder.
 
-Try asking your agent to “trim the first two seconds, add a title, then show
-me the first frame after the cut.” Watch the timeline as it saves the
-definition and review the changes in Git.
+For a few takes of the same scene, try asking your agent to “keep the
+corrected date, cut the false start, and show the demo while the speaker
+finishes the sentence. Check that the captions still match the new cut.”
+
+With [word timings](docs/CLI.md#compare-takes), the agent can turn a quote
+into a clip and matching captions. For a shot without dialogue, it can
+[inspect a short window](docs/CLI.md#inspect-a-short-source-or-export-window)
+of picture and sound without transcribing anything.
+
+[First-cut guide](docs/EDITING.md) · [Review the export](docs/REVIEW.md) · [Reproduce the editing evaluation](docs/AGENT_EDITING_EVALUATION.md#reproduce)
 
 Live Preview is read-only. Pause on the frame you mean, select the clip
 and click **Copy context**. Paste the result into your agent chat with a

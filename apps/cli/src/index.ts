@@ -226,6 +226,9 @@ async function executeCommand(
         command,
         ...input,
       );
+    case 'media window':
+    case 'transcript digest':
+      return (await import('./editing.js')).runEditing(command, ...input);
     case 'transcribe':
     case 'transcript align':
     case 'transcript export':

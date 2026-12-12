@@ -122,6 +122,35 @@ if (argument === 'status') {
         assert.deepEqual(transcript.interval, { start: 0, end: 0.5 });
         assert.equal(transcript.segments[0].words[0].start, 0.1);
         assert.equal(transcript.path, out);
+        const window = run(
+          'media',
+          'window',
+          media,
+          '--start',
+          '0',
+          '--end',
+          '0.5',
+          '--min-rms-dbfs=-30',
+        );
+        assert.equal(window.status, 'passed');
+        const [take] = run(
+          'transcript',
+          'digest',
+          out,
+          '--words',
+          '--start',
+          '0.2',
+        );
+        assert.deepEqual(take.rows, [
+          {
+            segment: 'speech-1',
+            first: 1,
+            last: 1,
+            start: 0.2,
+            end: 0.4,
+            text: 'detected',
+          },
+        ]);
         assert.deepEqual(
           JSON.parse(await readFile(out, 'utf8')).segments,
           transcript.segments,

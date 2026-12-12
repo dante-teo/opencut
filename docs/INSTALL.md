@@ -39,9 +39,17 @@ opencut render opening-card.video.ts -o final.mp4
 ## Install the agent skill in a project
 
 The [public video editing skill](../skills/video-editor/SKILL.md) is the source
-of the bundled instructions. Agents can read the bundled `video-editor` skill from any directory with
-`opencut skills show`. Use `opencut skills show --reference references/cli.md`
-to read the bundled CLI guide. Both commands work offline.
+of the bundled instructions. An agent can read the entry point from any
+directory and load just the guide it needs. These commands work offline.
+
+```sh
+opencut skills show
+opencut skills show --reference references/editing.md
+opencut skills show --reference references/review.md
+```
+
+Use [editing](EDITING.md) when choosing footage and [review](REVIEW.md)
+when checking a render. For full command syntax, request `references/cli.md`.
 
 Run this from the project directory you want to use with Codex or another
 agent that discovers project skills in `.agents/skills`.
@@ -51,8 +59,9 @@ opencut skills install
 ```
 
 OpenCut creates `.agents/skills/video-editor/SKILL.md` for agent discovery
-in the current project. Installation works offline. The skill links to the
-definition reference and example on GitHub.
+in the current project. Installation works offline. The guides stay with
+the CLI. After upgrading, use `opencut skills show` to compare the current
+entry point with any locally customized copy.
 
 Running the command again succeeds when the installed entry point matches.
 If it differs, move the existing skill folder aside and rerun the command. Use `opencut skills install --json` to get the absolute

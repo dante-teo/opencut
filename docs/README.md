@@ -37,6 +37,8 @@ to open the [browser player and timeline](CLI.md#live-preview) as you edit.
 Use [frame, clip and contact-sheet previews](VIDEO_DEFINITIONS.md#inspect-preview-and-render)
 to review specific points in the edit.
 
+- [Choose takes and assemble a first cut](EDITING.md)
+- [Inspect a short interval](CLI.md#inspect-a-short-source-or-export-window) and [review the rendered cut](REVIEW.md)
 - [Definition format and examples](VIDEO_DEFINITIONS.md)
 - [React and SVG graphics](GRAPHICS.md)
 - [CLI commands](CLI.md)

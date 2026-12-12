@@ -259,6 +259,8 @@ describe('bundled agent skill', () => {
     ['workflow', 'README'],
     ['video-definitions', 'VIDEO_DEFINITIONS'],
     ['beauty', 'BEAUTY'],
+    ['editing', 'EDITING'],
+    ['review', 'REVIEW'],
   ])('shows the bundled %s guide as JSON', (reference, filename) => {
     const path = fileURLToPath(
       new URL(`../../docs/${filename}.md`, import.meta.url),

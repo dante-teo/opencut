@@ -81,6 +81,9 @@ const optionTypes = {
   'cleanup-plan': { type: 'boolean' },
   closeout: { type: 'boolean' },
   ...stringOptions(['apply-cleanup', 'reference']),
+  ...stringOptions(['min-mean-rgb', 'min-rms-dbfs']),
+  gap: { type: 'string' },
+  words: { type: 'boolean' },
   compact: { type: 'boolean' },
   ...stringOptions(['frame', 'from', 'to', 'size', 'count', 'columns']),
   quick: { type: 'boolean' },
@@ -244,6 +247,12 @@ const commands = {
   'transcript align': command(
     '<media> --transcript <edited.json> --output <new.json> [--language <name>]',
   ),
+  'transcript digest': command(
+    '<transcript.json> [--candidate <other.json> ...] [--start <time>] [--end <time>] [--gap <seconds>] [--words]',
+  ),
+  'media window': command(
+    '<media> --start <time> --end <time> [--count <1..12>] [--min-mean-rgb <0..255>] [--min-rms-dbfs=<-180..0>] [--compact] [--output <new.png>]',
+  ),
   'transcript export': command('<transcript.json> --output <new.srt|new.vtt>'),
   'skills install': command(''),
   'skills show': command('[--reference <path>]'),
@@ -389,7 +398,7 @@ export function printHelp(positionals: string[], json: boolean | undefined) {
     ...section(
       ['skills', 'skills show'].includes(scope),
       '  Print the bundled video-editor skill. Use --reference with a bundled guide path.',
-      '  Guides in references/: cli.md, sdk.md, workflow.md, video-definitions.md, beauty.md.',
+      '  Guides in references/: editing.md, review.md, cli.md, sdk.md, workflow.md, video-definitions.md, beauty.md.',
     ),
   ].join('\n');
   console.log(json ? formatJson({ commands: selected, help }) : help);

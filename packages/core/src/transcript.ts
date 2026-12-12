@@ -33,7 +33,7 @@ export const transcriptSchema = z.strictObject({
     fingerprint: fileFingerprintSchema,
   }),
   interval,
-  backend: z.literal('qwen3'),
+  backend: z.enum(['qwen3', 'external']),
   segments: z.array(segment).max(10000),
 });
 export type Transcript = z.infer<typeof transcriptSchema>;
@@ -149,44 +149,53 @@ export function transcriptCues(input: Transcript, at?: RationalTime) {
   const transcript = transcriptSchema.parse(input);
   validateTranscriptWindows(transcript);
   const origin = exact(transcript.interval.start);
-  const shifted = (seconds: number) =>
-    addTimes(at ?? origin, subtractTimes(exact(seconds), origin));
   const cues: NonNullable<VideoDefinition['subtitles']>['cues'] = [];
   for (const segment of transcript.segments) {
     if (!segment.text.trim()) continue;
-    // Use window bounds whenever the alignment leaves anything for review.
-    const words = segment.review.length ? [] : segment.words;
-    const start = words[0]?.start ?? segment.start;
-    const end = words.at(-1)?.end ?? segment.end;
-    if (compareTimes(exact(start), exact(end)) >= 0)
-      throw new VideoDefinitionError(
-        `Transcript segment '${segment.id}' has no playable duration.`,
-      );
-    const cue = {
-      id: segment.id,
-      text: segment.text,
-      start: shifted(start),
-      end: shifted(end),
-      ...(words.length && {
-        words: words.map(({ from, to, start: a, end: b }) => ({
-          from,
-          to,
-          start: subtractTimes(exact(a), exact(start)),
-          end: subtractTimes(exact(b), exact(start)),
-        })),
-      }),
-    };
-    if (!validSubtitleWords(cue, subtractTimes(cue.end, cue.start)))
-      throw new VideoDefinitionError(
-        `Transcript segment '${segment.id}' has invalid word timing. Realign it before exporting.`,
-      );
-    if ((cue.words?.length ?? 0) > 128)
-      throw new VideoDefinitionError(
-        `Transcript segment '${segment.id}' has more than 128 timed words. Split the segment before exporting.`,
-      );
-    cues.push(cue);
+    cues.push(transcriptCue(segment, origin, at ?? origin));
   }
   return cues;
+}
+
+/** Place an already validated segment relative to the selected source origin. */
+export function transcriptCue(
+  segment: Segment,
+  origin: RationalTime,
+  at: RationalTime,
+): NonNullable<VideoDefinition['subtitles']>['cues'][number] {
+  const shifted = (seconds: number) =>
+    addTimes(at, subtractTimes(exact(seconds), origin));
+  // Use window bounds whenever the alignment leaves anything for review.
+  const words = segment.review.length ? [] : segment.words;
+  const start = words[0]?.start ?? segment.start;
+  const end = words.at(-1)?.end ?? segment.end;
+  if (compareTimes(exact(start), exact(end)) >= 0)
+    throw new VideoDefinitionError(
+      `Transcript segment '${segment.id}' has no playable duration.`,
+    );
+  const cue = {
+    id: segment.id,
+    text: segment.text,
+    start: shifted(start),
+    end: shifted(end),
+    ...(words.length && {
+      words: words.map(({ from, to, start: a, end: b }) => ({
+        from,
+        to,
+        start: subtractTimes(exact(a), exact(start)),
+        end: subtractTimes(exact(b), exact(start)),
+      })),
+    }),
+  };
+  if (!validSubtitleWords(cue, subtractTimes(cue.end, cue.start)))
+    throw new VideoDefinitionError(
+      `Transcript segment '${segment.id}' has invalid word timing. Realign it before exporting.`,
+    );
+  if ((cue.words?.length ?? 0) > 128)
+    throw new VideoDefinitionError(
+      `Transcript segment '${segment.id}' has more than 128 timed words. Split the segment before exporting.`,
+    );
+  return cue;
 }
 
 /** Reuse one audio recording with source-relative narration clips and timed subtitles. */

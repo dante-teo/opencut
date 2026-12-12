@@ -105,6 +105,8 @@ async function createCliArchive() {
     'CLI',
     'SDK',
     'AUDIO_MIX',
+    'EDITING',
+    'REVIEW',
     'BEAUTY',
     'GRAPHICS',
     'VIDEO_DEFINITIONS',

@@ -107,3 +107,4 @@ export * from './beauty.js';
 export * from './file-status.js';
 export * from './output-scratch.js';
 export { readBoundedFile, readFilePrefix } from './bounded-file.js';
+export { inspectMediaWindow } from './media-window.js';

@@ -96,9 +96,13 @@ export default defineVideo({
 
 ## 和编程助手一起剪
 
-如果你是自己安装的 OpenCut，请在存放视频项目的文件夹里运行 `opencut skills install`。技能会安装到该文件夹下的 `.agents/skills/video-editor`。
+运行 `opencut skills show` 可以随时查看内置技能。要让助手自动发现它，请在视频项目文件夹里运行 `opencut skills install`。技能会安装到该文件夹下的 `.agents/skills/video-editor`。
 
-试着让助手剪掉开头两秒、加上标题，再给你看切点后的第一帧。助手保存定义文件时，你可以在时间线上查看变化，再用 Git 审阅本次修改。
+如果同一段话录了好几遍，可以这样告诉助手：“保留说对日期的那一遍，剪掉开头说错的部分。最后一句话还没说完时就切到演示画面，保留原声。剪完检查字幕能不能对上。”
+
+有了[逐词时间戳](CLI.md#compare-takes)，助手就能按选中的原话生成片段和对应的字幕。没有对白的镜头可以直接[查看某几秒的画面和声音](CLI.md#inspect-a-short-source-or-export-window)，无需转写。
+
+[初剪指南](EDITING.md) · [检查成片](REVIEW.md) · [复现剪辑评测](AGENT_EDITING_EVALUATION.md#reproduce)
 
 浏览器里的实时预览是只读的。选中片段，在想调整的画面暂停，点击 **Copy context**，把复制的内容粘贴给助手，再告诉它“让这个标题多停留半秒”。助手修改并保存 `.video.ts` 文件后，预览会自动更新。
 

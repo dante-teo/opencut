@@ -713,3 +713,36 @@ one per frame for shorter edits. Both helpers allow up to 128 spans. Each
 becomes an ordinary clip with its own ID and counts toward render limits.
 More steps increase decode work and can introduce audible tempo boundaries.
 Check sound at the joins. Use `muted: true` with separate audio if needed.
+
+## Selected speech
+
+See the [working pattern](EDITING.md#assemble-selected-speech-when-applicable).
+`transcriptDigest(input, { start, end, gap, words })` returns the same rows as
+the CLI. `buildSpeechEdit(sources, picks, at?)` takes a map of asset IDs to
+sidecars and an ordered array of `SpeechPick`. Each pick names a unique
+`id`, `asset`, `segment`, and inclusive zero-based `first` and `last`
+indices within that segment (1–128 consecutive timed words). Provide an
+exact `quote` to reject stale selections. Use the digest text including
+punctuation. OpenCut trims surrounding whitespace from the selected text
+and keeps word offsets inside the resulting caption. For example, a timed
+span covering `" Hello "` becomes `"Hello"` with `from: 0` and `to: 5`.
+Correct missing, invalid or flagged timings before selecting words.
+Optional `before` and `after` are
+seconds, defaulting to 0.08 and 0.12. Padding stops at the segment boundary
+or halfway to the next word. The helper leaves the interior untouched.
+
+The optional timeline origin `at` is rational seconds. The result contains
+original-speed `clips`, output `cues` with relative word timings,
+`review` entries for limited padding and the exclusive timeline `end`.
+Input seconds resolve to microseconds. Pass `subtitles: { style: {}, cues: cut.cues }`
+for default styling. Omit `subtitles` to keep the clips without captions.
+Use the clips on a matching video or audio track. IDs use `clip-` and `cue-` prefixes. Inspect picture
+rounding on the project frame grid. Recompute captions after retiming.
+
+External alignments can use the same version 1 transcript shape with
+`backend: 'external'`. Supply `source: { path, fingerprint: { bytes, sha256 } }`,
+`interval: { start, end }` and ordered, nonoverlapping `segments` with
+`id, start, end, text, language, words, review`. Language may be null.
+Word `from` and exclusive `to` are UTF-16 indices in segment text. All
+start and end values are source seconds, including word times. These pure
+helpers read no media. Verify the fingerprint against the asset before reuse.

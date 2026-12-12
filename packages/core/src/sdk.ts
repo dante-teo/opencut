@@ -144,3 +144,8 @@ export {
   type TimeRemap,
 } from './time-remap.js';
 export { mergeVideoSource } from './source-merge.js';
+export {
+  buildSpeechEdit,
+  transcriptDigest,
+  type SpeechPick,
+} from './speech-edit.js';
