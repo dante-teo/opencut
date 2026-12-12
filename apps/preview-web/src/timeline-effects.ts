@@ -1,5 +1,62 @@
-export type Snapshot = { node: HTMLElement; rect: DOMRect };
+export type Snapshot = { node: HTMLElement; rect: DOMRectReadOnly };
 type Timing = KeyframeAnimationOptions;
+
+/** Both rectangles are in viewport coordinates. The image rests at `to`. */
+export function animateBounds(
+  image: HTMLElement,
+  action: string,
+  from: DOMRectReadOnly,
+  to: DOMRectReadOnly,
+  phase: 'enter' | 'leave' | 'move',
+) {
+  image.style.transformOrigin = '0 0';
+  const dx = from.left - to.left;
+  const dy = from.top - to.top;
+  const start = `translate(${dx}px, ${dy}px) scale(${from.width / to.width}, ${from.height / to.height})`;
+  const opacity = Number(getComputedStyle(image).opacity);
+  return animate(image, action, [
+    { transform: start, opacity: phase === 'enter' ? 0 : opacity, filter: 'none' },
+    { filter: 'brightness(1.35)', offset: 0.38 },
+    { transform: 'none', opacity: phase === 'leave' ? 0 : opacity, filter: 'none' },
+  ], { duration: 520, easing: 'cubic-bezier(.24,.82,.22,1)', fill: 'both' });
+}
+
+export function mountedImage(
+  stage: HTMLElement,
+  image: HTMLElement,
+  rect: DOMRectReadOnly,
+  clip: DOMRectReadOnly,
+) {
+  const bounds = stage.getBoundingClientRect();
+  const mask = document.createElement('div');
+  mask.setAttribute('aria-hidden', 'true');
+  mask.inert = true;
+  Object.assign(mask.style, {
+    position: 'absolute', overflow: 'hidden', pointerEvents: 'none',
+    left: `${clip.left - bounds.left}px`, top: `${clip.top - bounds.top}px`,
+    width: `${clip.width}px`, height: `${clip.height}px`,
+  });
+  Object.assign(image.style, {
+    position: 'absolute', margin: '0', transform: 'none',
+    boxSizing: 'border-box', pointerEvents: 'none', transition: 'none',
+    inset: 'auto', left: `${rect.left - clip.left}px`, top: `${rect.top - clip.top}px`,
+    width: `${rect.width}px`, height: `${rect.height}px`,
+    minWidth: '0', maxWidth: 'none', minHeight: '0', maxHeight: 'none',
+  });
+  mask.append(image);
+  stage.append(mask);
+  return mask;
+}
+
+export function accentAt(stage: HTMLElement, x: number, rect: DOMRectReadOnly, clip: DOMRectReadOnly, action: string) {
+  if (x < clip.left || x > clip.right || rect.bottom <= clip.top || rect.top >= clip.bottom) return;
+  const edge = document.createElement('div');
+  edge.style.background = 'var(--edit-accent, #ffcf69)';
+  const mask = mountedImage(stage, edge, new DOMRectReadOnly(x - 1, rect.top, 2, rect.height), clip);
+  mask.style.zIndex = '2';
+  animate(edge, action, [{ opacity: 0 }, { opacity: 1, offset: 0.35 }, { opacity: 0 }],
+    { duration: 520, fill: 'both' });
+}
 
 function animate(
   node: HTMLElement,
@@ -9,7 +66,9 @@ function animate(
 ) {
   node.dataset.editMotion = kind;
   const effect = node.animate(frames, options);
-  const clear = () => delete node.dataset.editMotion;
+  const clear = () => {
+    if (node.dataset.editMotion === kind) delete node.dataset.editMotion;
+  };
   effect.onfinish = clear;
   effect.oncancel = clear;
   return effect;
@@ -21,15 +80,16 @@ const noGlow = '0 0 0 0 transparent';
 const launch = 'cubic-bezier(.24,.82,.22,1)';
 
 export function enter(node: HTMLElement, width: number) {
-  const seed = Math.min(1, 18 / width);
+  node.style.transformOrigin = 'left center';
+  const seed = Math.min(.35, 18 / width);
   const extra = Math.min(0.14, 20 / width);
   animate(
     node,
     'added',
     [
       {
-        transform: `translate(-36px, -34px) rotate(-12deg) scale(${seed}, .55)`,
-        opacity: 0.15,
+        transform: `scale(${seed}, .25)`,
+        opacity: 0.65,
         boxShadow: noGlow,
         offset: 0,
         easing: launch,
@@ -63,20 +123,37 @@ export function shift(
 ) {
   const x = before.left - after.left;
   const y = before.top - after.top;
-  const scale = before.width / Math.max(1, after.width);
-  if (!x && !y && scale === 1) {
+  node.style.transformOrigin = '0 0';
+  const scale = before.width / after.width;
+  const vertical = before.height / after.height;
+  if (!x && !y && scale === 1 && vertical === 1) {
     highlight(node);
     return;
   }
   const rebound = Math.min(0.11, 13 / Math.max(1, after.width));
+  if (node.dataset.motionRole === 'item') {
+    const edge = decoration(node, 'motion-shift-edge', 0, 0);
+    const horizontal = Math.abs(x) >= Math.abs(y);
+    const forward = (horizontal ? x : y) < 0;
+    const distance = Math.max(0, (horizontal ? after.width : after.height) - 4);
+    const travel = (fraction: number) =>
+      `translate${horizontal ? 'X' : 'Y'}(${distance * (forward ? fraction : 1 - fraction)}px)`;
+    if (!horizontal) Object.assign(edge.style, { width: '100%', height: '2px' });
+    transient(edge, [
+      { transform: travel(0), opacity: 0 },
+      { transform: travel(.18), opacity: .9, offset: .19 },
+      { transform: travel(1), opacity: 1, offset: .58 },
+      { transform: travel(1), opacity: 0 },
+    ], { duration: 720, delay, fill: 'backwards' });
+  }
   animate(
     node,
     kind,
     [
       {
-        transform: `translate(${x}px, ${y}px) scaleX(${scale})`,
-        boxShadow: glow,
-        easing: launch,
+        transform: `translate(${x}px, ${y}px) scale(${scale}, ${vertical})`,
+        boxShadow: dimGlow,
+        easing: 'cubic-bezier(.38,.02,.24,1)',
       },
       {
         transform: `translate(${Math.sign(x) * -7}px, ${Math.sign(y) * -4}px) scaleX(${1 + Math.sign(1 - scale) * rebound})`,
@@ -90,23 +167,24 @@ export function shift(
       },
       { transform: 'none', boxShadow: noGlow },
     ],
-    { duration: 520, delay, fill: 'backwards' },
+    { duration: 720, delay, fill: 'backwards' },
   );
 }
 
 export function trim(node: HTMLElement, before: DOMRect, after: DOMRect) {
   const left = before.left - after.left;
   const right = before.right - after.right;
-  const width = Math.max(1, after.width);
-  const pose = (a: number, b: number) =>
-    `translate(${a}px, ${before.top - after.top}px) scaleX(${Math.max(0.025, (width + b - a) / width)})`;
+  node.style.transformOrigin = '0 0';
+  const width = after.width;
+  const pose = (a: number, b: number, initial = false) =>
+    `translate(${a}px, ${initial ? before.top - after.top : 0}px) scale(${Math.max(1, width + b - a) / width}, ${initial ? before.height / after.height : 1})`;
   const recoil = (edge: number) =>
     -Math.sign(edge) * Math.min(10, Math.abs(edge) * 0.23);
   animate(
     node,
     'trimmed',
     [
-      { transform: pose(left, right), easing: launch },
+      { transform: pose(left, right, true), easing: 'cubic-bezier(.32,.02,.21,1)' },
       { transform: pose(recoil(left), recoil(right)), offset: 0.58 },
       {
         transform: pose(-recoil(left) * 0.26, -recoil(right) * 0.26),
@@ -124,9 +202,13 @@ export function trim(node: HTMLElement, before: DOMRect, after: DOMRect) {
     const edge = decoration(
       node,
       'motion-trim-edge',
-      side === 'left' ? 0 : width - 2,
+      0,
       0,
     );
+    if (side === 'right') {
+      edge.style.left = 'auto';
+      edge.style.right = '0';
+    }
     transient(
       edge,
       [
@@ -175,10 +257,20 @@ function transient(node: HTMLElement, frames: Keyframe[], options: Timing) {
 
 function filmstrip(node: HTMLElement, images: HTMLImageElement[]) {
   const strip = decoration(node, 'motion-filmstrip', 0, 0);
+  strip.style.zIndex = '1';
   for (let cell = 0; cell < 3; cell++) {
     const frame = document.createElement('span');
     const image = images[cell];
     if (image) frame.append(image);
+    else {
+      const tiles = node.querySelectorAll<HTMLElement>('.clip-thumbnail');
+      const tile = tiles[Math.round((tiles.length - 1) * cell / 2)];
+      if (tile?.style.backgroundImage) {
+        frame.style.backgroundImage = tile.style.backgroundImage;
+        frame.style.backgroundSize = 'cover';
+        frame.style.backgroundPosition = 'center';
+      }
+    }
     strip.append(frame);
   }
   return strip;
@@ -230,11 +322,18 @@ export function replace(
 ) {
   const strip = filmstrip(node, images);
   const outgoing = decoration(node, 'motion-outgoing', 0, 0);
-  outgoing.textContent =
-    before.node.querySelector('.clip-label')?.textContent ??
-    before.node.textContent;
+  outgoing.style.backgroundColor = before.node.style.backgroundColor;
+  outgoing.style.color = before.node.style.color;
+  const oldContent = before.node.cloneNode(true) as HTMLElement;
+  const sources = before.node.querySelectorAll('canvas');
+  oldContent.querySelectorAll('canvas').forEach((canvas, i) => {
+    const source = sources[i];
+    if (source?.width && source.height) canvas.getContext('2d')?.drawImage(source, 0, 0);
+  });
+  outgoing.append(...Array.from(oldContent.childNodes));
   const sweep = decoration(node, 'motion-wipe', 0, 0);
-  const oldBox = `translate(${before.rect.left - after.left}px, ${before.rect.top - after.top}px) scaleX(${before.rect.width / Math.max(1, after.width)})`;
+  node.style.transformOrigin = '0 0';
+  const oldBox = `translate(${before.rect.left - after.left}px, ${before.rect.top - after.top}px) scale(${before.rect.width / after.width}, ${before.rect.height / after.height})`;
   animate(
     node,
     'replaced',
@@ -260,14 +359,9 @@ export function replace(
     sweep,
     [
       { transform: 'translateX(-14px)', opacity: 1 },
-      {
-        transform: `translateX(${after.width}px)`,
-        opacity: 0.85,
-        offset: 0.86,
-      },
-      { transform: `translateX(${after.width + 12}px)`, opacity: 0 },
+      { transform: `translateX(${after.width - 14}px)`, opacity: 0.85 },
     ],
-    { duration: 425, easing: 'cubic-bezier(.45,0,.25,1)' },
+    { duration: 365, easing: 'cubic-bezier(.45,0,.25,1)' },
   );
 }
 
@@ -292,7 +386,8 @@ function sparks(
     transient(
       node,
       [
-        { transform: `rotate(${ray.angle}deg) scaleX(.25)`, opacity: 1 },
+        { transform: `rotate(${ray.angle}deg) scaleX(.25)`, opacity: 0 },
+        { transform: `rotate(${ray.angle}deg) scaleX(.5)`, opacity: 1, offset: 0.06 },
         {
           transform: `translate(${ray.x * 0.65}px, ${ray.y * 0.65}px) rotate(${ray.angle}deg) scaleX(1.15)`,
           opacity: 0.95,
@@ -303,7 +398,7 @@ function sparks(
           opacity: 0,
         },
       ],
-      { delay, duration: 370, easing: 'ease-out' },
+      { delay, duration: 370, easing: 'ease-out', fill: 'backwards' },
     );
   }
 }
@@ -318,6 +413,8 @@ export function cut(
   const x = seam.left - bounds.left;
   const y = seam.top - bounds.top + seam.height / 2;
   const blade = decoration(sheet, 'motion-cut', x, y);
+  blade.style.height = `${seam.height + 10}px`;
+  blade.style.marginTop = `${-(seam.height + 10) / 2}px`;
   transient(
     blade,
     [
@@ -326,16 +423,16 @@ export function cut(
         opacity: 0,
       },
       {
-        transform: 'translate(-2px, -17px) skewX(-16deg) scaleY(1.2)',
+        transform: 'translate(-2px, -5px) skewX(-16deg) scaleY(1.2)',
         opacity: 1,
         offset: 0.19,
       },
       {
-        transform: 'translate(3px, -13px) skewX(-8deg) scaleY(.8)',
+        transform: 'translate(3px, 5px) skewX(-8deg) scaleY(.8)',
         opacity: 0.72,
         offset: 0.4,
       },
-      { transform: 'translate(6px, -6px) scaleY(.2)', opacity: 0 },
+      { transform: 'translate(6px, 19px) scaleY(.2)', opacity: 0 },
     ],
     { duration: 440, easing: 'ease-out' },
   );
@@ -395,7 +492,7 @@ function flash(
       { transform: 'scale(1.14) rotate(45deg)', opacity: 1, offset: 0.28 },
       { transform: 'scale(2.25) rotate(45deg)', opacity: 0 },
     ],
-    { delay, duration: 380, easing: 'ease-out' },
+    { delay, duration: 380, easing: 'ease-out', fill: 'backwards' },
   );
 }
 
@@ -496,14 +593,20 @@ function placeClipCopy(
   width = rect.width,
 ) {
   const copy = node.cloneNode(true) as HTMLElement;
-  for (const decoration of copy.querySelectorAll('[aria-hidden="true"]'))
-    decoration.remove();
+  const sources = node.querySelectorAll('canvas');
+  copy.querySelectorAll('canvas').forEach((canvas, i) => {
+    const source = sources[i];
+    if (source?.width && source.height) canvas.getContext('2d')?.drawImage(source, 0, 0);
+  });
+  copy.removeAttribute('data-stable');
   copy.classList.remove('removing');
   copy.classList.add(className);
   copy.removeAttribute('data-item');
   copy.removeAttribute('data-edit-motion');
   copy.setAttribute('aria-hidden', 'true');
   Object.assign(copy.style, {
+    position: 'absolute', margin: '0', inset: 'auto', boxSizing: 'border-box',
+    pointerEvents: 'none', transition: 'none', minWidth: '0', maxWidth: 'none',
     left: left - bounds.left + 'px',
     top: rect.top - bounds.top + 'px',
     width: width + 'px',
@@ -526,14 +629,14 @@ export function remove(
   const right = Math.min(rect.right, visibleRight);
   const x = (left + right) / 2 - bounds.left;
   const y = rect.top - bounds.top;
-  const copy = placeClipCopy(
-    sheet,
-    bounds,
-    snapshot,
-    'exit',
-    left,
-    right - left,
-  );
+  const copy = snapshot.node.parentElement === sheet
+    ? snapshot.node
+    : placeClipCopy(sheet, bounds, snapshot, 'exit');
+  copy.classList.remove('removing');
+  copy.classList.add('exit');
+  copy.dataset.editMotion = 'removed';
+  copy.style.setProperty('--edit-accent', 'var(--edit-remove)');
+  copy.style.transformOrigin = `${(left + right) / 2 - rect.left}px center`;
   transient(
     copy,
     [

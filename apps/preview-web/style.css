@@ -546,6 +546,7 @@ details button,
   z-index: 2;
   pointer-events: none;
 }
+.motion-shift-edge,
 .motion-trim-edge,
 .motion-filmstrip,
 .motion-outgoing,
@@ -553,6 +554,7 @@ details button,
   position: absolute;
   pointer-events: none;
 }
+.motion-shift-edge,
 .motion-trim-edge {
   z-index: 3;
   width: 2px;
@@ -724,6 +726,27 @@ details button,
   --edit-transition: var(--motion-color);
   position: absolute;
   inset: 0;
+}
+.motion-stage > [data-action='removed'] {
+  --edit-remove: #ff734b;
+}
+.motion-stage > [data-action='split'],
+.motion-stage > [data-action='joined'],
+.motion-stage > [data-action='transition-added'] {
+  --edit-cut: #ffd65f;
+  --edit-join: #ffd65f;
+  --edit-transition: #ffd65f;
+}
+.motion-stage > [data-action='replaced'],
+.motion-stage > [data-action='changed'] {
+  --edit-change: #bd91ff;
+}
+.motion-stage > [data-action='moved'],
+.motion-stage > [data-action='ripple'],
+.motion-stage > [data-action='trimmed'],
+.motion-stage > [data-action='slipped'] {
+  --edit-change: #69a7ff;
+  --edit-ripple: #69a7ff;
 }
 .motion-stage[data-action='removed'] {
   --motion-color: #ff734b;

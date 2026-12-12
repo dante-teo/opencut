@@ -6,7 +6,14 @@ import {
   type TimelineItems,
 } from './timeline-layout.js';
 import { TimelineMedia } from './timeline-media.js';
-import { element, reducedMotion, TimelineMotion } from './timeline-motion.js';
+import {
+  capturePart,
+  element,
+  reducedMotion,
+  TimelineMotion,
+  type RenderedPart,
+  type RenderedTimeline,
+} from './timeline-motion.js';
 
 type ClipNode = { node: HTMLElement; caption: HTMLElement; item: Item };
 type RowNode = {
@@ -60,14 +67,7 @@ export class TimelineView {
     private seek: (frame: number, timeline: Timeline, settled: boolean) => void,
     layer?: HTMLElement,
   ) {
-    if (layer)
-      this.motion = new TimelineMotion(
-        layer,
-        viewport,
-        () => ({ ...this.measure(), pxPerSecond: this.pxPerSecond }),
-        (generation, id) => this.media.motionImages(generation, id),
-        (id) => this.items.get(id)?.node.removeAttribute('data-motion-pending'),
-      );
+    if (layer) this.motion = new TimelineMotion(layer, viewport);
     this.ruler.append(element('label', 'Time'));
     sheet.append(this.ruler, this.head, this.goal);
     const redraw = () => {
@@ -77,8 +77,18 @@ export class TimelineView {
         this.draw();
       });
     };
-    viewport.addEventListener('scroll', redraw, { passive: true });
+    viewport.addEventListener('scroll', () => {
+      this.motion?.invalidate();
+      redraw();
+    }, { passive: true });
+    let width = viewport.clientWidth;
+    let height = viewport.clientHeight;
     new ResizeObserver(() => {
+      if (width !== viewport.clientWidth || height !== viewport.clientHeight) {
+        width = viewport.clientWidth;
+        height = viewport.clientHeight;
+        this.motion?.invalidate();
+      }
       this.measurement = undefined;
       redraw();
     }).observe(viewport);
@@ -104,6 +114,55 @@ export class TimelineView {
     sheet.addEventListener('pointerup', end);
     sheet.addEventListener('pointercancel', end);
     sheet.addEventListener('lostpointercapture', end);
+  }
+
+  private captureRendered(current: Version, comparison: Version | null): RenderedTimeline {
+    const regions = this.visibleRegions();
+    const parts: RenderedPart[] = [];
+    const generation = current.generation;
+    const currentTracks = new Set(current.timeline.tracks.map(({ id }) => id));
+    for (const [track, row] of this.rows) {
+      if (!row.node.isConnected) continue;
+      const ghost = !currentTracks.has(track);
+      const owner = ghost ? comparison : current;
+      if (owner) {
+        const identity = { id: track, generation: owner.generation, comparison: ghost };
+        parts.push(capturePart(row.node, { ...identity, role: 'row' }, regions.content));
+        parts.push(capturePart(row.label, { ...identity, role: 'label' }, regions.label));
+      }
+      for (const [key, { node, item }] of row.clips) {
+        const isComparison = key.startsWith('ghost:');
+        const version = isComparison ? comparison : current;
+        if (!version || !node.isConnected) continue;
+        parts.push(capturePart(node, {
+          role: 'item', id: item.id, track,
+          generation: version.generation, comparison: isComparison,
+        }, regions.content));
+      }
+    }
+    for (const [id, node] of this.markers) {
+      if (node.isConnected) parts.push(capturePart(node, {
+        role: 'marker', id, generation, comparison: false,
+      }, regions.ruler));
+    }
+    return { generation, comparison: comparison?.generation, parts };
+  }
+
+  private visibleRegions() {
+    const viewport = this.viewport.getBoundingClientRect();
+    const left = viewport.left + this.viewport.clientLeft;
+    const top = viewport.top + this.viewport.clientTop;
+    const right = left + this.viewport.clientWidth;
+    const bottom = top + this.viewport.clientHeight;
+    const ruler = this.ruler.getBoundingClientRect();
+    const label = this.ruler.querySelector('.label')!.getBoundingClientRect();
+    const divider = Math.max(left, Math.min(right, label.right));
+    const body = Math.max(top, Math.min(bottom, ruler.bottom));
+    return {
+      label: new DOMRectReadOnly(left, body, divider - left, bottom - body),
+      content: new DOMRectReadOnly(divider, body, right - divider, bottom - body),
+      ruler: new DOMRectReadOnly(divider, top, right - divider, body - top),
+    };
   }
 
   private measure() {
@@ -165,7 +224,9 @@ export class TimelineView {
       (this.viewport.clientWidth - this.measure().label) / 2,
     );
     const anchor = (this.viewport.scrollLeft + middle) / this.pxPerSecond;
-    this.pxPerSecond = 10 * 2 ** level;
+    const scale = 10 * 2 ** level;
+    if (scale !== this.pxPerSecond) this.motion?.invalidate();
+    this.pxPerSecond = scale;
     this.resizeSheet();
     this.viewport.scrollLeft = Math.max(0, anchor * this.pxPerSecond - middle);
     this.draw();
@@ -185,17 +246,27 @@ export class TimelineView {
       )
     )
       this.select(undefined);
+    this.motion?.stop();
+    const before = previous && this.motion
+      ? this.captureRendered(previous, this.layout?.comparison ?? null)
+      : undefined;
     this.shown = shown;
     this.candidate = candidate;
     this.layout = layoutTimeline(shown, candidate);
     this.media.retain(shown?.generation, candidate?.generation);
     this.draw();
+    if (this.motion)
+      this.motion.display(
+        before,
+        shown ? this.captureRendered(shown, this.layout?.comparison ?? null) : undefined,
+        previous,
+        shown,
+        this.layout?.comparison ?? null,
+      );
   }
 
   enqueue(before: Timeline, version: Version) {
     this.motion?.enqueue(before, version);
-    for (const { item, node } of this.items.values())
-      node.toggleAttribute('data-motion-pending', this.motion?.hides(item));
   }
 
   reveal(frame: number, model: Timeline) {
@@ -425,7 +496,7 @@ export class TimelineView {
           if (this.shown)
             this.media.decorate(node, item, this.shown.generation, width);
           node.classList.toggle('removing', change === 'removed');
-          node.toggleAttribute('data-motion-pending', this.motion?.hides(item));
+          node.removeAttribute('data-motion-pending');
           this.items.set(item.id, clip);
         }
         if (lastNode.nextElementSibling !== node) lastNode.after(node);
