@@ -43,6 +43,8 @@ opencut preview opening-card.video.ts --watch --ui
 
 修改 `opening-card.video.ts` 里的标题并保存，浏览器中的播放器和时间线就会更新。按 Ctrl+C 停止预览。也可以让预览继续运行，另开一个终端，在同一目录中导出。
 
+[完整审片](CLI.md#playback-quality-and-buffering)时，在预览命令后加上 `--review`。首次渲染可能需要等一会儿。看到 **Ready for review** 后，就可以播放、拖动进度条和重播。只要预览服务还在运行，刷新页面也能复用已渲染的视频。
+
 ```sh
 opencut validate opening-card.video.ts
 opencut preview frame opening-card.video.ts --frame 24 --output review.png

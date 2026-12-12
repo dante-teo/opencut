@@ -923,6 +923,8 @@ async function prepareTimeline(
     };
     return prepared;
   }
+  const layerTiming = (start: number, stride: number) =>
+    `settb=1/${numerator},setpts=(${stride > 1 ? `N*${stride}` : 'N'}+${start})*${denominator}`;
   const prepareLayer = async (
     clip: VisualTimelineClip,
     label: string,
@@ -945,6 +947,13 @@ async function prepareTimeline(
         (source.kind === 'text' ||
           (source.kind === 'media' && !source.sampling) ||
           (source.kind === 'graphic' && source.still));
+      // Align graphics to the preview grid. Blends require every project tick.
+      const stride =
+        source.kind === 'graphic' && !hold && !ramp ? playbackStride : 1;
+      const sampleStart =
+        startFrame + Math.ceil((first - startFrame) / stride) * stride;
+      if (sampleStart >= last) return;
+      const captureFrames = hold ? 1 : Math.ceil((last - sampleStart) / stride);
       const nativePicture = useRustPicture();
       const stillPng = hold && nativePicture;
       if (!stillPng) encoders.add('ffv1');
@@ -961,7 +970,6 @@ async function prepareTimeline(
       const layerInput = registerInput(
         `${scratchName}.${stillPng ? 'png' : 'nut'}`,
         async (destination) => {
-          const captureFrames = hold ? 1 : layerFrames;
           let cacheHits = 0;
           let captured = 0;
           const graphicProgress =
@@ -1008,8 +1016,9 @@ async function prepareTimeline(
               width,
               height,
               rate: frameRate,
-              startFrame: layerStart,
+              startFrame: sampleStart,
               frameCount: captureFrames,
+              stride,
               visual: clip,
               ...(clip.grade && { grade: clip.grade }),
               source: input,
@@ -1029,7 +1038,7 @@ async function prepareTimeline(
         },
       );
       filters.push(
-        `[${layerInput}:v]format=rgba,settb=1/${numerator},setpts=(N+${layerStart})*${denominator}[${label}]`,
+        `[${layerInput}:v]format=rgba,${layerTiming(sampleStart, stride)}[${label}]`,
       );
       return { x: readback?.x ?? 0, y: readback?.y ?? 0, hold };
     };
@@ -1253,7 +1262,7 @@ async function prepareTimeline(
           : '') +
         `${fitVisual(geometry, matrix)},format=rgba,` +
         ((clip.opacity ?? 1) === 1 ? '' : `lut=a=val*${clip.opacity},`) +
-        `settb=1/${numerator},setpts=(${stride > 1 ? `N*${stride}` : 'N'}+${layerStart})*${denominator}[${label}]`,
+        `${layerTiming(layerStart, stride)}[${label}]`,
     );
     // A fitted still has identical pixels throughout its gated interval.
     return {

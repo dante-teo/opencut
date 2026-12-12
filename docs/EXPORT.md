@@ -71,9 +71,13 @@ approved, pass `--audio-from approved-review.mp4` to both `render plan` and
 matches before encoding picture and verifies the copied AAC before publishing
 the master. [Copy an approved audio mix](CLI.md#copy-an-approved-audio-mix)
 
-During rendering, the CLI reports the current stage, elapsed
-time, and time since the last reported progress. It reports **Ready** after
-verification and publication.
+During rendering, the CLI reports the current stage, elapsed time and time
+since the last progress update. A long animation can take more than ten
+minutes. If the frame count keeps advancing, let it run. A transform stalls
+when no frames move through the pipeline for ten minutes. See
+[render progress and timeouts](CLI.md#encoder-selection-and-render-progress)
+for the signals to check. The CLI reports **Ready** after verification and
+publication.
 
 After export, [`verify export`](CLI.md#post-export-verification) compares the
 MP4 with an approved preview by timecode, including when their frame rates

@@ -76,6 +76,8 @@ export async function runInspectionCommand(
   );
   const processing = parseProcessingControls(values);
   if (command === 'preview') {
+    if (values.review && !values.ui)
+      throw new UsageError('--review requires --ui for Live Preview.');
     if (!values.ui && (values['no-open'] || values['watch-file']))
       throw new UsageError('--no-open and --watch-file require --ui.');
     if (!values.ui && values.fps !== undefined)

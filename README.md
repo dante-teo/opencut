@@ -49,6 +49,11 @@ Change the title in `opening-card.video.ts` and save. Live Preview updates the
 browser player and timeline. Press Ctrl+C to stop the preview, or keep it
 running and export from a second terminal in the same directory.
 
+For [full-video review](docs/CLI.md#playback-quality-and-buffering), add
+`--review` to the preview command. The first render can take a while.
+When **Ready for review** appears, you can play, seek and replay the
+prepared video. Keep the server running to reuse it across page reloads.
+
 ```sh
 opencut validate opening-card.video.ts
 opencut preview frame opening-card.video.ts --frame 24 --output review.png
@@ -125,8 +130,8 @@ of picture and sound without transcribing anything.
 
 [First-cut guide](docs/EDITING.md) · [Review the export](docs/REVIEW.md) · [Reproduce the editing evaluation](docs/AGENT_EDITING_EVALUATION.md#reproduce)
 
-Live Preview is read-only. Pause on the frame you mean, select the clip
-and click **Copy context**. Paste the result into your agent chat with a
+Live Preview is read-only. Pause, select the clip, use the arrow keys to
+reach the exact frame and click **Copy context**. Paste the result into your agent chat with a
 request such as “Keep this title on screen for another half second.”
 The agent edits the `.video.ts` file and the browser updates on save.
 

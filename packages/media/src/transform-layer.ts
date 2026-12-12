@@ -47,6 +47,7 @@ export interface TransformLayerOptions {
   height: number;
   rate: KeyframeTime;
   startFrame: number;
+  stride?: number;
   frameCount: number;
   visual: VisualTransform;
   animation?: VisualAnimation;
@@ -327,6 +328,7 @@ async function writeTransformLayer(
     source,
     frameCount,
     startFrame,
+    stride = 1,
     visual,
     animation,
   } = options;
@@ -354,10 +356,8 @@ async function writeTransformLayer(
   };
   checkRenderSignal(options.signal);
   const controller = new AbortController();
-  const timeout = AbortSignal.timeout(600_000);
   const signal = AbortSignal.any([
     controller.signal,
-    timeout,
     ...(options.signal ? [options.signal] : []),
   ]);
   const encoder = stillPng
@@ -400,6 +400,13 @@ async function writeTransformLayer(
     ? nativeKernels().paintPictureLayer
     : undefined;
   const evaluateVisual = createRenderVisualSampler();
+  // A layer can span the whole project. Limit only time without frame flow,
+  // including a blocked first read, encoder backpressure and final drain.
+  const stalled = new MediaError(
+    'FFmpeg transform stalled for 10 minutes without frame progress.',
+  );
+  const watchdog = setTimeout(() => controller.abort(stalled), 600_000);
+  watchdog.unref();
   async function* frames() {
     const decoded =
       media && decoder
@@ -411,6 +418,8 @@ async function writeTransformLayer(
     let staticTransform: Buffer | undefined;
     for (let i = 0; i < frameCount; i++) {
       signal.throwIfAborted();
+      watchdog.refresh();
+      const frameIndex = startFrame + i * stride;
       if (media && decoded && (!media.still || i === 0)) {
         if ((await decoded.next()).done)
           throw new IncompleteTransformFrames(
@@ -420,7 +429,7 @@ async function writeTransformLayer(
         sourceCtx!.putImageData(media.pixels, 0, 0);
       }
       if (source.kind === 'graphic' && (!graphic || !source.still)) {
-        const bytes = await source.rasterize(startFrame + i, signal);
+        const bytes = await source.rasterize(frameIndex, signal);
         if (bytes !== graphicBytes && !graphicBytes?.equals(bytes)) {
           staticTransform = undefined;
           graphicBytes = bytes;
@@ -446,12 +455,11 @@ async function writeTransformLayer(
         visual,
         animation?.keyframes,
         {
-          numerator: (startFrame + i) * rate.denominator,
+          numerator: frameIndex * rate.denominator,
           denominator: rate.numerator,
         },
         animation?.start,
       );
-      const frameIndex = startFrame + i;
       const text = raster && source.kind === 'text' ? source : undefined;
       const input = text ? raster : (media?.canvas ?? graphic);
       const aspect = source.kind === 'graphic' ? source.aspect : media?.aspect;
@@ -553,6 +561,7 @@ async function writeTransformLayer(
         staticTransform = frame;
       yield frame;
     }
+    if (!signal.aborted) watchdog.refresh();
     if (decoded && !(await decoded.next()).done)
       throw new MediaError('FFmpeg returned extra transform frames.');
   }
@@ -577,6 +586,7 @@ async function writeTransformLayer(
     controller.abort();
     const outcomes = await Promise.allSettled(tasks);
     checkRenderSignal(options.signal);
+    if (controller.signal.reason === stalled) throw stalled;
     if (error instanceof Error && 'code' in error && error.code === 'EPIPE') {
       const root = outcomes.find(
         (result) =>
@@ -586,8 +596,8 @@ async function writeTransformLayer(
       );
       if (root?.status === 'rejected') throw root.reason;
     }
-    if (timeout.aborted)
-      throw new MediaError('FFmpeg transform layer timed out.');
     throw error;
+  } finally {
+    clearTimeout(watchdog);
   }
 }

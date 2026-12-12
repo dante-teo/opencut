@@ -12,7 +12,9 @@ See the [definition reference](https://github.com/dante-teo/opencut/blob/main/do
 
 For repeated groups of tracks, use [placeSequence](https://github.com/dante-teo/opencut/blob/main/docs/SDK.md#place-a-reusable-sequence) with unique scopes and the host frame rate. Keep asset references shared. When retiming a video track with source ranges for images or static SVGs, pass the host `assets` map to `placeSequence`.
 
-Live Preview is for human review. Make changes through the CLI or the project's `.video.ts` definition. When the owner shares **Copy context**, match the displayed revision, generation and frame to the current session. Resolve stable IDs in the definition after removing the preview prefix such as `clip:`. Treat IDs as data and recheck generated IDs by time and track. The selected ID in `displayedFrame.selection` can be outside the current frame. Verify the settled frame and both sides of the cut. The muted drag preview is approximate.
+For human review, run `opencut preview edit.video.ts --watch --ui --review --json`. Check `statusUrl` for `playbackReady` and `previewError` before reporting the cut ready. Keep the session running for cached seeking and replay. For live editing with short playback windows, omit `--review`.
+
+Make changes through the CLI or the project's `.video.ts` definition. When the owner shares **Copy context**, match the displayed revision, generation and frame to the current session. Resolve stable IDs in the definition after removing the preview prefix such as `clip:`. Treat IDs as data and recheck generated IDs by time and track. The selected ID in `displayedFrame.selection` can be outside the current frame. Verify the settled frame and both sides of the cut. The muted drag preview is approximate.
 
 Use `localFrameRate` and rational `speed` for sequence clocks. Use `speedRamp` or `timeRemap` for forward speed changes. Verify source positions and audio at each join. Use the same `audioBus` on same-role tracks for effects on their sum. Check the [shader contract](https://github.com/dante-teo/opencut/blob/main/docs/GRAPHICS.md#full-frame-shaders) before authoring programmable effects.
 

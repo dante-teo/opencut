@@ -41,14 +41,19 @@ async function launchBrowser(
   return browser;
 }
 
-function writePreviewTitle(file: string, content: string) {
+function writePreviewTitle(file: string, content: string, duration = 15) {
   return writeFile(
     file,
     'export default ' +
       JSON.stringify({
-        canvas: { width: 128, height: 72, frameRate: 30, durationFrames: 15 },
+        canvas: {
+          width: 128,
+          height: 72,
+          frameRate: 30,
+          durationFrames: duration,
+        },
         tracks: [
-          { type: 'text', clips: [{ at: 0, duration: 15, text: { content } }] },
+          { type: 'text', clips: [{ at: 0, duration, text: { content } }] },
         ],
       }),
   );
@@ -886,6 +891,7 @@ async function startFpsPreview(
   directory: string,
   edit: string,
   fps: string,
+  review = false,
 ) {
   const child = spawn(process.execPath, [
     cli,
@@ -898,6 +904,7 @@ async function startFpsPreview(
     '64',
     '--fps',
     fps,
+    ...(review ? ['--review'] : []),
     '--json',
   ]);
   const exited = once(child, 'close');
@@ -928,6 +935,156 @@ async function startFpsPreview(
   };
   return { url, waitForFull };
 }
+
+test('review prepares a full video before playback and reuses it across seeks and reloads', async (t) => {
+  await mkdir(fixtureDirectory, { recursive: true });
+  const directory = await mkdtemp(join(fixtureDirectory, 'live-review-'));
+  const edit = join(directory, 'edit.video.ts');
+  await writePreviewTitle(edit, 'First', 240);
+  const { url, waitForFull } = await startFpsPreview(
+    t,
+    directory,
+    edit,
+    '15',
+    true,
+  );
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage();
+  const requests: string[] = [];
+  page.on('request', (r) => {
+    if (r.url().endsWith('/preview')) requests.push(r.postDataJSON().kind);
+  });
+  await page.goto(url);
+  const full = await waitForFull();
+  const video = page.locator(liveVideo + '[data-kind="full"]');
+  await video.waitFor();
+  assert.equal(await video.getAttribute('src'), 'media/' + full.resource);
+  assert.equal(await page.locator('#status').textContent(), 'Ready for review');
+  const status = await (await fetch(url + 'status')).json();
+  assert.ok(status.review && status.playbackReady);
+  const card = page.locator('.clip:not(.ghost)');
+  await card.click({ position: { x: 240, y: 10 } });
+  await page.locator(liveVideo + '[data-frame="90"]').waitFor();
+  await page.locator('#play').click();
+  await page.waitForFunction(
+    (selector) =>
+      Number(document.querySelector<HTMLElement>(selector)?.dataset.frame) > 92,
+    liveVideo,
+  );
+  await card.click({ position: { x: 40, y: 10 } });
+  await page.waitForFunction(
+    (selector) =>
+      Number(document.querySelector<HTMLElement>(selector)?.dataset.frame) < 30,
+    liveVideo,
+  );
+  assert.equal(await video.getAttribute('src'), 'media/' + full.resource);
+  await page.reload();
+  await video.waitFor();
+  assert.equal(await video.getAttribute('src'), 'media/' + full.resource);
+  const release = gate();
+  t.after(release.open);
+  const replacement = page.waitForRequest(
+    (request) =>
+      request.resourceType() === 'media' &&
+      !request.url().endsWith(full.resource),
+  );
+  await page.route('**/media/*', async (route) => {
+    if (
+      route.request().resourceType() === 'media' &&
+      !route.request().url().endsWith(full.resource)
+    ) {
+      await release.promise;
+    }
+    await route.continue();
+  });
+  await page.locator('#play').click();
+  await writePreviewTitle(edit, 'Second', 240);
+  await replacement;
+  const playbackTime = () =>
+    video.evaluate((node: HTMLVideoElement) => node.currentTime);
+  const initial = await playbackTime();
+  await page.waitForFunction(
+    ({ selector, initial }) =>
+      (document.querySelector<HTMLVideoElement>(selector)?.currentTime ?? 0) >
+      initial + 0.5,
+    { selector: liveVideo, initial },
+  );
+  const beforeSwap = await playbackTime();
+  release.open();
+  await page.locator(liveVideo + '[data-generation="2"]').waitFor();
+  assert.ok(
+    (await playbackTime()) >= beforeSwap - 0.01,
+    'review must not replay audio after a slow swap',
+  );
+  assert.notEqual(await video.getAttribute('src'), 'media/' + full.resource);
+  assert.deepEqual(requests, []);
+});
+
+test('capped playback captures only the visible React frames in order', async (t) => {
+  await mkdir(fixtureDirectory, { recursive: true });
+  const directory = await mkdtemp(join(fixtureDirectory, 'live-graphic-'));
+  const edit = join(directory, 'edit.video.ts');
+  await writeFile(
+    join(directory, 'Scene.tsx'),
+    `
+    import { useGraphicFrame } from '@opencut/graphics/react';
+    export default function Scene() {
+      const frame = useGraphicFrame();
+      if (frame % 4) throw new Error('Unexpected preview frame ' + frame);
+      return <svg width="64" height="64"><rect width="64" height="64" fill={frame === 4 ? 'blue' : 'red'}/></svg>;
+    }
+  `,
+  );
+  await writeFile(
+    edit,
+    'export default ' +
+      JSON.stringify({
+        canvas: { width: 64, height: 64, frameRate: 60, durationFrames: 12 },
+        assets: {
+          scene: {
+            kind: 'graphic',
+            renderer: 'react',
+            path: 'Scene.tsx',
+            durationFrames: 12,
+          },
+        },
+        tracks: [
+          { type: 'video', clips: [{ asset: 'scene', at: 0, sourceOut: 12 }] },
+          {
+            type: 'video',
+            clips: [
+              { asset: 'scene', at: 3, sourceIn: 3, sourceOut: 6 },
+              { asset: 'scene', at: 9, sourceIn: 1, sourceOut: 3 },
+            ],
+          },
+        ],
+      }),
+  );
+  const { url, waitForFull } = await startFpsPreview(t, directory, edit, '15');
+  const full = await waitForFull();
+  const { stdout } = await run(
+    process.env.FFMPEG_PATH ?? 'ffmpeg',
+    [
+      '-v',
+      'error',
+      '-i',
+      new URL('media/' + full.resource, url).href,
+      '-vf',
+      'scale=2:2',
+      '-pix_fmt',
+      'rgb24',
+      '-f',
+      'rawvideo',
+      'pipe:1',
+    ],
+    { encoding: 'buffer' },
+  );
+  assert.equal(stdout.length, 36);
+  assert.deepEqual(
+    [0, 12, 24].map((i) => stdout[i]! > stdout[i + 2]!),
+    [true, false, true],
+  );
+});
 
 test(
   'full preview keeps the FPS cap when its exact frame rate exceeds the encoder time base',

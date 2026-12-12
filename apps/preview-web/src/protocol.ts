@@ -78,6 +78,7 @@ export type Version = {
   full: Media | null;
 };
 export type Snapshot = {
+  review?: boolean;
   protocol: number;
   sessionId: string;
   generation: number;
@@ -127,6 +128,7 @@ export function preferredVersion(
 ) {
   const candidate = snapshot?.candidate;
   const good = snapshot?.lastGood;
+  if (snapshot?.review) return good ?? shown;
   if (recording)
     return candidate && candidate.generation === recordingGeneration
       ? candidate
@@ -140,12 +142,14 @@ export function previewState({
   snapshot,
   shown,
   recording,
+  playing,
   localError,
   message,
 }: {
   snapshot: Snapshot | null;
   shown: Version | null;
   recording: boolean;
+  playing: boolean;
   localError: string;
   message: string;
 }) {
@@ -158,15 +162,30 @@ export function previewState({
   const updating = Boolean(
     shown && pending && pending.generation !== shown.generation,
   );
-  const status =
-    message || (updating && !diagnostics ? 'Preparing updated preview…' : '');
+  const review = snapshot?.review;
+  const canPlay = Boolean(model?.frameCount && (!review || shown?.full));
+  let status = message;
+  if (!status && !diagnostics) {
+    if (updating) status = 'Preparing updated preview…';
+    else if (review && canPlay && !playing) status = 'Ready for review';
+  }
   const placeholder =
     shown && !shown.timeline.frameCount
       ? 'The timeline is empty.'
       : diagnostics
         ? 'Preview unavailable'
-        : 'Preparing a preview…';
-  return { model, pending, updating, status, diagnostics, placeholder };
+        : review && !shown
+          ? 'Preparing the full video for review…'
+          : 'Preparing a preview…';
+  return {
+    model,
+    pending,
+    updating,
+    canPlay,
+    status,
+    diagnostics,
+    placeholder,
+  };
 }
 
 export function nextPlaybackFrame(

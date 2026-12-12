@@ -202,6 +202,13 @@ export async function runMediaTool(
     child.stdin?.end();
     if (control && !closed) {
       child.stdout?.on('data', (chunk: Buffer) => {
+        if (
+          tool === 'ffmpeg' &&
+          args.includes('-progress') &&
+          !timedOut &&
+          !closed
+        )
+          timeout?.refresh();
         if (!control.onStdout || callbackFailed) return;
         try {
           control.onStdout(chunk);

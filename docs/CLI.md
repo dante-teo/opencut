@@ -95,6 +95,14 @@ Stderr can also contain diagnostics. Cancellation emits
 SIGINT or 143 for SIGTERM. The `ready` stage follows publication. Wait for
 exit 0 and the final JSON result on stdout before using the output.
 
+**Long renders.** A transform can run for more than ten minutes while
+frames keep moving. If it goes ten minutes without frame progress,
+OpenCut stops the layer's decoder and encoder and reports a stall.
+During picture encoding, FFmpeg progress output resets the ten-minute
+inactivity timer. A CLI heartbeat alone does not reset either timer.
+Check the stage and frame count to see where work stopped. Authoring,
+individual browser captures and recipe steps have separate time limits.
+
 ## Frame-targeted contact sheets
 
 ```sh
@@ -1413,9 +1421,9 @@ browser. Keep that URL private. Closing a tab leaves the session running.
 Press Ctrl+C in the terminal to stop it.
 
 Click the timeline to seek, press Space to play or pause, and use the arrow
-keys to step one project frame. Pause shows the project frame at the current
-playback time. Play resumes from that time, even when the preview holds a
-picture across several project frames. Turn on **Loop** to repeat the entire
+keys to step one project frame. Play resumes from the paused audio time,
+even when the preview holds a picture across several project frames.
+Turn on **Loop** to repeat the entire
 edit until you pause or turn it off. The timeline follows the authored track
 order and includes subtitles, transitions, and markers.
 
@@ -1439,8 +1447,9 @@ rebuilds. Copy context and the viewer's `displayedFrame.selection` report
 that ID, even if the playhead has moved away. Click empty timeline space to
 clear it. While dragging, **Scrubbing** marks a muted sample from a ready
 playback file. That sample can be approximate, especially with an FPS cap.
-Pause and release for an exact native preview. Viewer evidence always
-describes the last committed frame.
+In streaming mode, pause and release for an exact native preview. In review
+mode, releasing the pointer seeks the prepared video. Step with the arrow
+keys for exact project frames. Viewer evidence identifies the media used.
 
 Video clips show frames sampled from their trimmed source range. Stills and
 freeze frames show a single source image. On audio tracks, waveforms show
@@ -1482,7 +1491,31 @@ working directory.
 
 ### Playback quality and buffering
 
-`--size` sets the preview's longest side in pixels (64–1920, default 640).
+Choose how much to prepare before playback.
+
+| Goal                    | Command                                               | When playback starts                                                 |
+| ----------------------- | ----------------------------------------------------- | -------------------------------------------------------------------- |
+| Check edits as you work | `opencut preview edit.video.ts --watch --ui`          | After a short section renders. Uncached sections can pause playback. |
+| Watch the whole cut     | `opencut preview edit.video.ts --watch --ui --review` | After the full video is ready. Seeking and replay use the same file. |
+
+**Review mode.** For animation or 3D scenes, try a smaller preview with
+fewer frames per second to reduce preparation time.
+
+```sh
+opencut preview edit.video.ts --watch --ui --review --size 540 --fps 15
+```
+
+OpenCut starts rendering the full video and audio even before a browser
+connects. The player shows **Ready for review** when it has loaded the
+prepared video. Reloading the page reuses the file. Stopping the server
+clears the temporary cache.
+
+After a save, you can keep watching the previous cut while OpenCut prepares
+the update. When the new video is ready, playback switches at the current
+audio time. A save that leaves the revision unchanged can reuse the same
+file. For an exact project frame, use the arrow keys.
+
+**Preview settings.** `--size` sets the longest side in pixels (64–1920, default 640).
 `--fps` caps playback at 30 fps by default. Choose a rate from 1 to 120 as an
 integer or a fraction such as `30000/1001`. Use `--fps project` to play at the
 authored rate. Both options are set when you launch the browser preview. For
@@ -1499,49 +1532,59 @@ shows a single picture. Frame stepping uses the project frame rate, and
 exports use their own render settings. `--quality`, recipe processing
 options, and audio mix options also apply to Live Preview.
 
-While paused, OpenCut prepares a short playback window around the playhead.
-On a cold start, about one third of a second of video is enough to begin
-playing. The player requests the next window as soon
-as the current one plays and asks for more footage as the buffer grows. When
-there is enough time left, an in-progress render of the complete preview gets
-a short chance to finish before rendering the next window. A seek can reuse a
-window from the same revision if it has at least five seconds left after the
-seek or reaches the end of the timeline. Seeking or switching revisions
-cancels obsolete preparation.
+**Streaming mode.** Without `--review`, OpenCut prepares a short section
+around the playhead while paused. About one third of a second of video is
+enough to start. The player requests more footage as the buffer grows.
+Seeking back can reuse any cached section covering that frame in the same
+revision, even its last frame.
 
-Playback can still pause while an uncached window renders. A smaller
-preview with fewer frames per second takes less work to encode and display.
+OpenCut also tries to render the complete preview in the background.
+Visible thumbnails, waveforms, still frames and short playback requests
+take priority. If a full render is close to finishing, the player can give
+it a short chance to finish before requesting more footage.
 
-```sh
-opencut preview edit.video.ts --watch --ui --size 480 --fps 24
-```
+**Cache limits.** The playback cache holds up to 768 MiB. During a review
+update the outgoing video has a separate temporary allowance, up to
+1.5 GiB combined. Each video
+must still fit within 768 MiB. OpenCut frees the extra space when readers
+release the old video. Source snapshots have their own limit.
+New recipe output written to scratch has a separate per-revision limit.
+Verified recipe cache hits are counted separately.
 
-Visible thumbnail and waveform decodes take priority over rendering the
-complete preview. Still frames and short playback windows remain available
-during clip decoding.
-
-Each session caps the space used by source snapshots and playback files.
-Each revision resolution also limits new recipe output written to scratch.
-Verified recipe cache hits and the private source snapshots have separate
-accounting.
-If files in use temporarily leave too little room for the complete preview,
-the service retries when enough space becomes available. Still frames and
-short windows keep priority. If the complete file itself exceeds the cache
-limit, the player uses short windows for that revision. Try a smaller `--size` if
-you need the complete preview.
+If older files are still in use, close unused tabs. OpenCut retries when
+space becomes available. If a single video exceeds 768 MiB, restart with
+a smaller `--size` or lower `--fps`. Streaming mode can still play short
+sections. Review mode requires the complete file.
 
 ### Session status
 
-In watch mode, `--ui` requires `--watch`. Use `--no-open`, `--watch-file`,
-and `--fps` with `--ui`.
-Use `preview --watch --ui --json` to print a startup record with `url`
-and `statusUrl`. The status URL is also available by appending `status`
-to the printed preview URL.
+Use `--watch --ui` with `--review`, `--no-open`, `--watch-file` or `--fps`.
+To prepare a review before opening a tab, start the server in one terminal.
 
 ```sh
-opencut preview edit.video.ts --watch --ui --json
-curl --fail --silent "$status_url"
+opencut preview edit.video.ts --watch --ui --review --no-open --json
 ```
+
+The startup record contains a private player `url` and a `statusUrl`.
+You can also append `status` to the player URL, keeping its trailing slash.
+In a second terminal, replace the placeholder with the printed `statusUrl`.
+
+```sh
+curl --fail --silent --show-error '<statusUrl>'
+```
+
+Read these fields together when checking readiness.
+
+| Field           | Meaning                                                                                                                                                                      |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `review`        | True when the session was launched with `--review`.                                                                                                                          |
+| `buildStatus`   | `succeeded` means the definition built successfully. Video rendering may still be underway.                                                                                  |
+| `playbackReady` | The latest revision has a complete playback file and no newer save is queued. Streaming can play short sections while this is false. An empty timeline has no playback file. |
+| `previewError`  | A preview failure, including render or storage errors. Check its generation and message.                                                                                     |
+
+For a nonempty review, wait for `playbackReady` to become true before
+reporting that the cut is ready. The server can reach this state before
+anyone opens the player.
 
 The status endpoint uses `statusVersion: 1`. It reports the latest seen
 `sourceRevision`, the most recent build attempt with its source revision,
@@ -2203,12 +2246,14 @@ system browser.
 ```sh
 cargo test --locked -p opencut-live-preview
 node --import tsx --test \
-  --test-name-pattern='^(full preview keeps|pausing a 1 fps|cold playback|window playback)' \
+  --test-name-pattern='^(review prepares|capped playback captures|full preview keeps|pausing a 1 fps|cold playback|window playback)' \
   tests/integration/live-preview.browser.spec.ts
 ```
 
-The native tests cover cached-window selection and how long a window request
-waits for a full render. The browser checks verify the full preview's FPS cap
+The native tests cover cached sections, storage during large review swaps
+and how long a request waits for a full render. Browser tests check seeking
+and reloading a prepared review, playback time across a delayed update and
+which animation frames the renderer captures. They also verify the FPS cap
 on a long fractional-rate edit, pause and resume at 1 fps, and looping with
 short windows or the complete preview. The continuity test delays a window by
 four seconds and measures startup time and gaps in picture and audio at window

@@ -596,12 +596,16 @@ to review the rendered frames around a cut or caption boundary.
 Watch mode defaults to the `fast` profile. Use `--quality quality`
 to preview recipes that require offline AI processing.
 
-CLI watch prints the build stages and the path of each playable MP4. Use
+For browser playback, add `--ui` to the watch command. Add `--review` as
+well to prepare the entire cut before enabling Play. With `--ui --json`,
+the CLI prints a player URL and a [session status URL](CLI.md#session-status).
+
+Without `--ui`, watch prints the build stages and the path of each playable MP4. Use
 `--size` to change the default 640-pixel cap on the longest side. Open the
 printed path in a video player. Open the new path when a rebuild produces
 a new MP4. A build error leaves the last valid preview available.
 
-With `--json`, stdout carries one event per line. Each event has a `status`
+With `--watch --json` alone, stdout carries one event per line. Each event has a `status`
 (`compiling`, `rendering`, `ready`, or `error`), an attempted `generation`, and
 a `current` field. `current` is `null` until the first playable preview and
 then contains its `generation`, `sourceRevision`, `path`, `frameCount`, and

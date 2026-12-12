@@ -7,6 +7,24 @@
 5. Rank defects by viewer impact. Keep a short record of output time, expected result, evidence, smallest change and retest. Repair the definition, render a new version, recheck the failed range and both neighbors. Recalculate later marks after duration changes. Reuse approved picture for audio-only revisions when eligible. Stop when the checks pass or a repeated failure needs new evidence. Report unresolved issues with timecodes.
 6. Probe the delivery. If an approved reference exists, use `opencut verify export final.mp4 --against approved.mp4 --render-report final.mp4.render.json --output verification --json`. Read status and open flagged pairs. Verify the final file after any last change. Report actual dimensions, cadence, duration and review limits. Keep originals, decisions and reusable sidecars. Avoid saving redundant extracts or removing user files.
 
+## Prepare a cut for someone to watch
+
+Run this from the project directory and keep the process running.
+
+```sh
+opencut preview edit.video.ts --watch --ui --review --no-open --json
+```
+
+Poll the printed `statusUrl` until `playbackReady` is true for the latest
+revision. Check `buildError` and `previewError` if preparation fails. Open
+the private `url` on the same machine. After an edit, the previous cut
+remains available during rendering. [Check the tab's displayed generation](CLI.md#session-status)
+before acting on feedback about the new version.
+
+For frame-specific feedback, pause, select the clip, step to the exact
+frame with the arrow keys and choose **Copy context**. The preview can have a lower frame rate
+and resolution than the export. Verify the delivered MP4 separately.
+
 ## Trace a flagged span
 
 Suppose the delivery is 30 fps and both files are between 1 and 60 seconds long.

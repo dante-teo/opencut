@@ -91,6 +91,7 @@ const optionTypes = {
   quick: { type: 'boolean' },
   watch: { type: 'boolean' },
   ui: { type: 'boolean' },
+  review: { type: 'boolean' },
   'no-open': { type: 'boolean' },
   'watch-file': { type: 'string', multiple: true },
   ...stringOptions(['browser-path']),
@@ -195,7 +196,7 @@ const commands = {
     ),
   ),
   preview: command(
-    `${definition} --watch [--json] [--ui [--no-open] [--watch-file <path>]… [--fps <n|n/d|project>]] [--size <64..1920>] ${qualityOption} ${mixUsage} ${params}`,
+    `${definition} --watch [--json] [--ui [--review] [--no-open] [--watch-file <path>]… [--fps <n|n/d|project>]] [--size <64..1920>] ${qualityOption} ${mixUsage} ${params}`,
     processingOptions,
   ),
   'preview record': command(
@@ -387,6 +388,7 @@ export function printHelp(positionals: string[], json: boolean | undefined) {
       !scope || scope === 'preview',
       '  --ui opens a local browser and requires --watch. With --json it prints the preview and status URLs.',
       '  --no-open and repeatable --watch-file require --ui in watch mode.',
+      '  --review prepares the entire video before enabling playback in --ui.',
     ),
     ...section(
       scope === 'preview' || scope === 'preview record',

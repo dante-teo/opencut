@@ -34,6 +34,8 @@ node apps/cli/dist/index.js batch examples/video/short-batch.video.ts \
 
 Run `node apps/cli/dist/index.js preview examples/video/showcase.video.ts --watch --ui`
 to open the [browser player and timeline](CLI.md#live-preview) as you edit.
+Add [`--review`](CLI.md#playback-quality-and-buffering) to prepare the whole
+cut before playback, especially for animation or 3D scenes.
 Use [frame, clip and contact-sheet previews](VIDEO_DEFINITIONS.md#inspect-preview-and-render)
 to review specific points in the edit.
 

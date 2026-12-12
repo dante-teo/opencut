@@ -54,6 +54,7 @@ it('keeps the displayed timeline until the candidate is ready', () => {
     snapshot,
     shown,
     recording: false,
+    playing: false,
     message: '',
     localError: '',
   };
@@ -65,6 +66,26 @@ it('keeps the displayed timeline until the candidate is ready', () => {
   });
   expect(previewState({ ...state, localError: 'failed' }).status).toBe('');
   expect(previewState({ ...state, recording: true }).pending).toBeNull();
+});
+it('keeps review playback disabled until a complete revision is available', () => {
+  const review = { ...snapshot, review: true, lastGood: null };
+  expect(preferredVersion(review, null, false, undefined)).toBeNull();
+  expect(
+    previewState({
+      snapshot: review,
+      shown: null,
+      playing: false,
+      recording: false,
+      message: '',
+      localError: '',
+    }),
+  ).toMatchObject({
+    canPlay: false,
+    placeholder: 'Preparing the full video for review…',
+  });
+  expect(
+    preferredVersion({ ...snapshot, review: true }, shown, false, undefined),
+  ).toBe(shown);
 });
 it('records only the requested generation', () => {
   expect(preferredVersion(snapshot, shown, true, 1)).toBe(shown);

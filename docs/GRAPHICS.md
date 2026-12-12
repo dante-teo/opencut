@@ -109,6 +109,16 @@ FPS override resamples the finished composition. Outer visual keyframes
 remain clip-local. Use opacity keyframes or component animation for graphics
 entrances and exits.
 
+For a graphics-heavy cut, try
+`opencut preview edit.video.ts --watch --ui --review --fps 15`.
+When the preview samples evenly spaced project frames, OpenCut can skip
+drawing the frames in between. For example, a one-second animation at
+60 fps can use frames 0, 4, 8, …, 56 for a 15 fps preview. Clips that start
+midway through the preview follow the same sampling grid. Transition blends
+and uneven sampling intervals can still require every project frame.
+This optimization applies to [Live Preview](CLI.md#playback-quality-and-buffering).
+Exporting with `render --fps 15` still resamples the completed composition.
+
 ## Runtime API and assets
 
 Use `@opencut/graphics/react` and `@opencut/graphics/templates` in components.

@@ -285,6 +285,7 @@ pub struct Version {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    pub review: bool,
     pub protocol: u8,
     pub session_id: String,
     pub generation: u64,

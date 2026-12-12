@@ -45,6 +45,8 @@ struct Flags {
     #[serde(rename = "no-open", default)]
     no_open: bool,
     #[serde(default)]
+    review: bool,
+    #[serde(default)]
     json: bool,
 }
 
@@ -108,6 +110,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         [vec![config.file], config.watch_files].concat(),
         opaque_id()?,
         config.recording,
+        config.values.review,
     )?;
     let clip_decodes = clip_decode::ClipDecodes::new(admission);
     let web = http::Web {

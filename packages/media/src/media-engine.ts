@@ -258,12 +258,23 @@ function superviseNativeJob(
 
 type NativeJob = ReturnType<typeof superviseNativeJob>;
 
-function waitForJob(worker: NativeJob, timeoutMs: number, message: string) {
+function waitForJob(
+  worker: NativeJob,
+  timeoutMs: number,
+  message: string,
+  progress?: NodeJS.ReadableStream,
+) {
   const timer = setTimeout(
     () => worker.stop(new MediaError(message)),
     timeoutMs,
   );
-  return worker.done.finally(() => clearTimeout(timer));
+  // A picture encode can be longer than the stall timeout.
+  const refresh = () => timer.refresh();
+  progress?.on('data', refresh);
+  return worker.done.finally(() => {
+    progress?.off('data', refresh);
+    clearTimeout(timer);
+  });
 }
 
 function observeOutput(
@@ -412,6 +423,7 @@ async function runMediaJob(
     worker,
     timeoutMs,
     `OpenCut media engine timed out while ${stage}.`,
+    job.kind === 'renderPicture' ? child.stdout : undefined,
   );
   let received = 0;
   const chunks: Buffer[] = [];

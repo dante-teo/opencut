@@ -179,6 +179,30 @@ describe('render subprocess lifecycle', () => {
     }
   });
 
+  it('keeps encoding past ten minutes while progress arrives', async () => {
+    vi.useFakeTimers();
+    try {
+      const child = pending();
+      const result = runMediaTool(
+        'ffmpeg',
+        ['-progress', 'pipe:1'],
+        undefined,
+        600_000,
+        {},
+      );
+      for (let frame = 1; frame <= 3; frame++) {
+        await vi.advanceTimersByTimeAsync(300_000);
+        child.stdout.write('frame=' + frame + '\n');
+      }
+      expect(child.kill).not.toHaveBeenCalled();
+      child.close();
+      await result;
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('bounds runtime and retains timeout diagnostics after child closure', async () => {
     vi.useFakeTimers();
     try {

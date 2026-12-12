@@ -66,7 +66,7 @@ let shown: Version | null = null;
 let display: Display | null = null;
 let actual: Position | null = null;
 let pausedTime: number | null = null;
-let target: (Position & { loopRestart?: true }) | null = null;
+let target: (Position & { loopRestart?: true; exact?: boolean }) | null = null;
 let playing = false;
 let looping = false;
 let message = '';
@@ -249,20 +249,20 @@ function renderState() {
     snapshot,
     shown,
     recording,
+    playing,
     localError,
     message,
   });
-  const { model, pending, diagnostics } = view;
+  const { model, pending, diagnostics, canPlay } = view;
   timeline.show(shown, pending);
   byId('project').textContent = model?.name ?? 'Live Preview';
   picture.dataset.pending = String(view.updating);
-  const hasFrames = Boolean(model?.frameCount);
-  play.disabled = !hasFrames;
-  loop.disabled = !hasFrames;
+  play.disabled = !canPlay;
+  loop.disabled = !canPlay;
   loop.setAttribute('aria-pressed', String(looping));
   copyContext.disabled = !shown || !actual || !display;
-  previous.disabled = !hasFrames;
-  next.disabled = !hasFrames;
+  previous.disabled = !canPlay;
+  next.disabled = !canPlay;
   play.textContent = playing ? 'Ⅱ' : '▶';
   play.setAttribute('aria-label', playing ? 'Pause' : 'Play');
   if (!diagnostics) error.open = false;
@@ -321,7 +321,7 @@ function update() {
   }
   const current = isPlaybackDisplay(display) ? display.node : null;
   if (shown?.generation === version.generation && !target) {
-    if (!playing && !current) return;
+    if (!playing && (!current || snapshot?.review)) return;
     if (playing && current && !current.paused) return;
     if (playing && current?.ended && lookahead?.owner === display) return;
   }
@@ -518,6 +518,11 @@ function commit(version: Version, frame: number, next: Display | null) {
   if (isPlaybackDisplay(next) || !actual) pausedTime = null;
   target = null;
   message = '';
+  if (next?.media.kind === 'window') {
+    watched.delete(next.media.resource);
+    watched.set(next.media.resource, next.media);
+    if (watched.size > 192) watched.delete(watched.keys().next().value!);
+  }
   if (next) {
     next.node.dataset.generation = String(version.generation);
     next.node.dataset.frame = String(frame);
@@ -638,6 +643,9 @@ function canScrub(version: Version) {
       (scrub.key && scrub.key === version.timeline.scrubKey))
   );
 }
+// Lease watched windows only when needed so dragging across a join
+// doesn't pin old media against server eviction.
+const watched = new Map<string, Media>();
 let scrubLease: string | undefined;
 let scrubTimeout: number | undefined;
 function releaseScrub() {
@@ -657,23 +665,30 @@ function hideScrub() {
   clearTimeout(scrubTimeout);
   scrubTimeout = window.setTimeout(releaseScrub, 3000);
 }
+function scrubMedia(version: Version, frame: number) {
+  if (isPlaybackDisplay(display) && contains(display.media, frame))
+    return display.media;
+  if (scrub && contains(scrub.media, frame)) return scrub.media;
+  return (
+    version.full ??
+    Array.from(watched.values()).findLast(
+      (entry) => matchesVersion(entry, version) && contains(entry, frame),
+    )
+  );
+}
+
 function previewDrag() {
+  const version = preferred();
   if (
     !activeSeek ||
     !shown ||
     !target ||
     recording ||
-    preferred()?.generation !== shown.generation
+    version?.generation !== shown.generation
   )
     return;
   const frame = clamp(target, shown.timeline);
-  const full = preferred()?.full;
-  const media =
-    isPlaybackDisplay(display) && contains(display.media, frame)
-      ? display.media
-      : scrub && contains(scrub.media, frame)
-        ? scrub.media
-        : full;
+  const media = scrubMedia(version, frame);
   if (
     !media ||
     !(media === scrub?.media
@@ -722,7 +737,10 @@ function previewDrag() {
         };
         previewDrag();
       })
-      .catch(() => {})
+      .catch((cause) => {
+        if (cause instanceof RequestFailure && cause.status === 410)
+          watched.delete(media.resource);
+      })
       .finally(() => {
         scrubLease = undefined;
       });
@@ -922,7 +940,47 @@ async function choosePlayback(
         throw cause;
     }
   }
+  if (snapshot?.review)
+    throw new Error('The prepared review expired. Retry to rebuild it.');
   return request(version, frame, 'window', signal, playback);
+}
+
+async function showReview(version: Version, signal: AbortSignal) {
+  const frame = targetFrame(version);
+  const rate = version.timeline.frameRate;
+  const time = resumeTime(version.timeline) ?? seconds(frame, rate);
+  const current =
+    isPlaybackDisplay(display) && matchesVersion(display.media, version)
+      ? display
+      : null;
+  const next =
+    current ?? stagePlayback(await choosePlayback(version, frame, signal));
+  let committed = false;
+  try {
+    await buffer(next.node, time, signal, true);
+    signal.throwIfAborted();
+    let position = frame;
+    // The outgoing review kept playing while the replacement loaded. Freeze
+    // its audio clock before the final seek, even at low preview frame rates.
+    if (!current && playing && !target && isPlaybackDisplay(display) && shown) {
+      const { node, media } = display;
+      node.pause();
+      const clock =
+        seconds(media.start, shown.timeline.frameRate) + node.currentTime;
+      position = frameAtTime(clock, version.timeline);
+      const seekTime =
+        clock < seconds(version.timeline.frameCount, rate)
+          ? clock
+          : seconds(position, rate);
+      if (seekTime !== time) await buffer(next.node, seekTime, signal, true);
+      signal.throwIfAborted();
+    }
+    commit(version, position, next);
+    committed = true;
+    if (playing) await startPlayback(next.node, signal);
+  } finally {
+    if (!committed && !current) dispose(next);
+  }
 }
 
 async function showPlayback(version: Version, signal: AbortSignal) {
@@ -976,7 +1034,9 @@ async function prepare(version: Version, signal: AbortSignal) {
     commit(version, 0, null);
     return;
   }
-  if (playing) await showPlayback(version, signal);
+  if (snapshot?.review && (playing || !target?.exact))
+    await showReview(version, signal);
+  else if (playing) await showPlayback(version, signal);
   else await showFrame(version, signal);
   if (preferred()?.generation !== version.generation && !signal.aborted)
     queueMicrotask(() => {
@@ -1084,10 +1144,10 @@ function watchPlayback(video: HTMLVideoElement) {
   );
 }
 
-function seek(frame: number, model: Timeline, settled: boolean) {
-  if (!model.frameCount) return;
+function seek(frame: number, model: Timeline, settled: boolean, exact = false) {
+  if (!model.frameCount || (snapshot?.review && !shown?.full)) return;
   const clamped = Math.max(0, Math.min(model.frameCount - 1, frame));
-  target = { frame: clamped, rate: model.frameRate };
+  target = { frame: clamped, rate: model.frameRate, exact };
   pausedTime = null;
   activeSeek = !settled;
   message = '';
@@ -1145,11 +1205,7 @@ function toggle() {
   }
   if (resumeExisting && isPlaybackDisplay(display)) {
     pausedTime = null;
-    void display.node.play().catch(() => {
-      playing = false;
-      message = 'Press Play to resume.';
-      renderState();
-    });
+    void startPlayback(display.node);
     renderState();
     return;
   }
@@ -1172,7 +1228,7 @@ function step(delta: -1 | 1, boundary = false) {
     ? adjacentBoundary(model, current, delta)
     : current + delta;
   if (boundary) timeline.reveal(frame, model);
-  seek(frame, model, true);
+  seek(frame, model, true, true);
 }
 
 function toggleLoop() {

@@ -30,6 +30,7 @@ const MAX_CLIENTS: usize = 16;
 const MAX_REVISIONS: usize = 6;
 const MAX_RESOURCES: usize = 192;
 const MEDIA_BYTES: u64 = 768 * 1024 * 1024;
+const MAX_REVIEW_SWAP_BYTES: u64 = 2 * MEDIA_BYTES;
 const STORAGE_FULL: &str =
     "Live Preview media storage is full. Close unused preview tabs or use a smaller preview size.";
 
@@ -340,9 +341,12 @@ impl Session {
         paths: Vec<PathBuf>,
         session_id: String,
         recording: bool,
+        review: bool,
     ) -> io::Result<Service> {
         let (mut session, changes) = Self::new(launch, paths, session_id)?;
         session.recording = recording;
+        session.snapshot.review = review;
+        session.publish();
         session.adapter = AdapterState::Running(Box::new(Adapter::start(&session.launch)?));
         let updates = session.updates.subscribe();
         let edits = session.edits.clone();
@@ -368,6 +372,7 @@ impl Session {
         session_id: String,
     ) -> io::Result<(Self, mpsc::Receiver<()>)> {
         let snapshot = Snapshot {
+            review: false,
             protocol: PROTOCOL,
             session_id,
             generation: 0,
@@ -574,6 +579,14 @@ impl Session {
         for client in self.clients.values_mut() {
             client.resources.retain(|_, expires| *expires > now);
         }
+        if self.snapshot.review {
+            let mut resources = self.resources.lock().unwrap();
+            if resources.values().map(|file| file.length).sum::<u64>() > MEDIA_BYTES
+                && reserve(&mut resources, &self.protected_resources(), 0, MEDIA_BYTES)
+            {
+                self.cache.retain(|_, id| resources.contains_key(id));
+            }
+        }
         self.trim_revisions();
         self.finish_adapter_cleanup().await;
         if self
@@ -637,6 +650,9 @@ impl Session {
             return Ok(());
         }
         if let Some(active) = &self.active {
+            if self.snapshot.review && matches!(active.job, Job::Render(RenderJob::Full(_))) {
+                return Ok(());
+            }
             if active.full_slot.is_some() && self.admission.clips_requested() {
                 return self.cancel().await;
             }
@@ -772,7 +788,8 @@ impl Session {
             }
             if let FullPlayback::WaitingForStorage(bytes) = resolved.full {
                 let resources = self.resources.lock().unwrap();
-                if !can_reserve(&resources, &self.protected_resources(), bytes) {
+                let limit = self.storage_limit(&resources, Kind::Full);
+                if !can_reserve(&resources, &self.protected_resources(), bytes, limit) {
                     return None;
                 }
             }
@@ -943,10 +960,13 @@ impl Session {
                     }
                     Job::Render(render) => {
                         self.remove_output(active.id, render.key().kind);
-                        let RenderJob::Interactive(request) = render else {
-                            return Ok(());
-                        };
-                        reject(request.answer, 422, &message);
+                        match render {
+                            RenderJob::Interactive(request) => {
+                                reject(request.answer, 422, &message)
+                            }
+                            RenderJob::Full(_) if self.snapshot.review => {}
+                            _ => return Ok(()),
+                        }
                     }
                     Job::Release => {}
                 }
@@ -1069,6 +1089,8 @@ impl Session {
         };
         if let RenderJob::Interactive(request) = render {
             reject(request.answer, 507, &message);
+            self.report(generation, message, true);
+        } else if self.snapshot.review && matches!(render, RenderJob::Full(_)) {
             self.report(generation, message, true);
         }
     }
@@ -1416,6 +1438,8 @@ impl Session {
             "latestBuildGeneration": (latest != 0).then_some(latest),
             "latestSuccessfulBuildGeneration": self.successful_build,
             "buildStatus": build_status,
+            "review": self.snapshot.review,
+            "playbackReady": self.dirty.is_none() && self.snapshot.candidate.as_ref().is_some_and(|v| v.generation == latest && v.full.is_some()),
             "buildError": build_error,
             "adapterStatus": adapter_status,
             "adapterError": self.adapter_error,
@@ -1482,7 +1506,7 @@ impl Session {
             candidate.generation == request.generation && candidate.full.is_none()
         });
         let warming = if let Some((frame, lead)) =
-            window_to_warm.filter(|_| current_revision && !self.recording)
+            window_to_warm.filter(|_| current_revision && !self.recording && !self.snapshot.review)
         {
             self.warm = make_key(version, Kind::Window, frame, Some(lead))
                 .filter(|next| self.reusable_window(version, frame, next, true).is_none())
@@ -1530,6 +1554,7 @@ impl Session {
             .active
             .as_ref()
             .is_some_and(|active| match &active.job {
+                Job::Render(RenderJob::Full(_)) if self.snapshot.review => false,
                 Job::Render(RenderJob::Full(full)) => {
                     warming
                         || (!cached
@@ -1569,28 +1594,33 @@ impl Session {
         requested: &Key,
         adaptive: bool,
     ) -> Option<&Key> {
-        let rate = &version.timeline.frame_rate;
-        // Leave enough playable material to prepare the next window. Near
-        // the end of the timeline, a window that reaches the end suffices.
-        let min_end = frame
-            .saturating_add((MIN_WINDOW_LEAD_SECONDS * rate.numerator).div_ceil(rate.denominator))
-            .min(version.timeline.frame_count);
+        // Adaptive players request the next window at the exclusive end, so
+        // even one cached frame advances playback. Other clients need lead.
+        let lead = if adaptive {
+            1
+        } else {
+            let rate = &version.timeline.frame_rate;
+            (MIN_WINDOW_LEAD_SECONDS * rate.numerator).div_ceil(rate.denominator)
+        };
+        let min_end = frame.saturating_add(lead).min(version.timeline.frame_count);
         let matches = |key: &Key| key.revision == requested.revision && key.kind == Kind::Window;
-        let covers_start =
-            |key: &Key| adaptive && key.start == requested.start && key.end >= requested.end;
         let cached = self
             .cache
             .keys()
-            .filter(|key| {
-                matches(key) && ((key.start <= frame && key.end >= min_end) || covers_start(key))
-            })
+            .filter(|key| matches(key) && key.start <= frame && key.end >= min_end)
             .max_by_key(|key| (key.end, key.start));
         cached.or_else(|| match &self.active {
             Some(Active {
                 job: Job::Render(RenderJob::Warm(key)),
                 cancelled: None,
                 ..
-            }) if matches(key) && covers_start(key) => Some(key),
+            }) if adaptive
+                && matches(key)
+                && key.start == requested.start
+                && key.end >= requested.end =>
+            {
+                Some(key)
+            }
             _ => None,
         })
     }
@@ -1663,6 +1693,24 @@ impl Session {
             .collect()
     }
 
+    // Only the outgoing review gets a separate allowance. Count every byte,
+    // including files still leased by readers of even older revisions.
+    fn storage_limit(&self, resources: &HashMap<String, Arc<Resource>>, kind: Kind) -> u64 {
+        if !self.snapshot.review || kind != Kind::Full {
+            return MEDIA_BYTES;
+        }
+        let outgoing = self
+            .snapshot
+            .last_good
+            .as_ref()
+            .and_then(|version| version.full.as_ref())
+            .and_then(|media| resources.get(&media.resource))
+            .map_or(0, |file| file.length);
+        MEDIA_BYTES
+            .saturating_add(outgoing)
+            .min(MAX_REVIEW_SWAP_BYTES)
+    }
+
     fn register(
         &mut self,
         id: u64,
@@ -1681,7 +1729,13 @@ impl Session {
         let id = opaque_id()?;
         {
             let mut resources = self.resources.lock().unwrap();
-            if !reserve(&mut resources, &self.protected_resources(), file.len()) {
+            let limit = self.storage_limit(&resources, key.kind);
+            if !reserve(
+                &mut resources,
+                &self.protected_resources(),
+                file.len(),
+                limit,
+            ) {
                 return Ok(Registration::NoSpace(file.len()));
             }
             resources.insert(id.clone(), resource);
@@ -1715,8 +1769,8 @@ impl Session {
     }
 }
 
-fn fits(bytes: u64, count: usize, additional: u64) -> bool {
-    bytes.saturating_add(additional) <= MEDIA_BYTES && count < MAX_RESOURCES
+fn fits(bytes: u64, count: usize, additional: u64, limit: u64) -> bool {
+    additional <= MEDIA_BYTES && bytes.saturating_add(additional) <= limit && count < MAX_RESOURCES
 }
 
 fn evictable(id: &str, file: &Arc<Resource>, protected: &HashSet<&str>) -> bool {
@@ -1727,6 +1781,7 @@ fn can_reserve(
     resources: &HashMap<String, Arc<Resource>>,
     protected: &HashSet<&str>,
     additional: u64,
+    limit: u64,
 ) -> bool {
     let (bytes, count) = resources
         .iter()
@@ -1734,7 +1789,7 @@ fn can_reserve(
         .fold((0, 0), |(bytes, count), (_, file)| {
             (bytes + file.length, count + 1)
         });
-    fits(bytes, count, additional)
+    fits(bytes, count, additional, limit)
 }
 
 // Compute the whole eviction plan first. Dropping a Resource removes its file.
@@ -1742,9 +1797,10 @@ fn eviction_plan(
     resources: &HashMap<String, Arc<Resource>>,
     protected: &HashSet<&str>,
     additional: u64,
+    limit: u64,
 ) -> Option<Vec<String>> {
     let mut bytes: u64 = resources.values().map(|file| file.length).sum();
-    if fits(bytes, resources.len(), additional) {
+    if fits(bytes, resources.len(), additional, limit) {
         return Some(Vec::new());
     }
     let mut free: Vec<_> = resources
@@ -1757,7 +1813,7 @@ fn eviction_plan(
     for (_, id, length) in free {
         bytes -= length;
         victims.push(id.clone());
-        if fits(bytes, resources.len() - victims.len(), additional) {
+        if fits(bytes, resources.len() - victims.len(), additional, limit) {
             return Some(victims);
         }
     }
@@ -1768,8 +1824,9 @@ fn reserve(
     resources: &mut HashMap<String, Arc<Resource>>,
     protected: &HashSet<&str>,
     additional: u64,
+    limit: u64,
 ) -> bool {
-    let Some(victims) = eviction_plan(resources, protected, additional) else {
+    let Some(victims) = eviction_plan(resources, protected, additional, limit) else {
         return false;
     };
     for id in victims {
@@ -2115,9 +2172,7 @@ mod tests {
         assert!(session.clip_preview(1, "clip:still", kind).is_none());
     }
 
-    #[tokio::test]
-    async fn nearby_seeks_reuse_playback_with_enough_remaining_frames() {
-        let temp = tempfile::tempdir().unwrap();
+    fn playback_session(temp: &tempfile::TempDir) -> Session {
         let launch = Launch {
             node: PathBuf::new(),
             script: PathBuf::new(),
@@ -2126,6 +2181,13 @@ mod tests {
         };
         let (mut session, _) = Session::new(launch, vec![], "test".into()).unwrap();
         resolve_revision(&mut session, 1);
+        session
+    }
+
+    #[tokio::test]
+    async fn nearby_seeks_reuse_playback_with_enough_remaining_frames() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut session = playback_session(&temp);
         let original = make_key(&session.revisions[&1].version, Kind::Window, 0, None).unwrap();
         finish_output(&mut session, 1, 1, RenderJob::Warm(original.clone()), 128);
         let resource = session.lookup(&original).unwrap().0;
@@ -2175,16 +2237,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn adaptive_playback_reuses_short_tails_and_contiguous_windows() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut session = playback_session(&temp);
+        for (id, start, lead) in [(1, 0, 0), (2, 10, 10)] {
+            let key = make_key(
+                &session.revisions[&1].version,
+                Kind::Window,
+                start,
+                Some(lead),
+            )
+            .unwrap();
+            finish_output(&mut session, id, 1, RenderJob::Warm(key), 128);
+        }
+        let version = &session.revisions[&1].version;
+        for (frame, lead, expected) in [
+            (9, 0, Some((0, 10))),
+            (10, 20, Some((10, 30))),
+            (30, 0, None),
+        ] {
+            let requested = make_key(version, Kind::Window, frame, Some(lead)).unwrap();
+            assert_eq!(
+                session
+                    .reusable_window(version, frame, &requested, true)
+                    .map(|k| (k.start, k.end)),
+                expected
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn an_opening_window_uses_ready_media_before_a_longer_warm_render() {
         let temp = tempfile::tempdir().unwrap();
-        let launch = Launch {
-            node: PathBuf::new(),
-            script: PathBuf::new(),
-            settings: String::new(),
-            directory: temp.path().into(),
-        };
-        let (mut session, _) = Session::new(launch, vec![], "test".into()).unwrap();
-        resolve_revision(&mut session, 1);
+        let mut session = playback_session(&temp);
         let version = &session.revisions[&1].version;
         let opening = make_key(version, Kind::Window, 60, Some(0)).unwrap();
         let longer = make_key(version, Kind::Window, 60, Some(10)).unwrap();
@@ -2297,17 +2382,67 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn review_swaps_large_videos_with_bounded_storage() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut session = playback_session(&temp);
+        session.snapshot.review = true;
+        let bytes = 400 * 1024 * 1024;
+        let render = |session: &mut Session, generation, size| {
+            let (Job::Render(job), actual, _) = session.next_full_render().unwrap() else {
+                panic!("Expected full playback");
+            };
+            assert_eq!(actual, generation);
+            finish_output(session, generation, generation, job, size);
+            let used: u64 = session
+                .resources
+                .lock()
+                .unwrap()
+                .values()
+                .map(|file| file.length)
+                .sum();
+            assert!(used <= MAX_REVIEW_SWAP_BYTES);
+            used
+        };
+        assert_eq!(render(&mut session, 1, bytes), bytes);
+        let first = session
+            .snapshot
+            .last_good
+            .as_ref()
+            .unwrap()
+            .full
+            .as_ref()
+            .unwrap()
+            .resource
+            .clone();
+        let stream = session.resources.lock().unwrap()[&first].clone();
+        resolve_revision(&mut session, 2);
+        assert_eq!(render(&mut session, 2, bytes), 2 * bytes);
+        assert_eq!(session.snapshot.last_good.as_ref().unwrap().generation, 2);
+        session.maintain().await.unwrap();
+        assert!(stream.path.exists());
+        assert!(session.snapshot.error.is_none());
+
+        // The third video must wait for the oldest reader.
+        resolve_revision(&mut session, 3);
+        assert_eq!(render(&mut session, 3, bytes), 2 * bytes);
+        assert!(session.next_full_render().is_none());
+        drop(stream);
+        assert_eq!(render(&mut session, 3, bytes), 2 * bytes);
+        assert_eq!(session.snapshot.last_good.as_ref().unwrap().generation, 3);
+        session.maintain().await.unwrap();
+        assert_eq!(session.resources.lock().unwrap().len(), 1);
+        assert!(session.snapshot.error.is_none());
+
+        resolve_revision(&mut session, 4);
+        assert_eq!(render(&mut session, 4, MEDIA_BYTES + 1), bytes);
+        assert!(session.snapshot.error.is_some());
+        assert_eq!(session.snapshot.last_good.as_ref().unwrap().generation, 3);
+    }
+
+    #[tokio::test]
     async fn full_playback_retries_after_release_without_interrupting_short_previews() {
         let temp = tempfile::tempdir().unwrap();
-        let launch = Launch {
-            node: PathBuf::new(),
-            script: PathBuf::new(),
-            settings: String::new(),
-            directory: temp.path().into(),
-        };
-        let (mut session, _) = Session::new(launch, vec![], "test".into()).unwrap();
-
-        resolve_revision(&mut session, 1);
+        let mut session = playback_session(&temp);
         let busy = session.admission.try_full_playback().unwrap();
         assert!(session.next_full_render().is_none());
         assert_eq!(session.revisions[&1].full, FullPlayback::Pending);
@@ -2427,17 +2562,35 @@ mod tests {
         }
         let in_flight = resources["streamed"].clone();
         let protected = HashSet::from(["leased"]);
-        assert_eq!(eviction_plan(&resources, &protected, 0), Some(vec![]));
         assert_eq!(
-            eviction_plan(&resources, &protected, MEDIA_BYTES / 3),
+            eviction_plan(&resources, &protected, 0, MEDIA_BYTES),
+            Some(vec![])
+        );
+        assert_eq!(
+            eviction_plan(&resources, &protected, MEDIA_BYTES / 3, MEDIA_BYTES),
             Some(vec!["free".to_owned()])
         );
-        assert!(!reserve(&mut resources, &protected, MEDIA_BYTES));
+        assert!(!reserve(
+            &mut resources,
+            &protected,
+            MEDIA_BYTES,
+            MEDIA_BYTES
+        ));
         assert_eq!(resources.len(), 3);
         assert!(temp.path().join("free").exists());
-        assert!(reserve(&mut resources, &protected, MEDIA_BYTES / 3));
+        assert!(reserve(
+            &mut resources,
+            &protected,
+            MEDIA_BYTES / 3,
+            MEDIA_BYTES
+        ));
         assert!(!temp.path().join("free").exists());
-        assert!(!reserve(&mut resources, &protected, MEDIA_BYTES));
+        assert!(!reserve(
+            &mut resources,
+            &protected,
+            MEDIA_BYTES,
+            MEDIA_BYTES
+        ));
         assert!(temp.path().join("leased").exists());
         assert!(in_flight.path.exists());
     }
