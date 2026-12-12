@@ -36,7 +36,7 @@
             <button
               id="previous"
               type="button"
-              title="Previous frame (←)"
+              title="Previous frame (←) · Previous boundary (Shift+←)"
               aria-label="Previous frame"
             >
               ‹
@@ -53,7 +53,7 @@
             <button
               id="next"
               type="button"
-              title="Next frame (→)"
+              title="Next frame (→) · Next boundary (Shift+→)"
               aria-label="Next frame"
             >
               ›
@@ -82,6 +82,15 @@
       <section class="editor" aria-label="Timeline">
         <header class="editor-bar">
           <h2>Timeline</h2>
+          <button
+            type="button"
+            id="copy-context"
+            disabled
+            aria-live="polite"
+            title="Copy displayed frame, revision and active IDs for review"
+          >
+            Copy context
+          </button>
           <div class="zoom">
             <label for="zoom">Zoom</label>
             <input

@@ -118,6 +118,20 @@ const reactGraphic = graphicLocation
     });
   });
 
+const mediaFrames = z
+  .record(
+    entityIdSchema,
+    z.strictObject({
+      asset: entityIdSchema,
+      offset: timeSchema.optional(),
+    }),
+  )
+  .refine(
+    (entries) => Object.keys(entries).length <= 2,
+    'Choose up to two media-frame sources.',
+  )
+  .optional();
+
 export const graphicAssetSchema = z.discriminatedUnion('renderer', [
   graphicLocation.extend({
     renderer: z.literal('svg'),
@@ -137,19 +151,7 @@ export const graphicAssetSchema = z.discriminatedUnion('renderer', [
   animatedGraphic.extend({
     renderer: z.literal('scene'),
     scene: z.union([graphicSceneSchema, presetSceneSchema]),
-    mediaFrames: z
-      .record(
-        entityIdSchema,
-        z.strictObject({
-          asset: entityIdSchema,
-          offset: timeSchema.optional(),
-        }),
-      )
-      .refine(
-        (entries) => Object.keys(entries).length <= 2,
-        'Choose up to two media-frame sources.',
-      )
-      .optional(),
+    mediaFrames,
     audioAnalysis: audioAnalysisSchema.optional(),
     path: z.never().optional(),
     ...fixedSampling,
@@ -173,6 +175,7 @@ export const graphicAssetSchema = z.discriminatedUnion('renderer', [
       'Expected a self-contained GLB file.',
     ).optional(),
     scene: threeSceneSchema,
+    mediaFrames,
     ...fixedSampling,
   }),
 ]);

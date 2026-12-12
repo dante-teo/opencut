@@ -144,6 +144,28 @@ test(
         displayed(state)?.frame === 0,
     );
     const generation = displayed(initial).generation;
+    // Keep the test off the system clipboard.
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        value: {
+          async writeText(text: string) {
+            document.body.dataset.copied = text;
+          },
+        },
+      });
+    });
+    await page.locator('#copy-context').click();
+    const context = JSON.parse(
+      (await page.locator('body').getAttribute('data-copied'))!,
+    );
+    assert.equal(context.generation, generation);
+    assert.equal(context.frame, 0);
+    assert.equal(context.items[0].stable, false);
+    await page.locator('#timeline').focus();
+    await page.keyboard.press('Shift+ArrowRight');
+    await page.locator(liveFrame + '[data-frame="14"]').waitFor();
+    await page.keyboard.press('Shift+ArrowLeft');
+    await page.locator(liveFrame + '[data-frame="0"]').waitFor();
     const firstFrame = await fetch(
       new URL(displayed(initial).evidence.mediaUrl, url),
     );
@@ -2861,5 +2883,273 @@ exec "$OPENCUT_TEST_FFMPEG" "$@"
     t.diagnostic(diagnostics.trim());
 
     await stopPreview();
+  },
+);
+
+test(
+  'review gestures leave the source untouched and selection follows stable IDs',
+  { timeout: 60000 },
+  async (t) => {
+    await mkdir(fixtureDirectory, { recursive: true });
+    const directory = await mkdtemp(join(fixtureDirectory, 'review-only-'));
+    const edit = join(directory, 'review.video.ts');
+    const initial = `// @opencut-edit
+export default {
+  canvas:{width:128,height:72,frameRate:30,durationFrames:90},
+  tracks:[{id:"titles",type:"text",clips:[{id:"card",at:0,duration:72,text:{content:"First"}}]}]
+};
+`;
+    await writeFile(edit, initial);
+    const { url, waitForFull } = await startFpsPreview(
+      t,
+      directory,
+      edit,
+      '15',
+    );
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage();
+    await page.goto(url);
+    await waitForFull();
+    await page.locator(liveFrame).waitFor();
+    // Even a definition carrying the old opt-in comment is review-only.
+    const snapshot = await page.evaluate(
+      async () => (await (await fetch('snapshot')).json()).lastGood,
+    );
+    assert.equal('sourceEdits' in snapshot.timeline, false);
+    assert.equal(
+      await page.locator('dialog, input[type=file], textarea').count(),
+      0,
+    );
+    const card = page.locator('.clip[data-item="clip:card"]:not(.ghost)');
+    const box = (await card.boundingBox())!;
+    const x = box.x + 50;
+    const y = box.y + 10;
+    const begin = performance.now();
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (let i = 0; i < 25; i++) {
+      await page.mouse.move(x + 2 * i, y);
+      if (await page.locator('video[data-scrub]').count()) break;
+      await delay(12);
+    }
+    const preview = page.locator('video[data-scrub]');
+    assert.equal(await preview.count(), 1);
+    const first = performance.now();
+    assert.equal(await page.locator(liveFrame).getAttribute('data-frame'), '0');
+    await page.mouse.move(box.x + 82, y);
+    await page.mouse.up();
+    const settle = performance.now();
+    await page
+      .locator(liveFrame + '[data-frame="30"]')
+      .waitFor({ timeout: 5000 });
+    t.diagnostic(
+      'Scrub first picture ms ' +
+        (first - begin).toFixed(1) +
+        ', exact after release ms ' +
+        (performance.now() - settle).toFixed(1),
+    );
+    assert.equal(await preview.count(), 0);
+    const poll = statusPoller(
+      url + 'status',
+      () => 'selection did not reach viewer status',
+    );
+    await poll((s) =>
+      s.viewers.some(
+        (v: { displayedFrame?: { selection?: string } }) =>
+          v.displayedFrame?.selection === 'clip:card',
+      ),
+    );
+    await page.keyboard.down('Alt');
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 122, y);
+    assert.equal(
+      await card.evaluate((node) => getComputedStyle(node).translate),
+      'none',
+    );
+    await page.mouse.up();
+    await page.keyboard.up('Alt');
+    await page
+      .locator(liveFrame + '[data-frame="45"]')
+      .waitFor({ timeout: 5000 });
+    assert.equal(await readFile(edit, 'utf8'), initial);
+    const second = initial.replace('First', 'Second');
+    const gen = await page.locator(liveFrame).getAttribute('data-generation');
+    await writeFile(edit, second);
+    await page
+      .locator(liveFrame + ':not([data-generation="' + gen + '"])')
+      .waitFor({ timeout: 8000 });
+    assert.equal(await card.getAttribute('data-selected'), '');
+    const next = await page.locator(liveFrame).getAttribute('data-generation');
+    await writeFile(edit, second.replace('id:"card"', 'id:"replacement"'));
+    await page
+      .locator(liveFrame + ':not([data-generation="' + next + '"])')
+      .waitFor({ timeout: 8000 });
+    assert.equal(await page.locator('.clip[data-selected]').count(), 0);
+    await poll((s) =>
+      s.viewers.some(
+        (v: { displayedFrame?: { generation: number; selection?: string } }) =>
+          v.displayedFrame &&
+          v.displayedFrame.generation > Number(next) &&
+          !v.displayedFrame.selection,
+      ),
+    );
+  },
+);
+
+test(
+  'muted scrub handoff survives a continuous split and rejects a changed layer',
+  { timeout: 90000 },
+  async (t) => {
+    await mkdir(fixtureDirectory, { recursive: true });
+    const dir = await mkdtemp(join(fixtureDirectory, 'scrub-handoff-'));
+    const file = join(dir, 'split.video.ts');
+    const ffmpeg = process.env.FFMPEG_PATH ?? 'ffmpeg';
+    await run(ffmpeg, [
+      '-v',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc2=size=160x90:rate=30:duration=4',
+      '-vf',
+      "select='if(lt(t,2),1,not(mod(n,2)))'",
+      '-fps_mode',
+      'vfr',
+      '-c:v',
+      'libx264',
+      '-g',
+      '120',
+      '-sc_threshold',
+      '0',
+      join(dir, 'vfr.mp4'),
+    ]);
+    const shot = {
+      id: 'a',
+      at: 0,
+      sourceIn: 0,
+      sourceOut: 90,
+      asset: 'main',
+      muted: true,
+    };
+    const write = (split: boolean, overlay = false) =>
+      writeFile(
+        file,
+        'export default ' +
+          JSON.stringify({
+            canvas: {
+              width: 160,
+              height: 90,
+              frameRate: 30,
+              durationFrames: 90,
+            },
+            assets: { main: { path: 'vfr.mp4', kind: 'video' } },
+            tracks: [
+              {
+                id: 'base',
+                type: 'video',
+                clips: split
+                  ? [
+                      { ...shot, sourceOut: 45 },
+                      { ...shot, id: 'b', at: 45, sourceIn: 45 },
+                    ]
+                  : [shot],
+              },
+              ...(overlay
+                ? [
+                    {
+                      id: 'title',
+                      type: 'text',
+                      clips: [
+                        {
+                          id: 'layer',
+                          text: { content: 'Layer' },
+                          at: 0,
+                          duration: 90,
+                        },
+                      ],
+                    },
+                  ]
+                : []),
+            ],
+          }),
+      );
+    await write(false);
+    const { url, waitForFull } = await startFpsPreview(t, dir, file, '15');
+    const browser = await launchBrowser(t);
+    const firstFull = await waitForFull();
+    const page = await browser.newPage();
+    await page.goto(url);
+    await page.locator(liveFrame).waitFor();
+    const box = (await page
+      .locator('.clip[data-item="clip:a"]')
+      .boundingBox())!;
+    const drag = async (name: string, offset: number) => {
+      const before = performance.now();
+      await page.mouse.move(box.x + offset, box.y + 10);
+      await page.mouse.down();
+      let src = '';
+      for (let i = 0; i < 45; i++) {
+        await page.mouse.move(box.x + offset + i, box.y + 10);
+        src = await page.evaluate(
+          () =>
+            document.querySelector<HTMLVideoElement>('video[data-scrub]')
+              ?.src ?? '',
+        );
+        if (src) break;
+        await delay(10);
+      }
+      const first = performance.now();
+      await page.mouse.move(box.x + offset + 2, box.y + 10);
+      await page.mouse.up();
+      const release = performance.now();
+      await page
+        .locator(
+          liveFrame +
+            '[data-frame="' +
+            Math.floor(((offset + 2) * 30) / 80) +
+            '"]',
+        )
+        .waitFor({ timeout: 6000 });
+      t.diagnostic(
+        name +
+          ' drag ms ' +
+          (first - before).toFixed(1) +
+          ', exact settle ms ' +
+          (performance.now() - release).toFixed(1),
+      );
+      assert.ok(src, 'expected a muted proxy frame');
+      return src;
+    };
+    const original = await drag('long-GOP VFR', 160);
+    assert.ok(original.endsWith(firstFull.resource));
+    const generation = async () =>
+      page.locator(liveFrame).getAttribute('data-generation');
+    const change = async (overlay: boolean) => {
+      const old = await generation();
+      await write(true, overlay);
+      await page
+        .locator(liveFrame + ':not([data-generation="' + old + '"])')
+        .waitFor({ timeout: 8000 });
+    };
+    await change(false);
+    assert.equal(await drag('continuous split', 80), original);
+    await change(true);
+    await page.waitForFunction(
+      async () => {
+        const state = await (await fetch('snapshot')).json();
+        return (
+          !!state.lastGood?.full &&
+          state.lastGood.generation ===
+            Number(
+              document.querySelector<HTMLImageElement>('img[data-generation]')
+                ?.dataset.generation,
+            )
+        );
+      },
+      undefined,
+      { timeout: 12000 },
+    );
+    assert.notEqual(await drag('VFR with text', 160), original);
   },
 );

@@ -16,6 +16,7 @@ import {
   hashJson,
   identifyVideoInput,
   liveTimeline,
+  scrubPictureKey,
   previewPinnedVideo,
   videoInputIdentity,
   type ClipPreviewSource,
@@ -327,7 +328,13 @@ async function execute(command: Command, signal: AbortSignal) {
       ),
     };
     return {
-      timeline: { ...timeline, frameCount: video.frameCount },
+      timeline: {
+        ...timeline,
+        scrubKey: scrubPictureKey(pinnedPlan, (path) =>
+          video.sourceIdentity(path),
+        ),
+        frameCount: video.frameCount,
+      },
       revision,
     };
   }

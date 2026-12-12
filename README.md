@@ -117,6 +117,12 @@ run `opencut skills install` in your project folder. The skill lives at
 Try asking your agent to “trim the first two seconds, add a title, then show
 me the first frame after the cut.” Watch the timeline as it saves the
 definition and review the changes in Git.
+
+Live Preview is read-only. Pause on the frame you mean, select the clip
+and click **Copy context**. Paste the result into your agent chat with a
+request such as “Keep this title on screen for another half second.”
+The agent edits the `.video.ts` file and the browser updates on save.
+
 [Agent skill installation guide](docs/INSTALL.md#install-the-agent-skill-in-a-project)
 
 ## Examples

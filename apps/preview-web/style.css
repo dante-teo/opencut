@@ -178,6 +178,7 @@ details pre {
   overflow: auto;
   margin-block: 8px;
 }
+#copy-context,
 details button,
 .transport button {
   border: 1px solid var(--line);
@@ -644,6 +645,9 @@ details button,
   }
 }
 @media (max-width: 400px) {
+  .editor-bar h2 {
+    display: none;
+  }
   .monitor {
     grid-template-rows: minmax(0, 1fr) 64px;
   }
@@ -863,4 +867,23 @@ details button,
     var(--motion-color) 4%,
     transparent 59%
   );
+}
+.clip[data-selected] {
+  outline: 2px solid #d0fca5;
+  outline-offset: -2px;
+}
+.picture video[data-scrub] {
+  z-index: 1;
+  pointer-events: none;
+}
+.picture:has([data-scrub])::after {
+  content: 'Scrubbing';
+  border-radius: 4px;
+  padding: 3px 6px;
+  background: #000b;
+  color: #fff;
+  position: absolute;
+  bottom: 6px;
+  right: 6px;
+  z-index: 2;
 }

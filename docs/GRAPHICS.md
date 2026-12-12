@@ -554,3 +554,63 @@ pixels and compare the first and final hold frames with normal sampling.
 
 JSON render reports include `graphicSampling` with the hold fills and
 subsequent reuses performed during the render.
+
+## Full-frame shaders
+
+A Three.js asset can run a GLSL fragment function over a single video input
+or generate a procedural image. This example expects a video asset named
+`camera` with at least 48 project frames. Place the graphic on a video track
+with `sourceOut: 48`. Place any wanted audio separately.
+
+```ts
+const effect = {
+  kind: 'graphic',
+  renderer: 'three',
+  durationFrames: 48,
+  mediaFrames: { shot: { asset: 'camera' } },
+  scene: {
+    version: 1,
+    camera: { position: [0, 0, 5], target: [0, 0, 0] },
+    lights: [{ type: 'ambient', color: '#ffffff', intensity: 1 }],
+    shader: {
+      input: 'shot',
+      parameters: [
+        {
+          keys: [
+            { at: 0, value: 0 },
+            { at: 47, value: 1 },
+          ],
+        },
+      ],
+      fragment: `
+        vec4 effect(vec2 uv) {
+          vec4 c = texture2D(uSource, uv);
+          float gray = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+          return vec4(mix(c.rgb, vec3(gray), uParams[0]), c.a);
+        }`,
+    },
+  },
+};
+```
+
+Return straight RGBA in display space. UV coordinates run from bottom left
+to top right. The adapter clamps channels and premultiplies alpha. Use
+`uResolution` (vec2), `uSeconds`, `uFrame` (fractional source clock) and
+`uParams[0..7]` (float slots, zero by default). Omit both `input` and
+`mediaFrames` for a procedural shader. The optional frame-source offset
+uses rational seconds. A shader occupies its own surface, without meshes
+or a GLB. Camera and lights remain required by the Three scene schema.
+
+Use trusted, bounded code with defined arithmetic. The adapter limits
+fragment source to 16,384 characters, disallows preprocessor directives,
+and uses the existing WebGL2 capture and resource limits. Keep loops short.
+A source-length cap cannot bound arbitrary shader execution. Chromium runs
+the same software WebGL path for preview and export. Keep the runtime pinned
+for repeatability. GPU driver and browser changes can affect floating-point
+results.
+
+Add up to seven more fragment bodies in `shader.passes`. Each implements
+the same `vec4 effect(vec2 uv)` function and reads the preceding pass from
+`texture2D(uSource, uv)`. Passes share the animated parameters and clock.
+Intermediate colors use straight RGBA in at most two reusable render targets.
+Only the final pass premultiplies alpha. Each body has the same length limit.

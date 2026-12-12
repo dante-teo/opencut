@@ -100,6 +100,9 @@ for definitions using [React or SVG graphics](GRAPHICS.md). The optional top-lev
   All four timing fields take integer project frames or an exact seconds
   object such as `{ "numerator": 1001, "denominator": 24000 }`. Playback length
   is the source range divided by rational `speed` (0.25×–4×, default 1×).
+  Use `speed` only on timed media. For a still, change its display length
+  with `duration` or a source range. See [retiming stills on a video track](SDK.md#retiming-stills-on-a-video-track)
+  and [speed ramps for timed media](SDK.md#source-time-maps-and-ramps).
   Titles and subtitles are visible on project ticks within their exact
   intervals. Title animation remains relative to the authored start.
 - Visual clips accept `visual` with center-relative `x`, `y`, `scale`,
@@ -114,6 +117,9 @@ for definitions using [React or SVG graphics](GRAPHICS.md). The optional top-lev
   That example is neutral. Contrast and saturation range from 0 to 3.
   Supply interior curve points as `{ input, output }` with increasing
   inputs between zero and one. OpenCut supplies the endpoints.
+- To process the combined signal from several tracks, give each participating
+  track the same [`audioBus`](AUDIO_MIX.md#shared-track-effects). For example,
+  one limiter can control the peak when two speakers talk at once.
 - Clip audio accepts `volume`, `muted`, `fadeIn`, `fadeOut`, `gainKeys` and
   `effects`. Fades take a project-frame count or an object with rational
   `duration` and optional gains `from` and `to`. `gainKeys` holds
@@ -643,6 +649,8 @@ A helper can return one clip, a group of clips with transitions, subtitle
 cues, or an audio clip with effects. Give each placement a distinct,
 stable scope. When one piece references another, qualify their IDs with
 `videoId(scope, localId)`. Reuse the same qualified clip IDs in transitions.
+For a whole group of tracks, [placeSequence](SDK.md#place-a-reusable-sequence)
+can qualify IDs, rewrite references and shift timeline positions together.
 The compiler also supplies stable IDs for clips and tracks when explicit IDs
 are unnecessary.
 

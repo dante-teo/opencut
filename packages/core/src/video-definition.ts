@@ -109,6 +109,7 @@ const visualOnlyTrack = track.omit({
   volume: true,
   muted: true,
   audioRole: true,
+  audioBus: true,
   channelMode: true,
 });
 const mediaAsset = assetSchema
@@ -175,6 +176,15 @@ export type VideoDefinition = z.input<typeof videoDefinitionSchema>;
 export const videoDefinitionFormats = {
   typescript: { suffix: '.video.ts', authoringCode: true },
 } as const;
+
+export function isStillAsset(
+  asset: NonNullable<VideoDefinition['assets']>[string] | undefined,
+) {
+  return (
+    asset?.kind === 'image' ||
+    (asset?.kind === 'graphic' && asset.renderer === 'svg')
+  );
+}
 
 export function isVideoDefinitionPath(file: string) {
   return file.endsWith(videoDefinitionFormats.typescript.suffix);

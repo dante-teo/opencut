@@ -1,3 +1,8 @@
+import {
+  adjacentBoundary,
+  frameContext,
+  visibleMarkers,
+} from '../../apps/preview-web/src/timeline-layout.js';
 import { expect, it } from 'vitest';
 import {
   preferredVersion,
@@ -77,4 +82,74 @@ it('continues at the exclusive window end and wraps only when looping', () => {
   expect(nextPlaybackFrame({ end: 12 }, shown.timeline, false)).toBe(12);
   expect(nextPlaybackFrame({ end: 60 }, shown.timeline, false)).toBeNull();
   expect(nextPlaybackFrame({ end: 60 }, shown.timeline, true)).toBe(0);
+});
+
+it('finds displayed edit points and review IDs across tracks without pending items', () => {
+  const marker = (frame: number, id: string) => ({
+    frame,
+    id,
+    label: 'private',
+  });
+  const markers = [marker(40, 'late'), marker(8, 'first'), marker(8, 'second')];
+  const clip = {
+    id: 'clip:a',
+    start: 0,
+    end: 8,
+    stable: true,
+    kind: 'clip',
+    label: 'private',
+  };
+  const track = {
+    id: 'camera',
+    kind: 'video',
+    name: 'private',
+    stable: true,
+    items: [clip, { ...clip, id: 'clip:b', start: 8, end: 38 }],
+  };
+  const version = {
+    ...shown,
+    timeline: {
+      ...shown.timeline,
+      markers,
+      tracks: [
+        track,
+        {
+          ...track,
+          id: 'overlay',
+          items: [
+            {
+              ...clip,
+              kind: 'transition',
+              id: 'transition:t',
+              start: 6,
+              anchor: 10,
+              end: 14,
+            },
+          ],
+        },
+      ],
+    },
+  };
+  const model = version.timeline;
+  expect(visibleMarkers(markers, 8, 8)).toEqual(markers.slice(1));
+  expect(visibleMarkers(markers, 9, 39)).toEqual([]);
+  expect(markers[0]?.frame).toBe(40);
+  const points = [0, 6, 8, 10, 14, 38, 40, 59];
+  points.forEach((frame, i) => {
+    expect(adjacentBoundary(model, frame, 1)).toBe(points[i + 1] ?? frame);
+    expect(adjacentBoundary(model, frame, -1)).toBe(points[i - 1] ?? frame);
+  });
+  expect(adjacentBoundary(candidate.timeline, 8, 1)).toBe(59);
+  const context = frameContext(version, 8);
+  expect(context).toMatchObject({
+    frame: 8,
+    revision: 'one',
+    generation: 1,
+    markers: ['first', 'second'],
+  });
+  expect(context.items.map((item) => item.id)).toEqual([
+    'clip:b',
+    'transition:t',
+  ]);
+  expect(JSON.stringify(context)).not.toContain('private');
 });

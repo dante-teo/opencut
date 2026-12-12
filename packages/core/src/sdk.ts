@@ -136,3 +136,11 @@ export {
 export type { MotionEdit, MotionGraphics } from './video-motion-edit.js';
 export { transcriptCues, transcriptNarrationSegments } from './transcript.js';
 export type { Transcript } from './transcript.js';
+export { placeSequence, type VideoSequence } from './video-sequence.js';
+export {
+  speedRamp,
+  timeRemap,
+  type SpeedRamp,
+  type TimeRemap,
+} from './time-remap.js';
+export { mergeVideoSource } from './source-merge.js';

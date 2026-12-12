@@ -173,3 +173,54 @@ and available provenance in `musicComparison`. With matching enabled,
 `musicLoudness` reports the target, applied gain and candidate measurements.
 Repeated sources are flagged inside the current edit. The optional
 `previouslyUsedIn` field records known earlier deliveries in the report.
+
+## Shared track effects
+
+Use a shared limiter when two voices sound fine individually but peak
+too high together. This works with or without `professionalMix`. Define
+the bus once, then put `audioBus` alongside `clips` on both tracks.
+Save this example beside `host.wav` and `guest.wav`, each at least two
+seconds long. The explicit canvas duration gives this audio-only example
+a two-second black picture.
+
+```ts
+import { defineVideo } from '@opencut/sdk';
+
+const audioBus = {
+  id: 'voices',
+  effects: [{ type: 'limiter' as const, ceiling: -6 }],
+};
+
+const tracks = ['host', 'guest'].map((speaker) => ({
+  id: speaker + '-track',
+  type: 'audio' as const,
+  audioRole: 'dialogue' as const,
+  audioBus,
+  clips: [{ id: speaker + '-take', asset: speaker, at: 0, sourceOut: 48 }],
+}));
+
+export default defineVideo({
+  canvas: { width: 640, height: 360, frameRate: 24, durationFrames: 48 },
+  assets: {
+    host: { kind: 'audio', path: 'host.wav' },
+    guest: { kind: 'audio', path: 'guest.wav' },
+  },
+  tracks,
+});
+```
+
+With a bus ceiling of −6 dB,
+the limiter responds to both voices together. Putting a limiter on each
+clip instead leaves the sum free to exceed that ceiling.
+
+All members must agree on audio role and the same ordered chain of one
+to twelve clip-compatible effects. Clip processing, timing and track gain
+happen first. OpenCut sums the members without normalization and runs the
+chain once, before music automation and final output processing. Each
+`placeSequence` instance scopes its own buses. Route tracks to one bus
+only. Check the combined output when setting the threshold.
+
+Revision comparisons flag the entire audio mix when an audible bus input
+or its effects change. This covers reverb after a clip ends and filters that
+carry state across clips. Ordinary edits outside the bus keep their local
+change ranges.

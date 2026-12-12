@@ -46,6 +46,8 @@ impl Rate {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Timeline {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scrub_key: Option<String>,
     pub name: String,
     pub frame_rate: Rate,
     pub frame_count: u64,
@@ -348,6 +350,7 @@ mod tests {
 
     fn timeline() -> Timeline {
         Timeline {
+            scrub_key: None,
             name: "Preview".into(),
             frame_rate: Rate {
                 numerator: 30_000,

@@ -1,6 +1,10 @@
 import { clamp, clock, seconds } from './protocol.js';
 import type { Item, Position, Timeline, Version } from './protocol.js';
-import { layoutTimeline, type TimelineItems } from './timeline-layout.js';
+import {
+  layoutTimeline,
+  visibleMarkers as markersInRange,
+  type TimelineItems,
+} from './timeline-layout.js';
 import { TimelineMedia } from './timeline-media.js';
 import { element, reducedMotion, TimelineMotion } from './timeline-motion.js';
 
@@ -41,6 +45,13 @@ export class TimelineView {
         clipHeight: number;
       }
     | undefined;
+  selection: string | undefined;
+  private select(id: string | undefined) {
+    if (this.selection)
+      this.items.get(this.selection)?.node.removeAttribute('data-selected');
+    this.selection = id;
+    if (id) this.items.get(id)?.node.setAttribute('data-selected', '');
+  }
   private pointer: number | null = null;
 
   constructor(
@@ -74,6 +85,10 @@ export class TimelineView {
     sheet.addEventListener('pointerdown', (event) => {
       if (event.button !== 0 || (event.target as HTMLElement).closest('.label'))
         return;
+      const node = (event.target as HTMLElement).closest<HTMLElement>(
+        '.clip[data-stable]',
+      );
+      this.select(node?.dataset.item);
       if (!this.seekAt(event, false)) return;
       this.pointer = event.pointerId;
       sheet.setPointerCapture(event.pointerId);
@@ -88,6 +103,7 @@ export class TimelineView {
     };
     sheet.addEventListener('pointerup', end);
     sheet.addEventListener('pointercancel', end);
+    sheet.addEventListener('lostpointercapture', end);
   }
 
   private measure() {
@@ -161,6 +177,14 @@ export class TimelineView {
     const previous = this.shown;
     const accepted = !same(previous, shown);
     if (!accepted && same(this.candidate, candidate)) return;
+    if (
+      accepted &&
+      this.selection &&
+      !shown?.timeline.tracks.some((track) =>
+        track.items.some((item) => item.id === this.selection && item.stable),
+      )
+    )
+      this.select(undefined);
     this.shown = shown;
     this.candidate = candidate;
     this.layout = layoutTimeline(shown, candidate);
@@ -172,6 +196,16 @@ export class TimelineView {
     this.motion?.enqueue(before, version);
     for (const { item, node } of this.items.values())
       node.toggleAttribute('data-motion-pending', this.motion?.hides(item));
+  }
+
+  reveal(frame: number, model: Timeline) {
+    const width = this.viewportWidth - this.measure().label;
+    const left = seconds(frame, model.frameRate) * this.pxPerSecond;
+    if (
+      width > 0 &&
+      (left < this.scrollLeft || left >= this.scrollLeft + width)
+    )
+      this.viewport.scrollLeft = Math.max(0, left - width / 2);
   }
 
   move(position: Position | null, target: Position | null, follow = false) {
@@ -365,6 +399,11 @@ export class TimelineView {
           caption.textContent = item.label;
           node.title = item.label;
         }
+        node.toggleAttribute(
+          'data-selected',
+          !ghost && item.id === this.selection,
+        );
+        node.toggleAttribute('data-stable', !ghost && item.stable);
         node.dataset.kind = item.kind;
         node.classList.toggle('audio-clip', track.kind === 'audio');
         const start = x(item.start, timeline);
@@ -408,7 +447,12 @@ export class TimelineView {
       if (!visibleRows.has(id)) this.removeRow(id, row);
 
     const visibleMarkers = new Set<string>();
-    for (const marker of model.markers) {
+    const pixelsPerFrame = seconds(1, model.frameRate) * this.pxPerSecond;
+    for (const marker of markersInRange(
+      model.markers,
+      Math.floor((first - label) / pixelsPerFrame),
+      Math.ceil((last - label) / pixelsPerFrame),
+    )) {
       const at = x(marker.frame, model);
       if (at < first || at > last) continue;
       visibleMarkers.add(marker.id);

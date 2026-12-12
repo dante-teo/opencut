@@ -19,9 +19,17 @@ interface RenderAudioFade {
   to: number;
 }
 
+type AudioEffect =
+  | { type: 'eq'; frequency: number; db: number }
+  | { type: 'compressor'; threshold: number; ratio: number }
+  | { type: 'limiter'; ceiling: number }
+  | { type: 'de-esser'; amount: number }
+  | { type: 'reverb'; mix: number };
+
 export interface AudioRenderClip {
   trackId?: string;
   role?: AudioRole;
+  audioBus?: { id: string; effects: AudioEffect[] };
   channelMode?: 'mono-center';
   musicGainDb?: number;
   clipId: string;
@@ -36,13 +44,7 @@ export interface AudioRenderClip {
   fadeIn?: RenderAudioFade;
   fadeOut?: RenderAudioFade;
   gainKeys?: { time: Rational; value: number }[];
-  effects?: Array<
-    | { type: 'eq'; frequency: number; db: number }
-    | { type: 'compressor'; threshold: number; ratio: number }
-    | { type: 'limiter'; ceiling: number }
-    | { type: 'de-esser'; amount: number }
-    | { type: 'reverb'; mix: number }
-  >;
+  effects?: AudioEffect[];
   /** Audio tracks require an audio stream; video clips may provide silence. */
   required: boolean;
   padAudio?: true;
@@ -194,6 +196,12 @@ function mixCurve(keys: MixGainPoint[], offset = 0) {
   return `aeval='val(0)*pow(10,(${expr})/20)|val(1)*pow(10,(${expr})/20)':c=stereo`;
 }
 
+// Bus and music sums follow the longest input. The final sum follows
+// the leading silence track, which fixes the output to the project length.
+function mixInputs(labels: string[], duration: 'longest' | 'first') {
+  return `${labels.join('')}amix=inputs=${labels.length}:duration=${duration}:normalize=0,`;
+}
+
 export function groupAudioRuns(
   clips: AudioRenderClip[],
   accepts: (previous: AudioRenderClip, clip: AudioRenderClip) => boolean,
@@ -212,6 +220,7 @@ export function groupAudioRuns(
       clip.path === previous.path &&
       clip.required === previous.required &&
       clip.padAudio === previous.padAudio &&
+      clip.audioBus?.id === previous.audioBus?.id &&
       clip.channelMode === previous.channelMode &&
       clip.musicGainDb === previous.musicGainDb &&
       JSON.stringify(clip.effects ?? []) ===
@@ -278,10 +287,34 @@ export async function buildAudioGraph(
     filters.push(
       `anullsrc=r=48000:cl=stereo,atrim=end_sample=${totalSamples},asettb=1/48000,asetpts=N[silence]`,
     );
-  const effectChain = (clip: AudioRenderClip, count: number) => {
+  const buses = new Map<
+    string,
+    { labels: string[]; target: string[]; effects: AudioEffect[] }
+  >();
+  const route = (clip: AudioRenderClip, label: string) => {
+    const target =
+      musicKeys?.length && clip.role === 'music' ? musicLabels : audioLabels;
+    const bus = clip.audioBus;
+    if (!bus) {
+      target.push(label);
+      return;
+    }
+    const group = buses.get(bus.id);
+    if (!group) {
+      buses.set(bus.id, { labels: [label], target, effects: bus.effects });
+      return;
+    }
+    if (
+      group.target !== target ||
+      JSON.stringify(group.effects) !== JSON.stringify(bus.effects)
+    )
+      throw new MediaError('Inconsistent audio bus routing.');
+    group.labels.push(label);
+  };
+  const effectChain = (effects: AudioRenderClip['effects'], count: number) => {
     const filters: string[] = [];
     const linear = (db: number) => 10 ** (db / 20);
-    for (const effect of clip.effects ?? []) {
+    for (const effect of effects ?? []) {
       switch (effect.type) {
         case 'eq':
           filters.push(
@@ -371,7 +404,7 @@ export async function buildAudioGraph(
           );
       chain.push(`adelay=${timelineStart - staged.pre}S:all=1`);
       filters.push(`[${input}:a:0]${chain.join(',')}[a${index}]`);
-      audioLabels.push(`[a${index}]`);
+      route(first, `[a${index}]`);
       continue;
     }
     const source = await readSource(first);
@@ -440,7 +473,7 @@ export async function buildAudioGraph(
       `apad,atrim=start_sample=${sourceStart}:end_sample=${sourceEnd},asettb=1/48000,asetpts=N,` +
       tempo +
       fitDuration +
-      effectChain(first, count) +
+      effectChain(first.effects, count) +
       (first.musicGainDb ? `volume=${first.musicGainDb}dB,` : '') +
       (center ? `${centeredMono},` : '');
     if (isolate) {
@@ -477,22 +510,33 @@ export async function buildAudioGraph(
           delay,
       );
     }
-    const bus =
-      musicKeys?.length && first.role === 'music' ? musicLabels : audioLabels;
-    bus.push(`[a${index}]`);
+    route(first, `[a${index}]`);
   }
   if (isolate)
     throw new MediaError('Dialogue clip contains no renderable audio.');
+  // Only internal ordinals enter the graph. Preserve the full timeline so
+  // tails and compressor state are identical for range and full renders.
+  let ordinal = 0;
+  for (const { labels, target, effects } of buses.values()) {
+    const output = `[bus${ordinal++}]`;
+    filters.push(
+      mixInputs(labels, 'longest') +
+        effectChain(effects, totalSamples) +
+        'anull' +
+        output,
+    );
+    target.push(output);
+  }
   if (musicLabels.length && musicKeys?.length) {
     filters.push(
-      `${musicLabels.join('')}amix=inputs=${musicLabels.length}:duration=longest:normalize=0,${mixCurve(musicKeys)}[music]`,
+      mixInputs(musicLabels, 'longest') + mixCurve(musicKeys) + '[music]',
     );
     audioLabels.push('[music]');
   }
   // Stable linear gains, independent of the number of active sources. Match the
   // existing composer limiter, including latency compensation for sync markers.
   filters.push(
-    `${audioLabels.join('')}amix=inputs=${audioLabels.length}:duration=first:normalize=0,` +
+    mixInputs(audioLabels, 'first') +
       (mix ? '' : 'alimiter=limit=0.95:level=0:latency=1,') +
       `atrim=start_sample=${from}:end_sample=${to},asettb=1/48000,asetpts=N[audio]`,
   );

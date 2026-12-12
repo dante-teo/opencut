@@ -104,6 +104,7 @@ pub struct ViewerPresence {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct DisplayedFrame {
+    selection: Option<String>,
     frame: u64,
     resource: String,
 }
@@ -1319,6 +1320,7 @@ impl Session {
                 let rate = &version.timeline.frame_rate;
                 Some(json!({
                     "generation": generation,
+                    "selection": frame.selection.filter(|id| id.len() <= 512 && version.timeline.item(id).is_some_and(|item| item.stable)),
                     "frame": frame.frame,
                     "timeSeconds": frame.frame as f64 * rate.denominator as f64 / rate.numerator as f64,
                     "frameRate": rate,
@@ -1834,6 +1836,7 @@ mod tests {
 
     fn resolve_revision(session: &mut Session, generation: u64) {
         let timeline = model::Timeline {
+            scrub_key: None,
             name: "Preview".into(),
             frame_rate: model::Rate {
                 numerator: 30,

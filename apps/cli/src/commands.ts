@@ -26,6 +26,7 @@ const optionTypes = {
     'picture-from',
     'audio-from',
   ]),
+  ...stringOptions(['base', 'incoming', 'branch']),
   'source-samples': { type: 'boolean' },
   'skip-encoder-probe': { type: 'boolean' },
   'revision-evidence': { type: 'boolean' },
@@ -137,6 +138,9 @@ const commands = {
   remix: command(
     `${definition} --picture-from <export.mp4> [--render-report <report.json>] --output <new.mp4> [--preflight] [--audio-bitrate <kbps>] [--audio-rate <44100|48000>] [--audio-channels <1|2>] ${mixUsage} ${params}`,
     processingOptions,
+  ),
+  'timeline merge': command(
+    `${definition} (--branch <fetched-ref> | --base <common.video.ts> --incoming <other.video.ts>) (--dry-run | --output <new.video.ts>)`,
   ),
   'timeline patch': command(
     `${definition} --edit <changes.json> (--dry-run | --output <new.video.ts>) ${params}`,

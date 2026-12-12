@@ -8,6 +8,14 @@ export type AnimatedVector = readonly [
 
 export interface ThreeScene {
   version: 1;
+  shader?:
+    | {
+        fragment: string;
+        passes?: readonly string[] | undefined;
+        input?: string | undefined;
+        parameters?: readonly AnimatedNumber[] | undefined;
+      }
+    | undefined;
   camera: {
     position: AnimatedVector;
     target: AnimatedVector;

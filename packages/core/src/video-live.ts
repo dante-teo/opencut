@@ -254,3 +254,64 @@ export function liveTimeline(
     })),
   };
 }
+
+// Only for a muted drag proxy. The authoritative revision (including audio,
+// exact cuts and every clip ID) still gates all committed frames and playback.
+export function scrubPictureKey(
+  plan: Awaited<
+    ReturnType<import('./video-compiler.js').CompiledVideo['resolveRender']>
+  >,
+  identity: (path: string) => string | undefined,
+) {
+  if (
+    plan.visualTransitions?.length ||
+    plan.visualGroups?.length ||
+    !plan.visualClips.length
+  )
+    return;
+  const runs: { start: number; end: number; source: number; key: string }[] =
+    [];
+  for (const clip of plan.visualClips) {
+    if (
+      !clip.path ||
+      clip.graphic ||
+      clip.animation ||
+      clip.retiming ||
+      clip.freezeFrame
+    )
+      return;
+    const stream = plan.sourceMetadata.get(clip.path)?.video;
+    const pinned = identity(clip.path);
+    if (!stream || !pinned) return;
+    const {
+      timelineStartFrame: start,
+      sourceStartFrame: source,
+      frameCount,
+      ...style
+    } = clip;
+    const key = hashJson([
+      pinned,
+      stream.index,
+      stream.timeBase,
+      { ...style, clipId: undefined },
+    ]);
+    const last = runs.at(-1);
+    if (last && start < last.end) return;
+    if (
+      last &&
+      last.end === start &&
+      last.key === key &&
+      last.source + start - last.start === source
+    )
+      last.end += frameCount;
+    else runs.push({ start, end: start + frameCount, source, key });
+  }
+  return hashJson([
+    plan.frameRate,
+    plan.frameCount,
+    plan.width,
+    plan.height,
+    plan.backgroundColor,
+    runs,
+  ]);
+}

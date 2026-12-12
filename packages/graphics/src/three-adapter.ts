@@ -9,6 +9,8 @@ import {
   Mesh,
   MeshStandardMaterial,
   PerspectiveCamera,
+  PlaneGeometry,
+  ShaderMaterial,
   RepeatWrapping,
   Scene,
   SphereGeometry,
@@ -16,6 +18,7 @@ import {
   Texture,
   Vector3,
   WebGLRenderer,
+  WebGLRenderTarget,
 } from 'three';
 import type {
   BufferGeometry,
@@ -105,7 +108,24 @@ export function threeFrameAdapter(definition: ThreeScene): GraphicFrameAdapter {
       0.05,
       10000,
     );
+    const shader = definition.shader;
+    const source = shader?.input ? new Texture() : null;
+    const parameters = new Float32Array(8);
+    const uniforms = {
+      uSource: { value: source },
+      uSeconds: { value: 0 },
+      uFrame: { value: 0 },
+      uResolution: { value: [width, height] },
+      uParams: { value: parameters },
+    };
+    const passes: ShaderMaterial[] = [];
+    const targets: WebGLRenderTarget[] = [];
+    let plane: Mesh<PlaneGeometry, ShaderMaterial> | undefined;
+    let shaderError: Error | undefined;
     function dispose() {
+      for (const target of targets) target.dispose();
+      for (const pass of passes) if (pass !== plane?.material) pass.dispose();
+      source?.dispose();
       disposeScene(scene);
       renderer.dispose();
       renderer.forceContextLoss();
@@ -116,6 +136,55 @@ export function threeFrameAdapter(definition: ThreeScene): GraphicFrameAdapter {
       renderer.setClearAlpha(0);
       renderer.outputColorSpace = SRGBColorSpace;
       host.appendChild(renderer.domElement);
+      if (shader) {
+        renderer.debug.onShaderError = (gl, program, vertex, fragment) => {
+          const error =
+            gl.getShaderInfoLog(fragment) ||
+            gl.getShaderInfoLog(vertex) ||
+            gl.getProgramInfoLog(program);
+          shaderError = new Error(
+            'Shader compilation failed: ' + error?.slice(0, 1024),
+          );
+        };
+        const programs = [shader.fragment, ...(shader.passes ?? [])];
+        for (const [i, fragment] of programs.entries()) {
+          const final = i === programs.length - 1;
+          if (!final && targets.length < 2)
+            targets.push(
+              new WebGLRenderTarget(width, height, {
+                depthBuffer: false,
+                stencilBuffer: false,
+              }),
+            );
+          passes.push(
+            new ShaderMaterial({
+              uniforms: {
+                ...uniforms,
+                uSource: {
+                  value: i === 0 ? source : targets[(i - 1) % 2]!.texture,
+                },
+              },
+              depthTest: false,
+              depthWrite: false,
+              vertexShader:
+                'varying vec2 vUv; void main(){vUv=uv; gl_Position=vec4(position.xy,0.,1.);}',
+              fragmentShader: `
+            varying vec2 vUv;
+            uniform float uSeconds, uFrame, uParams[8];
+            uniform vec2 uResolution;
+            uniform sampler2D uSource;
+            ${fragment}
+            void main(){
+              vec4 color = clamp(effect(vUv),0.0,1.0);
+              gl_FragColor = ${final ? 'vec4(color.rgb * color.a, color.a)' : 'color'};
+            }`,
+            }),
+          );
+        }
+        plane = new Mesh(new PlaneGeometry(2, 2), passes[0]!);
+        plane.frustumCulled = false;
+        scene.add(plane);
+      }
       for (const light of definition.lights) {
         const color = new Color(light.color);
         const source =
@@ -187,11 +256,33 @@ export function threeFrameAdapter(definition: ThreeScene): GraphicFrameAdapter {
       await renderer.compileAsync(scene, camera);
       signal.throwIfAborted();
       return {
-        seek({ timing }, signal) {
+        async seek({ timing, mediaFrames }, signal) {
           const seconds = exactSeconds(timing);
           const time =
             (seconds * timing.frameRate.numerator) /
             timing.frameRate.denominator;
+          if (shader) {
+            uniforms.uFrame.value = time;
+            uniforms.uSeconds.value = seconds;
+            shader.parameters?.forEach((channel, i) => {
+              parameters[i] =
+                typeof channel === 'number'
+                  ? channel
+                  : sampleMotion(channel, time);
+            });
+            if (source && shader.input) {
+              const url = mediaFrames?.[shader.input];
+              if (!url) throw new Error('Missing shader source frame.');
+              const image = new Image();
+              image.src = url;
+              await image.decode();
+              signal.throwIfAborted();
+              source.image = image;
+              source.generateMipmaps = false;
+              source.minFilter = LinearFilter;
+              source.needsUpdate = true;
+            }
+          }
           camera.position.copy(vector(definition.camera.position, time));
           const target = vector(definition.camera.target, time);
           if (camera.position.distanceToSquared(target) < 1e-10)
@@ -212,7 +303,17 @@ export function threeFrameAdapter(definition: ThreeScene): GraphicFrameAdapter {
           if (imported && definition.model)
             transform(imported.scene, definition.model, time);
           for (const { mesh, object } of meshes) transform(object, mesh, time);
-          renderer.render(scene, camera);
+          if (plane) {
+            for (const [i, material] of passes.entries()) {
+              signal.throwIfAborted();
+              plane.material = material;
+              renderer.setRenderTarget(
+                i === passes.length - 1 ? null : targets[i % 2]!,
+              );
+              renderer.render(scene, camera);
+              if (shaderError) throw shaderError;
+            }
+          } else renderer.render(scene, camera);
           const gl = renderer.getContext();
           gl.finish();
           if (gl.isContextLost())

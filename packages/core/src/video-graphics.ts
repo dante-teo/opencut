@@ -381,8 +381,17 @@ export async function compileGraphic(
         };
         break;
       }
-      case 'three':
+      case 'three': {
         validateThreeResources(definition.scene, !!definition.path, declared);
+        const aliases = Object.keys(definition.mediaFrames ?? {});
+        const input = definition.scene.shader?.input;
+        if (
+          aliases.length !== (input ? 1 : 0) ||
+          (input && aliases[0] !== input)
+        )
+          throw new Error(
+            'The shader input must match the single declared media-frame alias.',
+          );
         if (definition.path) {
           if (Object.hasOwn(resources, '__opencut_asset'))
             throw new Error('Reserved resource ID __opencut_asset.');
@@ -394,6 +403,7 @@ export async function compileGraphic(
         }
         builtin = { kind: 'three', scene: definition.scene };
         break;
+      }
     }
     const bundle = await compileReactGraphic(
       path,
@@ -467,7 +477,7 @@ export async function compileGraphic(
             }),
           ...(exact && { sampling: 'exact' as const }),
           ...(motionBlur && { motionBlur }),
-          ...(definition.renderer === 'scene' &&
+          ...('mediaFrames' in definition &&
             definition.mediaFrames && { mediaFrames: definition.mediaFrames }),
           ...('audioAnalysis' in definition &&
             definition.audioAnalysis && {

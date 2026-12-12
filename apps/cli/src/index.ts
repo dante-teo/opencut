@@ -115,6 +115,44 @@ async function executeCommand(
       process.stdout.write(result.stdout);
       return;
     }
+    case 'timeline merge': {
+      const { base, incoming, branch, output } = values;
+      const dry = values['dry-run'];
+      if (
+        (branch
+          ? base !== undefined || incoming !== undefined
+          : !base || !incoming) ||
+        Boolean(dry) === Boolean(output) ||
+        (output && !output.endsWith('.video.ts'))
+      )
+        throw new UsageError(
+          'Choose --branch or both --base and --incoming, and either --dry-run or --output <new.video.ts>.',
+        );
+      const { mergeVideoSource } = await import('@opencut/core/video');
+      const { text, inputs, conflicts } = await mergeVideoSource(
+        file,
+        branch ? { branch } : { base: base!, incoming: incoming! },
+      );
+      if (conflicts) process.exitCode = 1;
+      if (output && !conflicts) {
+        const { writeFile } = await import('node:fs/promises');
+        await writeFile(output, text, { flag: 'wx', mode: 0o600 });
+      }
+      const preview = dry || conflicts;
+      console.log(
+        json
+          ? JSON.stringify({
+              ok: !conflicts,
+              conflicts,
+              inputs,
+              ...(preview ? { text } : { output }),
+            })
+          : preview
+            ? text
+            : output,
+      );
+      return;
+    }
     case 'convert':
       return (await import('./convert.js')).runConvert(file, json);
     case 'package':

@@ -437,6 +437,7 @@ mod tests {
 
     fn example(start: u64, end: u64, stable: bool) -> Timeline {
         Timeline {
+            scrub_key: None,
             name: "Preview".into(),
             frame_rate: Rate {
                 numerator: 30_000,

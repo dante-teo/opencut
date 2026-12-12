@@ -8,7 +8,12 @@ import { visualKeyframesSchema, visualValueSchema } from './keyframes.js';
 import { clipDuration, clipSpeedSchema } from './clip-timing.js';
 import { audioRoleSchema, professionalMixSchema } from './professional-mix.js';
 import { musicComparisonSchema } from './music-comparison.js';
-import { clipAudioShape, resolveAudioFade, trackAudioShape } from './audio.js';
+import {
+  audioEffectsSchema,
+  clipAudioShape,
+  resolveAudioFade,
+  trackAudioShape,
+} from './audio.js';
 import {
   addTimes,
   compareValidatedTimes as compareTimes,
@@ -106,6 +111,9 @@ export const trackSchema = z.strictObject({
   type: mediaType,
   ...trackAudioShape,
   audioRole: audioRoleSchema.optional(),
+  audioBus: z
+    .strictObject({ id: entityIdSchema, effects: audioEffectsSchema.min(1) })
+    .optional(),
   channelMode: z.enum(['source', 'mono-center']).optional(),
 });
 export const clipVisualSchema = z.strictObject({
@@ -367,6 +375,19 @@ function collectSemanticIssues(
   }
   const assets = indexById(project.assets);
   const tracks = indexById(project.tracks);
+  const buses = new Map<string, string>();
+  for (const [index, track] of project.tracks.entries()) {
+    if (!track.audioBus) continue;
+    const { id, effects } = track.audioBus;
+    const spec = JSON.stringify([track.audioRole, effects]);
+    if (buses.has(id) && buses.get(id) !== spec)
+      add(
+        '/tracks/' + index + '/audioBus',
+        'invalid_audio_bus',
+        'All tracks on an audio bus must share its effects and audio role.',
+      );
+    buses.set(id, spec);
+  }
   const mix = project.professionalMix;
   const references = new Set(Object.keys(mix?.automation?.dialogue ?? {}));
   const reference = mix?.matching?.referenceClip;

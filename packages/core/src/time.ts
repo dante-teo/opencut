@@ -71,6 +71,21 @@ export function rationalTime(
   return { numerator: Number(numerator), denominator: Number(denominator) };
 }
 
+/** Keep intermediate products exact, then reduce to safe JSON integers. */
+export function multiplyRatios(a: RationalTime, b: RationalTime): RationalTime {
+  return rationalTime(
+    BigInt(a.numerator) * BigInt(b.numerator),
+    BigInt(a.denominator) * BigInt(b.denominator),
+  );
+}
+
+export function divideRatios(a: RationalTime, b: RationalTime): RationalTime {
+  return multiplyRatios(a, {
+    numerator: b.denominator,
+    denominator: b.numerator,
+  });
+}
+
 /** Exact, reduced arithmetic; reject negative or unrepresentable results without rounding. */
 export function addTimes(a: RationalTime, b: RationalTime): RationalTime {
   timeSchema.parse(a);

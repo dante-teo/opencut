@@ -95,3 +95,93 @@ export function layoutTimeline(
     rows: [...rows.values()],
   };
 }
+
+type Timeline = Version['timeline'];
+type Marker = Timeline['markers'][number];
+const markerIndexes = new WeakMap<Marker[], Marker[]>();
+const boundaries = new WeakMap<Timeline, number[]>();
+
+function lowerBound<T>(
+  values: T[],
+  frame: number,
+  position: (value: T) => number,
+) {
+  let left = 0;
+  let right = values.length;
+  while (left < right) {
+    const mid = (left + right) >>> 1;
+    if (position(values[mid]!) < frame) left = mid + 1;
+    else right = mid;
+  }
+  return left;
+}
+
+export function visibleMarkers(markers: Marker[], first: number, last: number) {
+  let sorted = markerIndexes.get(markers);
+  if (!sorted) {
+    sorted = markers.toSorted((a, b) => a.frame - b.frame);
+    markerIndexes.set(markers, sorted);
+  }
+  const start = lowerBound(sorted, first, (marker) => marker.frame);
+  let end = start;
+  while (end < sorted.length && sorted[end]!.frame <= last) end++;
+  return sorted.slice(start, end);
+}
+
+export function adjacentBoundary(
+  model: Timeline,
+  frame: number,
+  direction: -1 | 1,
+) {
+  let frames = boundaries.get(model);
+  if (!frames) {
+    const points = new Set([0, Math.max(0, model.frameCount - 1)]);
+    for (const { items } of model.tracks) {
+      for (const { start, end, anchor } of items) {
+        points.add(start);
+        points.add(end);
+        if (anchor !== undefined) points.add(anchor);
+      }
+    }
+    for (const marker of model.markers) points.add(marker.frame);
+    frames = Array.from(points)
+      .filter((point) => point >= 0 && point < model.frameCount)
+      .sort((a, b) => a - b);
+    boundaries.set(model, frames);
+  }
+  const index = lowerBound(
+    frames,
+    frame + (direction === 1 ? 1 : 0),
+    (value) => value,
+  );
+  return frames[direction === 1 ? index : index - 1] ?? frame;
+}
+
+// Include offscreen tracks, but never pending ghosts, labels or media URLs.
+export function frameContext(version: Version, frame: number) {
+  const { timeline, revision, generation } = version;
+  const items = timeline.tracks.flatMap((track) =>
+    timelineItems(track.items)
+      .visible(frame, frame)
+      .filter((item) => frame < item.end)
+      .map(({ id, kind, stable, start, end }) => ({
+        track: track.id,
+        trackStable: track.stable,
+        id,
+        kind,
+        stable,
+        start,
+        end,
+      })),
+  );
+  return {
+    revision,
+    generation,
+    frame,
+    frameRate: timeline.frameRate,
+    items,
+    markers: visibleMarkers(timeline.markers, frame, frame).map(
+      (marker) => marker.id,
+    ),
+  };
+}

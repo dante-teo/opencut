@@ -228,6 +228,30 @@ hard links to publish the completed PNG atomically.
 it renders with the default cache. Set `OPENCUT_SCRATCH_DIR` when the output
 requires a different scratch filesystem.
 
+## Merge two source revisions
+
+Use `mergeVideoSource` in a Node script to preview a three-way merge.
+Git must be installed. The local file includes uncommitted changes.
+
+```ts
+import { mergeVideoSource } from '@opencut/sdk';
+
+const result = await mergeVideoSource('cut.video.ts', {
+  base: 'base.video.ts',
+  incoming: 'peer.video.ts',
+});
+if (result.conflicts) process.exitCode = 1;
+process.stdout.write(result.text);
+```
+
+For a fetched branch, replace the second argument with
+`{ branch: 'origin/peer' }`. The result includes SHA-256 hashes in
+`inputs.local`, `inputs.base` and `inputs.incoming`. Conflicts return
+text with local, base and incoming markers. Invalid inputs or syntax
+errors in a clean merge reject the promise. The helper neither evaluates
+the definition nor writes the result to your project. Review the code
+before compiling. See [CLI merge options and limits](CLI.md#merge-timeline-definitions).
+
 ## React and SVG graphics
 
 Use `describeMotionGraphics(video)` to list Anime.js assets, exposed
@@ -526,3 +550,166 @@ writing the result yourself, choose a `.video.ts` filename beside the resolved
 JSON source to preserve relative asset paths. OpenCut reserves
 `opencut.bundle.video.ts` for portable packages. See the
 [CLI conversion command](CLI.md#convert-a-legacy-definition) for file-based migration.
+
+## Place a reusable sequence
+
+Give each track and clip an explicit local ID. Use a unique scope per
+placement and the host canvas frame rate. This example uses only text.
+
+```ts
+import { defineVideo, placeSequence, type VideoSequence } from '@opencut/sdk';
+
+const canvas = { width: 1280, height: 720, frameRate: 24, durationFrames: 120 };
+const card: VideoSequence = {
+  tracks: [
+    {
+      id: 'titles',
+      type: 'text',
+      clips: [{ id: 'line', at: 0, duration: 48, text: { content: 'Hello' } }],
+    },
+  ],
+  markers: [{ id: 'read', name: 'Title visible', frame: 8 }],
+};
+const intro = placeSequence(card, {
+  scope: 'intro',
+  at: 0,
+  frameRate: canvas.frameRate,
+});
+const outro = placeSequence(card, {
+  scope: 'outro',
+  at: 72,
+  frameRate: canvas.frameRate,
+});
+export default defineVideo({
+  canvas,
+  tracks: [...intro.tracks, ...outro.tracks],
+  markers: [...intro.markers, ...outro.markers],
+});
+```
+
+Each call returns independent arrays of tracks, transitions, visual groups,
+markers and cues. Merge the arrays you use in host layer and time order.
+Place cues in `subtitles.cues` with a host style. Declare assets, fonts,
+layout assertions, mix and canvas on the host. To target the second title
+use `videoId('outro', 'line')`. A placed result can itself be placed again.
+
+The offset is a nonnegative integer frame. Rational clip positions and cue
+times shift by the exact time of that frame. At the default speed and frame
+rate, source ranges, durations, local animation, word timing and asset
+names stay unchanged. Transitions and mattes must reference local content.
+The compiler checks the final host
+definition, including collisions, track order, limits and transition handles.
+There is no automatic trimming, resampling or separate render pass.
+
+### Local clocks and sequence audio
+
+```ts
+const fast = placeSequence(card, {
+  scope: 'fast',
+  at: 72,
+  frameRate: 30,
+  localFrameRate: 24,
+  speed: { numerator: 2, denominator: 1 },
+  volume: 0.5,
+});
+```
+
+Here 48 local frames take one second on the 30 fps host. The marker at
+local frame 8 lands at host frame 77. The offset always uses host frames.
+The local rate defaults to the host rate. Numeric source trims are converted
+to exact seconds using the local rate. Speed multiplies timed clip speeds and
+scales the timeline, still durations, fades, gain and visual key times,
+transitions, cues and individual words. The compiler still enforces asset
+and project limits. Each placement rate and resulting clip rate must be
+between 1/4 and 4. Frame-only fields must map exactly to the host grid.
+React prop spans and Anime.js placements require normal speed.
+
+Use `volume` from 0 to 1 and `muted: true` to control an instance's audible
+tracks together. Nested gains multiply and a muted parent silences its
+children. This compiles into existing track controls. Use an [audio bus](AUDIO_MIX.md#shared-track-effects)
+to process the sum of tracks within one placement.
+
+### Retiming stills on a video track
+
+For a title or still, prefer `duration` when you only need a display length.
+If you use `sourceIn` and `sourceOut`, placement preserves the in point and
+scales the span between them. Text and dedicated image tracks are recognized
+directly. A video track can mix footage, images and static SVGs. Pass the
+host `assets` map to each retimed placement so the helper can identify
+stills with source ranges. Without the map it treats those asset IDs as
+timed media, and the compiler rejects playback speed on a still.
+
+Save this definition next to `still.png`. The range from frame 12 up to
+frame 60 spans two seconds at 24 fps. At 2× it occupies exactly 30 frames
+on the 30 fps host. The title and image meet at host frame 30.
+
+```ts
+import { defineVideo, placeSequence, type VideoSequence } from '@opencut/sdk';
+
+const assets = { photo: { kind: 'image' as const, path: 'still.png' } };
+const card: VideoSequence = {
+  tracks: [
+    {
+      id: 'cards',
+      type: 'video',
+      clips: [
+        { id: 'title', at: 0, duration: 48, text: { content: 'Day one' } },
+        { id: 'still', at: 48, asset: 'photo', sourceIn: 12, sourceOut: 60 },
+      ],
+    },
+  ],
+};
+const placed = placeSequence(card, {
+  scope: 'intro',
+  assets,
+  at: 0,
+  localFrameRate: 24,
+  frameRate: 30,
+  speed: { numerator: 2, denominator: 1 },
+});
+export default defineVideo({
+  canvas: { width: 640, height: 360, frameRate: 30, durationFrames: 60 },
+  assets,
+  tracks: placed.tracks,
+});
+```
+
+## Source time maps and ramps
+
+Use the returned clips on a video or audio track. Use a different ID for
+each call. The example plays one second of material in one second, starting
+slowly and speeding up. The explicit map hits the same halfway position.
+
+```ts
+import { speedRamp, timeRemap } from '@opencut/sdk';
+
+const source = { asset: 'camera', at: 0, frameRate: 24 };
+const clips = speedRamp({
+  ...source,
+  id: 'push',
+  sourceIn: 0,
+  duration: 24,
+  startSpeed: { numerator: 1, denominator: 2 },
+  endSpeed: { numerator: 3, denominator: 2 },
+  steps: 4,
+});
+const alternate = timeRemap({
+  ...source,
+  id: 'custom',
+  points: [
+    { frame: 0, source: 0 },
+    { frame: 12, source: 9 },
+    { frame: 24, source: 24 },
+  ],
+});
+```
+
+Output frames are local to `at`, starting at zero. Source positions are
+absolute frame numbers at the supplied rate or rational seconds. The final
+point is exclusive. Both clocks advance strictly, with segment speeds from
+0.25× to 4×. Ramps integrate a linear speed curve at integer frame boundaries
+and play each span at its exact average speed. They default to 16 spans or
+one per frame for shorter edits. Both helpers allow up to 128 spans. Each
+becomes an ordinary clip with its own ID and counts toward render limits.
+More steps increase decode work and can introduce audible tempo boundaries.
+Check sound at the joins. Use `muted: true` with separate audio if needed.

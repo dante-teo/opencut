@@ -190,7 +190,7 @@ export async function inspectVideoDependencies(
           true,
         );
       }
-      if (asset.renderer === 'scene')
+      if ('mediaFrames' in asset)
         for (const [name, sample] of Object.entries(asset.mediaFrames ?? {})) {
           const source = assets[sample.asset]?.path;
           if (source)

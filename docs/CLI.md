@@ -1049,6 +1049,12 @@ delivery report. Use `--render-report` for the baseline
 and `--candidate-report` for the first candidate. An MP4 needs a constant
 frame rate and a zero video start time.
 
+An edit to an audible [shared effects bus](AUDIO_MIX.md#shared-track-effects)
+or one of its inputs can flag audio across the entire project. A reverb tail
+can continue after the clip ends. The reported range covers where the mix
+may differ, even if much of it sounds identical. To listen around one cut,
+supply marks covering the cut and the decay that follows it.
+
 If you leave out the marks, OpenCut selects changed ranges and adds half a
 second of context on either side when available. Use explicit marks when
 either version lacks compatible evidence. Check any pair flagged for manual
@@ -1129,6 +1135,29 @@ Use a [saved picture version](#audio-only-revisions)
 if you already have one. For a legacy render without compatible evidence,
 run `render` explicitly and save the new report. A picture cache can reuse
 compatible lossless ranges during that render.
+
+## Merge timeline definitions
+
+Use `timeline merge` to combine two versions of one `.video.ts` file.
+For a branch, fetch it first. For an offline review, supply the common
+starting file and the other person's version. Both forms require Git.
+
+```sh
+opencut timeline merge cut.video.ts --branch origin/peer --dry-run --json
+opencut timeline merge cut.video.ts --base base.video.ts --incoming peer.video.ts --output review.video.ts
+```
+
+The first form uses the same path at the unique Git merge base and incoming
+commit. Both use your current local file, including uncommitted changes.
+Each UTF-8 source can be up to 256 KiB. JSON includes SHA-256 hashes of all
+three inputs. Conflicts return exit 1 and a three-way diff with markers.
+With `--json`, read `conflicts` and `text` even on exit 1. A conflict
+leaves the output path untouched. A clean `--dry-run` returns the merged
+text. A clean `--output` writes a new file and refuses to overwrite an
+existing one. The command checks TypeScript syntax without loading
+the project. It never stages files or contacts a collaborator. Review all
+incoming code before compiling, including imports. Resolve dependencies and
+media separately. Check the combined timeline for overlapping or missing edits.
 
 ## Patch a timeline
 
@@ -1294,6 +1323,11 @@ same environment to confirm the processor can initialize.
 
 ## Live Preview
 
+Live Preview is read-only. Watch the cut, select a clip and share **Copy context**
+with your agent alongside the change you want. The agent edits the watched
+`.video.ts` definition or uses [timeline patch](#patch-a-timeline) to prepare
+a new definition. The viewer rebuilds when the watched source changes.
+
 Run `opencut preview edit.video.ts --watch --ui` to open the local browser
 player and timeline. Use `--no-open` to print the session URL without opening a
 browser. Keep that URL private. Closing a tab leaves the session running.
@@ -1305,6 +1339,29 @@ playback time. Play resumes from that time, even when the preview holds a
 picture across several project frames. Turn on **Loop** to repeat the entire
 edit until you pause or turn it off. The timeline follows the authored track
 order and includes subtitles, transitions, and markers.
+
+With the timeline focused, press **Shift + Left** or **Shift + Right** to
+jump to the previous or next item edge, transition cut, marker or project
+endpoint. An item ends on its first excluded frame. The final jump stops
+at the last playable frame.
+
+Pause and choose **Copy context** to put a JSON review note on the clipboard.
+It refers to the displayed generation and revision, even during a rebuild or
+pending seek. It includes the zero-based frame, exact frame rate, marker IDs
+at that frame and active timeline items across all tracks. Activity means
+time overlap, including muted or covered items. It excludes labels, media
+paths and session URLs. Review IDs before sharing. The preview prefixes
+item IDs with `clip:`, `subtitle:` or `transition:`. A false `stable` or
+`trackStable` flags a generated ID that can change after an edit.
+The button requires browser clipboard permission and sends nothing to an agent.
+
+Select a clip with a stable ID to keep it selected across compatible
+rebuilds. Copy context and the viewer's `displayedFrame.selection` report
+that ID, even if the playhead has moved away. Click empty timeline space to
+clear it. While dragging, **Scrubbing** marks a muted sample from a ready
+playback file. That sample can be approximate, especially with an FPS cap.
+Pause and release for an exact native preview. Viewer evidence always
+describes the last committed frame.
 
 Video clips show frames sampled from their trimmed source range. Stills and
 freeze frames show a single source image. On audio tracks, waveforms show

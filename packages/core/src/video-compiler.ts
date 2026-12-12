@@ -32,6 +32,7 @@ import { authoredFrameRate, frameTime, rationalTime } from './time.js';
 import type { FrameRate, RationalTime } from './time.js';
 import {
   definitionLoadError,
+  isStillAsset,
   VideoDefinitionError,
   type ParsedVideoDefinition,
   type VideoDefinition,
@@ -574,9 +575,7 @@ async function buildAuthoredTimeline(
           trackId,
           location,
           resolveFont,
-          'text' in clip ||
-            asset?.kind === 'image' ||
-            (asset?.kind === 'graphic' && asset.renderer === 'svg'),
+          'text' in clip || isStillAsset(asset),
         ),
       );
     }

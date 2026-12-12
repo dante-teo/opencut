@@ -23,8 +23,22 @@ const transform = {
 
 export const intrinsicRangeSchema = z.enum(['hold', 'loop', 'error']);
 
+const shaderFragment = z
+  .string()
+  .min(1)
+  .max(16384)
+  .regex(/^[^#]+$/u, 'Shader preprocessor directives are disabled.')
+  .refine((value) => !value.includes('\0'), 'NUL is invalid in GLSL.');
 export const threeSceneSchema = z.strictObject({
   version: z.literal(1),
+  shader: z
+    .strictObject({
+      fragment: shaderFragment,
+      passes: z.array(shaderFragment).max(7).optional(),
+      input: entityIdSchema.optional(),
+      parameters: z.array(animatedNumber(-10000, 10000)).max(8).optional(),
+    })
+    .optional(),
   camera: z.strictObject({
     position,
     target: position,
@@ -85,7 +99,9 @@ export function validateThreeResources(
 ) {
   if (scene.model && !hasModel)
     throw new Error('The Three.js model configuration requires a GLB path.');
-  if (!hasModel && !scene.meshes?.length)
+  if (scene.shader && (hasModel || scene.meshes?.length))
+    throw new Error('A full-frame shader requires its own Three.js surface.');
+  if (!hasModel && !scene.meshes?.length && !scene.shader)
     throw new Error('Three.js requires a GLB or at least one mesh.');
   const ids = new Set<string>();
   for (const mesh of scene.meshes ?? []) {

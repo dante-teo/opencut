@@ -99,6 +99,9 @@ export default defineVideo({
 如果你是自己安装的 OpenCut，请在存放视频项目的文件夹里运行 `opencut skills install`。技能会安装到该文件夹下的 `.agents/skills/video-editor`。
 
 试着让助手剪掉开头两秒、加上标题，再给你看切点后的第一帧。助手保存定义文件时，你可以在时间线上查看变化，再用 Git 审阅本次修改。
+
+浏览器里的实时预览是只读的。选中片段，在想调整的画面暂停，点击 **Copy context**，把复制的内容粘贴给助手，再告诉它“让这个标题多停留半秒”。助手修改并保存 `.video.ts` 文件后，预览会自动更新。
+
 [编程助手技能安装指南](INSTALL.md#install-the-agent-skill-in-a-project)
 
 ## 示例

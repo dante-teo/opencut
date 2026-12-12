@@ -243,6 +243,7 @@ export function planValidatedProjectRender(
       audioClips.push({
         ...((role || channelMode) && { trackId: clip.trackId }),
         ...(role && { role }),
+        ...(track?.audioBus && { audioBus: track.audioBus }),
         ...(channelMode && { channelMode }),
         clipId: clip.id,
         assetId: clip.assetId,

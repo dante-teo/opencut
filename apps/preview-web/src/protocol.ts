@@ -20,6 +20,7 @@ export type Track = {
   items: Item[];
 };
 export type Timeline = {
+  scrubKey?: string;
   name: string;
   frameRate: Rate;
   frameCount: number;

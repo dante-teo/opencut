@@ -222,6 +222,10 @@ export async function describeRevisionPlan(
         )
         .map((clip) => [clip, identity(clip.path)]),
     ]);
+  // Stateful bus filters can affect samples outside a member's clip range.
+  // Include audible routed inputs in the full-mix key, keeping ordinary
+  // clip changes local and preserving the key for projects without buses.
+  const busInputs: string[] = [];
   const audio: Dependency[] = audioClips.flatMap((clip) => {
     const { clipId, frameCount, timelineStartFrame, path, trackId } = clip;
     if (
@@ -233,21 +237,23 @@ export async function describeRevisionPlan(
         trackId !== comparison.selected)
     )
       return [];
+    const key = hashJson([
+      clip,
+      identity(path),
+      clip.role === 'music' ? comparison : null,
+      // Unselected candidates can change the common gain for the selected bed.
+      ...(comparison?.matchLoudness && trackId === comparison.selected
+        ? [musicCandidatesKey]
+        : []),
+    ]);
+    if (clip.audioBus) busInputs.push(key);
     return [
       {
         startFrame: timelineStartFrame,
         endFrame: timelineStartFrame + frameCount,
         id: clipId,
         kind: clip.role === 'music' ? 'music' : 'audio',
-        key: hashJson([
-          clip,
-          identity(path),
-          clip.role === 'music' ? comparison : null,
-          // Unselected candidates can change the common gain for the selected bed.
-          ...(comparison?.matchLoudness && trackId === comparison.selected
-            ? [musicCandidatesKey]
-            : []),
-        ]),
+        key,
       },
     ];
   });
@@ -290,7 +296,11 @@ export async function describeRevisionPlan(
       inspected.encoder.settings,
       settings.outputFrameRate,
     ]),
-    audioSettingsKey: hashJson([plan.professionalMix, ...audioSettings]),
+    audioSettingsKey: hashJson([
+      plan.professionalMix,
+      ...audioSettings,
+      ...busInputs,
+    ]),
     voiceSettingsKey: hashJson([
       video.definition.professionalMix
         ? {
