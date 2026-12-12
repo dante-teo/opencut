@@ -1,0 +1,50 @@
+import React from 'react'
+import {useGraphicFrame} from '@opencut/graphics/react'
+import {cueProgress,pulse} from '@opencut/graphics/recipes'
+
+const ink='#10152c', light='#fff3ce', gold='#ffab32'
+const letters=[
+ [62,'M0 80V0L40 80V0'],
+ [128,'M0 80V0'],
+ [154,'M40 14Q40 0 20 0T0 20V60Q0 80 20 80T40 60V43H23'],
+ [220,'M0 80V0M40 80V0M0 39H40'],
+ [284,'M0 0H42M21 0V80'],
+ [376,'M0 0V80H36'],
+ [434,'M0 80V0'],
+ [460,'M0 80V0L40 80V0'],
+ [526,'M36 0H0V80H36M0 39H30']
+] as const
+
+export default function Film(){
+ const f=useGraphicFrame()
+ const go=(start:number,end:number)=>cueProgress(f,{start,end,easing:'ease-in-out'})
+ const dx=-482*Math.pow(Math.max(0,1-f/32),1.85)
+ const fade=1-go(23,37), stop=pulse(f,27,33,45)
+ return <svg width="640" height="360" viewBox="0 0 640 360">
+  <rect width="640" height="360" fill={ink}/>
+  <g transform={`translate(${dx} 0)`}>
+   <g stroke={light} fill="none" opacity={fade}>
+    <path strokeWidth="4" d="M-20 145H535Q565 145 578 166L600 199Q609 215 590 215H-20"/>
+    <path strokeWidth="8" d="M-20 197H558"/>
+    <path strokeWidth="3" d="M-20 206H547M-20 228H900"/>
+    <path fill={light} d="M562 159H572L585 180H562Z"/>
+    {[75,201,392,516].map(x=><path key={x} strokeWidth="10" d={`M${x} 221h31`}/>)}
+   </g>
+   <g transform="translate(0 174)">
+    {letters.map(([x,d],i)=>{
+      const p=go(16+i*2,30+i*2)
+      const a=39+i*59
+      return <g key={x}>
+       <rect x={a} y="-10" width="38" height="20" rx="4" fill={light} opacity={1-p}/>
+       <path transform={`translate(${a+(x-a)*p+8*p} ${-40*p}) skewX(${-10*p}) scale(1 ${p})`}
+         stroke={light} strokeWidth="14" strokeLinecap="square" strokeLinejoin="round"
+         opacity={Math.min(1,p*3)} fill="none" d={d}/>
+      </g>
+    })}
+   </g>
+   <path d={`M${-55+103*go(25,43)} 236H590Q607 236 607 219V196`} fill="none" stroke={gold} strokeWidth="3"/>
+   <circle cx="607" cy="196" r={16+12*stop} fill={gold} opacity={.14+.18*stop}/>
+   <circle cx="607" cy="196" r={8+3*stop} fill={gold}/>
+  </g>
+ </svg>
+}

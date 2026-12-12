@@ -42,6 +42,7 @@ to review specific points in the edit.
 - [Choose takes and assemble a first cut](EDITING.md)
 - [Inspect a short interval](CLI.md#inspect-a-short-source-or-export-window) and [review the rendered cut](REVIEW.md)
 - [Definition format and examples](VIDEO_DEFINITIONS.md)
+- [Plan the motion](MOTION.md), [adapt a recipe](RECIPES.md) or [render the README animations](../examples/motion/README.md#render-the-readme-animations)
 - [React and SVG graphics](GRAPHICS.md)
 - [CLI commands](CLI.md)
 - [Compare revisions and trace a delivered shot](CLI.md#review-a-revision)

@@ -402,7 +402,7 @@ export function printHelp(positionals: string[], json: boolean | undefined) {
     ...section(
       ['skills', 'skills show'].includes(scope),
       '  Print the bundled video-editor skill. Use --reference with a bundled guide path.',
-      '  Guides in references/: editing.md, review.md, cli.md, sdk.md, workflow.md, video-definitions.md, beauty.md.',
+      '  Guides in references/: editing.md, motion.md, recipes.md, graphics.md, review.md, cli.md, sdk.md, workflow.md, video-definitions.md, beauty.md.',
     ),
   ].join('\n');
   console.log(json ? formatJson({ commands: selected, help }) : help);

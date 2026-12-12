@@ -33,7 +33,7 @@ opencut skills show --reference references/cli.md
 opencut skills show --json
 ```
 
-The `references/` guide paths are [editing.md](EDITING.md), [review.md](REVIEW.md), `cli.md`, `sdk.md`, `workflow.md`,
+The `references/` guide paths are [editing.md](EDITING.md), [motion.md](MOTION.md), [recipes.md](RECIPES.md), [graphics.md](GRAPHICS.md), [review.md](REVIEW.md), `cli.md`, `sdk.md`, `workflow.md`,
 `video-definitions.md`, and `beauty.md`. With `--json`, the response includes
 the skill `name`, the Markdown `content`, and a `path` of `SKILL.md` for the
 embedded skill or the absolute path for a guide.

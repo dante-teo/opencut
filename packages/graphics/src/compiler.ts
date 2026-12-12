@@ -31,6 +31,7 @@ const animeVersion = (
   createRequire(import.meta.url)('animejs/package.json') as { version: string }
 ).version;
 const graphicModules = {
+  recipes: fileURLToPath(new URL('./recipes.js', import.meta.url)),
   react: reactHooks,
   templates,
   anime: fileURLToPath(new URL('./anime.js', import.meta.url)),
@@ -263,7 +264,7 @@ export async function compileReactGraphic(
           plugin.onResolve(
             {
               filter:
-                /^(?:@opencut|@dantea\/opencut)\/graphics\/(react|templates|anime)$/,
+                /^(?:@opencut|@dantea\/opencut)\/graphics\/(react|templates|anime|recipes)$/,
             },
             ({ path }) => ({
               path: graphicModules[

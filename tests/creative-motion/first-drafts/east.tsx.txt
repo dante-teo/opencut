@@ -1,0 +1,48 @@
+import React from 'react'
+import {useGraphicFrame} from '@opencut/graphics/react'
+
+const navy='#211946', mint='#75f7cb', gold='#ffda56'
+const seq=(n:number)=>Array.from({length:n},(_,i)=>i)
+const star='M-4 -27 Q0 -35 4 -27 L11 -15 26 -12 Q34 -11 28 -4 L17 7 19 23 Q20 31 12 27 L0 21 -14 28 Q-21 31 -19 22 L-17 7 -28 -4 Q-34 -11 -26 -12 L-11 -15Z'
+export default function Film(){
+ const {frame:f}=useGraphicFrame()
+ const p=(a:number,b:number)=>Math.min(1,Math.max(0,(f-a)/b))
+ const pop=(t:number)=>1+(t-1)**2*(3.4*t-1)
+ const u=p(39,13), n=[14,25,36].filter(x=>f>=x).length
+ return <svg width="640" height="360" viewBox="0 0 640 360" xmlns="http://www.w3.org/2000/svg">
+ <defs><radialGradient id="sky"><stop stopColor="#694bcb"/><stop offset="1" stopColor="#302460"/></radialGradient></defs>
+ <rect width="640" height="360" fill="url(#sky)"/>
+ <g transform="translate(320 160)">
+ {seq(24).map(i=>{
+ const t=p(43+i%6,36),r=62+220*(1-(1-t)**2)
+ return <g key={i} transform={`rotate(${i*15+f*.16})`}>
+ <path d="M-6 -125L-18 -400H18L6 -125Z" fill="white" opacity={u*.05}/>
+ <rect x="-4" y={-r} width="8" height="18" rx="3" fill={[gold,mint,'#ff86ac'][i%3]} opacity={i>8&&i<16?0:1-t*t} transform={`rotate(${360*t+i*37} 0 ${-r})`}/>
+ </g>})}
+ {seq(32).map(i=><path key={i} d="M0 -8Q1 -1 7 0Q1 1 0 8Q-1 1 -7 0Q-1 -1 0 -8" fill="white" transform={`translate(${(i%2?1:-1)*(131+i*79%180)} ${i*133%334-141}) scale(${.57+.4*Math.sin(f*.17+i)})`}/>)}
+ <g transform={`scale(${1-.15*Math.sin(u*6.28)*(1-u)})`}>
+ <circle r="78" cy="7" fill={navy}/>
+ <circle r="77" fill={u>.45?gold:'#ac99ef'} stroke="white" strokeWidth="3"/>
+ <circle r="65" fill={navy}/>
+ <g transform={`scale(${1-p(42,5)})`}>
+ <path d="M-20 0V-15a20 20 0 0 1 40 0V0" transform={`translate(0 ${-14*p(37,5)})`} fill="none" stroke="white" strokeWidth="10"/>
+ <rect x="-34" y="-9" width="68" height="48" rx="10" fill="#c6b7ff"/>
+ <circle cy="14" r="7" fill={navy}/>
+ </g>
+ <g transform={`scale(${pop(p(45,12))})`}>
+ <path d="M-43 40L-38 19A48 43 0 1 1 -17 34Z" fill={mint}/>
+ {[-1,1].map(i=><ellipse key={i} cx={i*17} cy="-9" rx="5" ry={8-7*Math.sin(Math.PI*p(70,5))} fill={navy}/>)}
+ <path d="M-11 7Q0 22 11 7" stroke={navy} strokeWidth="6" fill="none" strokeLinecap="round"/>
+ </g></g>
+ {[-1,0,1].map((i,j)=>{
+ const t=p(2+j*11,12), k=1-t,x=i*85,y=i?-87:-114
+ return <g key={i} transform={`translate(${x} ${y}) rotate(${i*16})`}>
+ <path d={star} fill={navy}/>
+ <g transform={`translate(${(j===1?-145:i*180)*k} ${(j===1?260:140)*k*k}) rotate(${k*155}) scale(${.8+.2*t+.2*Math.sin(Math.PI*p(14+j*11,6))})`}>
+ <path d={star} fill={gold} stroke="#fff3ad" strokeWidth="3"/>
+ </g></g>})}
+ <g textAnchor="middle" fontFamily="Arial" fontWeight="900">
+ <text y="124" fill={gold} fontSize="32">{n}/3</text>
+ <text y="172" fill="white" fontSize="46" opacity={u}>Unlocked</text>
+ </g></g></svg>
+}

@@ -108,6 +108,8 @@ async function createCliArchive() {
     'EDITING',
     'REVIEW',
     'BEAUTY',
+    'MOTION',
+    'RECIPES',
     'GRAPHICS',
     'VIDEO_DEFINITIONS',
   ]) {

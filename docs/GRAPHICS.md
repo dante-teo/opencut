@@ -150,6 +150,12 @@ from sources you trust. Errors from a component or its imported modules
 include the original TSX or TS filename, line and column when a frame
 location is available. Source maps travel with offline bundles.
 
+## Design a motion sequence
+
+Start with [motion direction](MOTION.md) for choreography and review, then
+[recipes](RECIPES.md) for sampled typography, layout, particles and accents.
+The compiler supplies `@opencut/graphics/recipes` alongside the React hooks.
+
 ## Anime.js motion graphics
 
 Use the existing React asset with `animation: { version: 1 }` to opt into

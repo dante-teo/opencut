@@ -1,0 +1,53 @@
+import React from 'react'
+import {useGraphicFrame} from '@opencut/graphics/react'
+
+const ink='#10152c', paper='#fff3ce', light='#ffab32'
+const N='M0 36V-36L40 36V-36', I='M0 -36V36'
+const letters=[
+ [60,N],[125,I],[150,'M42 -15Q42 -36 21 -36T0 -15V15Q0 36 21 36T42 15V3H24'],
+ [217,'M0 -36V36M40 -36V36M0 0H40'],[278,'M0 -36H44M22 -36V36'],
+ [372,'M0 -36V36H38'],[432,I],[457,N],[522,'M38 -36H0V36H38M0 0H32']
+] as const
+function ease(v:number){
+ const t=Math.max(0,Math.min(1,v))
+ return t*t*(3-2*t)
+}
+export default function Film(){
+ const frame=useGraphicFrame() as any
+ const f=typeof frame==='number'?frame:frame.frame??frame.localFrame??frame.frameIndex??frame.currentFrame
+ const x=54+538*ease(f/43)
+ const fold=ease((f-33)/12)
+ const pulse=ease((f-42)/19)
+ return <svg width="640" height="360" viewBox="0 0 640 360">
+  <rect width="640" height="360" fill={ink}/>
+  <g fill={paper}>
+   {Array.from({length:31},(_,i)=>{
+    const a=(1300+i*233-Math.min(f,45)*(1+i%4))%660-10
+    const b=38+i*79%84+(i%2)*155
+    return <circle key={i} cx={a} cy={b} r={i%6?1:2} opacity={(1-fold)*.7}/>
+   })}
+  </g>
+  <g stroke={paper} fill="none">
+   {[0,1].map(i=><path key={i} d={`M0 ${223+i*7}H640`} opacity={(1-fold)*.55} strokeWidth={2}/>)}
+   <g transform="translate(0 180) skewX(-8)">
+   {letters.map(([a,d],i)=>{
+    const p=ease((x-a-90+140*fold)/93)
+    return <g key={i} transform={`translate(${a} 0)`}>
+     <path d={d} strokeWidth={12} strokeLinejoin="round" strokeLinecap="square" transform={`scale(1 ${.04+.96*p})`} opacity={p}/>
+     <path d="M-10 0h67" strokeWidth={10} opacity={1-p}/>
+    </g>
+   })}
+   </g>
+  </g>
+  <g transform={`translate(${x} 180) scale(${1-fold})`}>
+   <path fill={ink} d="M-92 -42H700V42H-92Z"/>
+   <path fill={paper} d="M-104 -5L-80 -29H-36Q-21 -29 -12 -16L4 7Q8 18 -9 18H-99L-75 6H-22L-30 -5Z"/>
+   <path fill={ink} d="M-35 -22H-25L-13 -7H-30ZM-52 -22h9v12h-9ZM-69 -22h9v12h-9Z"/>
+   <path stroke={paper} strokeWidth={4} d="M-122 26H-16M-151 34H-47"/>
+  </g>
+  <g transform={`translate(${x} 180)`} fill={light}>
+   <circle r={19+22*pulse} opacity={.15*(1-pulse)}/>
+   <circle r={8} stroke={ink} strokeWidth={3}/>
+  </g>
+ </svg>
+}

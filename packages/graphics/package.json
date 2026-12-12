@@ -19,6 +19,10 @@
     "./templates": {
       "types": "./dist/templates.d.ts",
       "import": "./dist/templates.js"
+    },
+    "./recipes": {
+      "types": "./dist/recipes.d.ts",
+      "import": "./dist/recipes.js"
     }
   },
   "files": [

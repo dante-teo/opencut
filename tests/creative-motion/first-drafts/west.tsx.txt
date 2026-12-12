@@ -1,0 +1,43 @@
+import React from 'react'
+import {useGraphicFrame} from '@opencut/graphics/react'
+import {spring,pulse} from '@opencut/graphics/recipes'
+const ink='#26235e',gold='#ffca35',s=[-1,1]
+export default function Film(){
+ const t=useGraphicFrame(),p=(a:number,b:number)=>Math.min(1,Math.max(0,(t-a)/b))
+ const u=spring(t,45,68),v=spring(t,51,72),n=[13,27,41].filter(x=>t>=x).length
+ const star='M0 -20L6 -7L20 -5L10 5L13 19L0 12L-13 19L-10 5L-20 -5L-6 -7Z'
+ const h=45+54*u,w=149-42*u
+ return <svg width="640" height="360" viewBox="0 0 640 360" strokeLinejoin="round" strokeLinecap="round" fill={ink}>
+ <rect width="640" height="360" fill="#adf6e3"/>
+ <g transform="translate(320 148)">
+ {Array.from({length:24},(_,i)=>{
+ const a=i*2.4,b=p(46,33+i%12),r=95+(1-(1-b)**3)*(65+i%6*27)
+ return <rect key={i} width="8" height={i%2?17:8} rx="4" opacity={p(46,6)*(1-p(72+i%10,14))} fill={[ink,'#ff5972','#fff',gold][i%4]} transform={`translate(${Math.cos(a)*r} ${Math.sin(a)*r+99*b*b}) rotate(${i*61+t*6})`}/>
+ })}
+ {s.map(i=><g key={i} transform={`scale(${i*v} ${v}) rotate(${-6+5*Math.sin(t*.38)})`}>
+ <path d="M75 28Q155 87 175 34Q191 9 186 1Q224 -58 185 -47L77 -21Z" fill="white" stroke={ink} strokeWidth="7"/>
+ <path d="M183 0L143 8M173 31L136 33" stroke="#a9b7fa" strokeWidth="8"/>
+ </g>)}
+ <g transform={`translate(0 ${16-23*u+8*pulse(t,41,45,51)})`}>
+ {[10,0].map(y=><rect key={y} x={-w} width={2*w} y={y-h} height={2*h} rx={39+47*u} stroke={ink} strokeWidth="7" fill={y?ink:t<47?'#6755cf':gold}/> )}
+ <g opacity={p(46,6)}>
+ <path d="M-78 -38Q-63 -75 -25 -76" fill="none" stroke="#fff6a6" strokeWidth="9"/>
+ <g transform={`translate(0 22) scale(${v})`}>
+ <path fill="white" d="M-60 0Q-60 -34 -28 -34H28Q60 -34 60 0Q60 33 26 33H0L-27 49V33Q-60 33 -60 0"/>
+ {s.map(i=><g key={i}><ellipse cx={25*i} cy="-5" rx="6" ry={10-8*pulse(t,76,78,81)}/><ellipse cx={i*36} cy="9" rx="8" ry="5" fill="#ff8284"/></g>)}
+ <path d="M-10 5Q0 21 10 5" fill="none" stroke={ink} strokeWidth="5"/>
+ </g></g>
+ {[-1,0,1].map(i=>{
+ const a=27+i*14,b=1-p(a-15,15),k=pulse(t,a,a+3,a+10)
+ return <g key={i} transform={`translate(${i*(88-34*u)} ${u*(13*i*i-53)}) rotate(${i*18*u}) scale(${1.2-.23*u+.21*k})`}>
+ <path d={star} stroke={ink} strokeWidth="8"/>
+ <g transform={`translate(${i*124*b} ${-216*b*b}) rotate(${210*b})`}>
+ <path d={star} fill={gold} stroke={t<47?'#fff5ae':ink} strokeWidth="4"/>
+ <path d="M0 -13L-4 -4L-13 -3L-4 1" fill="white"/>
+ </g></g>})}
+ </g>
+ <g fontFamily="Arial" fontWeight="bold" fontSize="35" textAnchor="middle" transform={`translate(0 ${108+52*u})`}>
+ <text x={-96*v}>{n}/3</text>
+ <text x="38" opacity={p(53,9)}>Unlocked</text>
+ </g></g></svg>
+}

@@ -19,6 +19,16 @@ timeline in your browser and export an MP4 from the terminal.
 
 _Anna’s video goes from an empty timeline to a finished cut, with each edit animated in order. Recorded in OpenCut Live Preview at 2× speed._
 
+## Motion graphics made with OpenCut
+
+| [Bloom](examples/motion/studies/Garden.tsx)                                                         | [Kinetic studies](examples/motion/studies/studies.tsx)                                                                          |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| ![A button press fills a meter and grows a smiling pink flower.](examples/motion/studies/bloom.gif) | ![Letters echo into place, a fan of cards forms a grid, and a dot bursts into a ring of sparks.](docs/media/motion-studies.gif) |
+
+Both animations are built from TypeScript and SVG. Open the source above or
+browse the [motion recipes](docs/RECIPES.md) to reuse a spring, a text reveal
+or a burst of sparks in your own video. [Run the examples locally](examples/motion/README.md#render-the-readme-animations).
+
 ## Quick start
 
 ### Ask an agent to set it up

@@ -33,11 +33,13 @@ const component = `
 import { useRef } from 'react';
 import { createSpring, svg } from 'animejs';
 import { useGraphicTimeline } from '@opencut/graphics/anime';
-import { useGraphicResource, useGraphicSvgId, useGraphicRandom } from '@opencut/graphics/react';
+import { pulse } from '@opencut/graphics/recipes';
+import { useGraphicFrame, useGraphicResource, useGraphicSvgId, useGraphicRandom } from '@opencut/graphics/react';
 export default function Sample({ ink }) {
   const root = useRef(null);
   const mask = useGraphicSvgId();
   const badge = useGraphicResource('badge');
+  const lift = 6 * pulse(useGraphicFrame(), 1, 9, 18);
   const random = useGraphicRandom();
   useGraphicTimeline(root, (timeline, element) => {
     timeline
@@ -54,7 +56,7 @@ export default function Sample({ ink }) {
       </g>
     </g>
     <path className="target" visibility="hidden" d="M12 52 L52 63 L12 74 Z" />
-    <image href={badge} x={125 + random('badge') * 4} y="28" width="16" height="16" />
+    <image href={badge} x={125 + random('badge') * 4} y={28 - lift} width="16" height="16" />
   </svg>;
 }
 `;

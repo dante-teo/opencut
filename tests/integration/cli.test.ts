@@ -259,6 +259,9 @@ describe('bundled agent skill', () => {
     ['workflow', 'README'],
     ['video-definitions', 'VIDEO_DEFINITIONS'],
     ['beauty', 'BEAUTY'],
+    ['motion', 'MOTION'],
+    ['recipes', 'RECIPES'],
+    ['graphics', 'GRAPHICS'],
     ['editing', 'EDITING'],
     ['review', 'REVIEW'],
   ])('shows the bundled %s guide as JSON', (reference, filename) => {
