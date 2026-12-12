@@ -12,9 +12,15 @@
 
 OpenCut 是一款在本地运行的开源视频剪辑和渲染工具。剪素材、混音、加字幕、做动态图形，都可以写在一个 `.video.ts` 文件里，用 Git 审阅每次改动。你可以自己动手，也可以和编程助手协作，在浏览器里预览时间线，再从终端导出 MP4。
 
-![OpenCut 实时预览从空白时间线开始剪辑 Anna 的口播，逐条播放剪辑动画。](media/live-preview-demo.webp)
+![OpenCut 实时预览从空白时间线开始搭建 Astra 项目，最后播放 3D 网球动画。](media/live-preview-demo.webp)
 
-_从空白时间线到 Anna 的口播成片，每条变更的动画按顺序播放。实录以 2 倍速展示。_
+_动态图形、3D 模型、双人对白、音效和音乐依次加入时间线，共 11 条轨道、108 个片段。剪辑过程加速展示，最后的网球动画按原速播放。_
+
+## Foundry · 3D 机械动画
+
+![齿轮转动，液压滑台分批锁紧。镜头拉远，露出启动后的反应炉全景。](media/foundry.webp)
+
+OpenCut 先用 Three.js 渲染机械模型和动画，再叠加蒸汽、火花和辉光。[查看镜头运动代码](../examples/motion/foundry/camera.ts)，或[在本地渲染带立体声音效的 9 秒短片](../examples/motion/README.md#foundry)。
 
 ## 用 OpenCut 做的动画
 

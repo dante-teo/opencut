@@ -20,6 +20,30 @@ For a quick check, inspect the cards as they cross at frame 70. Change the sign 
 node apps/cli/dist/index.js preview frame examples/motion/studies/studies.video.ts --frame 70 -o crossing.png
 ```
 
+## Foundry
+
+[Foundry](foundry/assembly.video.ts) starts at the gear train of an industrial
+reactor. Twelve hydraulic carriages engage in three groups before the camera
+pulls back to show the whole assembly.
+
+![The Foundry reactor with radial steel housings and a luminous turbine](foundry/poster.webp)
+
+The [animated model](foundry/foundry.glb) is included. With OpenCut, its
+[Three.js adapter](../../docs/GRAPHICS.md) and FFmpeg on your path, run these
+commands from the repository root. Choose a new output directory for each run.
+
+```sh
+opencut preview frame examples/motion/foundry/assembly.video.ts --frame 40 -o gears.png
+node examples/motion/foundry/render.mjs foundry-take
+```
+
+The first pass uses [camera.ts](foundry/camera.ts) to photograph the moving
+parts. The second pass reads the resulting plate and adds [steam, sparks and
+bloom](foundry/finish.ts) plus a [synthesized stereo score](foundry/sound.mjs).
+The finished nine-second shot is `foundry-take/Foundry.mp4` at 1920×1080, 24 fps.
+To change the geometry or joint timing, edit [forge.mjs](foundry/forge.mjs)
+and run `node forge.mjs` inside the example folder after `pnpm i` at the root.
+
 ## Other compositions
 
 Each `.video.ts` file contains an editable composition. `waterline` and

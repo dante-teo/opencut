@@ -15,9 +15,17 @@ audio, add captions, and build motion graphics in a `.video.ts` file you can
 review in Git. Edit it yourself or work with a coding agent, then preview the
 timeline in your browser and export an MP4 from the terminal.
 
-![OpenCut Live Preview builds Anna’s talking-head video from an empty timeline and animates each edit in sequence.](docs/media/live-preview-demo.webp)
+![OpenCut Live Preview builds the Astra timeline from scratch, then plays a 3D tennis animation.](docs/media/live-preview-demo.webp)
 
-_Anna’s video goes from an empty timeline to a finished cut, with each edit animated in order. Recorded in OpenCut Live Preview at 2× speed._
+_Watch 108 clips come together across 11 tracks, including motion graphics, 3D models, dialogue, sound effects, and music. The recording speeds up the edits and shows playback at normal speed._
+
+## Foundry · 3D animation
+
+![Gears turn and hydraulic arms lock into place as the camera pulls back to reveal a glowing reactor.](docs/media/foundry.webp)
+
+OpenCut renders the animated 3D model with Three.js, then adds steam, sparks
+and bloom in a second pass. [Explore the camera moves](examples/motion/foundry/camera.ts)
+or [render the nine-second film with stereo sound](examples/motion/README.md#foundry).
 
 ## Motion graphics made with OpenCut
 
