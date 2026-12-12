@@ -81,7 +81,7 @@ export async function planVideoRender(
     ...controls
   }: VideoRenderOptions & {
     approvedAudio?: string | undefined;
-    sourceSamples?: boolean | undefined;
+    sourceSamples?: boolean | readonly number[] | undefined;
     skipEncoderProbe?: boolean | undefined;
     scratchBudgetBytes?: number | undefined;
   } = {},
@@ -353,6 +353,23 @@ export async function planVideoRender(
   const deliveryFps = outputFrameRate.numerator / outputFrameRate.denominator;
   const deliveryMethod =
     cadenceConversion(compositionFps, deliveryFps) ?? 'same-grid';
+  const requested =
+    typeof sourceSamples === 'boolean' ? undefined : sourceSamples;
+  if (
+    requested &&
+    (!requested.length ||
+      requested.length > 128 ||
+      requested.some(
+        (frame) =>
+          !Number.isSafeInteger(frame) ||
+          frame < 0 ||
+          frame >= outputFrameCount,
+      ))
+  )
+    throw new MediaError(
+      `Choose 1 to 128 source sample frames within [0, ${outputFrameCount}).`,
+    );
+  const untraced = new Set(requested);
   const cutSamples =
     sourceSamples &&
     planCutSamples(
@@ -361,6 +378,7 @@ export async function planVideoRender(
       outputFrameRate,
       signal,
       frameIndex,
+      requested,
     );
   const originalMetadata = new Map<
     string,
@@ -501,11 +519,17 @@ export async function planVideoRender(
       interpolationStep: interpolation ? cadenceIndex : undefined,
     };
     const sample = cutSamples && (await cutSamples(layer, sampling));
+    if (sample)
+      for (const frame of sample.frames) untraced.delete(frame.outputFrame);
     const transitions = [];
     if (cutSamples)
       for (const transition of plan.visualTransitions ?? []) {
         for (const transitionLayer of transition.layers) {
           if (transitionLayer.clipId !== layer.clipId) continue;
+          const transitionSample = await cutSamples(transitionLayer, sampling);
+          if (!transitionSample) continue;
+          for (const frame of transitionSample.frames)
+            untraced.delete(frame.outputFrame);
           transitions.push({
             direction: transitionLayer.ramp.direction,
             ...(transitionLayer.retiming && {
@@ -515,7 +539,7 @@ export async function planVideoRender(
                 media,
               ),
             }),
-            ...(await cutSamples(transitionLayer, sampling)),
+            ...transitionSample,
           });
         }
       }
@@ -540,6 +564,12 @@ export async function planVideoRender(
   }
   return {
     planVersion: 1,
+    ...(requested && {
+      sourceSampleRequest: {
+        frames: requested,
+        withoutVideoLayer: [...untraced],
+      },
+    }),
     ok:
       !deliveryBlocked &&
       (sourceCoverage?.ok ?? true) &&

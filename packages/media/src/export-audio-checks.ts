@@ -19,6 +19,7 @@ interface AudioTime {
 }
 
 export type DecodedAudioCheck = { start: AudioTime; end: AudioTime } & (
+  | { type: 'level'; minPeakDbfs: number; maxPeakDbfs: number }
   | { type: 'silence'; peakDbfs: number }
   | {
       type: 'match';
@@ -150,7 +151,7 @@ async function decodeWindow(
   return new Float32Array(pcm.buffer, pcm.byteOffset, pcm.length / 4);
 }
 
-function silencePeaks(samples: Float32Array, channels: number) {
+function measureChannelPeaks(samples: Float32Array, channels: number) {
   const peaks = Array<number>(channels).fill(0);
   for (let i = 0; i < samples.length; i++) {
     const amplitude = Math.abs(samples[i]!);
@@ -210,13 +211,15 @@ export async function verifyDecodedAudio(
       endSeconds: seconds(check.end),
       ...(check.type === 'silence'
         ? { thresholdDbfs: check.peakDbfs }
-        : {
-            reference: check.reference,
-            sourceStartSeconds: seconds(check.sourceStart),
-            minimumCorrelation: check.minimumCorrelation,
-            timingToleranceMs: check.timingToleranceMs,
-            searchMs: check.searchMs,
-          }),
+        : check.type === 'level'
+          ? { minPeakDbfs: check.minPeakDbfs, maxPeakDbfs: check.maxPeakDbfs }
+          : {
+              reference: check.reference,
+              sourceStartSeconds: seconds(check.sourceStart),
+              minimumCorrelation: check.minimumCorrelation,
+              timingToleranceMs: check.timingToleranceMs,
+              searchMs: check.searchMs,
+            }),
     };
     const fail = (reason: string, message?: string) => ({
       ...base,
@@ -241,7 +244,7 @@ export async function verifyDecodedAudio(
     if (!Number.isSafeInteger(end) || count <= 0 || end > limit)
       return fail('export-audio-range-unavailable');
 
-    if (check.type === 'silence') {
+    if (check.type !== 'match') {
       try {
         const pcm = await decodeWindow(
           input,
@@ -253,7 +256,22 @@ export async function verifyDecodedAudio(
         );
         if (pcm.length !== count * channels)
           return fail('export-audio-range-unavailable');
-        const channelPeaks = silencePeaks(pcm, channels);
+        const channelPeaks = measureChannelPeaks(pcm, channels);
+        if (check.type === 'level') {
+          const peak = Math.max(...channelPeaks.map((channel) => channel.peak));
+          const reason =
+            peak < 10 ** (check.minPeakDbfs / 20)
+              ? 'signal-below-floor'
+              : peak >= 10 ** (check.maxPeakDbfs / 20)
+                ? 'sample-peak-at-or-above-ceiling'
+                : 'level-within-range';
+          return {
+            ...base,
+            passed: reason === 'level-within-range',
+            reason,
+            channelPeaks,
+          };
+        }
         const threshold = 10 ** (check.peakDbfs / 20);
         const passed = channelPeaks.every(({ peak }) => peak <= threshold);
         return {

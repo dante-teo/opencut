@@ -1,8 +1,44 @@
 # Review the actual cut
 
-1. Predict what should happen at specific output times from the brief. Check the opening promise, joins with little breathing room, handoffs, B-roll returns, caption and overlay collisions, quiet sections, payoff and last frame. Check the cut length against the brief. Use `opencut render plan edit.video.ts --json` for unexpected trim or cadence.
+1. Predict what should happen at specific output times from the brief. Check the opening promise, joins with little breathing room, handoffs, B-roll returns, caption and overlay collisions, quiet sections, payoff and last frame. Check the cut length against the brief. Use `opencut render plan edit.video.ts -o planned.mp4 --json` for unexpected trim or cadence.
 2. Check decoded output. Use `opencut preview contact-sheet draft.mp4 --definition edit.video.ts --around cuts,captions --output joins.png` for exact adjacent frames. Limit large sheets with `--from` and `--to` in frames. Open them. Inspect tiny text at delivery size. For a suspicious join use `opencut media window draft.mp4 --start 4 --end 6 --output join.png --json`. Compare the source only when needed.
 3. Assert only what the shot requires. For example, if every sampled bin must carry sound, run `opencut media window draft.mp4 --start 4 --end 6 --min-rms-dbfs=-45 --compact --json`. A failing bin gives exit 1, `review-required`, time and value. Choose thresholds from comparable material. Intentional darkness, quiet and letterboxing can trigger checks. An unchecked window says `sampled`. Sparse samples can miss a one-frame flash.
 4. Play problem ranges with picture and sound. Check words against the recording, pacing, continuity, pops, masking and end tails. A waveform cannot confirm pronunciation or musical fit. Watch the whole result when required or when the story depends on it. Distinguish observed, measured and unreviewed aspects.
 5. Rank defects by viewer impact. Keep a short record of output time, expected result, evidence, smallest change and retest. Repair the definition, render a new version, recheck the failed range and both neighbors. Recalculate later marks after duration changes. Reuse approved picture for audio-only revisions when eligible. Stop when the checks pass or a repeated failure needs new evidence. Report unresolved issues with timecodes.
 6. Probe the delivery. If an approved reference exists, use `opencut verify export final.mp4 --against approved.mp4 --render-report final.mp4.render.json --output verification --json`. Read status and open flagged pairs. Verify the final file after any last change. Report actual dimensions, cadence, duration and review limits. Keep originals, decisions and reusable sidecars. Avoid saving redundant extracts or removing user files.
+
+## Trace a flagged span
+
+Suppose the delivery is 30 fps and both files are between 1 and 60 seconds long.
+Use a new output directory for each check. The scan reads the delivery
+independently of the approved preview.
+
+```sh
+opencut verify export final.mp4 --against approved.mp4 \
+  --render-report final.mp4.render.json --scan-picture all \
+  --output scan-01 --compact --json
+```
+
+If `pictureScan.findings` reports `possible-freeze` from frame 6 to 21,
+frames 6 through 20 cover exactly half a second. Frame 21 is the first
+frame after the span. Both verification commands exit 1 with
+`status: "review-required"` when this is the only finding. Read the JSON
+before deciding whether to change the cut. Inspect both sides and trace them
+using the same definition revision, parameters and delivery rate.
+
+```sh
+opencut verify export final.mp4 --against approved.mp4 \
+  --frames 5,6,20,21 --scan-picture 5:22 --output join-01 --json
+opencut render plan edit.video.ts -o planned.mp4 --fps 30 \
+  --source-samples --frames 5,6,20,21 --skip-encoder-probe --json
+```
+
+Open the paired PNGs in `join-01`. Compare the planned `sourceFrame` and
+`sourcePts` in the shot and transition samples. Repeated source frames can
+be intentional when converting frame rates. If the source advances but the
+picture looks static, inspect the original and any covering layers before
+changing the edit. Neither command renders a replacement MP4.
+
+The second check covers only a short scan and selected pairs. After a
+revision, check the final file again with the required audio and subtitle
+options. See [verification results](CLI.md#verification-results).

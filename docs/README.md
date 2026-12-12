@@ -51,6 +51,8 @@ to review specific points in the edit.
 - [Place reusable sequences](SDK.md#place-a-reusable-sequence) and [change speed over time](SDK.md#source-time-maps-and-ramps)
 - [Apply effects to a group of tracks](AUDIO_MIX.md#shared-track-effects)
 - [Merge two edits of a definition](CLI.md#merge-timeline-definitions)
+- [Verify a delivery against an approved preview](CLI.md#post-export-verification)
+- [cutscene comparison and reproducible delivery benchmarks](COMPETITIVE.md)
 - [Diffusion Studio source comparison and benchmarks](DIFFUSION_STUDIO.md)
 - [Export and rendering limits](EXPORT.md)
 - [Professional Dialogue Mix](AUDIO_MIX.md)

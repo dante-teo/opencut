@@ -70,7 +70,11 @@ export function planCutSamples(
   outputRate: FrameRate,
   signal: AbortSignal,
   frameIndex: ReturnType<typeof cachePictureFrameIndices>,
+  requested?: readonly number[],
 ) {
+  const sortedUnique = (frames: readonly number[]) =>
+    [...new Set(frames)].sort((a, b) => a - b);
+  const positions = requested && sortedUnique(requested);
   const provenance = new Map<string, Promise<Buffer | undefined>>();
   async function sampleReport(
     entry: NonNullable<VideoRecipeInspection['interpolationSamples']>,
@@ -112,13 +116,15 @@ export function planCutSamples(
     const last = kernels.framePosition(frameTime(end, rate), outputRate).ceil;
     const compositionFrame = (frame: number) =>
       kernels.framePosition(frameTime(frame, outputRate), rate).floor;
-    const frames = [...new Set([first, first + 1, last - 2, last - 1])]
+    const candidates =
+      positions ?? sortedUnique([first, first + 1, last - 2, last - 1]);
+    const frames = candidates
       .filter((frame) => frame >= first && frame < last)
-      .sort((a, b) => a - b)
       .map((outputFrame) => ({
         outputFrame,
         compositionFrame: compositionFrame(outputFrame),
       }));
+    if (requested && !frames.length) return;
     if (pending) return { status: 'pending-recipe' as const, frames };
     const { ticks, timeBase, firstPts } = await frameIndex(path);
     if (video.sourceIdentity(path) !== videoInputIdentity(path))

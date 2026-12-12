@@ -114,9 +114,16 @@ with different picture settings. Use the approved MP4 and the same mix
 settings for preflight. [Copy an approved audio mix](CLI.md#copy-an-approved-audio-mix)
 
 For a delivery that intentionally changes the mix, use `verify export
---audio-checks` on the finished MP4. Declare the ranges that should be silent
-and the dialogue or effects that should still be audible at specific
-times. [Decoded audio checks](CLI.md#decoded-audio-checks)
+--audio-checks` on the finished MP4. Choose the check that matches the brief.
+
+- `silence` limits the peak in every channel during a planned pause.
+- `level` checks the loudest sample across channels. Use short ranges to
+  catch missing sound or peaks at the delivery ceiling. Music alone can
+  satisfy the minimum even when dialogue is missing.
+- `match` checks a specific passage against a reference and measures its
+  timing offset. Use this for a line that must land on a cut.
+
+See [decoded audio checks](CLI.md#decoded-audio-checks) for a manifest and thresholds.
 
 ## Local enhancement and caching
 

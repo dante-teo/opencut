@@ -58,27 +58,31 @@ function number(
 }
 
 export async function readAudioChecks(path: string, signal: AbortSignal) {
-  const raw = await readJsonArgument('audio-checks', path, signal);
-  const manifest = object(raw, 'manifest', ['silence', 'match']);
+  const raw = await readJsonArgument('audio-checks', path, signal, 1024 * 1024);
+  const manifest = object(raw, 'manifest', ['silence', 'level', 'match']);
   const checks: DecodedAudioCheck[] = [];
-  for (const type of ['silence', 'match'] as const) {
+  for (const type of ['silence', 'level', 'match'] as const) {
     const entries = manifest[type];
     if (entries === undefined) continue;
     if (!Array.isArray(entries)) invalid(type, 'Expected an array of ranges.');
     for (const [index, value] of entries.entries()) {
+      if (checks.length >= 128)
+        invalid('manifest', 'Split more than 128 ranges into separate runs.');
       const field = type + '[' + index + ']';
       const item = object(value, field, [
         'start',
         'end',
         ...(type === 'silence'
           ? ['peakDbfs']
-          : [
-              'reference',
-              'sourceStart',
-              'minimumCorrelation',
-              'timingToleranceMs',
-              'searchMs',
-            ]),
+          : type === 'level'
+            ? ['minPeakDbfs', 'maxPeakDbfs']
+            : [
+                'reference',
+                'sourceStart',
+                'minimumCorrelation',
+                'timingToleranceMs',
+                'searchMs',
+              ]),
       ]);
       const start = time(item.start, field + '.start');
       const end = time(item.end, field + '.end');
@@ -93,6 +97,26 @@ export async function readAudioChecks(path: string, signal: AbortSignal) {
           0,
         );
         checks.push({ type, start, end, peakDbfs });
+        continue;
+      }
+      if (type === 'level') {
+        const minPeakDbfs = number(
+          item.minPeakDbfs,
+          field + '.minPeakDbfs',
+          -60,
+          -180,
+          0,
+        );
+        const maxPeakDbfs = number(
+          item.maxPeakDbfs,
+          field + '.maxPeakDbfs',
+          0,
+          -180,
+          0,
+        );
+        if (minPeakDbfs >= maxPeakDbfs)
+          invalid(field, 'Minimum must be below maximum.');
+        checks.push({ type, start, end, minPeakDbfs, maxPeakDbfs });
         continue;
       }
       if (typeof item.reference !== 'string' || !item.reference.trim())
@@ -132,6 +156,6 @@ export async function readAudioChecks(path: string, signal: AbortSignal) {
     }
   }
   if (!checks.length)
-    invalid('manifest', 'Declare at least one silence or match range.');
+    invalid('manifest', 'Declare at least one silence, level or match range.');
   return checks;
 }

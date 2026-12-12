@@ -45,7 +45,13 @@ export async function checkVideoSourceCoverage(
   const assets = Object.entries(video.definition.assets ?? {});
   const assertions = assets.flatMap(([assetId, asset]) =>
     asset.kind === 'video' && asset.requireFullPicture
-      ? [{ assetId, sourcePath: asset.path }]
+      ? [
+          {
+            assetId,
+            sourcePath: asset.path,
+            ...(asset.requireFullPicture === 'strict' && { strict: true }),
+          },
+        ]
       : [],
   );
   if (!assertions.length) return;
@@ -160,6 +166,8 @@ export async function checkVideoSourceCoverage(
         status: 'unverified' as const,
         reason: 'source-frame-clock-unavailable' as const,
         detail: errorMessage(error),
+        action:
+          'Check that the original decodes with readable frame timestamps.',
       });
       continue;
     }
@@ -184,6 +192,8 @@ export async function checkVideoSourceCoverage(
         ...clock,
         status: 'unverified' as const,
         reason: 'recipe-source-mapping-unavailable' as const,
+        action:
+          'Check the original without a frame-changing recipe or review its source mapping manually.',
       });
       continue;
     }
@@ -201,7 +211,8 @@ export async function checkVideoSourceCoverage(
     });
   }
   return {
-    ok: checks.every(({ status }) => status !== 'incomplete'),
+    ok: checks.every((check) => !blocksCoverage(check)),
+    fullyVerified: checks.every((check) => check.status === 'complete'),
     basis: 'timeline-sampling-plan' as const,
     encodedMp4: 'not-checked' as const,
     checks,
@@ -212,12 +223,19 @@ export type SourceCoverageReport = NonNullable<
   Awaited<ReturnType<typeof inspectVideoSourceCoverage>>
 >;
 
+function blocksCoverage(check: { status: string; strict?: boolean }) {
+  return (
+    check.status === 'incomplete' ||
+    (check.strict === true && check.status === 'unverified')
+  );
+}
+
 export class SourceCoverageError extends MediaError {
   readonly code = 'SOURCE_PICTURE_COVERAGE_FAILED';
 
   constructor(readonly sourceCoverage: SourceCoverageReport) {
     const assets = sourceCoverage.checks
-      .filter(({ status }) => status === 'incomplete')
+      .filter(blocksCoverage)
       .map(({ assetId }) => assetId);
     super(`Full source picture coverage failed for: ${assets.join(', ')}.`);
   }

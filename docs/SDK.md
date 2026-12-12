@@ -394,13 +394,25 @@ before encoding.
 `requireFullPicture` declarations on a compiled video. It returns `undefined`
 when the definition has no assertions. Render results include the check as
 `sourceCoverage`. Incomplete coverage throws `SourceCoverageError` before
-encoding and includes the same report on the error.
+encoding and includes the same report on the error. With
+`requireFullPicture: 'strict'` the same applies to unverified mappings.
+Read `sourceCoverage.ok` to see whether the configured policy allows the
+render. Read `sourceCoverage.fullyVerified` to see whether every asserted
+asset has complete coverage in the plan.
 
 `planVideoRender(definition, output, options)` accepts the intended
 render settings and returns the recipe and picture cache decisions,
 scratch-space estimates and available bytes without writing the render
 or cache. Pass `sourceSamples: true` to include decoded source samples at
-the ends of shots and transition layers. Pass `skipEncoderProbe: true` to
+the ends of shots and transition layers, or `sourceSamples: [42, 43]` to
+trace specific delivery frames. Supply 1–128 zero-based positions.
+`sourceSampleRequest.frames` preserves order and duplicates. Each shot's
+`cutSamples.frames` and each transition layer's samples are sorted and
+deduplicated. Inspect `sourceSampleRequest.withoutVideoLayer` for positions
+outside sampled video layers. A `pending-recipe` sample still needs recipe
+output to resolve the source frame.
+
+Pass `skipEncoderProbe: true` to
 compute a structural plan with `encoderReadiness: "not-checked"`. A blocked saved picture version
 returns `ok: false`. See the [CLI render plan](CLI.md#read-only-render-plan)
 for the report fields.

@@ -1,3 +1,4 @@
+import { readBoundedFile } from '@opencut/media';
 import { readFile } from 'node:fs/promises';
 import { UsageError } from './usage.js';
 
@@ -5,11 +6,22 @@ export async function readJsonArgument(
   flag: string,
   path: string,
   signal: AbortSignal,
+  maxBytes?: number,
 ): Promise<unknown> {
   try {
-    return JSON.parse(
-      await readFile(path, { encoding: 'utf8', signal }),
-    ) as unknown;
+    if (maxBytes === undefined)
+      return JSON.parse(
+        await readFile(path, { encoding: 'utf8', signal }),
+      ) as unknown;
+    const bytes = await readBoundedFile(path, {
+      signal,
+      maxBytes,
+      checkModificationTime: true,
+      invalidFile: () =>
+        new Error(`Choose a regular file up to ${maxBytes} bytes.`),
+      changedFile: () => new Error('File changed while reading. Retry.'),
+    });
+    return JSON.parse(bytes.toString('utf8')) as unknown;
   } catch (error) {
     signal.throwIfAborted();
     throw new UsageError(

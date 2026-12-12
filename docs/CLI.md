@@ -183,7 +183,11 @@ indices and source-clock times from the first decoded picture frame.
 An incomplete result exits with status 1. Validation and planning print a
 report with `ok: false` on stdout. Rendering writes
 `SOURCE_PICTURE_COVERAGE_FAILED` and `sourceCoverage` to stderr before
-encoding. Unverified checks include a reason and allow delivery to proceed.
+encoding. With `true`, unverified checks include a reason and allow delivery to proceed.
+Set `requireFullPicture: 'strict'` to also block an unreadable source clock or
+unverifiable recipe mapping. Check `sourceCoverage.fullyVerified` for positive
+evidence that every asserted asset was covered by the plan. Neither option
+proves pixel visibility through an overlay or the contents of an encoded MP4.
 
 ## Copy an approved audio mix
 
@@ -292,7 +296,16 @@ trim details and next action in `error.pictureTrim`. For a
 trim after an uncached recipe step, the actual input becomes available when
 that step finishes.
 
-Add `--source-samples` to inspect up to two delivery frames at each end of a
+To trace a warning at delivery frame 73, run
+`opencut render plan edit.video.ts -o planned.mp4 --source-samples --frames 72,73,74 --skip-encoder-probe --json`.
+Use the same definition revision, parameters, recipes and delivery rate.
+This looks up at most 128 requested positions without encoding. Read
+`shots[].cutSamples` and `transitionSamples` together. Positions outside
+sampled video layers (including gaps, stills and explicit freezes) appear in
+`sourceSampleRequest.withoutVideoLayer`. A pending recipe can have a layer
+but no resolved source frame.
+
+Omit `--frames` and add `--source-samples` to inspect up to two delivery frames at each end of a
 shot or transition layer. Each sample identifies its `outputFrame`,
 `compositionFrame`, and `sourceFrame`. `sourcePts` is an integer timestamp
 on the resolved media clock. Multiply it by `sourceTimeBase.numerator /
@@ -548,11 +561,43 @@ before reusing it. A mismatched pair is reported as an unverified export.
 
 ## Post-export verification
 
+See the [cutscene comparison and reproducible benchmarks](COMPETITIVE.md).
+
 ```sh
 opencut verify export final.mp4 --against approved-preview.mp4 \
   --render-report final.mp4.render.json --timestamps 39.6 --expect-fps 60 \
   --audio-master approved-preview.mp4 --output final-verification
 ```
+
+Add `--compact --json` for statuses, failed checks, the first visual warning,
+timing errors, failed audio ranges and a path to the full report. The full
+report includes preview and delivery fingerprints after successful indexing.
+See [verification results](#verification-results) for exit codes and follow-up actions.
+
+- `--scan-picture all` checks every delivery frame independently of the preview.
+  Use `--scan-picture 60:150` for frames 60 through 149. Each scan accepts up
+  to 28,800 frames, has a 120 second process timeout and collects at most
+  16,588,800 bytes of grayscale samples. The existing clock check still
+  indexes the full file. A late range can require decoding earlier frames.
+  No new render or persistent scan cache is needed.
+- A 32×18 grayscale mean of at most 5 on a 0–255 scale flags near-black.
+  Consecutive mean absolute changes of at most 0.25 over at least half a
+  second flag possible freezes. OpenCut measures elapsed time on the
+  decoded frame clock. At 30 fps, 15 static frames meet the threshold even
+  when the span starts partway through a second. Holds, titles and fades
+  can be intentional.
+  Small changes and slow motion may be missed. These are review findings.
+  The first 32 spans include exclusive ends, with an omitted count and up to
+  eight active clip and caption IDs each at span start when a timeline is
+  available and start times align. Include at least half a second of overlap
+  when splitting a suspected freeze across scans. See the
+  [worked example](REVIEW.md#trace-a-flagged-span).
+- `--subtitle-file captions.vtt` or `--subtitle-file captions.srt` requires
+  a matching full-timeline render report with caption text. OpenCut compares
+  parsed cues in file order to the exported millisecond timing and text.
+  The first mismatch identifies a one-based cue and field. This checks
+  sidecar consistency. Inspect paired frames for burned-in appearance and
+  listen to the audio for spoken wording.
 
 The MP4 preview and delivery can use different resolutions and frame rates.
 `--timestamps` accepts seconds, fractions, or clock times. OpenCut uses the
@@ -575,7 +620,9 @@ decoded frame clock. When a file matches a constant-rate grid, picture
 pairing uses its exact frame times to avoid container timestamp rounding.
 
 The new directory contains `report.json` and one side-by-side PNG per sample,
-with the approved preview on the left. The same JSON is printed to stdout.
+with the approved preview on the left. By default stdout contains the same
+JSON. With `--compact`, stdout contains a summary and `path` points to the
+full report. Both modes write the same evidence to disk.
 Each sample's `presentation` records the export and preview frame indices and
 their actual MP4 presentation times. A sample can be `shared-preview-time`,
 `between-preview-frames-in-interpolated-shot`, or `unverified`. The second
@@ -588,7 +635,7 @@ Boundary checks link the frames immediately before and at the boundary.
 For older reports, add `--definition edit.video.ts --recipe-cache ./recipes`
 to recover timeline evidence from retained recipe outputs. OpenCut checks
 the definition against the report's picture evidence before using it.
-It reads the adjacent report when you omit `--render-report`.
+With `--definition`, OpenCut reads the adjacent report when you omit `--render-report`.
 
 `timing` reports the absolute difference between start times as `startErrorSeconds`,
 the expected delivery frame count and duration, and any first delivery
@@ -630,8 +677,15 @@ opencut verify export final.mp4 --against scored-review.mp4 \
 }
 ```
 
-Declare at least one `silence` or `match` range. Use nonnegative seconds,
-clock times, or exact fraction strings for `start`, `end`, and `sourceStart`.
+Use a regular JSON file up to 1 MiB. Declare 1 to 128 ranges across `silence`, `level` and `match`. For example,
+`{"level":[{"start":0.2,"end":1.8,"minPeakDbfs":-45,"maxPeakDbfs":-1}]}`
+requires a decoded peak across all channels at or above −45 and below −1
+dBFS. Defaults are −60 and 0. A single peak can satisfy the minimum. Use
+short ranges for suspected dropouts and `match` for specific dialogue.
+A ceiling violation signals possible clipping. This measures sample peaks,
+not intersample true peak or audible distortion.
+
+Use nonnegative seconds, clock times, or exact fraction strings for `start`, `end`, and `sourceStart`.
 `start` and `end` are positions in the finished MP4 from time zero. OpenCut
 rounds both to the nearest sample and excludes the end sample.
 
@@ -648,12 +702,14 @@ or a fade can cross an edit. Passage matching compares mono waveforms on the
 export's sample grid, allows level differences, and needs at least −60 dBFS
 RMS of varying signal.
 
-| Optional field               | Default | Accepted values                                |
-| ---------------------------- | ------: | ---------------------------------------------- |
-| `silence[].peakDbfs`         |     −60 | −180 to 0 dBFS per channel                     |
-| `match[].minimumCorrelation` |    0.85 | 0.01 to 1, where 1 is a perfect waveform match |
-| `match[].searchMs`           |      50 | 0 to 250 ms on either side of the target       |
-| `match[].timingToleranceMs`  |       1 | 0 to `searchMs`                                |
+| Optional field               | Default | Accepted values                                         |
+| ---------------------------- | ------: | ------------------------------------------------------- |
+| `silence[].peakDbfs`         |     −60 | −180 to 0 dBFS per channel                              |
+| `level[].minPeakDbfs`        |     −60 | −180 to 0 dBFS, inclusive lower bound                   |
+| `level[].maxPeakDbfs`        |       0 | −180 to 0 dBFS, exclusive upper bound above the minimum |
+| `match[].minimumCorrelation` |    0.85 | 0.01 to 1, where 1 is a perfect waveform match          |
+| `match[].searchMs`           |      50 | 0 to 250 ms on either side of the target                |
+| `match[].timingToleranceMs`  |       1 | 0 to `searchMs`                                         |
 
 Read `decodedAudio.results` for each range's reason and measurements.
 Silence reports `channelPeaks` and uses `peakDbfs: null` for a zero peak.
@@ -666,14 +722,37 @@ exceeds 64 MiB. Listen to the export to assess intelligibility and mix balance.
 
 ### Verification results
 
-The JSON `checks` object gives independent results for `decode`, `frameTiming`,
-`geometry`, `aacPayload`, `aacTiming`, `decodedAudio` and `visual`.
-The overall `status` is `passed`, `review-required` when only visual
-thresholds are exceeded, or `failed` when a decode, timing, geometry or
-requested audio check fails. Both review and failure return exit 1, with
-`ok: false`. A pass returns exit 0. AAC checks report `not-requested` when
-`--audio-master` is omitted. Decoded audio reports `not-requested` when
-`--audio-checks` is omitted.
+Read `status` before acting on a nonzero exit. A failed check takes
+priority over review findings. If the command exits before publishing a
+report, inspect stderr for input errors such as a mismatched render report.
+
+| Status            | Exit | Next step                                                                                    |
+| ----------------- | ---- | -------------------------------------------------------------------------------------------- |
+| `passed`          | 0    | Confirm that the requested checks cover the delivery brief.                                  |
+| `review-required` | 1    | Inspect flagged pairs or scan spans. Decide whether the effect was intentional.              |
+| `failed`          | 1    | Inspect the failing checks, correct the input or edit, then verify again in a new directory. |
+
+Only `passed` sets `ok: true`. The compact summary's `failed` array lists
+hard failures. It can be empty on exit 1 when review is required.
+
+- `checks.decode`, `frameTiming` and `geometry` describe the files and clocks.
+  The full report's `checks.decode.inputs` identifies which file failed.
+- `checks.visual` compares sampled pairs. The compact summary includes
+  `firstVisualWarning` when available. A scan can independently require
+  review even when every pair passes.
+- `checks.pictureScan` and `checks.subtitles` appear only when requested.
+  Read `pictureScan.findings` for `near-black` and `possible-freeze` spans.
+  If `pictureScan.omitted` is positive, repeat the scan on shorter ranges.
+  Scan findings do not automatically add PNGs. Use `--frames` to request them.
+  A cue mismatch provides `checks.subtitles.cue` (one-based) and `reason`
+  (`extra`, `missing`, `start`, `end` or `text`).
+- `checks.aacPayload` and `checks.aacTiming` report `not-requested` without
+  `--audio-master`. The same applies to `checks.decodedAudio` without
+  `--audio-checks`. Each `audioFailures[].index` points into the full report's
+  zero-based `decodedAudio.results` array, grouped by `silence`, `level`,
+  then `match`. A level failure reports `signal-below-floor` or
+  `sample-peak-at-or-above-ceiling`.
+
 Checks blocked by an earlier failure report `not-run`. Visual warnings
 include the measured difference, threshold,
 presentation time, and absolute paths to the paired images. For a boundary,

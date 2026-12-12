@@ -2092,6 +2092,48 @@ test('export verification flags intermediate motion for review at a correctly ti
     'copy',
     delivered,
   ]);
+  const sidecar = join(directory, 'captions.vtt');
+  const compareSidecar = (name: string, path = sidecar, ...options: string[]) =>
+    run(
+      'verify',
+      'export',
+      master,
+      '--against',
+      master,
+      '--render-report',
+      master + '.render.json',
+      '--subtitle-file',
+      path,
+      ...options,
+      '--output',
+      join(directory, name),
+      '--compact',
+    );
+  await writeFile(sidecar, 'WEBVTT\n\n00:00.500 --> 00:01.000\nApproved\n');
+  const current = compareSidecar('current');
+  assert.equal(current.status, 0, current.stderr || current.stdout);
+  assert.equal(JSON.parse(current.stdout).checks.subtitles.cueCount, 1);
+  const srt = join(directory, 'captions.srt');
+  await writeFile(srt, '1\n00:00:00,500 --> 00:00:01,000\nApproved\n');
+  const flagged = JSON.parse(
+    compareSidecar('scanned', srt, '--scan-picture', '30:60').stdout,
+  );
+  assert.equal(flagged.checks.subtitles.status, 'passed');
+  assert.deepEqual(flagged.pictureScan.findings[0].atStart.captionIds, [
+    'caption',
+  ]);
+  for (const [reason, time, text] of [
+    ['start', '501', 'Approved'],
+    ['text', '500', 'Old'],
+  ] as const) {
+    await writeFile(
+      sidecar,
+      `WEBVTT\n\n00:00.${time} --> 00:01.000\n${text}\n`,
+    );
+    const stale = compareSidecar(reason);
+    assert.equal(stale.status, 1, stale.stderr);
+    assert.equal(JSON.parse(stale.stdout).checks.subtitles.reason, reason);
+  }
   const rendered = decodeFrames(delivered, [29, 30], 96, 128);
   const approved = decodeFrames(preview, [14, 15], 96, 128);
   for (const [frames, before, at] of [
@@ -2111,23 +2153,32 @@ test('export verification flags intermediate motion for review at a correctly ti
         .some((value) => value > 128),
     );
   }
-  const result = run(
-    'verify',
-    'export',
-    delivered,
-    '--against',
-    preview,
-    '--audio-master',
-    preview,
-    '--expect-fps',
-    '60',
-    '--timestamps',
-    '0.5',
-    '--boundary-timestamps',
-    '0.5',
-    '--output',
-    join(directory, 'report'),
-  );
+  const verifyMotion = (name: string, ...options: string[]) =>
+    run(
+      'verify',
+      'export',
+      delivered,
+      '--against',
+      preview,
+      '--audio-master',
+      preview,
+      '--expect-fps',
+      '60',
+      '--timestamps',
+      '0.5',
+      '--boundary-timestamps',
+      '0.5',
+      '--output',
+      join(directory, name),
+      ...options,
+    );
+  const result = verifyMotion('report');
+  const compact = verifyMotion('compact', '--compact');
+  assert.equal(compact.status, 1, compact.stderr);
+  const summary = JSON.parse(compact.stdout);
+  const saved = JSON.parse(await readFile(summary.path, 'utf8'));
+  assert.deepEqual(summary.firstVisualWarning, saved.checks.visual.warnings[0]);
+  assert.equal(summary.checks.visual.warnings, undefined);
   assert.equal(result.status, 1, result.stderr);
   const report = JSON.parse(result.stdout);
   assert.equal(report.status, 'review-required');
@@ -2915,6 +2966,40 @@ test('split full source stays complete when delivered with repeated frames', asy
   ).data;
   assert.equal(plan.delivery.frameRate.numerator, 60);
   assert.equal(plan.shots[0].cutSamples.frames[1].kind, 'hold');
+  const trace = json(
+    'render',
+    'plan',
+    definition,
+    '-o',
+    output,
+    '--fps',
+    '60',
+    '--source-samples',
+    '--frames',
+    '7,13,20,7',
+  ).data;
+  assert.deepEqual(trace.sourceSampleRequest.frames, [7, 13, 20, 7]);
+  assert.deepEqual(trace.sourceSampleRequest.withoutVideoLayer, [13]);
+  assert.equal(trace.shots[0].cutSamples.frames.length, 1);
+  assert.equal(trace.shots[0].cutSamples.frames[0].kind, 'hold');
+  assert.equal(trace.shots[0].cutSamples.frames[0].sourceFrame, 3);
+  assert.equal(trace.shots[1].cutSamples.frames[0].sourceFrame, 8);
+  assert.equal(
+    run(
+      'render',
+      'plan',
+      definition,
+      '-o',
+      output,
+      '--fps',
+      '60',
+      '--source-samples',
+      '--frames',
+      '28',
+    ).status,
+    1,
+  );
+  await assert.rejects(access(output), { code: 'ENOENT' });
   const result = json('render', definition, '-o', output, '--fps', '60').data;
   verifyVideoTimestamps(output, { numerator: 60, denominator: 1 }, 28);
   const report = JSON.parse(await readFile(result.renderReport, 'utf8'));
@@ -2963,6 +3048,22 @@ test('full picture coverage reports unverified recipe frame mapping', async (t) 
     'recipe-source-mapping-unavailable',
   );
   assert.equal(plan.sourceCoverage.checks[0].missingRanges, undefined);
+  assert.equal(plan.sourceCoverage.fullyVerified, false);
+  await writeFile(
+    definition,
+    (await readFile(definition, 'utf8')).replace(
+      '"requireFullPicture":true',
+      '"requireFullPicture":"strict"',
+    ),
+  );
+  const strict = run('validate', definition);
+  assert.equal(strict.status, 1, strict.stderr);
+  assert.equal(JSON.parse(strict.stdout).sourceCoverage.ok, false);
+  const blocked = join(directory, 'blocked.mp4');
+  const render = run('render', definition, '-o', blocked);
+  assert.equal(render.status, 1, render.stderr);
+  assert.match(render.stderr, /SOURCE_PICTURE_COVERAGE_FAILED/);
+  await assert.rejects(access(blocked), { code: 'ENOENT' });
 });
 
 test('structural render planning skips an unavailable hardware encoder', async (t) => {
@@ -5197,4 +5298,151 @@ test('dependency inspection traces nested project modules resolved through packa
   assert.deepEqual(refs('../cadence.ts'), [
     { role: 'definition-module', owner: '../timings.ts', direct: false },
   ]);
+});
+
+test('picture scan includes exactly half a second at a nonzero start', async (t) => {
+  const dir = await testDirectory(t, 'freeze-threshold-');
+  const file = join(dir, 'freeze.mp4');
+  ffmpeg([
+    '-f',
+    'lavfi',
+    '-i',
+    'color=red:s=128x96:r=30:d=1',
+    '-vf',
+    "drawbox=color=white:t=fill:enable='between(n,6,20)'",
+    '-c:v',
+    'libx264',
+    file,
+  ]);
+  const scan = (range: string) =>
+    run(
+      'verify',
+      'export',
+      file,
+      '--against',
+      file,
+      '--output',
+      join(dir, range.replace(':', '-')),
+      '--scan-picture',
+      range,
+      '--frames',
+      '0',
+    );
+  const full = scan('all');
+  assert.equal(full.status, 1, full.stderr || full.stdout);
+  assert.deepEqual(JSON.parse(full.stdout).pictureScan.findings, [
+    {
+      code: 'possible-freeze',
+      startFrame: 6,
+      endFrame: 21,
+      startSeconds: 0.2,
+      endSeconds: 0.7,
+    },
+  ]);
+  const shorter = scan('6:20');
+  assert.equal(shorter.status, 0, shorter.stderr || shorter.stdout);
+});
+
+test('picture scan catches shared defects and level assertions catch silent and hot ranges', async (t) => {
+  const dir = await testDirectory(t, 'picture-scan-');
+  const file = join(dir, 'shared.mp4');
+  ffmpeg([
+    '-f',
+    'lavfi',
+    '-i',
+    'color=black:s=128x96:r=30:d=1',
+    '-f',
+    'lavfi',
+    '-i',
+    'color=red:s=128x96:r=30:d=1',
+    '-f',
+    'lavfi',
+    '-i',
+    "sine=frequency=450:sample_rate=48000:duration=2,volume=12,volume=0:enable='lt(t,1)'",
+    '-filter_complex',
+    '[0:v][1:v]concat=n=2:v=1:a=0[v]',
+    '-map',
+    '[v]',
+    '-map',
+    '2:a',
+    '-c:v',
+    'libx264',
+    '-c:a',
+    'aac',
+    file,
+  ]);
+  const verify = (name: string, range: string, ...extra: string[]) =>
+    run(
+      'verify',
+      'export',
+      file,
+      '--against',
+      file,
+      '--output',
+      join(dir, name),
+      '--scan-picture',
+      range,
+      '--frames',
+      '0',
+      ...extra,
+    );
+  const review = verify('all', 'all');
+  assert.equal(review.status, 1, review.stderr || review.stdout);
+  const report = JSON.parse(review.stdout);
+  assert.equal(report.status, 'review-required');
+  assert.equal(report.checks.visual.status, 'passed');
+  assert.deepEqual(
+    report.pictureScan.findings.map(
+      ({
+        code,
+        startFrame,
+        endFrame,
+      }: {
+        code: string;
+        startFrame: number;
+        endFrame: number;
+      }) => [code, startFrame, endFrame],
+    ),
+    [
+      ['near-black', 0, 30],
+      ['possible-freeze', 30, 60],
+    ],
+  );
+  const short = verify('short', '32:38');
+  assert.equal(short.status, 0, short.stderr || short.stdout);
+  const manifest = join(dir, 'limits.json');
+  await writeFile(
+    manifest,
+    JSON.stringify({
+      level: [
+        { start: 0.1, end: 0.8 },
+        { start: 1.2, end: 1.9 },
+      ],
+    }),
+  );
+  const failed = verify(
+    'limits',
+    'all',
+    '--compact',
+    '--audio-checks',
+    manifest,
+  );
+  assert.equal(failed.status, 1, failed.stderr);
+  const summary = JSON.parse(failed.stdout);
+  assert.deepEqual(summary.failed, ['decodedAudio']);
+  assert.deepEqual(
+    summary.audioFailures.map((item: { reason: string }) => item.reason),
+    ['signal-below-floor', 'sample-peak-at-or-above-ceiling'],
+  );
+  assert.equal(
+    JSON.parse(await readFile(summary.path, 'utf8')).decodedAudio.results
+      .length,
+    2,
+  );
+  const invalid = verify('invalid', '0:61');
+  assert.equal(JSON.parse(invalid.stdout).checks.pictureScan.status, 'failed');
+  await writeFile(file, (await readFile(file)).subarray(0, 64));
+  const broken = JSON.parse(verify('broken', 'all').stdout);
+  assert.equal(broken.checks.decode.status, 'failed');
+  assert.equal(broken.checks.pictureScan.status, 'not-run');
 });

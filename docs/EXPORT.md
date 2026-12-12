@@ -77,7 +77,14 @@ verification and publication.
 
 After export, [`verify export`](CLI.md#post-export-verification) compares the
 MP4 with an approved preview by timecode, including when their frame rates
-differ. It checks the full delivery frame clock. Use `--audio-master` when
+differ. It checks the full delivery frame clock and compares selected frame
+pairs. Add `--scan-picture all` to flag black or static spans even when the
+approved preview shares the problem. For a separate caption file, pass
+`--subtitle-file captions.srt` or `--subtitle-file captions.vtt` with the
+matching `--render-report final.mp4.render.json`. See
+[how to follow up on a flagged span](REVIEW.md#trace-a-flagged-span).
+
+Use `--audio-master` when
 delivery requires the same encoded audio packets and timing. For an
 intentional remix, use `--audio-checks` to measure silence by channel and
 verify that retained dialogue and effects land at the expected times.

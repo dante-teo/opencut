@@ -173,7 +173,14 @@ frame of the original. Picture placements of the same original can jointly
 satisfy the assertion. Audio-only placements contribute zero picture frames.
 Repeating frames for a higher delivery rate preserves coverage. A recipe
 placement without verified original-frame correspondence can leave the
-result `unverified`. See [coverage in validation and preflight](CLI.md#full-source-picture-coverage).
+result `unverified`.
+
+Use `true` to block known omissions. Use `requireFullPicture: 'strict'` when
+delivery also requires proof of coverage. For example, a recipe that changes
+the frame rate can leave the original frame mapping unknown. In that case
+`true` allows delivery and `'strict'` blocks it. Check the plan at the intended
+output rate. An overlay may still hide a sampled frame.
+See [coverage in validation and preflight](CLI.md#full-source-picture-coverage).
 
 ### Frame a source window
 

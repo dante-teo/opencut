@@ -119,7 +119,7 @@ const mediaAsset = assetSchema
     path: relativeMediaPathSchema,
     kind: z.enum(['video', 'image', 'audio']),
     recipe: videoRecipeSchema.optional(),
-    requireFullPicture: z.boolean().optional(),
+    requireFullPicture: z.union([z.boolean(), z.literal('strict')]).optional(),
   })
   .refine((asset) => !asset.requireFullPicture || asset.kind === 'video', {
     path: ['requireFullPicture'],

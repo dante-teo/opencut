@@ -17,6 +17,9 @@ import {
   evenlySpacedFrames,
   inspectVideoRevision,
   parseSubtitleTime,
+  readSubtitleFile,
+  serializeSubtitles,
+  parseSubtitles,
   revisionEvidenceSchema,
 } from '@opencut/core/video';
 import type { ContactTimeline } from '@opencut/core/video';
@@ -28,6 +31,7 @@ import {
   findSourceChange,
   readMp4FrameIndex,
   verifyDecodedAudio,
+  scanPicture,
 } from '@opencut/media';
 import type { Mp4FrameIndex } from '@opencut/media';
 import type { CommandOptions } from './commands.js';
@@ -58,6 +62,10 @@ type BoundaryEvent = {
 type Check = {
   status: 'passed' | 'failed' | 'review-required' | 'not-run' | 'not-requested';
   message?: string;
+  cue?: number;
+  reason?: string;
+  cueCount?: number;
+  warnings?: readonly unknown[];
 };
 
 const notRun = { status: 'not-run' } as const;
@@ -114,7 +122,7 @@ async function publishVerification<T extends Record<string, Check>>(
   output: string,
   checks: T,
   evidence: Record<string, unknown>,
-  jsonOnly: boolean | undefined,
+  values: CommandOptions,
   signal: AbortSignal,
 ) {
   const failed = Object.keys(checks).filter(
@@ -122,7 +130,7 @@ async function publishVerification<T extends Record<string, Check>>(
   );
   const status = failed.length
     ? 'failed'
-    : checks.visual?.status === 'review-required'
+    : Object.values(checks).some((check) => check.status === 'review-required')
       ? 'review-required'
       : 'passed';
   const ok = status === 'passed';
@@ -139,16 +147,128 @@ async function publishVerification<T extends Record<string, Check>>(
   await writeFile(join(scratch, 'report.json'), json, { flag: 'wx', signal });
   signal.throwIfAborted();
   await withNewOutputDirectory(output, () => rename(scratch, output));
-  process.stdout.write(json);
+  const summary = values.compact && {
+    ok,
+    status,
+    path,
+    failed,
+    checks: Object.fromEntries(
+      Object.entries(checks).map(
+        ([key, { status, message, cue, reason, cueCount }]) => [
+          key,
+          { status, message, cue, reason, cueCount },
+        ],
+      ),
+    ),
+    ...(checks.decode?.status === 'failed' && { decode: checks.decode }),
+    pictureScan: evidence.pictureScan,
+    firstVisualWarning: checks.visual?.warnings?.[0],
+    ...(checks.frameTiming?.status === 'failed' && { timing: evidence.timing }),
+    audioFailures: evidence.audioFailures,
+  };
+  process.stdout.write(summary ? formatJson(summary) + '\n' : json);
   if (!ok) {
     process.exitCode = 1;
-    if (!jsonOnly) {
+    if (!values.json) {
       const message =
         status === 'review-required'
-          ? 'Visual review required. Decode, frame timing, geometry and requested audio checks passed. Inspect the flagged frame pairs.'
+          ? 'Visual review required. Decode, frame timing, geometry and requested audio checks passed. Inspect the flagged frames.'
           : `Verification failed on ${failed.join(', ')}.`;
       process.stderr.write(`${message} Report: ${path}\n`);
     }
+  }
+}
+
+type Cue = ReturnType<typeof parseSubtitles>[number];
+
+function cueMismatch(expected: Cue | undefined, actual: Cue | undefined) {
+  if (!expected) return 'extra';
+  if (!actual) return 'missing';
+  if (compareTimes(expected.start, actual.start) !== 0) return 'start';
+  if (compareTimes(expected.end, actual.end) !== 0) return 'end';
+  if (expected.text !== actual.text) return 'text';
+}
+
+async function checkSubtitleFile(
+  file: string,
+  timeline: ContactTimeline | undefined,
+  pictureStart: number,
+  signal: AbortSignal,
+): Promise<Check> {
+  if (
+    !timeline ||
+    pictureStart !== 0 ||
+    timeline.captions.some((c) => c.text === undefined)
+  )
+    return {
+      status: 'failed',
+      message:
+        'Supply a matching full-timeline render report with caption text.',
+    };
+  try {
+    const { format, cues } = await readSubtitleFile(file, signal);
+    // Round with the same rules as subtitles export, including sub-ms cues.
+    const expected = parseSubtitles(
+      serializeSubtitles(
+        timeline.captions.map((c) => ({ ...c, text: c.text! })),
+        format,
+      ),
+      format,
+    );
+    for (let i = 0; i < Math.max(expected.length, cues.length); i++) {
+      const reason = cueMismatch(expected[i], cues[i]);
+      if (reason)
+        return {
+          status: 'failed',
+          message: `Subtitle cue ${i + 1} mismatch (${reason}). Regenerate the sidecar from the approved definition.`,
+          cue: i + 1,
+          reason,
+        };
+    }
+    return { status: 'passed', cueCount: cues.length };
+  } catch (error) {
+    return checkFailure(error, signal);
+  }
+}
+
+function activeIds(intervals: ContactTimeline['clips'], time: RationalTime) {
+  const ids: string[] = [];
+  for (const { id, start, end } of intervals) {
+    if (compareTimes(start, time) <= 0 && compareTimes(end, time) > 0)
+      ids.push(id);
+    if (ids.length === 8) break;
+  }
+  return ids;
+}
+
+async function checkPictureScan(
+  delivered: Mp4FrameIndex,
+  range: string,
+  signal: AbortSignal,
+  timeline: ContactTimeline | undefined,
+  projectTime: (frame: number) => RationalTime,
+) {
+  const [start = 0, end = delivered.ticks.length] =
+    range === 'all' ? [] : range.split(':').map(Number);
+  try {
+    const result = await scanPicture(delivered, start, end, signal);
+    const check: Check = {
+      status: result.total ? 'review-required' : 'passed',
+    };
+    if (!timeline) return { check, evidence: result };
+    const findings = result.findings.map((finding) => {
+      const time = projectTime(finding.startFrame);
+      return {
+        ...finding,
+        atStart: {
+          clipIds: activeIds(timeline.clips, time),
+          captionIds: activeIds(timeline.captions, time),
+        },
+      };
+    });
+    return { check, evidence: { ...result, findings } };
+  } catch (error) {
+    return { check: checkFailure(error, signal) };
   }
 }
 
@@ -483,6 +603,14 @@ export async function runExportVerification(
     });
   const requestedTimes = timestamps('timestamps');
   const manualTimes = timestamps('boundary-timestamps') ?? [];
+  const subtitleFile = values['subtitle-file'];
+  if (subtitleFile !== undefined && !subtitleFile.trim())
+    throw new UsageError('Choose an SRT or VTT file.');
+  const scan = values['scan-picture'];
+  if (scan !== undefined && scan !== 'all' && !/^\d+:\d+$/.test(scan))
+    throw new UsageError(
+      'Use --scan-picture all or start:end with zero-based frame numbers.',
+    );
   const audioMaster = values['audio-master'];
   await withCommandCancellation(async (signal) => {
     if (await ifPresent(lstat(output)))
@@ -509,7 +637,15 @@ export async function runExportVerification(
         },
         evidence: {
           ...(audio && { audio }),
-          ...(decoded && { decodedAudio: decoded }),
+          ...(decoded && {
+            decodedAudio: decoded,
+            audioFailures: decoded.results.flatMap(
+              ({ passed, type, reason, startSeconds, endSeconds }, index) =>
+                passed
+                  ? []
+                  : [{ index, type, reason, startSeconds, endSeconds }],
+            ),
+          }),
         },
       };
     }
@@ -534,6 +670,7 @@ export async function runExportVerification(
           : checkFailure(exportIndex.reason, signal),
     };
     const paths = {
+      ...(subtitleFile && { subtitleFile: resolve(subtitleFile) }),
       preview: previewPath,
       export: exportPath,
       ...(reportPath && { renderReport: resolve(reportPath) }),
@@ -558,10 +695,12 @@ export async function runExportVerification(
               frameTiming: notRun,
               geometry: notRun,
               ...audioChecks,
+              ...(subtitleFile && { subtitles: notRun }),
+              ...(scan && { pictureScan: notRun }),
               visual: notRun,
             },
             { ...paths, ...audioEvidence },
-            values.json,
+            values,
             signal,
           );
         },
@@ -784,6 +923,23 @@ export async function runExportVerification(
         });
         const { checks: audioChecks, evidence: audioEvidence } =
           await verifyAudio(delivered);
+        const subtitles =
+          subtitleFile &&
+          (await checkSubtitleFile(
+            subtitleFile,
+            timeline,
+            pictureStart,
+            signal,
+          ));
+        const pictureScan = scan
+          ? await checkPictureScan(
+              delivered,
+              scan,
+              signal,
+              trackClockMatches ? timeline : undefined,
+              (frame) => toProject(deliveryTime.at(frame)),
+            )
+          : undefined;
         await Promise.all([preview.checkSource(), delivered.checkSource()]);
         recovered?.checkInputs?.();
         const { previewEvidence, ...pictureChecks } = picture ?? {};
@@ -905,6 +1061,8 @@ export async function runExportVerification(
             frameTiming: verdict(timing.passed),
             geometry: verdict(geometry.passed),
             ...audioChecks,
+            ...(subtitles && { subtitles }),
+            ...(pictureScan && { pictureScan: pictureScan.check }),
             visual: visualFailure ?? {
               status: !picture
                 ? 'not-run'
@@ -922,15 +1080,20 @@ export async function runExportVerification(
                 reason: recovered.reason,
               },
             }),
+            fingerprints: {
+              preview: preview.fingerprint,
+              export: delivered.fingerprint,
+            },
             columns: ['approved-preview', 'decoded-export'],
             timing,
             geometry,
+            ...(pictureScan?.evidence && { pictureScan: pictureScan.evidence }),
             ...pictureChecks,
             ...audioEvidence,
             samples,
             boundaries: boundaryChecks,
           },
-          values.json,
+          values,
           signal,
         );
       },

@@ -1,3 +1,4 @@
+import { frameIndices } from './frame-sampling.js';
 import { formatJson } from './format-json.js';
 import { Console } from 'node:console';
 import { withExportProgress, type RenderProgress } from '@opencut/media';
@@ -171,6 +172,10 @@ async function executeVideoCommand(
     const { audioMixEdit, musicSelection, ...mixControls } =
       await readMixControls(values, signal);
     if (command === 'render plan') {
+      if (values.frames !== undefined && !values['source-samples'])
+        throw new UsageError(
+          'Use --source-samples with --frames to trace delivery frames.',
+        );
       await checkDeliveryReportDestination(output!, controls.overwrite);
       const plan = await withDefinitionConsole(() =>
         planVideoRender(file, output!, {
@@ -185,7 +190,8 @@ async function executeVideoCommand(
           pictureVersion,
           scratchBudgetBytes,
           approvedAudio,
-          sourceSamples: values['source-samples'],
+          sourceSamples:
+            frameIndices('frames', values.frames) ?? values['source-samples'],
           skipEncoderProbe: values['skip-encoder-probe'],
         }),
       );

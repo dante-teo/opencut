@@ -76,6 +76,8 @@ const optionTypes = {
     'boundary-tolerance',
     'audio-master',
     'audio-checks',
+    'scan-picture',
+    'subtitle-file',
   ]),
   'artifact-root': { type: 'string', multiple: true },
   'cleanup-plan': { type: 'boolean' },
@@ -183,7 +185,7 @@ const commands = {
     deliveryOptions,
   ),
   'render plan': command(
-    `${definition} --output <delivery.mp4> [--audio-from <approved.mp4>] [--scratch-budget-bytes <bytes>] [--picture-cache <directory> [--picture-version <save|id>] [--picture-workers <1..4>]] [--source-samples] [--skip-encoder-probe] ${qualityOption} ${mixUsage} ${params}`,
+    `${definition} --output <delivery.mp4> [--audio-from <approved.mp4>] [--scratch-budget-bytes <bytes>] [--picture-cache <directory> [--picture-version <save|id>] [--picture-workers <1..4>]] [--source-samples] [--frames <n,n>] [--skip-encoder-probe] ${qualityOption} ${mixUsage} ${params}`,
     deliveryOptions,
   ),
   batch: command(
@@ -213,7 +215,7 @@ const commands = {
     processingOptions,
   ),
   'verify export': command(
-    `<export.mp4> --against <approved-preview.mp4> --output <new-directory> [--frames <n,n>] [--timestamps <time,time>] [--boundaries <n,n>] [--boundary-timestamps <time,time>] [--expect-fps <n|n/d>] [--render-report <report.json>] [--definition <definition.video.ts> [--recipe-cache <directory>] ${params}] [--audio-master <master.mp4>] [--audio-checks <checks.json>] [--luma-tolerance <n>] [--boundary-tolerance <n>] [--size <64..640>]`,
+    `<export.mp4> --against <approved-preview.mp4> --output <new-directory> [--frames <n,n>] [--timestamps <time,time>] [--boundaries <n,n>] [--boundary-timestamps <time,time>] [--expect-fps <n|n/d>] [--render-report <report.json>] [--definition <definition.video.ts> [--recipe-cache <directory>] ${params}] [--audio-master <master.mp4>] [--audio-checks <checks.json>] [--scan-picture <all|start:end>] [--subtitle-file <captions.srt|captions.vtt>] [--compact] [--luma-tolerance <n>] [--boundary-tolerance <n>] [--size <64..640>]`,
   ),
   'subtitles export': command(
     `${definition} --output <new.srt|new.vtt> ${params}`,
