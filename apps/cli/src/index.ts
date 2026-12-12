@@ -91,6 +91,17 @@ async function executeCommand(
   const { json } = values;
   const input = [file, values] as const;
   switch (command) {
+    case 'audio capabilities':
+    case 'audio separate':
+    case 'audio inspect':
+    case 'audio room':
+    case 'audio clipping':
+    case 'audio enhance':
+    case 'audio render':
+    case 'audio revise': {
+      const { runAudioCommand } = await import('./audio-command.js');
+      return runAudioCommand(command.slice(6), file, values);
+    }
     case 'skills install':
     case 'skills show': {
       const { spawnSync } = await import('node:child_process');

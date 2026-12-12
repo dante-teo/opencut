@@ -274,7 +274,10 @@ export async function planVideoRender(
             ({ path }) => path,
           ),
     ),
-    ...plan.audioClips.map(({ path }) => path),
+    ...plan.audioClips.flatMap((clip) => {
+      const { stemRoute } = clip as NonNullable<import('@opencut/media').VideoTimelineOptions['audioClips']>[number];
+      return [clip.path, ...(stemRoute?.inputs.map((input) => input.path) ?? [])];
+    }),
   ]);
   let sourceCopies = 0;
   for (const path of sourcePaths) {

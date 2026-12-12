@@ -212,7 +212,13 @@ async function executeCompiledRender(
             await protectRenderInputs(
               video,
               output,
-              plan.sourceMetadata.keys(),
+              [
+                ...plan.sourceMetadata.keys(),
+                ...plan.audioClips.flatMap((clip) => {
+                  const { stemRoute } = clip as NonNullable<import('@opencut/media').VideoTimelineOptions['audioClips']>[number];
+                  return stemRoute ? [stemRoute.manifest, ...stemRoute.inputs.map((input) => input.path)] : [];
+                }),
+              ],
               signal,
             );
           if (!burnSubtitles)

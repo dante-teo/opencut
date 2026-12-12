@@ -43,6 +43,7 @@ export type {
 export * from './video-review.js';
 
 export * from './video-timeline-patch.js';
+export { audioPatchSchema } from './audio-processing.js';
 export * from './video-picture-revision.js';
 export { reviewSourcePicture } from './video-source-review.js';
 export {

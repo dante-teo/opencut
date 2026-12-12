@@ -78,6 +78,10 @@ export * from './video-package.js';
 
 export type { VideoPackageManifest } from './video-package-format.js';
 export type { AudioEffect } from './audio.js';
+export { runAudioOperation } from './audio-operation.js';
+export type { AudioOperationOptions, AudioResult, AudioDiagnostic, AudioSource } from './audio-operation.js';
+export type { AudioStage, AudioScope, AudioProcessing } from './audio-processing.js';
+export type { AudioCapability } from '@opencut/media';
 export { analyzeVideoMix, inspectVideoMix } from './video-audio-mix.js';
 export type { AudioMixAnalysisOptions } from './video-audio-mix.js';
 export type {

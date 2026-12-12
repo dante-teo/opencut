@@ -1663,7 +1663,8 @@ async function prepareTimeline(
         warnings,
         readSource,
         openInput(clip, path) {
-          const existing = inputs.get(clip.clipId);
+          // A picture input with this clip ID still contains the original mix.
+          const existing = clip.stemRoute || clip.effects?.some((effect) => effect.type === 'declip' && effect.enabled !== false) ? undefined : inputs.get(clip.clipId);
           if (existing !== undefined) return existing;
           args.push('-threads', '1', '-i', path);
           return input++;

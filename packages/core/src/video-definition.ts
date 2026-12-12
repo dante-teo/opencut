@@ -28,6 +28,7 @@ import {
 } from './video-graphics-contract.js';
 import { hashJson } from './video-integrity.js';
 import { layoutAssertionsSchema } from './layout-assertion-schema.js';
+import { audioProcessingSchema } from './audio-processing.js';
 
 const frame = z.int().nonnegative();
 const frameCount = z.int().positive();
@@ -133,6 +134,7 @@ const font = z.union([
 ]);
 
 export const videoDefinitionSchema = z.strictObject({
+  audioProcessing: audioProcessingSchema.optional(),
   version: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
   ...snapshotSchema.shape.metadata.partial().shape,
   canvas: settingsSchema.extend({

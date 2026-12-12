@@ -1,5 +1,5 @@
 import { masterAudioMix, renderAudioFile } from './audio-mastering.js';
-import { sourceIdentity, SourceChangedError } from './source-integrity.js';
+import { fingerprintSourceFile, sourceIdentity, SourceChangedError } from './source-integrity.js';
 import type { AudioMixReport } from './audio-mastering.js';
 import { localEnhancer } from './deepfilter.js';
 import { createHash } from 'node:crypto';
@@ -97,6 +97,7 @@ export async function renderAudioGraph(
     },
     { total: samples, from: 0, to: samples },
     mode,
+    { signal: options.signal, scratch: async () => (await import('node:path')).dirname(script) },
   );
   await writeFile(script, filters.join(';'), {
     flag: 'wx',
@@ -384,6 +385,8 @@ async function stageDialogue(
       sourceEnd,
     } = windows(clip);
     const length = timelineEnd - start;
+    const neural = [...(clip.effects ?? []), ...(clip.stemRoute?.inputs.filter((input) => clip.stemRoute?.mode === 'both' || clip.stemRoute?.mode === input.role).flatMap((input) => input.effects) ?? [])].some((effect) => effect.type === 'denoise' && effect.enabled !== false && effect.strength !== 0);
+    if (ai && neural) throw new MediaError('Choose either a denoise stage or professional mix AI enhancement for the same dialogue.');
     const placement = crossfades.get(clip.clipId)!;
     const { pre, post, fadeIn, fadeOut } = placement;
     const samples = pre + length + post;
@@ -418,6 +421,7 @@ async function stageDialogue(
       pre,
       post,
       clip.effects,
+      ...(clip.stemRoute ? [clip.stemRoute] : []),
       ...(clip.channelMode ? [clip.channelMode] : []),
       ...(run
         ? [[run.sourceIn, run.sourceOut, run.samples, start - run.start]]
@@ -435,7 +439,7 @@ async function stageDialogue(
         {
           ...options,
           audioClips,
-          snapshotSource: async () => bound,
+          snapshotSource: async (path) => path === clip.path ? bound : (options.snapshotSource?.(path) ?? path),
         },
         readSource,
         count,
@@ -467,7 +471,8 @@ async function stageDialogue(
     } else {
       await isolate(raw, [clip], samples, placement);
     }
-    const rawProfile = await profileDialogue(raw, key, signal);
+    const profileKey = neural ? digest([key, (await fingerprintSourceFile(raw, signal)).sha256]) : key;
+    const rawProfile = await profileDialogue(raw, profileKey, signal);
     const gainAt = authoredGain(clip, windows);
     const rawActivity = detectDialogue(rawProfile, pre, length, () => 1);
     const contrast = rawActivity.level - rawProfile.floor;
@@ -483,7 +488,7 @@ async function stageDialogue(
       noisy,
       noiseLeadSeconds,
     );
-    const wetKey = digest([key, chain, ai?.key]);
+    const wetKey = digest([profileKey, chain, ai?.key]);
     const encode = async (destination: string) => {
       const enhanced = ai
         ? await ai.enhance(raw, directory, join(directory, 'enhanced'))

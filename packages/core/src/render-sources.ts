@@ -71,6 +71,15 @@ export async function withRenderSources<T>(
         return identity;
       },
     };
+    for (const clip of plan.audioClips) {
+      const { stemRoute } = clip as NonNullable<VideoTimelineOptions['audioClips']>[number];
+      if (!stemRoute) continue;
+      for (const file of [clip.path, stemRoute.manifest, ...stemRoute.inputs.map((input) => input.path)]) {
+        const identity = plan.boundSourceIdentity(file);
+        if (!identity) throw new MediaError(`MISSING_ASSET: Missing compiled input '${file}'.`);
+        assertSourceIdentity(file, identity, 'stem render');
+      }
+    }
     const byIdentity = new Map<string, Promise<string>>();
     let sourceCount = 0;
     let directory: string | undefined;

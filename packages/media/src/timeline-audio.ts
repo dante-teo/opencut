@@ -114,6 +114,8 @@ export async function prepareTimelineAudio(
       from,
       to: options.range ? audioSampleAtFrame(endFrame, frameRate) : samples,
     },
+    undefined,
+    { signal: options.signal, planningOnly: !scratch, ...(scratch && { scratch }) },
   );
   return { musicLoudness: music.musicLoudness };
 }

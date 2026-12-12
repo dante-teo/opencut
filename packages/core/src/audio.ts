@@ -4,18 +4,56 @@ import { compareTimes, compareValidatedTimes, timeSchema } from './time.js';
 import type { RationalTime } from './time.js';
 
 const enabled = z.boolean().optional();
+const effectId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/).optional();
 const unit = z.number().finite().min(0).max(1);
+export const declipSettings = z.strictObject({
+  sensitivity: unit.optional(),
+  maxRepairMs: z.number().finite().min(0.1).max(10).optional(),
+  thresholdDbfs: z.number().finite().min(-24).max(0).optional(),
+});
+export const roomEchoSettings = z.strictObject({
+  strength: unit.optional(),
+  minDelayMs: z.number().finite().min(10).max(1000).optional(),
+  maxDelayMs: z.number().finite().min(10).max(1000).optional(),
+}).refine((settings) => (settings.minDelayMs ?? 30) < (settings.maxDelayMs ?? 500), {
+  path: ['maxDelayMs'], message: 'Maximum delay must exceed minimum delay.',
+});
+export const roomDiffuseSettings = z.strictObject({ strength: unit.optional() });
+export const denoiseSettings = z.strictObject({
+  backend: z.literal('deepfilternet'),
+  model: z.enum(['builtin', 'local']).optional(),
+  strength: unit.optional(),
+});
+export const eqBandSchema = z.strictObject({
+  type: z.literal('eq'), id: effectId, enabled,
+  frequency: z.number().finite().min(20).max(20000),
+  db: z.number().finite().min(-18).max(18),
+  q: z.number().finite().min(0.1).max(30).optional(),
+  shape: z.enum(['bell', 'low-shelf', 'high-shelf']).optional(),
+});
+export const toneSettings = z.strictObject({ bands: z.array(eqBandSchema).min(1).max(12) });
+export const levelSettings = z.strictObject({
+  targetLufs: z.number().finite().min(-40).max(-12).optional(),
+  maxGainDb: z.number().finite().min(0).max(12).optional(),
+  automation: z.array(z.strictObject({ sample: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), db: z.number().finite().min(-12).max(12) })).min(1).max(128).refine(
+    (keys) => keys.every((key, i) => !i || key.sample > keys[i - 1]!.sample),
+    'Level key samples must increase strictly.',
+  ).optional(),
+});
 export const audioEffectSchema = z.discriminatedUnion('type', [
-  z.strictObject({
-    type: z.literal('eq'),
-    enabled,
-    frequency: z.number().min(20).max(20000),
-    db: z.number().min(-18).max(18),
-    q: z.number().min(0.1).max(30).optional(),
-    shape: z.enum(['bell', 'low-shelf', 'high-shelf']).optional(),
-  }),
+  z.strictObject({ type: z.literal('tone'), id: effectId, enabled, ...toneSettings.shape }),
+  z.strictObject({ type: z.literal('level'), id: effectId, enabled, ...levelSettings.shape }),
+  z.strictObject({ type: z.literal('declip'), id: effectId, enabled, ...declipSettings.shape }),
+  z.strictObject({ type: z.literal('denoise'), id: effectId, enabled, ...denoiseSettings.shape }),
+  z.strictObject({ type: z.literal('echo-reduction'), id: effectId, enabled, ...roomEchoSettings.shape }).refine(
+    (settings) => (settings.minDelayMs ?? 30) < (settings.maxDelayMs ?? 500),
+    { path: ['maxDelayMs'], message: 'Maximum delay must exceed minimum delay.' },
+  ),
+  z.strictObject({ type: z.literal('dereverb'), id: effectId, enabled, ...roomDiffuseSettings.shape }),
+  eqBandSchema,
   z.strictObject({
     type: z.literal('compressor'),
+    id: effectId,
     enabled,
     threshold: z.number().min(-50).max(-1),
     ratio: z.number().min(1).max(20),
@@ -26,6 +64,7 @@ export const audioEffectSchema = z.discriminatedUnion('type', [
   }),
   z.strictObject({
     type: z.literal('limiter'),
+    id: effectId,
     enabled,
     ceiling: z.number().min(-20).max(-1),
     attackMs: z.number().min(0.1).max(80).optional(),
@@ -33,6 +72,7 @@ export const audioEffectSchema = z.discriminatedUnion('type', [
   }),
   z.strictObject({
     type: z.literal('de-esser'),
+    id: effectId,
     enabled,
     amount: unit,
     frequency: unit.optional(),
@@ -40,6 +80,7 @@ export const audioEffectSchema = z.discriminatedUnion('type', [
   }),
   z.strictObject({
     type: z.literal('noise-reduction'),
+    id: effectId,
     enabled,
     reductionDb: z.number().min(0.01).max(40),
     floorDb: z.number().min(-80).max(-20).optional(),
@@ -47,6 +88,7 @@ export const audioEffectSchema = z.discriminatedUnion('type', [
   }),
   z.strictObject({
     type: z.literal('delay'),
+    id: effectId,
     enabled,
     timeMs: z.number().int().min(1).max(2000),
     mix: unit,
@@ -55,6 +97,7 @@ export const audioEffectSchema = z.discriminatedUnion('type', [
   }),
   z.strictObject({
     type: z.literal('reverb'),
+    id: effectId,
     enabled,
     mix: z.number().min(0).max(0.5),
     decayMs: z.number().int().min(100).max(4000).optional(),

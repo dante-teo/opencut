@@ -306,6 +306,20 @@ function collectSemanticIssues(
       ),
     );
   }
+  project.clips.forEach((clip, index) => {
+    clip.effects?.forEach((effect, position) => {
+      if (effect.id) registerId(effect.id, `/clips/${index}/effects/${position}/id`);
+    });
+  });
+  const checkedEffectBuses = new Set<string>();
+  project.tracks.forEach((track, index) => {
+    const bus = track.audioBus;
+    if (!bus || checkedEffectBuses.has(bus.id)) return;
+    checkedEffectBuses.add(bus.id);
+    bus.effects.forEach((effect, position) => {
+      if (effect.id) registerId(effect.id, `/tracks/${index}/audioBus/effects/${position}/id`);
+    });
+  });
   project.markers?.forEach((marker, index) => {
     registerId(marker.id, `/markers/${index}/id`);
     try {

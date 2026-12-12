@@ -1,4 +1,16 @@
 import { createEffectChain, type AudioEffect } from './audio-effects.js';
+import { denoisePcm } from './denoise.js';
+import { measureEnhancement } from './enhancement-analysis.js';
+import { processClipping, writeDeclipPcm, type DeclipSettings } from './declip.js';
+
+function isMeasuredEffect(effect: AudioEffect) {
+  return isRoomEffect(effect) || effect.type === 'denoise' || effect.type === 'declip' || effect.type === 'level';
+}
+function hasPcmStage(clip: AudioRenderClip) {
+  const active = (effect: AudioEffect) => effect.enabled !== false && (effect.type === 'declip' || effect.type === 'tone' || (effect.type === 'level' && effect.maxGainDb !== 0) || ((effect.type === 'denoise' || isRoomEffect(effect)) && effect.strength !== 0));
+  return clip.effects?.some(active) || clip.stemRoute?.inputs.some((input) => input.effects.some(active));
+}
+import { inspectRoom, isRoomEffect, readRoomPcm, type RoomControl } from './room-restoration.js';
 import { activeAudioChainKey, timeDifferenceNumerator } from '@opencut/shared';
 import type {
   AudioRole,
@@ -21,6 +33,19 @@ export interface RenderAudioFade {
 }
 
 export interface AudioRenderClip {
+  stemRoute?: {
+    manifest: string;
+    manifestId: string;
+    mode: 'both' | 'voice' | 'accompaniment';
+    inputs: {
+      id: string;
+      role: 'voice' | 'accompaniment';
+      path: string;
+      sha256: string;
+      gainDb: number;
+      effects: AudioEffect[];
+    }[];
+  };
   trackId?: string;
   role?: AudioRole;
   audioBus?: { id: string; effects: AudioEffect[] };
@@ -212,13 +237,17 @@ export function groupAudioRuns(
       clip.tempoRunId !== undefined &&
       clip.tempoRunId === previous.tempoRunId &&
       clip.path === previous.path &&
+      JSON.stringify(clip.stemRoute) === JSON.stringify(previous.stemRoute) &&
       clip.required === previous.required &&
       clip.padAudio === previous.padAudio &&
       clip.audioBus?.id === previous.audioBus?.id &&
       clip.channelMode === previous.channelMode &&
       clip.musicGainDb === previous.musicGainDb &&
-      activeAudioChainKey(clip.effects) ===
-        activeAudioChainKey(previous.effects) &&
+      !clip.effects?.some((effect) => isRoomEffect(effect) && effect.enabled !== false && effect.strength !== 0) &&
+      !previous.effects?.some((effect) => isRoomEffect(effect) && effect.enabled !== false && effect.strength !== 0) &&
+      !hasPcmStage(clip) && !hasPcmStage(previous) &&
+      activeAudioChainKey(clip.effects?.filter((effect) => !isRoomEffect(effect) && effect.type !== 'denoise' && effect.type !== 'declip' && effect.type !== 'tone' && effect.type !== 'level')) ===
+        activeAudioChainKey(previous.effects?.filter((effect) => !isRoomEffect(effect) && effect.type !== 'denoise' && effect.type !== 'declip' && effect.type !== 'tone' && effect.type !== 'level')) &&
       timeDifferenceNumerator(
         previous.retiming.timelineEnd,
         clip.retiming.timelineStart,
@@ -266,8 +295,10 @@ export async function buildAudioGraph(
         music?: MixGainPoint[];
         bypassChannelMode?: boolean;
       },
+  roomControl: RoomControl & { planningOnly?: boolean; appliedEnhancementIds?: Set<string> } = {},
 ) {
   const { frameRate } = options;
+  const roomSignal = roomControl.signal ?? (options as { signal?: AbortSignal }).signal;
   const { numerator, denominator } = frameRate;
   const isolate = mode && 'isolate' in mode ? mode.isolate : undefined;
   const mix = mode && !('isolate' in mode) ? mode : undefined;
@@ -410,7 +441,16 @@ export async function buildAudioGraph(
     const sourceStart = windows(first).sourceStart - (isolate?.pre ?? 0);
     const sourceEnd = windows(last).sourceEnd + (isolate?.post ?? 0);
     if (sourceEnd <= sourceStart) continue;
-    const audioInput = openInput(first, await inputPathFor(source.path));
+    const replacement = first.stemRoute;
+    const branches = replacement?.inputs.filter(({ role }) =>
+      replacement.mode === 'both' || role === replacement.mode,
+    );
+    if (branches && branches.length !== (replacement?.mode === 'both' ? 2 : 1))
+      throw new MediaError('STALE_INPUT: Incomplete stem route.');
+    const paths: string[] = [];
+    for (const path of branches?.map((branch) => branch.path) ?? [source.path])
+      paths.push(await inputPathFor(path));
+    const argsFor = () => paths.flatMap((path) => ['-protocol_whitelist', 'file', '-threads', '1', '-i', path]);
     const speed = first.retiming ? seconds(first.retiming.speed) : 1;
     // Keep one tempo filter across contiguous pieces. Only the run tail needs
     // padding to drain the tempo window, and each atempo pass stays within 0.5–2.
@@ -427,13 +467,158 @@ export async function buildAudioGraph(
       first.retiming || isolate
         ? `apad,atrim=end_sample=${count},asettb=1/48000,asetpts=N,`
         : '';
-    const inputFilter =
-      `[${audioInput}:${audio.index}]asetpts=PTS-STARTPTS+(${offset.toFixed(9)})/TB,` +
+    const sourceFilter =
+      `asetpts=PTS-STARTPTS+(${offset.toFixed(9)})/TB,` +
       'aresample=48000:async=1:min_hard_comp=0:first_pts=0,aformat=sample_fmts=fltp:channel_layouts=stereo,' +
       `apad,atrim=start_sample=${sourceStart}:end_sample=${sourceEnd},asettb=1/48000,asetpts=N,` +
-      tempo +
-      fitDuration +
-      effectChain(first.effects, count) +
+      tempo + fitDuration;
+    // Sum aligned source samples before the shared tempo window. This keeps
+    // both stems on one clock even when the clip changes playback speed.
+    const sourceGraph = (numbers: number[]) => {
+      if (!branches) return `[${numbers[0]}:${audio.index}]` + sourceFilter;
+      const labels = branches.map((_, i) => `[stem${index}x${i}]`);
+      const prefix = branches.map((branch, i) => {
+        if (!Number.isFinite(branch.gainDb) || branch.gainDb < -96 || branch.gainDb > 24)
+          throw new MediaError('INVALID_REQUEST: Invalid stem gain.');
+        const gain = `volume=${10 ** (branch.gainDb / 20)}`;
+        return `[${numbers[i]}:a:0]${gain}${labels[i]}`;
+      }).join(';');
+      return prefix + ';' + mixInputs(labels, 'longest') + sourceFilter;
+    };
+    const declip = async (effect: DeclipSettings & { id?: string | undefined }, measure: () => Promise<Float32Array>, stemId?: string) => {
+      if (speed !== 1) throw new MediaError('UNSUPPORTED: Declip requires normal playback speed for sample-accurate source positions.');
+      const channels = audio.channels;
+      if (channels !== 1 && channels !== 2) throw new MediaError('UNSUPPORTED_LAYOUT: Declip requires mono or stereo.');
+      if (count > 28800000 || count * 32 + 8388608 > (roomControl.maxMemoryBytes ?? 1073741824)) throw new MediaError('BUDGET: Declip exceeds the PCM memory or duration limit.');
+      // Timeline validation has no private render directory. Check the
+      // layout, clock and extent above, but leave PCM work to execution.
+      if (roomControl.planningOnly) return;
+      const budget = roomControl.declipBudget;
+      const { output, report } = await processClipping(await measure(), effect, {
+        startSample: start - (isolate?.pre ?? 0), sourceStartSample: sourceStart,
+        channels, stride: 2, inputScale: channels === 1 ? Math.SQRT1_2 : 1,
+        stageId: effect.id, clipId: first.clipId, stemId, signal: roomSignal,
+        maxRegions: budget?.remainingRegions,
+      }, 'repair');
+      if (budget) budget.remainingRegions -= report.regions.length;
+      roomControl.declipReports?.push(report);
+      if (!report.repairedSamples) return;
+      return writeDeclipPcm(output, { ...roomControl, signal: roomSignal });
+    };
+    const level = async (effect: Extract<AudioEffect, { type: 'level' }>, measure: () => Promise<Float32Array>) => {
+      const bound = effect.maxGainDb ?? 6;
+      if (!bound || effect.enabled === false || roomControl.planningOnly) return '';
+      if (audio.channels !== 1 && audio.channels !== 2) throw new MediaError('UNSUPPORTED_LAYOUT: Level requires mono or stereo.');
+      const originSample = start - (isolate?.pre ?? 0);
+      const { summary } = measureEnhancement(await measure(), originSample, roomSignal);
+      if (!summary.activeBlocks || summary.integratedLufs === null) return '';
+      const ceiling = Math.min(bound, Math.max(0, -1 - summary.peakDbfs));
+      const base = Math.min(ceiling, Math.max(-bound, (effect.targetLufs ?? -23) - summary.integratedLufs));
+      const keys = effect.automation ?? [{ sample: originSample, db: 0 }];
+      if (keys.every(({ db }) => Math.min(ceiling, Math.max(-bound, base + db)) === 0)) return '';
+      if (effect.id) roomControl.appliedEnhancementIds?.add(effect.id);
+      const adjustment = gainExpression(keys.map(({ sample, db }) => ({ sample: sample - originSample, value: db })));
+      const gain = `pow(10,clip(${base}+(${adjustment}),${-bound},${ceiling})/20)`;
+      return `aeval='val(0)*${gain}|val(1)*${gain}':c=stereo,`;
+    };
+    const recordTone = (effect: AudioEffect) => {
+      if (effect.type === 'tone' && effect.id && effect.enabled !== false && effect.bands.some((band) => band.enabled !== false && band.db !== 0))
+        roomControl.appliedEnhancementIds?.add(effect.id);
+    };
+    let prepare = sourceGraph;
+    if (branches?.some(({ effects }) => effects.some((effect) =>
+      effect.enabled !== false && (effect.type !== 'denoise' || effect.strength !== 0),
+    ))) {
+      // Independent atempo passes choose different waveform splice points.
+      // Require a shared tempo pass whenever both stems are audible.
+      if (speed !== 1 && branches.length > 1)
+        throw new MediaError('UNSUPPORTED: Retimed recombination with individual stem effects cannot guarantee phase alignment. Apply effects to the recombined clip or use normal speed.');
+      // Stem effects run on the timeline clock before the common envelope.
+      const labels = branches.map((_, i) => `[processed${index}x${i}]`);
+      const chains: string[] = [];
+      for (const [i, branch] of branches.entries()) {
+        let processing = sourceFilter;
+        const control = { ...roomControl, signal: roomSignal };
+        const measure = () => readRoomPcm(
+          ['-protocol_whitelist', 'file', '-threads', '1', '-i', paths[i]!],
+          `[0:a:0]${processing}apad,atrim=end_sample=${count}[audio]`, count, control,
+        );
+        for (const [position, effect] of branch.effects.entries()) {
+          recordTone(effect);
+          if (effect.type === 'declip') {
+            if (effect.enabled === false) continue;
+            const path = await declip(effect, measure, branch.id);
+            if (path) {
+              paths[i] = path;
+              processing = 'asettb=1/48000,asetpts=N,';
+            }
+            continue;
+          }
+          if (effect.type === 'denoise') {
+            if (effect.enabled === false || effect.strength === 0) continue;
+            if (branch.role !== 'voice') throw new MediaError('UNSUPPORTED: Denoise requires a voice stem.');
+            paths[i] = await denoisePcm(effect, audio, count, measure, control);
+            processing = 'asettb=1/48000,asetpts=N,';
+            continue;
+          }
+          if (effect.type === 'level') { processing += await level(effect, measure); continue; }
+          if (!isRoomEffect(effect)) { processing += effectChain([effect], count); continue; }
+          if (effect.enabled === false || effect.strength === 0) continue;
+          const analysis = inspectRoom(await measure(), effect, start - (isolate?.pre ?? 0), `sr${index}x${i}x${position}`, false, roomSignal);
+          if (analysis.filter) processing += analysis.filter + ',asettb=1/48000,asetpts=N,';
+          if (roomControl.reports) {
+            analysis.measure(await measure());
+            roomControl.reports.push(analysis.report);
+          }
+        }
+        chains.push(processing + `volume=${10 ** (branch.gainDb / 20)}` + labels[i]);
+      }
+      const processed = (numbers: number[]) => chains.map((chain, i) => `[${numbers[i]}:a:0]${chain}`).join(';') + ';' + mixInputs(labels, 'longest');
+      prepare = processed;
+    }
+    let chain = '';
+    first.effects?.forEach(recordTone);
+    if (!first.effects?.some(isMeasuredEffect)) chain = effectChain(first.effects, count);
+    else {
+      const control = { ...roomControl, signal: roomSignal };
+      const measure = () => readRoomPcm(
+        argsFor(),
+        `${prepare(paths.map((_, i) => i))}${chain}apad,atrim=end_sample=${count}[audio]`, count, control,
+      );
+      for (const [position, effect] of first.effects.entries()) {
+        if (effect.type === 'declip') {
+          if (effect.enabled === false) continue;
+          const path = await declip(effect, measure);
+          if (path) {
+            paths.splice(0, paths.length, path);
+            prepare = (numbers) => `[${numbers[0]}:a:0]asettb=1/48000,asetpts=N,`;
+            chain = '';
+          }
+          continue;
+        }
+        if (effect.type === 'denoise') {
+          if (effect.enabled === false || effect.strength === 0) continue;
+          const stagedPath = await denoisePcm(effect, audio, count, measure, control);
+          paths.splice(0, paths.length, stagedPath);
+          prepare = (numbers) => `[${numbers[0]}:a:0]asettb=1/48000,asetpts=N,`;
+          chain = '';
+          continue;
+        }
+        if (effect.type === 'level') { chain += await level(effect, measure); continue; }
+        if (!isRoomEffect(effect)) { chain += effectChain([effect], count); continue; }
+        if (effect.enabled === false || effect.strength === 0) continue;
+        if (audio.channels !== 1 && audio.channels !== 2) throw new MediaError('UNSUPPORTED_LAYOUT: Room restoration requires mono or stereo.');
+        const before = await measure();
+        const analysis = inspectRoom(before, effect, start - (isolate?.pre ?? 0), `rr${index}x${position}`, false, roomSignal);
+        if (analysis.filter) chain += analysis.filter + ',asettb=1/48000,asetpts=N,';
+        if (roomControl.reports) {
+          analysis.measure(analysis.filter ? await measure() : before);
+          roomControl.reports.push(analysis.report);
+        }
+      }
+    }
+    const prepared = prepare(paths.map((path) => openInput(first, path)));
+    const inputFilter = prepared + chain +
       (first.musicGainDb ? `volume=${first.musicGainDb}dB,` : '') +
       (center ? `${centeredMono},` : '');
     if (isolate) {
@@ -500,6 +685,68 @@ export async function buildAudioGraph(
       (mix ? '' : 'alimiter=limit=0.95:level=0:latency=1,') +
       `atrim=start_sample=${from}:end_sample=${to},asettb=1/48000,asetpts=N[audio]`,
   );
+}
+
+// Inspect the unprocessed clip or one verified stem, before gain, bus and master.
+export async function detectClipDamage(
+  source: AudioRenderClip, frameRate: VideoTimelineOptions['frameRate'], metadata: MediaMetadata,
+  stemId: string | undefined, settings: DeclipSettings, control: RoomControl,
+  inspectInput?: (pcm: Float32Array, timelineStart: number) => void,
+) {
+  const clip: AudioRenderClip = { ...source, muted: false, volume: 1, effects: [] };
+  delete clip.channelMode;
+  delete clip.musicGainDb;
+  delete clip.audioBus;
+  delete clip.stemRoute;
+  if (stemId !== undefined) {
+    const route = source.stemRoute;
+    const input = route?.inputs.find((item) => item.id === stemId);
+    if (!route || !input) throw new MediaError('STALE_INPUT: Missing stem route.');
+    clip.stemRoute = { ...route, mode: input.role, inputs: [{ ...input, gainDb: 0, effects: [] }] };
+  }
+  if (clip.retiming && seconds(clip.retiming.speed) !== 1) throw new MediaError('UNSUPPORTED: Clipping inspection requires normal speed.');
+  const channels = metadata.audio?.channels;
+  if (!metadata.audio) throw new MediaError('MISSING_ASSET: No audio stream.');
+  if (channels !== 1 && channels !== 2) throw new MediaError('UNSUPPORTED_LAYOUT: Clipping inspection requires mono or stereo.');
+  const options = { frameRate, audioClips: [clip] };
+  const windows = planAudioSamples(options);
+  const { timelineStart, timelineEnd, sourceStart } = windows(clip);
+  const count = timelineEnd - timelineStart;
+  if (count <= 0 || count > 28800000 || count * 32 + 8388608 > (control.maxMemoryBytes ?? 1073741824)) throw new MediaError('BUDGET: Clipping inspection exceeds PCM memory or duration limit.');
+  const args: string[] = [], filters: string[] = [];
+  let index = 0;
+  await buildAudioGraph(options, {
+    filters, windows, readSource: async () => metadata, inputPathFor: (path) => path,
+    openInput(_clip, path) {
+      args.push('-protocol_whitelist', 'file', '-threads', '1', '-i', path);
+      return index++;
+    },
+  }, { total: count, from: 0, to: count }, { isolate: { pre: 0, post: 0 } }, control);
+  const pcm = await readRoomPcm(args, filters.join(';'), count, control);
+  inspectInput?.(pcm, timelineStart);
+  control.signal?.throwIfAborted();
+  return (await processClipping(pcm, settings, {
+    startSample: timelineStart, sourceStartSample: sourceStart, channels, stride: 2,
+    inputScale: channels === 1 ? Math.SQRT1_2 : 1, clipId: clip.clipId, stemId,
+    signal: control.signal, maxRegions: control.declipBudget?.remainingRegions,
+  }, 'detect')).report;
+}
+
+export async function renderRoomScope(
+  options: Pick<VideoTimelineOptions, 'frameRate' | 'audioClips' | 'audioComparison' | 'signal'>,
+  readSource: (clip: AudioRenderClip) => Promise<MediaMetadata>,
+  total: number, from: number, to: number, control: RoomControl & { appliedEnhancementIds?: Set<string> },
+) {
+  const args: string[] = [], filters: string[] = [];
+  let input = 0;
+  await buildAudioGraph(options, {
+    filters, readSource, inputPathFor: (path) => path,
+    openInput(_clip, path) {
+      args.push('-protocol_whitelist', 'file', '-threads', '1', '-i', path);
+      return input++;
+    },
+  }, { total, from, to }, undefined, control);
+  return readRoomPcm(args, filters.join(';'), to - from, control);
 }
 
 function toneMatchFilters(db: number) {

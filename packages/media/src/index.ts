@@ -1,6 +1,16 @@
 /// <reference types="node" preserve="true" />
 export * from './reactive-audio.js';
 export { audioReuseDependencies } from './timeline-audio.js';
+export { audioSampleAtFrame, planAudioSamples, renderRoomScope, detectClipDamage } from './audio-graph.js';
+export { processClipping, cropClipping, resolveDeclip, declipVersion, type DeclipReport, type DeclipSettings } from './declip.js';
+export { inspectRoom, roomVersion } from './room-restoration.js';
+export { measureEnhancement, enhancementLevelKeys } from './enhancement-analysis.js';
+export type { RoomReport, RoomControl, RoomEffect } from './room-restoration.js';
+export type { DenoiseReport } from './denoise.js';
+export { discoverAudioBackends } from './audio-discovery.js';
+export { possibleStemIds, separateStems, verifyStemManifest, type StemManifest } from './stem-assets.js';
+export { stemModels, type StemBackend } from './stem-worker.js';
+export type { AudioCapability } from './audio-discovery.js';
 export * from './graphic-exposure.js';
 export * from './probe.js';
 export { orientedSource, resolveSourceWindow } from './source-window.js';

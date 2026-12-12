@@ -1,9 +1,13 @@
 import { errorMessage, type VideoMixEdit } from '@opencut/shared';
 import { videoMixEditSchema } from './professional-mix.js';
+import { appendAudioStages } from './audio-processing.js';
 import { createHash } from 'node:crypto';
 import { basename, dirname, resolve } from 'node:path';
 import {
   audioSourceDuration,
+  fingerprintSourceFile,
+  possibleStemIds,
+  verifyStemManifest,
   orientedSource,
   resolveSourceWindow,
   videoSourceDuration,
@@ -306,6 +310,82 @@ export async function compileDefinition(
       scene ? [[bundle.key, freeze(scene)] as const] : [],
     ),
   );
+  const stages = definition.audioProcessing?.stages ?? [];
+  const routed = new Set<string>();
+  const stemIds = new Set<string>();
+  const sourceHashes = new Map<string, string>();
+  for (const [position, stage] of stages.entries()) {
+    if (stage.type !== 'stems') continue;
+    const clip = renderPlan.audioClips.find((item) => item.clipId === stage.scope.id);
+    if (stage.enabled === false) {
+      if (clip && stages.some((item) => item.scope.kind === 'stem' && item.enabled !== false)) {
+        const original = sourceIdentities.get(clip.path);
+        if (!original) throw new VideoDefinitionError('MISSING_ASSET: Expected an original stem source.');
+        assertSourceIdentity(clip.path, original, 'bypassed stem source');
+        const digest = sourceHashes.get(clip.path) ?? (await fingerprintSourceFile(clip.path, signal)).sha256;
+        assertSourceIdentity(clip.path, original, 'bypassed stem source');
+        sourceHashes.set(clip.path, digest);
+        for (const id of possibleStemIds(digest)) stemIds.add(id);
+      }
+      continue;
+    }
+    if (!clip) throw new VideoDefinitionError(`Missing audio route for '${stage.scope.id}'.`);
+    if (routed.has(clip.clipId)) throw new VideoDefinitionError(`DUPLICATE_ROUTE: Multiple replacements for '${clip.clipId}'.`);
+    routed.add(clip.clipId);
+    if (stages.slice(0, position).some((item) => item.enabled !== false && item.scope.kind === 'clip' && item.scope.id === clip.clipId))
+      throw new VideoDefinitionError('Place the stems stage before clip processing.');
+    const manifest = resolve(dirname(path), stage.settings.manifest);
+    const files = [manifest, resolve(dirname(manifest), 'voice.wav'), resolve(dirname(manifest), 'accompaniment.wav')];
+    for (const file of files) {
+      const identity = videoInputIdentity(file);
+      if (identity === null)
+        throw new VideoDefinitionError(`MISSING_ASSET: Cannot identify stem input '${file}'.`);
+      if (sourceIdentities.has(file) && sourceIdentities.get(file) !== identity)
+        throw new VideoDefinitionError('STALE_INPUT: A stem input changed during compilation.');
+      sourceIdentities.set(file, identity);
+    }
+    const original = sourceIdentities.get(clip.path);
+    const audio = sourceMetadata.get(clip.path)?.audio;
+    if (!original || !audio) throw new VideoDefinitionError('MISSING_ASSET: Expected an original audio stream.');
+    assertSourceIdentity(clip.path, original, 'stem source verification');
+    const digest = sourceHashes.get(clip.path) ?? (await fingerprintSourceFile(clip.path, signal)).sha256;
+    sourceHashes.set(clip.path, digest);
+    const asset = await verifyStemManifest(manifest, stage.settings.manifestId, digest, signal);
+    if (asset.streamIndex !== audio.index || asset.channels !== audio.channels || asset.sampleRateHz !== audio.sampleRate)
+      throw new VideoDefinitionError('STALE_INPUT: Stem stream or layout differs from the original.');
+    for (const file of [...files, clip.path]) assertSourceIdentity(file, sourceIdentities.get(file)!, 'stem verification');
+    const inputs = asset.stems.map((stem) => {
+      if (stages.some((item) => item.id === stem.id) || project.clips.some((item) => item.id === stem.id) || project.tracks.some((item) => item.id === stem.id) || project.assets.some((item) => item.id === stem.id))
+        throw new VideoDefinitionError(`Duplicate audio entity '${stem.id}'.`);
+      stemIds.add(stem.id);
+      const effects = stages.flatMap<import('./audio.js').AudioEffect>((item, index) => {
+        if (item.type === 'stems' || item.scope.kind !== 'stem' || item.scope.id !== stem.id || item.enabled === false) return [];
+        if (item.type === 'denoise' && stem.role !== 'voice') throw new VideoDefinitionError(`UNSUPPORTED: Denoise '${item.id}' requires a voice stem.`);
+        if (index < position || stages.slice(position + 1, index).some((prior) => prior.enabled !== false && prior.scope.kind === 'clip' && prior.scope.id === clip.clipId))
+          throw new VideoDefinitionError('Place stem effects after separation and before clip processing.');
+        if (item.type === 'tone') return [{ ...item.settings, type: 'tone', id: item.id }];
+        if (item.type === 'level') return [{ ...item.settings, type: 'level', id: item.id }];
+        if (item.type === 'echo-reduction') return [{ ...item.settings, type: 'echo-reduction', id: item.id }];
+        if (item.type === 'dereverb') return [{ ...item.settings, type: 'dereverb', id: item.id }];
+        if (item.type === 'declip') return [{ ...item.settings, type: 'declip', id: item.id }];
+        if (item.type === 'denoise') return [{ ...item.settings, type: 'denoise', id: item.id }];
+        return [{ ...item.settings, id: item.id }];
+      });
+      if (effects.length > 12) throw new VideoDefinitionError('A stem supports at most 12 effects.');
+      return { id: stem.id, role: stem.role, path: resolve(dirname(manifest), stem.path), sha256: stem.sha256, gainDb: (stem.role === 'voice' ? stage.settings.voiceGainDb : stage.settings.accompanimentGainDb) ?? 0, effects };
+    });
+    const target: NonNullable<import('@opencut/media').VideoTimelineOptions['audioClips']>[number] = clip;
+    target.stemRoute = { manifest, manifestId: asset.manifestId, mode: stage.settings.mode ?? 'both', inputs };
+    for (const other of renderPlan.audioClips) {
+      if (other === clip || other.muted || clip.muted || other.volume === 0 || clip.volume === 0 || other.timelineStartFrame >= clip.timelineStartFrame + clip.frameCount || clip.timelineStartFrame >= other.timelineStartFrame + other.frameCount) continue;
+      if (sourceIdentities.get(other.path) === original || inputs.some((input) => sourceIdentities.get(input.path) === sourceIdentities.get(other.path)))
+        throw new VideoDefinitionError(`DUPLICATE_ROUTE: '${other.clipId}' overlaps the replacement for '${clip.clipId}'.`);
+    }
+  }
+  for (const stage of stages) {
+    if (stage.scope.kind === 'stem' && stage.enabled !== false && !stemIds.has(stage.scope.id))
+      throw new VideoDefinitionError(`Unknown stem '${stage.scope.id}'.`);
+  }
   const executionPlan = freeze({ ...renderPlan, sourceMetadata });
   const compiled: CompiledVideo = Object.freeze({
     graphicScene: (key: string) => scenes.get(key),
@@ -492,6 +572,29 @@ async function buildAuthoredTimeline(
 
   const resolveTrackId = trackIdResolver();
   const clipLocations: string[] = [];
+  if (definition.audioProcessing) {
+    const targets = new Set<string>();
+    const occupied = new Set<string>([id, ...Object.keys(assets)]);
+    for (const track of tracks) {
+      if (track.id) occupied.add(track.id);
+      if ('audioBus' in track && track.audioBus) {
+        occupied.add(track.audioBus.id);
+        for (const effect of track.audioBus.effects) if (effect.id) occupied.add(effect.id);
+      }
+      for (const item of track.clips) {
+        if (item.id) occupied.add(item.id);
+        if ('effects' in item) for (const effect of item.effects ?? []) if (effect.id) occupied.add(effect.id);
+        if (!item.id || !('asset' in item)) continue;
+        const asset = assets[item.asset];
+        if (asset && (asset.kind === 'audio' || asset.kind === 'video')) targets.add(item.id);
+      }
+    }
+    for (const stage of definition.audioProcessing.stages) {
+      if (occupied.has(stage.id)) throw new VideoDefinitionError(`Audio stage ID '${stage.id}' is already in use.`);
+      if (stage.scope.kind === 'clip' && !targets.has(stage.scope.id)) throw new VideoDefinitionError(`Unknown audio clip '${stage.scope.id}'. Use an explicit clip ID.`);
+      occupied.add(stage.id);
+    }
+  }
   for (const [trackIndex, track] of tracks.entries()) {
     const {
       id: trackId = resolveTrackId(track),
@@ -514,7 +617,8 @@ async function buildAuthoredTimeline(
       name: name ?? type,
       type: type === 'audio' ? 'audio' : 'video',
     });
-    for (const [clipIndex, clip] of clips.entries()) {
+    for (const [clipIndex, authoredClip] of clips.entries()) {
+      const clip = appendAudioStages(authoredClip, definition.audioProcessing);
       const location = `tracks.${trackIndex}.clips.${clipIndex}`;
       const asset =
         'asset' in clip && Object.hasOwn(assets, clip.asset)

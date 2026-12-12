@@ -1,6 +1,6 @@
 import { roomEchoes } from '@opencut/shared';
 
-export type AudioEffect = { enabled?: boolean | undefined } & (
+export type AudioEffect = { id?: string | undefined; enabled?: boolean | undefined } & (
   | {
       type: 'eq';
       frequency: number;
@@ -43,6 +43,12 @@ export type AudioEffect = { enabled?: boolean | undefined } & (
       feedback?: number | undefined;
     }
   | { type: 'reverb'; mix: number; decayMs?: number | undefined }
+  | { type: 'echo-reduction'; strength?: number | undefined; minDelayMs?: number | undefined; maxDelayMs?: number | undefined }
+  | { type: 'dereverb'; strength?: number | undefined }
+  | { type: 'tone'; bands: { type: 'eq'; id?: string | undefined; enabled?: boolean | undefined; frequency: number; db: number; q?: number | undefined; shape?: 'bell' | 'low-shelf' | 'high-shelf' | undefined }[] }
+  | { type: 'level'; targetLufs?: number | undefined; maxGainDb?: number | undefined; automation?: { sample: number; db: number }[] | undefined }
+  | ({ type: 'declip' } & import('./declip.js').DeclipSettings)
+  | { type: 'denoise'; backend: 'deepfilternet'; model?: 'builtin' | 'local' | undefined; strength?: number | undefined }
 );
 
 const linear = (db: number) => 10 ** (db / 20);
@@ -80,6 +86,24 @@ export function createEffectChain() {
     for (const effect of effects ?? []) {
       if (effect.enabled === false) continue;
       switch (effect.type) {
+        case 'tone':
+          for (const band of effect.bands) {
+            if (band.enabled !== false && band.db !== 0)
+              filters.push(`${eqFilters[band.shape ?? 'bell']}=f=${band.frequency}:width_type=q:w=${band.q ?? 1}:g=${band.db}`);
+          }
+          break;
+        case 'level':
+          if (effect.maxGainDb !== 0) throw new Error('UNSUPPORTED: Level requires a measured clip or stem input.');
+          break;
+        case 'declip':
+          throw new Error('UNSUPPORTED: Declip requires a measured clip or stem input.');
+        case 'denoise':
+          if (effect.strength !== 0) throw new Error('UNSUPPORTED: Denoise requires a clip or voice stem input.');
+          break;
+        case 'echo-reduction':
+        case 'dereverb':
+          if (effect.strength !== 0) throw new Error('Room restoration requires a measured clip input.');
+          break;
         case 'eq':
           filters.push(
             `${eqFilters[effect.shape ?? 'bell']}=f=${effect.frequency}:width_type=q:w=${effect.q ?? 1}:g=${effect.db}`,
