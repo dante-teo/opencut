@@ -1576,6 +1576,17 @@ processing, dialogue tools, speech models and the graphics runtime.
 Dialogue and speech workflows require FFmpeg and ffprobe in addition to
 their local backends and models.
 
+`opencut doctor` shows Bandit v2 checkpoint verification, ELUATE runtime
+availability and overall dialogue separation readiness separately. Use
+`capabilities.dialogueSeparation.status` in compact JSON for the same
+readiness decision. Full JSON retains the model and backend details under
+`ai.dialogue`. Its `ready` flag checks only the checkpoint and runtime.
+
+Run `opencut models inspect --json` to diagnose a missing or incompatible
+runtime or an unverified checkpoint. If the checkpoint is missing, use
+`opencut models install bandit-v2` after approving the download. Neither
+`doctor` nor `models inspect` installs tools or downloads models.
+
 Run `opencut doctor --json` for full diagnostics and graphics schemas.
 `media.ready` checks FFmpeg, ffprobe, the default H.264 and AAC encoders,
 and the bundled Rust media engine. On macOS it also checks that the RSS
@@ -2004,6 +2015,20 @@ opencut separate-dialogue recording.wav --output stems --json
 ```
 
 The command writes `dialogue.wav` and `background.wav` to a new directory.
+On success, `--json` retains the `dialogue` and `background` paths and adds
+`diagnostics` with `sourceMeanVolumeDb`, `dialogueMeanVolumeDb` and
+`levelDifferenceDb` (dialogue minus source). Levels are whole-file RMS in dBFS
+for the normalized model input and the final dialogue WAV. Digital silence,
+unavailable measurements and undefined differences appear as `null`.
+Measured dialogue silence can still trigger a warning. Missing analysis alone
+cannot trigger one.
+
+Check `warnings` for `DIALOGUE_NEAR_SILENT` when an active source yields
+nearly silent dialogue. The warning requires a source mean of at least -40 dB and a dialogue mean of -70 dB or lower. A large drop alone does not trigger it. Review the stem before using it on the timeline.
+Music or environmental sound with little speech can produce this result.
+The warning leaves both files and the successful exit status intact. OpenCut
+never substitutes the original mix for the dialogue stem.
+
 If the ELUATE runtime or multilingual Bandit v2 checkpoint is unavailable,
 the JSON diagnostic on stderr has `error.code` set to `MISSING_DEPENDENCY`.
 Run `opencut models inspect --json` to see which prerequisite needs attention.

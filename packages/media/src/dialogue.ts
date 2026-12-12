@@ -6,6 +6,8 @@ import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { dialoguePython, inspectDialogueModel } from './dialogue-model.js';
 import { probeMedia } from './probe.js';
+import { dialogueLevels } from './dialogue-levels.js';
+import { inspectMixFile } from './mix-inspection.js';
 import {
   quietFfmpeg,
   checkRenderSignal,
@@ -27,6 +29,19 @@ source, directory = sys.argv[1:]
 result = eluate.elute(source, outputs=("speech",), output_dir=directory, checkpoint="multi")
 shutil.copyfile(result.speech, pathlib.Path(directory) / "speech.wav")
 `;
+
+async function meanVolumeDb(path: string, signal?: AbortSignal) {
+  try {
+    const { rmsDbfs } = await inspectMixFile(path, signal);
+    // The analyzer represents measured digital silence as null.
+    return rmsDbfs ?? -Infinity;
+  } catch (error) {
+    checkRenderSignal(signal);
+    if (!(error instanceof MediaError)) throw error;
+    // Optional level analysis must not invalidate technically sound stems.
+    return NaN;
+  }
+}
 
 /** Split a local mix with Bandit v2. The background is the sample-aligned residual. */
 export async function separateDialogue(
@@ -159,6 +174,10 @@ export async function separateDialogue(
           'The separation outputs did not match the expected sample grid.',
         );
     }
+    const levels = dialogueLevels(
+      await meanVolumeDb(input, signal),
+      await meanVolumeDb(dialogue, signal),
+    );
     if (originalStamp !== (await sourceFileStamp(source)))
       throw new MediaError('The source changed while separating dialogue.');
     checkRenderSignal(signal);
@@ -167,6 +186,7 @@ export async function separateDialogue(
     const result = {
       dialogue: join(destination, 'dialogue.wav'),
       background: join(destination, 'background.wav'),
+      ...levels,
     };
     await link(dialogue, result.dialogue);
     linkedDialogue = true;

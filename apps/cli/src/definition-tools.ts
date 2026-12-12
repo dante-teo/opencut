@@ -1,5 +1,4 @@
 import { type MediaMetadata, sameFrameRate } from '@opencut/media';
-import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { CommandOptions } from './commands.js';
 import { UsageError } from './usage.js';
@@ -52,6 +51,7 @@ export async function runDefinitionTool(
         signal,
       );
     } else if (command === 'online search' || command === 'online download') {
+      const { readFile } = await import('node:fs/promises');
       const { OnlineMediaLibrary } = await import('@opencut/core/video');
       const library = new OnlineMediaLibrary();
       const query = JSON.parse(
@@ -105,7 +105,22 @@ export async function runDefinitionTool(
       } else if (command === 'separate-dialogue') {
         if (!output?.trim())
           throw new UsageError('Specify --output <new-directory>.');
-        result = await separateDialogue(file, output, signal);
+        const separation = await separateDialogue(file, output, signal);
+        result = separation;
+        if (!values.json) {
+          const { sourceMeanVolumeDb, dialogueMeanVolumeDb, levelDifferenceDb } =
+            separation.diagnostics;
+          const level = (db: number | null) =>
+            db === null ? 'silent or unavailable' : `${db.toFixed(1)} dB`;
+          const difference =
+            levelDifferenceDb === null ? 'unavailable' : level(levelDifferenceDb);
+          formatted = [
+            `Dialogue: ${separation.dialogue}`,
+            `Background: ${separation.background}`,
+            `Mean levels: source ${level(sourceMeanVolumeDb)}, dialogue ${level(dialogueMeanVolumeDb)}, difference ${difference}`,
+            ...separation.warnings.map(({ message }) => `Warning: ${message}`),
+          ].join('\n');
+        }
       } else {
         const timestamp = values.timestamp ?? '';
         if (

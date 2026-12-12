@@ -220,6 +220,55 @@ function processorCapability(
   );
 }
 
+function audioToolFailure(media: DoctorResult['media']) {
+  const missing = (['ffmpeg', 'ffprobe'] as const).filter(
+    (tool) => media[tool].status !== 'available',
+  );
+  return missing.length
+    ? capability(
+        'unavailable',
+        `Required audio tools unavailable: ${missing.join(', ')}.`,
+        `Install or repair ${missing.join(' and ')} on PATH.`,
+      )
+    : undefined;
+}
+
+function dialogueCapability(
+  dialogue: DoctorResult['ai']['dialogue'],
+  audioUnavailable: ReturnType<typeof audioToolFailure>,
+) {
+  if (dialogue.ready)
+    return (
+      audioUnavailable ??
+      capability(
+        'ready',
+        'ELUATE and the verified Bandit v2 checkpoint are available.',
+      )
+    );
+  const { backend, model } = dialogue;
+  const steps = [];
+  if (audioUnavailable) steps.push(audioUnavailable.nextStep);
+  if (backend.status !== 'available')
+    steps.push(
+      `Set OPENCUT_DIALOGUE_PYTHON to a Python 3.10+ environment with ELUATE ${backend.requiredVersion}, torch and torchaudio.`,
+    );
+  if (model.status === 'missing')
+    steps.push('To download the checkpoint, run opencut models install bandit-v2.');
+  else if (model.status !== 'verified')
+    steps.push('Check the existing checkpoint file and its read permissions.');
+  steps.push('Run opencut models inspect --json for setup details.');
+  return capability(
+    'unavailable',
+    [
+      audioUnavailable?.reason,
+      `ELUATE: ${backend.status}. Bandit v2 checkpoint: ${model.status}.`,
+    ]
+      .filter(Boolean)
+      .join(' '),
+    steps.join(' '),
+  );
+}
+
 async function compactDoctor() {
   const [{ result, encoders }, deepFilter] = await Promise.all([
     probeDoctor(),
@@ -238,16 +287,7 @@ async function compactDoctor() {
     ),
   ]);
   const { media, ai, graphics, system } = result;
-  const missingAudioTools = (['ffmpeg', 'ffprobe'] as const).filter(
-    (tool) => media[tool].status !== 'available',
-  );
-  const audioUnavailable = missingAudioTools.length
-    ? capability(
-        'unavailable',
-        `Required audio tools unavailable: ${missingAudioTools.join(', ')}.`,
-        `Install or repair ${missingAudioTools.join(' and ')} on PATH.`,
-      )
-    : undefined;
+  const audioUnavailable = audioToolFailure(media);
   const encoder = (name: string) =>
     encoders.has(name)
       ? capability('ready', `FFmpeg lists the ${name} encoder.`)
@@ -330,18 +370,7 @@ async function compactDoctor() {
         superResolutionProcessors.fast,
       ),
       temporalDenoise: processor('enhancement', 'temporal-noise-filter'),
-      dialogueSeparation:
-        audioUnavailable ??
-        (dialogue.ready
-          ? capability(
-              'ready',
-              'ELUATE and the verified Bandit v2 checkpoint are available.',
-            )
-          : capability(
-              'unavailable',
-              `ELUATE: ${dialogue.backend.status}. Bandit v2 checkpoint: ${dialogue.model.status}.`,
-              'Run opencut models inspect --json for setup details.',
-            )),
+      dialogueSeparation: dialogueCapability(dialogue, audioUnavailable),
       dialogueEnhancement: audioUnavailable ?? deepFilter,
       transcription:
         audioUnavailable ?? speechModel(speech.asrModel, 'transcription'),
@@ -369,6 +398,8 @@ function formatDoctor({
   ai,
   graphics,
 }: DoctorResult) {
+  const { backend } = ai.dialogue;
+  const separation = dialogueCapability(ai.dialogue, audioToolFailure(media));
   return [
     `OpenCut ${application.version} (${system.os.platform}/${system.architecture.process})`,
     'FFmpeg: ' + media.ffmpeg.status,
@@ -380,6 +411,13 @@ function formatDoctor({
     'Default MP4 export: ' + (media.ready ? 'ready' : media.hint),
     'VideoToolbox: ' + system.videoToolbox.status,
     'Bandit v2 dialogue model: ' + ai.dialogue.model.status,
+    'ELUATE runtime: ' +
+      backend.status +
+      (backend.status === 'version-mismatch'
+        ? ` (found ${backend.version}, required ${backend.requiredVersion})`
+        : ''),
+    'Dialogue separation: ' + separation.status,
+    ...(separation.nextStep ? ['  ' + separation.nextStep] : []),
     'Local speech backend: ' + ai.transcription.status,
     'React graphics: ' +
       graphics.status +
