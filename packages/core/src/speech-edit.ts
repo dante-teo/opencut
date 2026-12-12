@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { locatePhrase, phraseSchema } from './speech-phrase.js';
 import { entityIdSchema } from './project.js';
 import {
   transcriptCue,
@@ -22,7 +23,8 @@ function checked(input: unknown) {
 
 // Never silently discard unaligned speech when extracting a partial cue.
 function alignmentIssue(s: Segment) {
-  if (s.review.length) return s.review.join(' ');
+  if (s.review.length)
+    return s.review.join(' ').trim() || 'Alignment needs review';
   if (!s.words.length) return 'No word timing';
   let offset = 0,
     end = s.start;
@@ -123,22 +125,29 @@ export function transcriptDigest(
   return rows;
 }
 
-const pickSchema = z.strictObject({
+const pickBase = z.strictObject({
   id: entityIdSchema,
   asset: entityIdSchema,
   segment: entityIdSchema,
-  first: z.int().nonnegative(),
-  last: z.int().nonnegative(),
   quote: z.string().optional(),
   before: z.number().nonnegative().default(0.08),
   after: z.number().nonnegative().default(0.12),
 });
-export type SpeechPick = z.input<typeof pickSchema>;
+const indexedPickSchema = pickBase.extend({
+  first: z.int().nonnegative(),
+  last: z.int().nonnegative(),
+});
+const phrasePickSchema = pickBase.extend(phraseSchema.shape);
+const picksSchema = z
+  .array(z.union([indexedPickSchema, phrasePickSchema]))
+  .nonempty();
+export type SpeechPick = z.input<typeof indexedPickSchema>;
+export type PhrasePick = z.input<typeof phrasePickSchema>;
 
 /** One continuous source range per pick, in story order. Times are exact seconds. */
 export function buildSpeechEdit(
   sources: Record<string, unknown>,
-  picks: SpeechPick[],
+  picks: readonly (SpeechPick | PhrasePick)[],
   at: RationalTime = { numerator: 0, denominator: 1 },
 ) {
   const ids = new Set<string>();
@@ -147,8 +156,8 @@ export function buildSpeechEdit(
   const cues: ReturnType<typeof transcriptCue>[] = [];
   const review: { id: string; reason: string; at: RationalTime }[] = [];
   let cursor = at;
-  for (const pick of z.array(pickSchema).nonempty().parse(picks)) {
-    const { id, asset, segment, first, last, quote, before, after } = pick;
+  for (const pick of picksSchema.parse(picks)) {
+    const { id, asset, segment, quote, before, after } = pick;
     if (ids.has(id))
       throw new VideoDefinitionError('Duplicate speech pick ' + id);
     ids.add(id);
@@ -163,6 +172,8 @@ export function buildSpeechEdit(
     if (!s) throw new VideoDefinitionError('Unknown segment ' + segment);
     const problem = alignmentIssue(s);
     if (problem) throw new VideoDefinitionError(id + ': ' + problem);
+    const { first, last } =
+      'phrase' in pick ? locatePhrase(id, s.text, s.words, pick) : pick;
     if (first > last || last >= s.words.length || last - first >= 128)
       throw new VideoDefinitionError(
         id + ': Choose 1–128 consecutive timed words within one segment.',

@@ -719,21 +719,29 @@ Check sound at the joins. Use `muted: true` with separate audio if needed.
 See the [working pattern](EDITING.md#assemble-selected-speech-when-applicable).
 `transcriptDigest(input, { start, end, gap, words })` returns the same rows as
 the CLI. `buildSpeechEdit(sources, picks, at?)` takes a map of asset IDs to
-sidecars and an ordered array of `SpeechPick`. Each pick names a unique
-`id`, `asset`, `segment`, and inclusive zero-based `first` and `last`
-indices within that segment (1–128 consecutive timed words). Provide an
-exact `quote` to reject stale selections. Use the digest text including
+sidecars and an ordered mix of `SpeechPick` and [`PhrasePick`](#semantic-timing).
+Both use a unique pick `id`, an `asset` and a `segment`.
+Both select 1–128 consecutive timed words within that segment. An indexed
+pick uses inclusive zero-based `first` and `last` indices. A phrase pick
+finds the words again when an insertion changes their indices. For either
+kind, provide an exact `quote` to reject stale selections. Use the digest text including
 punctuation. OpenCut trims surrounding whitespace from the selected text
 and keeps word offsets inside the resulting caption. For example, a timed
 span covering `" Hello "` becomes `"Hello"` with `from: 0` and `to: 5`.
-Correct missing, invalid or flagged timings before selecting words.
+`buildSpeechEdit` rejects a segment with missing or invalid word timing
+or any entry in `segment.review`, including an empty string. Use `review: []`
+for verified external alignment. If you only have segment timing,
+`transcriptCues` can still supply whole captions without word precision.
+
 Optional `before` and `after` are
 seconds, defaulting to 0.08 and 0.12. Padding stops at the segment boundary
 or halfway to the next word. The helper leaves the interior untouched.
 
 The optional timeline origin `at` is rational seconds. The result contains
 original-speed `clips`, output `cues` with relative word timings,
-`review` entries for limited padding and the exclusive timeline `end`.
+the exclusive timeline `end` and a `review` list. These output warnings
+identify picks with less lead or tail than requested. The cut succeeded.
+Inspect the join at each warning's `at` time.
 Input seconds resolve to microseconds. Pass `subtitles: { style: {}, cues: cut.cues }`
 for default styling. Omit `subtitles` to keep the clips without captions.
 Use the clips on a matching video or audio track. IDs use `clip-` and `cue-` prefixes. Inspect picture
@@ -746,3 +754,120 @@ External alignments can use the same version 1 transcript shape with
 Word `from` and exclusive `to` are UTF-16 indices in segment text. All
 start and end values are source seconds, including word times. These pure
 helpers read no media. Verify the fingerprint against the asset before reuse.
+
+## Semantic timing
+
+Select speech once, then use its output timing anywhere a definition expects
+a position. The [coffee demo](../examples/video/coffee.video.ts) uses synthetic
+alignment and generated test media. The sound is a test signal. Follow the
+[checkout setup](VIDEO_DEFINITIONS.md#checkout-examples), then compare the
+default take with the [revised take](../examples/video/coffee.params.json).
+
+```sh
+node apps/cli/dist/index.js inspect examples/video/coffee.video.ts --json
+node apps/cli/dist/index.js inspect examples/video/coffee.video.ts --params examples/video/coffee.params.json --json
+```
+
+The revised take adds “Now” before the selection and slows the delivery.
+The cut starts on “watch” with zero padding. Subtract its source time from
+the source time of “pour” to get the word's position in the edit.
+
+| Take     | “watch” in source | “pour” in source | “pour” in edit | Frames at 24 fps, end exclusive |
+| -------- | ----------------- | ---------------- | -------------- | ------------------------------- |
+| Original | 0.50 s            | 1.25 s           | 0.75 s         | [18, 36)                        |
+| Revised  | 1.00 s            | 2.75 s           | 1.75 s         | [42, 66)                        |
+
+Check the `check` marker's frame in each inspection. The caption, badge,
+sound effect, B-roll and four-frame fade start together. The B-roll still
+uses source frame 12. The following snippet applies the same timing choices
+to a reviewed `take.json` with a segment named `demo`.
+
+```ts
+import { buildSpeechEdit, createTiming } from '@opencut/sdk';
+import take from './take.json' with { type: 'json' };
+
+const cut = buildSpeechEdit({ camera: take }, [
+  {
+    id: 'demo',
+    asset: 'camera',
+    segment: 'demo',
+    phrase: 'watch the pour',
+    before: 0,
+    after: 0,
+  },
+]);
+const t = createTiming({ frameRate: 24, cues: cut.cues });
+const word = t.speech('cue-demo', { phrase: 'pour' });
+const detail = t.during(word, { snap: true });
+const caption = { id: 'keyword', ...word };
+const insert = {
+  id: 'macro',
+  asset: 'closeup',
+  muted: true,
+  ...detail.media(12),
+};
+const label = { text: { content: 'Slow pour' }, ...detail.still };
+const sound = { asset: 'tick', at: word.start, sourceOut: 4 };
+```
+
+### Match rules
+
+- A `PhrasePick` replaces the index pair with a `SpeechPhrase` query.
+  Both source picks and cue queries require exact, case-sensitive whole timed
+  tokens within one segment or cue. Outer whitespace is trimmed. Keep spaces
+  and punctuation between tokens exactly as written. Use the final token's
+  actual timed boundary. A trailing period outside it belongs to the extracted
+  caption and optional `quote` guard, outside the phrase query.
+- Missing, changed or ambiguous matches fail. For a deliberate second match
+  use `{ phrase: 'go', repeat: { occurrence: 2, count: 3 } }`. The occurrence
+  is one-based. Overlapping matches count. In “go go go”, the second
+  “go go” starts at the middle word. A changed total fails.
+  A swap of identical words with the same
+  count is indistinguishable by ordinal. Prefer a longer unique phrase or a
+  dedicated segment when identity matters. Never fall back to the first hit.
+- `speech(id)` returns the whole cue's `{ start, end, text }`, even without
+  words. `speech(id, query)` requires valid, complete word alignment and
+  returns that shape for the match. It converts cue-local word times to
+  timeline seconds. Use cues from narration, transcript conversion or the
+  final placed sequence. Duplicate IDs and unknown references fail.
+
+### Place and inspect
+
+`createTiming({ frameRate, cues?, markers? })` uses the canvas rate. Numeric
+positions mean frames. Fractions such as `{ numerator: 1, denominator: 2 }`
+mean exact seconds. Resolve again on each build with current inputs.
+
+| Method                                          | Decision                                                                                                                                                                    |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `marker(id)`                                    | Use an existing timeline marker's frame as exact time.                                                                                                                      |
+| `sourceEvent(clip, point)`                      | Map an observed source point through an authored clip's `at`, optional `sourceIn`, required exclusive `sourceOut` and constant speed. Trimmed events fail.                  |
+| `offset(point, frames)`                         | Shift by signed whole frames. Negative resulting time fails.                                                                                                                |
+| `frame(point)`                                  | First frame at or after the point, including at fractional frame rates.                                                                                                     |
+| `during({ start, end }, { lead, tail, snap }?)` | Extend either edge by signed frames, default zero. Negative values trim. Optional `snap: true` rounds both adjusted boundaries up to frames. Empty or reversed ranges fail. |
+
+A window exposes exact `start` and exclusive `end`. Spread `.still` for text,
+images or SVG. Spread `.media(sourceIn = 0, speed?)` for timed clips including
+audio and video. It calculates the required source out point at the chosen
+speed. The compiler checks available media. Use snapped boundaries for
+frame-based graphics and transitions. Attach ordinary transitions to stable
+clip IDs. For a dissolve, end one window and begin the next at the same
+snapped point on one track and leave enough source handles.
+
+Suppose you see the cup lift at 1.75 seconds in the original recording.
+At 24 fps that is source frame 42. The original cut starts at source frame
+12, so the lift lands at timeline frame 30. Hold a graphic from “pour” to
+that lift with the following code.
+
+```ts
+const lift = t.sourceEvent(cut.clips[0]!, 42);
+const hold = t.during({ start: word.start, end: lift });
+```
+
+On the revised take, source frame 42 comes before “pour”. The window fails
+because its end precedes its start. Remeasure the action on replacement
+footage. These helpers do no recognition or I/O.
+Verify sidecar fingerprints and refresh alignment before recompiling.
+Inspect `compileVideo(...)`'s resolved `project.clips`, `subtitles`, `markers`
+and `transitions`. The timeline stores ordinary decisions. The TypeScript
+definition retains the relationships. Use functions, `defineVideo` parameters
+and `placeSequence` scopes to reuse them across variants.

@@ -58,11 +58,13 @@ export async function inspectMediaWindow(
   output: string | undefined,
   signal: AbortSignal,
 ) {
+  const length = end - start;
+  const tolerance = 1e-9;
   if (!(
     Number.isFinite(start) &&
     start >= 0 &&
-    end - start >= 0.1 - 1e-9 &&
-    end - start <= 30 &&
+    length >= 0.1 - tolerance &&
+    length <= 30 + tolerance &&
     Number.isInteger(count) &&
     count >= 1 &&
     count <= 12
@@ -77,7 +79,6 @@ export async function inspectMediaWindow(
     (duration !== null && end > duration + 0.000001)
   )
     throw new MediaError('Select a window inside the media.');
-  const length = end - start;
   const args = [
     ...quietFfmpeg,
     '-protocol_whitelist',

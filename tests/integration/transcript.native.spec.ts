@@ -5,7 +5,8 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runTool } from '../../scripts/fixture-lib.js';
-import { fixtureDirectory } from '../fixture-paths.js';
+import { inspectMediaWindow } from '../../packages/media/dist/index.js';
+import { fixtureDirectory, testDirectory } from '../fixture-paths.js';
 
 const cli = (directory: string, extension: string) =>
   fileURLToPath(
@@ -161,3 +162,23 @@ if (argument === 'status') {
     }
   },
 );
+
+test('media windows accept exactly 30 seconds at fractional offsets', async (t) => {
+  await mkdir(fixtureDirectory, { recursive: true });
+  const directory = await testDirectory(t, 'window-boundary-');
+  const file = join(directory, 'silence.wav');
+  runTool('ffmpeg', [
+    '-v',
+    'error',
+    '-n',
+    '-f',
+    'lavfi',
+    '-i',
+    'anullsrc=r=16000:cl=mono:d=33',
+    file,
+  ]);
+  const inspect = (end: number) =>
+    inspectMediaWindow(file, 2.02, end, 1, undefined, t.signal);
+  assert.equal((await inspect(32.02)).bins[0]?.samples, 480000);
+  await assert.rejects(inspect(32.020001), /0.1–30 second window/);
+});

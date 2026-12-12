@@ -148,4 +148,7 @@ export {
   buildSpeechEdit,
   transcriptDigest,
   type SpeechPick,
+  type PhrasePick,
 } from './speech-edit.js';
+export type { SpeechPhrase } from './speech-phrase.js';
+export { createTiming } from './semantic-timing.js';

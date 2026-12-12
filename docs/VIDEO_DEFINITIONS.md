@@ -10,6 +10,8 @@ With the installed CLI, start with the [opening card](../examples/video/opening-
 and see [how to inspect, preview and render it](#inspect-preview-and-render).
 The opening card needs no input media.
 
+For dialogue-driven edits, see [semantic timing](SDK.md#semantic-timing) and the [revisable coffee demo](../examples/video/coffee.video.ts).
+
 ### Checkout examples
 
 The [showcase](../examples/video/showcase.video.ts) renders a 20-second

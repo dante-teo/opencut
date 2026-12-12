@@ -113,6 +113,7 @@ export default defineVideo({
 - [用 Agent 剪一条竖屏短片](https://dante-teo.github.io/opencut/agent-edit/) 提供合成原片、TypeScript 时间线、字幕和可下载的 MP4 成品。
 - [片头卡片](../examples/video/opening-card.video.ts)将动画标题与中文字幕叠在一起，无需准备素材。
 - [综合示例](../examples/video/showcase.video.ts)使用仓库生成的测试素材，把画面、音频和字幕剪到一起。参见[示例准备步骤](VIDEO_DEFINITIONS.md#run-the-example)。
+- [咖啡演示](../examples/video/coffee.video.ts)模拟重录后语速变慢的情况。说到“pour”时，字幕、特写、标签、音效和淡入效果会一起跟着移动。[对比两个版本](SDK.md#semantic-timing) · [设计思路与源码对比](SEMANTIC_AUTHORING.md)
 - [批量短视频](../examples/video/short-batch.video.ts)根据[版本清单](../examples/video/short-batch.variants.json)，从同一份剪辑生成多种宽高比的视频。
 - [动态图形示例集](../examples/motion/README.md)包含可参数化的作品，以及使用 Lottie 和 Three.js 的示例。
 

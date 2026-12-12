@@ -163,6 +163,23 @@ describe('speech selects', () => {
       /Duplicate/,
     );
   });
+  it('keeps a blank review flag from authorizing an incomplete alignment', () => {
+    const input = fixture();
+    Object.assign(input.segments[0]!, {
+      text: 'yes no',
+      words: [{ from: 0, to: 3, start: 10, end: 11 }],
+      review: [''],
+    });
+    expect(transcriptDigest(input, { words: true })).toMatchObject([
+      { text: 'yes no', review: 'Alignment needs review' },
+    ]);
+    expect(() =>
+      buildSpeechEdit({ a: input }, [
+        { id: 'answer', asset: 'a', segment: 'line', first: 0, last: 0 },
+      ]),
+    ).toThrow(/Alignment needs review/);
+  });
+
   it('shows ambiguous text intact and refuses precise cuts', () => {
     for (const change of [
       { review: ['uncertain'] },

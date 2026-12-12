@@ -47,6 +47,7 @@ to review specific points in the edit.
 - [Transcribe media and align corrected captions](CLI.md#local-transcription-and-corrected-timing)
 - [Build recovery and portable projects](CLI.md#build-recovery)
 - [TypeScript SDK](SDK.md)
+- [Time captions, cutaways and sound effects to a spoken phrase or source event](SDK.md#semantic-timing)
 - [Place reusable sequences](SDK.md#place-a-reusable-sequence) and [change speed over time](SDK.md#source-time-maps-and-ramps)
 - [Apply effects to a group of tracks](AUDIO_MIX.md#shared-track-effects)
 - [Merge two edits of a definition](CLI.md#merge-timeline-definitions)

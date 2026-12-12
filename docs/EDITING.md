@@ -61,4 +61,20 @@ opencut render edit.video.ts --output draft.mp4
 
 Picks play in array order at original speed. One pick keeps all intervening audio. Use separate picks to shorten a gap. Check `cut.review` for constrained padding and inspect those output times first. Widen the selection or use a manual continuous range if the ASR window divides a word or a gesture. Use `cut.cues` only when captions belong. Break long captions by meaning, avoid flashes, preserve names and punctuation, and check readability over the busiest shot. When only caption grouping changes, keep picture and sound continuous.
 
+When revising dialogue, replace `first` and `last` with `phrase: 'we ship Friday'` to follow those aligned words if earlier words move. Keep the quote guard. To place a cutaway, import `createTiming` and use the output cue clock.
+
+```ts
+const time = createTiming({ frameRate: 25, cues: cut.cues });
+const date = time.speech('cue-answer', { phrase: 'Friday' });
+const insert = time.during(date, { tail: 5, snap: true });
+const broll = {
+  id: 'calendar',
+  asset: 'calendar',
+  muted: true,
+  ...insert.media(),
+};
+```
+
+Check the source fingerprint again after replacing footage. Refresh alignment, resolve ambiguous matches explicitly, then inspect the moved insert and its neighbors. See [semantic timing](SDK.md#semantic-timing) for repeated phrases and source events.
+
 Set levels around the main sound. Listen across joins for clipped consonants, clicks and ambience jumps. Use short fades in clear air, gain keys or room tone as needed. Move music away from speech and leave space for a natural payoff. Grade adjacent shots against each other. Check skin and highlights. For rendered review load `opencut skills show --reference references/review.md`.

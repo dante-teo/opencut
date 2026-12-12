@@ -1643,7 +1643,10 @@ opencut media window take.mov --start 3.2 --end 5 --output edge.png --compact
 opencut media window final.mp4 --start 4 --end 5 --min-rms-dbfs=-40 --json
 ```
 
-Select 0.1–30 seconds on the first picture clock (first sample for audio only).
+Choose a duration from 0.1 through 30 seconds, inclusive. Measure both
+endpoints from the first picture frame or, for audio alone, the first sample.
+For example, `--start 2.02 --end 32.02` selects exactly 30 seconds. The
+source must cover the entire interval.
 `--count` selects 1–12 equal bins, default 8. The optional new PNG shows
 one thumbnail per bin and a peak envelope below when sound exists. Samples
 are approximate. Use contact sheets for exact frame boundaries. The command
@@ -1681,8 +1684,13 @@ in full. Word indices stay relative to the original segment, even with
 Match by file, segment and word index before combining selections.
 
 A row marked `!` (the JSON `review` field) shows the whole uncertain
-segment. Check the recording and correct the timing before selecting
-individual words. See the [editing guide](EDITING.md) for a worked cut.
+segment, even with `--words`. A nonempty sidecar `review` array flags the
+segment even if its only entry is blank. In that case the digest displays
+`Alignment needs review`. Check the recording, correct the alignment and
+run the digest again before making a word or phrase cut.
+
+See the [first-cut example](EDITING.md#assemble-selected-speech-when-applicable)
+and [how to keep a cutaway in sync after a retake](SDK.md#semantic-timing).
 
 ### Dialogue separation
 
