@@ -1,4 +1,6 @@
-export function shot(t: number) {
+type Point3 = [number, number, number];
+
+export function shot(t: number): { eye: Point3; look: Point3 } {
   if (t < 2.25)
     return {
       eye: [2.94 + 0.48 * t, 0.94 + 0.26 * t, 2.81 + 0.72 * t],

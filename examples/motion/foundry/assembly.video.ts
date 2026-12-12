@@ -1,7 +1,7 @@
 import { defineVideo } from '@opencut/sdk';
 import { shot } from './camera.ts';
 const durationFrames = 216;
-function axis(key: 'eye' | 'look', i: number) {
+function axis(key: 'eye' | 'look', i: 0 | 1 | 2) {
   return {
     keys: Array.from({ length: durationFrames }, (_, at) => ({
       at,
