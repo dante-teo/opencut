@@ -1,4 +1,5 @@
-import { roomEchoes, timeDifferenceNumerator } from '@opencut/shared';
+import { createEffectChain, type AudioEffect } from './audio-effects.js';
+import { activeAudioChainKey, timeDifferenceNumerator } from '@opencut/shared';
 import type {
   AudioRole,
   MixGainPoint,
@@ -18,13 +19,6 @@ export interface RenderAudioFade {
   from: number;
   to: number;
 }
-
-type AudioEffect =
-  | { type: 'eq'; frequency: number; db: number }
-  | { type: 'compressor'; threshold: number; ratio: number }
-  | { type: 'limiter'; ceiling: number }
-  | { type: 'de-esser'; amount: number }
-  | { type: 'reverb'; mix: number };
 
 export interface AudioRenderClip {
   trackId?: string;
@@ -223,8 +217,8 @@ export function groupAudioRuns(
       clip.audioBus?.id === previous.audioBus?.id &&
       clip.channelMode === previous.channelMode &&
       clip.musicGainDb === previous.musicGainDb &&
-      JSON.stringify(clip.effects ?? []) ===
-        JSON.stringify(previous.effects ?? []) &&
+      activeAudioChainKey(clip.effects) ===
+        activeAudioChainKey(previous.effects) &&
       timeDifferenceNumerator(
         previous.retiming.timelineEnd,
         clip.retiming.timelineStart,
@@ -311,41 +305,7 @@ export async function buildAudioGraph(
       throw new MediaError('Inconsistent audio bus routing.');
     group.labels.push(label);
   };
-  const effectChain = (effects: AudioRenderClip['effects'], count: number) => {
-    const filters: string[] = [];
-    const linear = (db: number) => 10 ** (db / 20);
-    for (const effect of effects ?? []) {
-      switch (effect.type) {
-        case 'eq':
-          filters.push(
-            `equalizer=f=${effect.frequency}:width_type=q:w=1:g=${effect.db}`,
-          );
-          break;
-        case 'compressor':
-          filters.push(
-            `acompressor=threshold=${linear(effect.threshold)}:ratio=${effect.ratio}:attack=5:release=100`,
-          );
-          break;
-        case 'limiter':
-          filters.push(
-            `alimiter=limit=${linear(effect.ceiling)}:level=0:latency=1`,
-          );
-          break;
-        case 'de-esser':
-          if (effect.amount)
-            filters.push(`deesser=i=${effect.amount}:m=0.5:f=0.5`);
-          break;
-        case 'reverb':
-          if (effect.mix)
-            filters.push(
-              `aecho=1:1:${roomEchoes.map((echo) => echo.seconds * 1000).join('|')}:${roomEchoes.map((echo) => echo.gain * effect.mix).join('|')}`,
-              `atrim=end_sample=${count}`,
-            );
-          break;
-      }
-    }
-    return filters.length ? filters.join(',') + ',' : '';
-  };
+  const effectChain = createEffectChain();
   const envelope = (clip: AudioRenderClip, pre = 0) => {
     const { timelineStart, timelineEnd, attack, release, gainSamples } =
       windows(clip);

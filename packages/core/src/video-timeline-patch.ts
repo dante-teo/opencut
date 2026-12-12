@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { audioSourceDuration, videoSourceDuration } from '@opencut/media';
 import type { MediaMetadata } from '@opencut/media';
 import { nativeKernels } from '@opencut/media/native-kernels';
+import { audioEffectsSchema } from './audio.js';
 import { clipTimelineEnd, exceedsSourceDuration } from './clip-timing.js';
 import { entityIdSchema, type Project } from './project.js';
 import { subtitleCueInputSchema } from './subtitles.js';
@@ -33,6 +34,16 @@ const dialogueSource = z.strictObject({
   sourceIn: z.union([frame, timeSchema]).default(0),
 });
 const operation = z.discriminatedUnion('operation', [
+  z.strictObject({
+    operation: z.literal('audio-effects'),
+    id: entityIdSchema,
+    effects: audioEffectsSchema,
+  }),
+  z.strictObject({
+    operation: z.literal('bus-effects'),
+    id: entityIdSchema,
+    effects: audioEffectsSchema.min(1),
+  }),
   z.strictObject({
     operation: z.literal('insert-dialogue'),
     id: entityIdSchema,
@@ -312,9 +323,16 @@ function patchReport(
           item.endFrame >= Math.min(before.startFrame, after.startFrame),
       ),
   );
-  const changedFrames = affected
-    .flatMap(({ before, after }) => [before, after])
-    .filter((range) => range !== null);
+  // Bus tails and automatic mastering can propagate far beyond the edited clip.
+  const changesMix = steps.some(
+    ({ operation }) =>
+      operation === 'audio-effects' || operation === 'bus-effects',
+  );
+  const changedFrames = changesMix
+    ? [{ startFrame: 0, endFrame: Math.max(beforeFrames, afterFrames) }]
+    : affected
+        .flatMap(({ before, after }) => [before, after])
+        .filter((range) => range !== null);
   return {
     ok: true,
     frameRate: rate,
@@ -410,6 +428,19 @@ export async function patchVideoTimeline(
   for (const operation of edit.operations) {
     signal?.throwIfAborted();
     const { id } = operation;
+    if (operation.operation === 'bus-effects') {
+      let found = false;
+      for (const track of definition.tracks) {
+        if (!('audioBus' in track) || track.audioBus?.id !== id) continue;
+        found = true;
+        track.audioBus.effects = operation.effects;
+        for (const item of track.clips) touched.add(item.id!);
+      }
+      if (!found) throw new VideoDefinitionError(`Unknown audio bus '${id}'.`);
+      const range = { startFrame: 0, endFrame: video.frameCount };
+      steps.push({ ...operation, before: range, after: range });
+      continue;
+    }
     touched.add(id);
     if (operation.operation === 'insert-dialogue') {
       const { at, duration, audio, picture, caption } = operation;
@@ -575,6 +606,15 @@ export async function patchVideoTimeline(
     }
     const asset =
       clip.assetId === undefined ? undefined : assets.get(clip.assetId);
+    if (operation.operation === 'audio-effects') {
+      if (!asset?.mediaTypes.includes('audio'))
+        throw new VideoDefinitionError(
+          `Clip '${id}' requires a source with audio.`,
+        );
+      item.effects = clip.effects = operation.effects;
+      steps.push({ ...operation, before, after: before });
+      continue;
+    }
     if (operation.operation === 'graphic') {
       if (asset?.metadata?.kind !== 'graphic')
         throw new VideoDefinitionError(

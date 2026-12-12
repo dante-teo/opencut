@@ -4,6 +4,7 @@ import { Console } from 'node:console';
 import { withExportProgress, type RenderProgress } from '@opencut/media';
 import {
   analyzeVideoMix,
+  inspectVideoMix,
   beautyReports,
   checkDeliveryReportDestination,
   compileVideo,
@@ -33,6 +34,7 @@ type VideoCommand =
   | 'inspect'
   | 'render'
   | 'render plan'
+  | 'mix inspect'
   | 'mix analyze'
   | 'recipes inspect'
   | 'recipes validate';
@@ -86,6 +88,7 @@ export function runVideoCommand(
   const controls =
     command === 'render' ||
     command === 'render plan' ||
+    command === 'mix inspect' ||
     command === 'mix analyze'
       ? parseRenderControls(values)
       : {};
@@ -233,8 +236,10 @@ async function executeVideoCommand(
     }
     const video = await loadVideo(file, compileOptions);
     const beauty = beautyReports(video.recipes);
-    if (command === 'mix analyze') {
-      const report = await analyzeVideoMix(video, {
+    if (command === 'mix analyze' || command === 'mix inspect') {
+      const measure =
+        command === 'mix inspect' ? inspectVideoMix : analyzeVideoMix;
+      const report = await measure(video, {
         ...controls,
         ...mixControls,
         signal,

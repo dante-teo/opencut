@@ -169,6 +169,7 @@ async function executeCommand(
     case 'recipes validate':
     case 'validate':
     case 'inspect':
+    case 'mix inspect':
     case 'mix analyze':
     case 'render plan':
     case 'render': {

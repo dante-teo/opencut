@@ -3,35 +3,67 @@ import { z } from 'zod';
 import { compareTimes, compareValidatedTimes, timeSchema } from './time.js';
 import type { RationalTime } from './time.js';
 
-const gain = z.number().finite().min(0).max(1);
+const enabled = z.boolean().optional();
+const unit = z.number().finite().min(0).max(1);
 export const audioEffectSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('eq'),
-    frequency: z.number().min(40).max(16000),
+    enabled,
+    frequency: z.number().min(20).max(20000),
     db: z.number().min(-18).max(18),
+    q: z.number().min(0.1).max(30).optional(),
+    shape: z.enum(['bell', 'low-shelf', 'high-shelf']).optional(),
   }),
   z.strictObject({
     type: z.literal('compressor'),
+    enabled,
     threshold: z.number().min(-50).max(-1),
     ratio: z.number().min(1).max(20),
+    attackMs: z.number().min(0.01).max(2000).optional(),
+    releaseMs: z.number().min(0.01).max(9000).optional(),
+    makeupDb: z.number().min(0).max(24).optional(),
+    detection: z.enum(['peak', 'rms']).optional(),
   }),
   z.strictObject({
     type: z.literal('limiter'),
+    enabled,
     ceiling: z.number().min(-20).max(-1),
+    attackMs: z.number().min(0.1).max(80).optional(),
+    releaseMs: z.number().min(1).max(8000).optional(),
   }),
   z.strictObject({
     type: z.literal('de-esser'),
-    amount: z.number().min(0).max(1),
+    enabled,
+    amount: unit,
+    frequency: unit.optional(),
+    maximum: unit.optional(),
+  }),
+  z.strictObject({
+    type: z.literal('noise-reduction'),
+    enabled,
+    reductionDb: z.number().min(0.01).max(40),
+    floorDb: z.number().min(-80).max(-20).optional(),
+    adaptive: z.boolean().optional(),
+  }),
+  z.strictObject({
+    type: z.literal('delay'),
+    enabled,
+    timeMs: z.number().int().min(1).max(2000),
+    mix: unit,
+    repeats: z.number().int().min(1).max(5).optional(),
+    feedback: unit.optional(),
   }),
   z.strictObject({
     type: z.literal('reverb'),
+    enabled,
     mix: z.number().min(0).max(0.5),
+    decayMs: z.number().int().min(100).max(4000).optional(),
   }),
 ]);
 export type AudioEffect = z.infer<typeof audioEffectSchema>;
 export const audioEffectsSchema = z.array(audioEffectSchema).max(12);
 export const trackAudioShape = {
-  volume: gain.optional(),
+  volume: unit.optional(),
   muted: z.boolean().optional(),
 };
 const fadeSchema = z.strictObject({
@@ -39,8 +71,8 @@ const fadeSchema = z.strictObject({
     (value) => value.numerator > 0,
     'Fade duration must be positive.',
   ),
-  from: gain.optional(),
-  to: gain.optional(),
+  from: unit.optional(),
+  to: unit.optional(),
 });
 export const clipAudioShape = {
   ...trackAudioShape,
@@ -48,7 +80,7 @@ export const clipAudioShape = {
   fadeOut: fadeSchema.optional(),
   effects: audioEffectsSchema.optional(),
   gainKeys: z
-    .array(z.strictObject({ time: timeSchema, value: gain }))
+    .array(z.strictObject({ time: timeSchema, value: unit }))
     .min(1)
     .max(128)
     .refine(

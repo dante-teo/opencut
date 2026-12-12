@@ -133,3 +133,40 @@ describe('T35 audio envelope', () => {
     ).toBeCloseTo(d / (d + 2), 15);
   });
 });
+
+describe('studio effects', () => {
+  it('exposes clip and bus order to timeline inspection and rendering', () => {
+    const project = example();
+    const effects = [
+      { type: 'delay' as const, timeMs: 120, mix: 0.3, enabled: false },
+      { type: 'eq' as const, frequency: 50, q: 1.25, db: -3 },
+    ];
+    const audioBus = {
+      id: 'room',
+      effects: [{ type: 'reverb' as const, mix: 0.2, decayMs: 700 }],
+    };
+    project.tracks[0]!.audioBus = audioBus;
+    project.clips[0]!.effects = effects;
+    expect(evaluateTimelineFrame(project, 6).audioClips[0]).toMatchObject({
+      effects,
+      audioBus,
+    });
+    expect(planProjectRender(project).audioClips[0]).toMatchObject({
+      effects,
+      audioBus,
+    });
+  });
+  it.each([
+    { type: 'delay', timeMs: 0, mix: 0.5 },
+    { type: 'eq', frequency: 500, q: 0, db: 1 },
+    { type: 'noise-reduction', reductionDb: 5, floorDb: -100 },
+    { type: 'compressor', threshold: -20, ratio: 3, attackMs: -1 },
+    { type: 'limiter', ceiling: -2, enabled: 'false' },
+    { type: 'reverb', decayMs: 99999, mix: 0.1 },
+    { type: 'de-esser', amount: 0.3, frequency: 5000 },
+  ])('rejects invalid controls on $type', (effect) => {
+    const project = example();
+    Object.assign(project.clips[0]!, { effects: [effect] });
+    expect(() => planProjectRender(project)).toThrow();
+  });
+});

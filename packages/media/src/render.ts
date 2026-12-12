@@ -1,3 +1,4 @@
+import { inspectMixFile } from './mix-inspection.js';
 import { estimates } from './export-estimate.js';
 import {
   errorMessage,
@@ -2219,6 +2220,24 @@ export async function preflightTimelineAudio(
     comparison,
     approvedBytes: Number(info.size),
   };
+}
+
+export async function inspectTimelineAudio(options: VideoTimelineOptions) {
+  validateRenderOptions(options);
+  return withRenderScratch(options, '.opencut-inspect-', async ({ open }) => {
+    const { frameCount, frameRate } = options;
+    const path = await renderTimelineAudioReference(
+      options,
+      {
+        startFrame: 0,
+        endFrame: frameCount,
+        outputFrameCount: frameCount,
+        outputFrameRate: frameRate,
+      },
+      open,
+    );
+    return inspectMixFile(path, options.signal);
+  });
 }
 
 /** Analyze and verify a mix without composing or encoding picture. */

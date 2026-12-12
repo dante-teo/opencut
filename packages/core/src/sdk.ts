@@ -77,7 +77,8 @@ export {
 export * from './video-package.js';
 
 export type { VideoPackageManifest } from './video-package-format.js';
-export { analyzeVideoMix } from './video-audio-mix.js';
+export type { AudioEffect } from './audio.js';
+export { analyzeVideoMix, inspectVideoMix } from './video-audio-mix.js';
 export type { AudioMixAnalysisOptions } from './video-audio-mix.js';
 export type {
   AudioRole,

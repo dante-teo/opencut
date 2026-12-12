@@ -45,12 +45,13 @@ directory and load just the guide it needs. These commands work offline.
 ```sh
 opencut skills show
 opencut skills show --reference references/editing.md
+opencut skills show --reference references/audio.md
 opencut skills show --reference references/motion.md
 opencut skills show --reference references/review.md
 ```
 
-Use [editing](EDITING.md) when choosing footage and [review](REVIEW.md)
-when checking a render. For animation, start with [motion direction](MOTION.md).
+Use [editing](EDITING.md) when choosing footage, [audio](AUDIO_MIX.md)
+when mixing tracks and [review](REVIEW.md) when checking a render. For animation, start with [motion direction](MOTION.md).
 Load `references/recipes.md` for editable examples or `references/graphics.md`
 for renderer requirements and supported APIs. For full command syntax, request
 `references/cli.md`.

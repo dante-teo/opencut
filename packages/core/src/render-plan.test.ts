@@ -118,6 +118,26 @@ describe('pure project render planning', () => {
     },
   );
 
+  it('ignores bypass settings but splits runs for different active effects', () => {
+    const split = clip(example(), 'a', 0, 0, 15);
+    clip(split, 'b', 15, 15, 30);
+    const eq = { type: 'eq' as const, frequency: 1000, db: 3, enabled: false };
+    split.clips[0]!.effects = [eq];
+    const plan = () => planProjectRender(split).audioClips;
+    expect(plan()[0]!.retiming).toBeUndefined();
+    expect(plan()[0]!.effects).toEqual([eq]);
+    const compressor = {
+      type: 'compressor' as const,
+      threshold: -25,
+      ratio: 3,
+    };
+    split.clips[0]!.effects.push(compressor);
+    split.clips[1]!.effects = [{ ...compressor, enabled: true }];
+    expect(plan().map((clip) => clip.tempoRunId)).toEqual(['a', 'a']);
+    eq.enabled = true;
+    expect(plan().map((clip) => clip.tempoRunId)).toEqual(['a', 'b']);
+  });
+
   it('shares a tempo run only when adjacent media pieces keep the same mapping', () => {
     const split = clip(example(), 'a', 0, 15, 17);
     clip(split, 'b', 8, 17, 45);

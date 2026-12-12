@@ -33,6 +33,7 @@ export {
   renderVideoTimeline,
   renderTimelineFrame,
   preflightTimelineAudio,
+  inspectTimelineAudio,
   analyzeTimelineAudioMix,
   validateVideoTimeline,
   checkRenderEncoders,

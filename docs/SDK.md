@@ -64,6 +64,8 @@ See [encoder selection](CLI.md#encoder-selection-and-render-progress).
 
 ## Build narration and captions together
 
+Use `AudioEffect[]` from `@opencut/sdk` for [clip and bus chains](AUDIO_MIX.md#effect-chains). Call `await inspectVideoMix(await compileVideo(file))` to meter decoded delivery audio. Use `analyzeVideoMix` for generated dialogue and music automation when Professional Dialogue Mix is enabled.
+
 Use `buildNarration` inside a definition to create assets, audio clips, and
 subtitle cues from the same segments.
 

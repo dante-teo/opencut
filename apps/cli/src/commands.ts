@@ -157,6 +157,10 @@ const commands = {
   'timeline patch': command(
     `${definition} --edit <changes.json> (--dry-run | --output <new.video.ts>) ${params}`,
   ),
+  'mix inspect': command(
+    `${definition} [--audio-bitrate <kbps>] [--audio-rate <44100|48000>] [--audio-channels <1|2>] ${mixUsage} ${params}`,
+    processingOptions,
+  ),
   'mix analyze': command(`${definition} ${mixUsage} ${params}`, [
     'audio-bitrate',
     'audio-rate',
@@ -409,7 +413,7 @@ export function printHelp(positionals: string[], json: boolean | undefined) {
     ...section(
       ['skills', 'skills show'].includes(scope),
       '  Print the bundled video-editor skill. Use --reference with a bundled guide path.',
-      '  Guides in references/: editing.md, motion.md, recipes.md, graphics.md, review.md, cli.md, sdk.md, workflow.md, video-definitions.md, beauty.md.',
+      '  Guides in references/: editing.md, audio.md, motion.md, recipes.md, graphics.md, review.md, cli.md, sdk.md, workflow.md, video-definitions.md, beauty.md.',
     ),
   ].join('\n');
   console.log(json ? formatJson({ commands: selected, help }) : help);

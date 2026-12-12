@@ -226,13 +226,16 @@ export function planValidatedProjectRender(
     const freezeFrame = freezes.get(clip.assetId);
     if (clip.kind === 'graphic') previousMedia = undefined;
     if (!freezeFrame && clip.kind !== 'graphic') {
+      const hasActiveEffects = clip.effects?.some(
+        (effect) => effect.enabled !== false,
+      );
       if (
         !previousMedia ||
         !continuesMediaRun(previousMedia, clip) ||
         previousMedia.detachedAudio !== clip.detachedAudio
       )
         tempoRunId =
-          speed.numerator === speed.denominator && !clip.effects?.length
+          speed.numerator === speed.denominator && !hasActiveEffects
             ? undefined
             : clip.id;
       previousMedia = clip;
@@ -250,7 +253,7 @@ export function planValidatedProjectRender(
         timelineStartFrame: start,
         sourceStartFrame: sourceStart,
         frameCount: count,
-        ...((retimed || clip.effects?.length) && { retiming: mapping }),
+        ...((retimed || hasActiveEffects) && { retiming: mapping }),
         ...(tempoRunId && { tempoRunId }),
         volume: clip.volume * (clip.trackVolume ?? 1),
         muted: clip.muted || (track?.muted ?? false),

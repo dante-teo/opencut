@@ -254,7 +254,7 @@ opacity scales alpha. Transitions weight the fitted layers before they
 composite over lower tracks and clip to the canvas. The audio renderer maps and retimes each source, applies its
 `effects` array in order, then applies the clip envelope and clip/track
 gain before mixing and limiting the result. The effect types are
-`eq`, `compressor`, `limiter`, `de-esser` and `reverb`. See the [CLI reference](CLI.md) for export controls.
+`eq`, `compressor`, `limiter`, `de-esser`, `noise-reduction`, `reverb` and `delay`. See [effect controls, routing and analysis](AUDIO_MIX.md#effect-chains). See the [CLI reference](CLI.md) for export controls.
 
 Clips on the same track can touch at exclusive boundaries. A declared
 canvas duration must cover all clips and subtitles. The current renderer

@@ -1,4 +1,9 @@
-import { indexById, transitionOpacity, visualDefaults } from '@opencut/shared';
+import {
+  activeAudioChainKey,
+  indexById,
+  transitionOpacity,
+  visualDefaults,
+} from '@opencut/shared';
 import {
   createRenderVisualSampler,
   nativeKernels,
@@ -38,6 +43,7 @@ interface ResolvedClipProperties extends TimelineClip {
   };
   volume: number;
   muted: boolean;
+  audioBus?: Project['tracks'][number]['audioBus'];
   trackVolume?: number | undefined;
   trackMuted?: boolean | undefined;
   /** Unknown means the decoder must inspect the actual source. */
@@ -59,8 +65,8 @@ export function continuesMediaRun(
     previous.assetId === clip.assetId &&
     compareTimes(previous.timelineEnd, clip.timelineStart) === 0 &&
     compareTimes(previous.sourceOut, clip.sourceIn) === 0 &&
-    JSON.stringify(previous.effects ?? []) ===
-      JSON.stringify(clip.effects ?? []) &&
+    activeAudioChainKey(previous.effects) ===
+      activeAudioChainKey(clip.effects) &&
     compareTimes(clipSpeed(previous), clipSpeed(clip)) === 0
   );
 }
@@ -121,6 +127,7 @@ export function resolveValidatedTimeline(project: Project) {
           volume: clip.volume ?? 1,
           muted: clip.muted ?? false,
           ...(track.volume === undefined ? {} : { trackVolume: track.volume }),
+          ...(track.audioBus && { audioBus: track.audioBus }),
           ...(trackMuted !== undefined && { trackMuted }),
           audioPresence:
             clip.text || kind === 'image' || asset?.metadata?.hasAudio === false

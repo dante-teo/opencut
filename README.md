@@ -123,6 +123,10 @@ The CLI and SDK use the same timeline evaluator and renderer.
 - **Build motion graphics into the edit.** Layer React or SVG over footage and
   drive animations with keyframes or Anime.js.
   [Graphics guide](docs/GRAPHICS.md#animejs-motion-graphics)
+- **Shape the sound without changing the recordings.** Reorder effects on a clip
+  or a group of tracks, then check loudness, peaks and the frequency spectrum
+  with `opencut mix inspect edit.video.ts --json`.
+  [Audio effects](docs/AUDIO_MIX.md#effect-chains) · [Compare mixes](docs/AUDIO_MIX.md#measure-and-revise)
 - **Render a whole set of deliverables.** Parameterize a definition and batch
   render landscape, portrait, and square videos from the same source.
   [Batch rendering](docs/CLI.md#batch-rendering) · [Export progress](docs/CLI.md#whole-export-estimates)

@@ -3,6 +3,7 @@ import { renderQualities } from '@opencut/shared';
 import {
   requireProject,
   snapshotSchema,
+  trackSchema,
   clipSchema,
   clipVisualSchema,
 } from './project.js';
@@ -42,6 +43,7 @@ const resolvedClip = clipSchema.extend({
   kind: z.enum(['video', 'audio', 'image', 'text', 'graphic']),
   volume: z.number(),
   muted: z.boolean(),
+  audioBus: trackSchema.shape.audioBus,
   trackVolume: z.number().optional(),
   trackMuted: z.boolean().optional(),
   visual: z.strictObject({

@@ -1,8 +1,16 @@
 import { mkdir, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { analyzeTimelineAudioMix, MediaError } from '@opencut/media';
-import type { AudioMixCache, RenderControls } from '@opencut/media';
+import {
+  inspectTimelineAudio,
+  analyzeTimelineAudioMix,
+  MediaError,
+} from '@opencut/media';
+import type {
+  AudioMixCache,
+  RenderControls,
+  VideoTimelineOptions,
+} from '@opencut/media';
 import { materializeMediaEntry } from './video-media-cache.js';
 import { withRenderSources } from './render-sources.js';
 import type { CompiledVideo } from './video-compiler.js';
@@ -43,9 +51,24 @@ export type AudioMixAnalysisOptions = Pick<
 };
 
 /** Analyze the exact PCM mix and decoded AAC without composing the picture. */
-export async function analyzeVideoMix(
+export function analyzeVideoMix(
   video: CompiledVideo,
-  { audioMixCacheDirectory, ...settings }: AudioMixAnalysisOptions = {},
+  options: AudioMixAnalysisOptions = {},
+) {
+  return measureVideo(video, options, analyzeTimelineAudioMix);
+}
+
+export function inspectVideoMix(
+  video: CompiledVideo,
+  options: AudioMixAnalysisOptions = {},
+) {
+  return measureVideo(video, options, inspectTimelineAudio);
+}
+
+function measureVideo<T>(
+  video: CompiledVideo,
+  { audioMixCacheDirectory, ...settings }: AudioMixAnalysisOptions,
+  measure: (options: VideoTimelineOptions) => Promise<T>,
 ) {
   const { signal } = settings;
   return withRenderSources(video, signal, async (plan) => {
@@ -53,7 +76,7 @@ export async function analyzeVideoMix(
       audioMixCacheDirectory,
       signal,
     );
-    return analyzeTimelineAudioMix({
+    return measure({
       ...plan,
       ...settings,
       ...(audioMixCache && { audioMixCache }),

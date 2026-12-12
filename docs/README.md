@@ -52,6 +52,7 @@ to review specific points in the edit.
 - [TypeScript SDK](SDK.md)
 - [Time captions, cutaways and sound effects to a spoken phrase or source event](SDK.md#semantic-timing)
 - [Place reusable sequences](SDK.md#place-a-reusable-sequence) and [change speed over time](SDK.md#source-time-maps-and-ramps)
+- [Build an audio effect chain](AUDIO_MIX.md#effect-chains) and [compare the sound before and after](AUDIO_MIX.md#measure-and-revise)
 - [Apply effects to a group of tracks](AUDIO_MIX.md#shared-track-effects)
 - [Merge two edits of a definition](CLI.md#merge-timeline-definitions)
 - [Verify a delivery against an approved preview](CLI.md#post-export-verification)

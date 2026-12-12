@@ -1434,6 +1434,8 @@ opencut timeline patch edit.video.ts --edit changes.json --dry-run --json
 opencut timeline patch edit.video.ts --edit changes.json --output revised.video.ts --json
 ```
 
+For audio, `{"operations":[{"operation":"audio-effects","id":"voice-take","effects":[{"type":"eq","frequency":2500,"q":1.2,"db":2}]}]}` replaces a clip chain. Send an empty array to clear it. Use `bus-effects` with an existing bus ID and a nonempty array to replace the chain on every member. Both operations report the full mix as the review range because dynamics and tails can affect later audio.
+
 The JSON contains an ordered list of operations. All positions are project
 frames, and all end positions are exclusive.
 
@@ -2552,7 +2554,9 @@ recognition errors separately from word timing errors.
 
 ## Professional Dialogue Mix
 
-Use `opencut mix analyze <definition.video.ts> --json` to obtain editable automation and measured loudness without rendering picture. `render`, `preview --watch` and `preview clip` use the mix authored in the definition. See [mix settings, overrides and comparison options](AUDIO_MIX.md#delivery-and-inspection).
+Use `opencut mix inspect <definition.video.ts> --json` on any mix for decoded AAC loudness, peaks, crest factor and an octave spectrum. Match the delivery flags `--audio-rate`, `--audio-channels` and `--audio-bitrate`. Use [effect chains](AUDIO_MIX.md#effect-chains) to compare revisions.
+
+When `professionalMix` is enabled, use `opencut mix analyze <definition.video.ts> --json` to obtain editable automation and measured loudness without rendering picture. `render`, `preview --watch` and `preview clip` use the mix authored in the definition. See [mix settings, overrides and comparison options](AUDIO_MIX.md#delivery-and-inspection).
 
 ## Convert a legacy definition
 

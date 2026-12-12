@@ -8,6 +8,17 @@ export type * from './three-scene.js';
 export type * from './reactive-audio.js';
 export * from './color-grade.js';
 
+// Preserve processing state across cuts when only the saved bypass settings differ.
+export function activeAudioChainKey(
+  effects: readonly { type: string; enabled?: boolean | undefined }[] = [],
+) {
+  return JSON.stringify(
+    effects.flatMap(({ enabled, ...settings }) =>
+      enabled === false ? [] : [settings],
+    ),
+  );
+}
+
 export const roomEchoes = [
   { seconds: 0.029, gain: 0.45 },
   { seconds: 0.047, gain: 0.32 },
