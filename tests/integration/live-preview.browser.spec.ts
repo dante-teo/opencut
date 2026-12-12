@@ -1020,7 +1020,78 @@ test('review prepares a full video before playback and reuses it across seeks an
   assert.deepEqual(requests, []);
 });
 
+async function checkCappedPlayback(
+  t: TestContext,
+  directory: string,
+  edit: string,
+) {
+  const { url, waitForFull } = await startFpsPreview(t, directory, edit, '15');
+  const full = await waitForFull();
+  const { stdout } = await run(
+    process.env.FFMPEG_PATH ?? 'ffmpeg',
+    [
+      '-v',
+      'error',
+      '-i',
+      new URL('media/' + full.resource, url).href,
+      '-vf',
+      'scale=2:2',
+      '-pix_fmt',
+      'rgb24',
+      '-f',
+      'rawvideo',
+      'pipe:1',
+    ],
+    { encoding: 'buffer' },
+  );
+  assert.equal(stdout.length, 36);
+  assert.deepEqual(
+    [0, 12, 24].map((i) => stdout[i]! > stdout[i + 2]!),
+    [true, false, true],
+  );
+}
+
+test('capped playback shows the SVG at frame 4 and omits off-grid overlays', async (t) => {
+  await mkdir(fixtureDirectory, { recursive: true });
+  const directory = await mkdtemp(join(fixtureDirectory, 'live-svg-'));
+  const edit = join(directory, 'edit.video.ts');
+  await writeFile(
+    join(directory, 'blue.svg'),
+    '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="blue"/></svg>',
+  );
+  await writeFile(
+    edit,
+    'export default ' +
+      JSON.stringify({
+        canvas: {
+          width: 64,
+          height: 64,
+          frameRate: 60,
+          durationFrames: 12,
+          backgroundColor: '#ff0000',
+        },
+        assets: {
+          blue: { kind: 'graphic', renderer: 'svg', path: 'blue.svg' },
+        },
+        tracks: [
+          {
+            type: 'video',
+            clips: [
+              { asset: 'blue', at: 4, duration: 1 },
+              { asset: 'blue', at: 9, duration: 2 },
+            ],
+          },
+        ],
+      }),
+  );
+  await checkCappedPlayback(t, directory, edit);
+});
+
 test('capped playback captures only the visible React frames in order', async (t) => {
+  // The Debian CI container runs as root. Chromium's graphics sandbox
+  // requires an unprivileged user. The macOS release tests the packaged renderer.
+  if (process.platform === 'linux' && process.getuid?.() === 0)
+    return t.skip('Sandboxed React graphics require a non-root user');
   await mkdir(fixtureDirectory, { recursive: true });
   const directory = await mkdtemp(join(fixtureDirectory, 'live-graphic-'));
   const edit = join(directory, 'edit.video.ts');
@@ -1060,30 +1131,7 @@ test('capped playback captures only the visible React frames in order', async (t
         ],
       }),
   );
-  const { url, waitForFull } = await startFpsPreview(t, directory, edit, '15');
-  const full = await waitForFull();
-  const { stdout } = await run(
-    process.env.FFMPEG_PATH ?? 'ffmpeg',
-    [
-      '-v',
-      'error',
-      '-i',
-      new URL('media/' + full.resource, url).href,
-      '-vf',
-      'scale=2:2',
-      '-pix_fmt',
-      'rgb24',
-      '-f',
-      'rawvideo',
-      'pipe:1',
-    ],
-    { encoding: 'buffer' },
-  );
-  assert.equal(stdout.length, 36);
-  assert.deepEqual(
-    [0, 12, 24].map((i) => stdout[i]! > stdout[i + 2]!),
-    [true, false, true],
-  );
+  await checkCappedPlayback(t, directory, edit);
 });
 
 test(
@@ -3106,6 +3154,10 @@ export default {
         (performance.now() - settle).toFixed(1),
     );
     assert.equal(await preview.count(), 0);
+    assert.equal(
+      await page.evaluate(() => window.getSelection()?.toString()),
+      '',
+    );
     const poll = statusPoller(
       url + 'status',
       () => 'selection did not reach viewer status',

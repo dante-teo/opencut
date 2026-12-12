@@ -261,6 +261,8 @@ details button,
   overscroll-behavior: contain;
 }
 .sheet {
+  /* Native text drags cancel the captured pointer during a second scrub. */
+  user-select: none;
   --edit-add: #a6fff0;
   --edit-cut: #d6faff;
   --edit-change: #c9b6ff;
