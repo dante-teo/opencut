@@ -81,6 +81,8 @@ export async function readDefinitionScript(
       const { parentURL } = context;
       if (
         !parentURL?.startsWith('file:') ||
+        // Only authored URLs carry our literal UUID. Avoid parsing the SDK graph.
+        !parentURL.includes(build) ||
         new URL(parentURL).searchParams.get(parameter) !== build
       )
         return nextResolve(specifier, context);
@@ -135,6 +137,7 @@ export async function readDefinitionScript(
     load(url, context, nextLoad) {
       if (
         url.startsWith('file:') &&
+        url.includes(build) &&
         new URL(url).searchParams.get(parameter) === build
       ) {
         const path = fileURLToPath(url);

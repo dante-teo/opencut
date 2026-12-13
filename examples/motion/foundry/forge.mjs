@@ -55,14 +55,13 @@ function move(g, f) {
   );
 }
 function spin(g, f) {
+  const axis = V(0, 0, 1);
+  const rotation = new T.Quaternion();
+  const values = keys.flatMap((t) =>
+    rotation.setFromAxisAngle(axis, f(t)).toArray(),
+  );
   tracks.push(
-    new T.QuaternionKeyframeTrack(
-      g.name + '.quaternion',
-      keys,
-      keys.flatMap((t) =>
-        new T.Quaternion().setFromAxisAngle(V(0, 0, 1), f(t)).toArray(),
-      ),
-    ),
+    new T.QuaternionKeyframeTrack(g.name + '.quaternion', keys, values),
   );
 }
 const ease = (t, a, b) => {
@@ -403,10 +402,18 @@ repeat(scene, 12, finish());
 // Keep independent joints, collapse static children into indexed multi-material meshes.
 const shared = new Map();
 function batch(parent) {
+  const family = parent.name.replace(/[0-9]+$/, '');
+  const prototype = shared.get(family);
   const buckets = new Map();
+  let hasStaticChildren = false;
   for (const child of [...parent.children]) {
     if (child.name) {
       batch(child);
+      continue;
+    }
+    if (prototype) {
+      hasStaticChildren = true;
+      parent.remove(child);
       continue;
     }
     child.traverse((o) => {
@@ -418,12 +425,8 @@ function batch(parent) {
     });
     parent.remove(child);
   }
+  if (prototype && hasStaticChildren) parent.add(prototype.clone());
   if (!buckets.size) return;
-  const family = parent.name.replace(/[0-9]+$/, '');
-  if (shared.has(family)) {
-    parent.add(shared.get(family).clone());
-    return;
-  }
   const pieces = Array.from(buckets.values(), (list) =>
     mergeVertices(mergeGeometries(list)),
   );

@@ -24,6 +24,11 @@ const runIn = (cwd: string, ...args: string[]) =>
 const run = (...args: string[]) => runIn(tmpdir(), ...args);
 
 describe('standalone built CLI', () => {
+  let catalogJson: string | undefined;
+  function helpCatalog() {
+    catalogJson ??= run('--help', '--json').stdout;
+    return JSON.parse(catalogJson);
+  }
   it.each([[], ['--help'], ['-h'], ['--help', '--version']])(
     'prints help for %j',
     (...args) => {
@@ -60,9 +65,7 @@ describe('standalone built CLI', () => {
     expect(JSON.parse(run('--version', '--json').stdout)).toEqual(
       getApplicationInfo(),
     );
-    expect(JSON.parse(run('--help', '--json').stdout).help).toContain(
-      'Usage: opencut',
-    );
+    expect(helpCatalog().help).toContain('Usage: opencut');
   });
 
   it('rejects the former conversion command', () => {
@@ -78,13 +81,13 @@ describe('standalone built CLI', () => {
     expect(JSON.parse(result.stderr).error.message).toBe(
       "Unknown command 'migrate'.",
     );
-    expect(
-      JSON.parse(run('--help', '--json').stdout).commands,
-    ).not.toContainEqual(expect.objectContaining({ name: 'migrate' }));
+    expect(helpCatalog().commands).not.toContainEqual(
+      expect.objectContaining({ name: 'migrate' }),
+    );
   });
 
   it('lists the same supported commands in both help forms', () => {
-    const catalog = JSON.parse(run('--help', '--json').stdout);
+    const catalog = helpCatalog();
     expect(JSON.parse(run('help', '--json').stdout)).toEqual(catalog);
     for (const { name } of catalog.commands) {
       const scoped = run('help', ...name.split(' '), '--json');

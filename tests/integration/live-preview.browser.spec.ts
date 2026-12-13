@@ -192,10 +192,14 @@ test(
     for (const frame of [1, 0, 1, 0]) await stepTo(frame);
     await waitForStatus((state) => displayed(state)?.frame === 0);
     assert.deepEqual(frameRequests, [1]);
-    // Three detached neighbours fit. Visiting frame four evicts frame zero.
+    // Four detached neighbours fit. A five-frame jog reuses frame zero.
     for (const frame of [1, 2, 3, 4, 3, 2, 1, 0]) await stepTo(frame);
     await waitForStatus((state) => displayed(state)?.frame === 0);
-    assert.deepEqual(frameRequests, [1, 2, 3, 4, 0]);
+    assert.deepEqual(frameRequests, [1, 2, 3, 4]);
+    // One step farther must evict frame zero, then reload it on return.
+    for (const frame of [1, 2, 3, 4, 5, 4, 3, 2, 1, 0]) await stepTo(frame);
+    await waitForStatus((state) => displayed(state)?.frame === 0);
+    assert.deepEqual(frameRequests, [1, 2, 3, 4, 5, 0]);
 
     // Frame one is parked in the browser. Simulate its eviction on the
     // server and reject renewals until the browser requests the frame again.

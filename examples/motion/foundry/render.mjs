@@ -6,18 +6,17 @@ import { execFileSync } from 'node:child_process';
 import process from 'node:process';
 const root = dirname(fileURLToPath(import.meta.url));
 const dest = resolve(process.argv[2] ?? join(root, 'dist'));
+const passes = [
+  { definition: 'assembly.video.ts', output: 'plate.mp4' },
+  { definition: 'foundry.video.ts', output: 'Foundry.mp4' },
+];
+const inputs = ['foundry.glb', 'camera.ts', 'finish.ts'];
 mkdirSync(dest);
-for (const file of [
-  'foundry.glb',
-  'assembly.video.ts',
-  'camera.ts',
-  'finish.ts',
-  'foundry.video.ts',
-]) {
+for (const file of [...inputs, ...passes.map((pass) => pass.definition)]) {
   copyFileSync(join(root, file), join(dest, file));
 }
 const run = (command, ...args) =>
   execFileSync(command, args, { cwd: dest, stdio: 'inherit' });
 run(process.execPath, join(root, 'sound.mjs'));
-run('opencut', 'render', 'assembly.video.ts', '-o', 'plate.mp4');
-run('opencut', 'render', 'foundry.video.ts', '-o', 'Foundry.mp4');
+for (const { definition, output } of passes)
+  run('opencut', 'render', definition, '-o', output);

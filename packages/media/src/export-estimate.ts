@@ -9,6 +9,12 @@ type Job = Span & {
   active: boolean;
   status?: PictureRange['status'];
 };
+type GraphicWork = {
+  units: number;
+  done: number;
+  browser: boolean;
+  frameCount: number;
+};
 type Reporter = (event: RenderProgress) => void;
 export const estimates = new WeakMap<Reporter, ExportEstimate>();
 
@@ -16,10 +22,7 @@ export const estimates = new WeakMap<Reporter, ExportEstimate>();
 // wall time across all workers. Capture is serialized, composition can fan out.
 export class ExportEstimate {
   private jobs = new Map<number, Job>();
-  private graphics = new Map<
-    string,
-    { units: number; done: number; browser: boolean }
-  >();
+  private graphics = new Map<string, GraphicWork>();
   private clips: NonNullable<VideoTimelineOptions['visualClips']> = [];
   private workers = 1;
   private persistent = false;
@@ -30,8 +33,17 @@ export class ExportEstimate {
   private pictureDone = false;
   private browserObserved = false;
   private revisionSegment: Job | undefined;
+  private pictureSnapshot:
+    ReturnType<ExportEstimate['summarizePicture']> | undefined;
+  private rangeSnapshot:
+    ReturnType<ExportEstimate['summarizeRanges']> | undefined;
+  private graphicSnapshot:
+    ReturnType<ExportEstimate['summarizeGraphics']> | undefined;
 
   planRevision(segments: readonly (Span & { action: 'copy' | 'encode' })[]) {
+    this.graphicSnapshot = undefined;
+    this.rangeSnapshot = undefined;
+    this.pictureSnapshot = undefined;
     this.started = true;
     for (const segment of segments) {
       const length = segment.endFrame - segment.startFrame;
@@ -67,6 +79,9 @@ export class ExportEstimate {
       outputFrameCount: number;
     },
   ) {
+    this.graphicSnapshot = undefined;
+    this.rangeSnapshot = undefined;
+    this.pictureSnapshot = undefined;
     this.started = true;
     this.persistent = !!options.pictureCache;
     this.workers = Math.min(workers, ranges.length || 1);
@@ -93,10 +108,35 @@ export class ExportEstimate {
       ...(options.visualClips ?? []),
       ...(options.visualTransitions ?? []).flatMap((t) => t.layers),
     ];
-    for (const range of ranges) {
-      let cost = range.endFrame - range.startFrame;
-      for (const c of clips)
-        cost += 0.4 * this.overlap(c.timelineStartFrame, c.frameCount, range);
+    const costs = ranges.map((range) => range.endFrame - range.startFrame);
+    const ordered = ranges.every(
+      (range, i) =>
+        range.startFrame <= range.endFrame &&
+        (i === 0 || ranges[i - 1]!.endFrame <= range.startFrame),
+    );
+    // Visit intersecting ranges in authored clip order so floating-point
+    // additions remain identical to the exhaustive calculation.
+    for (const clip of clips) {
+      const start = clip.timelineStartFrame;
+      const end = start + clip.frameCount;
+      let first = 0;
+      if (ordered) {
+        let last = ranges.length;
+        while (first < last) {
+          const middle = (first + last) >>> 1;
+          if (ranges[middle]!.endFrame <= start) first = middle + 1;
+          else last = middle;
+        }
+      }
+      for (let i = first; i < ranges.length; i++) {
+        const range = ranges[i]!;
+        if (ordered && range.startFrame >= end) break;
+        const frames = this.overlap(start, clip.frameCount, range);
+        costs[i] = costs[i]! + 0.4 * frames;
+      }
+    }
+    for (const [i, range] of ranges.entries()) {
+      const cost = costs[i]!;
       this.jobs.set(range.startFrame, {
         ...range,
         cost: (cost * Math.max(0.15, pixels)) / this.workers,
@@ -104,7 +144,11 @@ export class ExportEstimate {
         active: false,
       });
     }
+    // Transition layers can repeat a clip ID. Match the first authored clip
+    // just as capture's previous linear lookup did.
+    const frameCounts = new Map<string, number>();
     for (const c of clips) {
+      if (!frameCounts.has(c.clipId)) frameCounts.set(c.clipId, c.frameCount);
       if (!c.graphic) continue;
       const browser = c.graphic.durationFrames !== undefined;
       const length = this.overlap(
@@ -116,9 +160,18 @@ export class ExportEstimate {
       const units =
         (browser ? length * 5 : 1) *
         Math.max(0.15, (c.graphic.width * c.graphic.height) / 2073600);
-      this.graphics.set(c.clipId, { units, done: 0, browser });
+      this.graphics.set(c.clipId, {
+        units,
+        done: 0,
+        browser,
+        frameCount: frameCounts.get(c.clipId)!,
+      });
     }
-    this.clips = clips;
+    // Reused ranges only credit graphics. Keep every occurrence of a matching
+    // ID, including transition layers, in authored order.
+    this.clips = this.graphics.size
+      ? clips.filter((clip) => this.graphics.has(clip.clipId))
+      : [];
   }
   private overlap(start: number, n: number, span: Span) {
     return Math.max(
@@ -128,16 +181,23 @@ export class ExportEstimate {
   }
   activate(start: number) {
     const job = this.jobs.get(start);
-    if (job) job.active = true;
+    if (job && !job.active) {
+      job.active = true;
+      this.rangeSnapshot = undefined;
+      this.pictureSnapshot = undefined;
+    }
   }
   finish(start: number, status: PictureRange['status']) {
     const job = this.jobs.get(start);
     if (!job || job.status) return;
+    this.rangeSnapshot = undefined;
+    this.pictureSnapshot = undefined;
     if (job === this.revisionSegment) this.revisionSegment = undefined;
     job.status = status;
     job.active = false;
     job.done = job.cost;
-    if (status !== 'reused') return;
+    if (status !== 'reused' || !this.clips.length) return;
+    this.graphicSnapshot = undefined;
     for (const c of this.clips) {
       const g = this.graphics.get(c.clipId);
       if (!g) continue;
@@ -151,21 +211,26 @@ export class ExportEstimate {
   }
   capture(id: string, frames: number, cached = false) {
     const g = this.graphics.get(id);
-    const clip = this.clips.find((c) => c.clipId === id);
-    if (g?.browser && !cached && !this.browserObserved) {
+    if (!g) return;
+    this.graphicSnapshot = undefined;
+    this.pictureSnapshot = undefined;
+    if (g.browser && !cached && !this.browserObserved) {
       // Start sampling the shared renderer separately from the cheap opening.
       this.browserObserved = true;
       this.mode = '';
     }
-    if (g && clip)
-      g.done = Math.min(
-        g.units,
-        g.done + (g.units * frames) / (g.browser ? clip.frameCount : 1),
-      );
+    g.done = Math.min(
+      g.units,
+      g.done + (g.units * frames) / (g.browser ? g.frameCount : 1),
+    );
   }
-  // Capture and writing can each emit an event per frame. Accumulate in
-  // place so those updates don't allocate arrays of every planned range.
+  // Reuse the summary until picture work changes. Encoding, verification,
+  // heartbeats and intermediate writes can all report the same picture state.
   private pictureProgress() {
+    return (this.pictureSnapshot ??= this.summarizePicture());
+  }
+
+  private summarizeRanges() {
     let completed = 0,
       reused = 0,
       active = 0,
@@ -178,6 +243,10 @@ export class ExportEstimate {
       rangeCost += job.cost;
       rangeDone += job.done;
     }
+    return { completed, reused, active, rangeCost, rangeDone };
+  }
+
+  private summarizeGraphics() {
     let graphicCost = 0,
       graphicDone = 0,
       unobservedBrowser = false;
@@ -187,6 +256,14 @@ export class ExportEstimate {
       if (graphic.browser && graphic.done < graphic.units)
         unobservedBrowser = true;
     }
+    return { graphicCost, graphicDone, unobservedBrowser };
+  }
+
+  private summarizePicture() {
+    const ranges = (this.rangeSnapshot ??= this.summarizeRanges());
+    const graphics = (this.graphicSnapshot ??= this.summarizeGraphics());
+    const { completed, reused, active, rangeCost, rangeDone } = ranges;
+    const { graphicCost, graphicDone, unobservedBrowser } = graphics;
     const count = this.jobs.size;
     const picture = rangeCost + graphicCost;
     return {
@@ -215,14 +292,20 @@ export class ExportEstimate {
     const ready = stage === 'ready';
     // A child render's percentage describes only its temporary segment.
     const segment = this.revisionSegment;
-    if (segment && e.overall?.percent != null)
-      segment.done = Math.max(
+    if (segment && e.overall?.percent != null) {
+      const done = Math.max(
         segment.done,
         (segment.cost * e.overall.percent) / 100,
       );
+      if (done !== segment.done) {
+        segment.done = done;
+        this.rangeSnapshot = undefined;
+        this.pictureSnapshot = undefined;
+      }
+    }
     const job = !segment && e.range && this.jobs.get(e.range.startFrame);
-    if (job && e.range)
-      job.done = Math.max(
+    if (job && e.range) {
+      const done = Math.max(
         job.done,
         job.cost *
           Math.min(
@@ -230,10 +313,19 @@ export class ExportEstimate {
             e.range.processedFrames / (job.endFrame - job.startFrame),
           ),
       );
+      if (done !== job.done) {
+        job.done = done;
+        this.rangeSnapshot = undefined;
+        this.pictureSnapshot = undefined;
+      }
+    }
     const encode = !segment && (stage === 'encoding' || stage === 'muxing');
     const verify =
       !segment && (stage === 'verification' || stage === 'encoding-complete');
-    if (encode || verify) this.pictureDone = true;
+    if ((encode || verify) && !this.pictureDone) {
+      this.pictureDone = true;
+      this.pictureSnapshot = undefined;
+    }
     const { picture, donePicture, unseen, counters } = this.pictureProgress();
     const reused = counters.reusedRanges ?? 0;
     const fraction = Math.min(

@@ -24,6 +24,223 @@ project and private media were not used.
   stream of small rasters against the native presentation index.
   There are no new dependencies or browser editing controls.
 
+## Audit output baseline
+
+Before the formatter refactor, the text command filtered all passing findings,
+sorted the remaining findings with failures first and printed up to 16 after
+three summary lines. For 10,000 non-passing findings, the filtered array held
+10,000 references before truncation. This is a count from the implementation,
+not a runtime benchmark.
+
+`apps/cli/src/audit-output.ts` now keeps at most 16 failures and 16 other
+non-passing findings during selection. It preserves input order within each
+group and stops at the sixteenth failure. JSON output still includes every
+finding in its original order. The historical results below predate this
+change.
+
+## Pre-change measurements and output comparisons
+
+The recorded synthetic runs below provide the historical baseline. On the
+M1 Max, the 600-frame 4K audit took 6.47 seconds and reached 238,092,288
+bytes of maximum RSS. The separate process-tree sampling run took 7.05
+seconds and reached 343,776 KiB of summed RSS. Compare each measurement
+only with a repeat using the same collection method.
+
+For CLI comparisons, retain stdout, stderr and exit status separately.
+The clean 180-frame JSON result reports `pass`, six passing findings and
+two verified cues. The damaged input reports `fail`, six warnings, one
+failure and one inconclusive finding. The impact is 2,400 samples late.
+The progress example records encoding, verification and ready in order.
+Compare progress stages and frame counts separately from elapsed-time
+estimates. The text formatter regression compares every line with the
+previous selection algorithm, including tied findings and truncation.
+
+### Offline verification
+
+The host measured baseline `061524ea117019df77f6a2b72b7b55e591fe2b87`
+and candidate `7aeaccf4bd91ebaa4fb0d7d6859375c83d2690c4` before this
+documentation update. Each pair gives the baseline time first and the
+candidate time second. Build times include dependency staging. The host
+recorded one run per tree. Both builds passed and every check exited 0.
+
+- Build took 141,470 ms and 142,451 ms.
+- `pnpm format:check` took 6,600 ms and 6,182 ms.
+- `pnpm lint` took 4,845 ms and 4,323 ms.
+- `pnpm typecheck` took 25,090 ms and 23,858 ms.
+- `pnpm test` took 46,338 ms and 39,482 ms.
+- `opencut --help` took 49 ms and 51 ms.
+- `opencut --version` took 48 ms and 49 ms.
+
+Both CLI probes produced identical stdout and stderr hashes across the two
+builds. The shared SHA-256 values were:
+
+- `--help` stdout `340cfd71e803080b104495c68453e8d0d1e099acc3bb2e5547730cbc73b4bb08`
+- `--version` stdout `4f5ba6a3e380bf810cc968b58d30a8d7163eafe9e2fb1ad19bdc6d9d64a1e549`
+- Both probes' empty stderr `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`
+
+The passing candidate supersedes the earlier formatting failure. The CLI
+probes cover help and version only. The separate synthetic checks cover five
+formatter cases and 66 sampling comparisons. A single run per tree cannot
+establish a speedup. End-to-end media command equivalence and revised render
+throughput remain unverified.
+
+The following audit records the implementation boundaries examined and the
+reasons for retaining existing behavior. The candidate manifest identifies
+OpenCut 1.10.0. The historical 1.7.1 measurements below belong to a separate
+checkout. The host results above apply to the identified candidate tree.
+
+### Production and tooling audit
+
+- `apps/cli/src/commands.ts` derives allowed flags from usage strings and
+  shared option groups. Keep command registration there so help and argument
+  validation use the same declarations. The audit formatter only selects
+  text lines. The command retains JSON serialization and strict exit handling.
+- `packages/core/src/index.ts` exposes project validation, rational time,
+  timeline evaluation, inspection, audio and subtitle operations. The Node
+  entry point `video.ts` adds compilation, cache management, packaging,
+  revision checks and delivery reports. Keep both export surfaces stable.
+  Moving file operations into the project API would couple timeline consumers
+  to the Node workflow.
+- `video-live.ts` records media, font and graphic dependencies during
+  evaluation and defers resolved compilation until requested. Its thumbnail
+  and waveform descriptors contain local paths. Keep those descriptors inside
+  the preview service and preserve cancellation during resolution.
+- `tests/reference-motion/examples.mjs` builds scenes and timed captions from
+  shared constructors. The caption offsets use the source trim and 30 fps
+  canvas. Editing generated timing independently risks drift on regeneration.
+- The root `typecheck` and `test` scripts both build workspace packages.
+  Each can run independently on a clean checkout. Keep those prerequisites
+  until a shared build can guarantee fresh outputs. The default test command
+  builds the CLI and runs Vitest. Fixture, conformance, native media,
+  consistency and browser checks have separate entry points and require
+  separate results.
+
+### Synthetic fixtures, conformance and packaging
+
+- `scripts/fixtures.ts` generates moving patterns and tones with aligned
+  flashes and pulses. Generation requires a new directory and refuses
+  existing paths. Validation can run independently with ffprobe. Keep the
+  two modes separate so validation never regenerates inputs.
+- `scripts/conformance.ts` redirects fixtures, example definitions, cache
+  and temporary files into a per-run workspace. It runs ten integration
+  files serially and records measurements outside that workspace. Empty
+  runs, failures, pending tests and cleanup errors fail the report. Skips
+  remain visible. Keep serial execution until concurrent runs can isolate
+  resource measurements as well as files.
+- `scripts/release/pack.mjs` checks the host and version, sorts archive
+  entries, fixes the archive timestamp and preserves worker permissions.
+  Archive, formula and checksum writes refuse existing destinations. They
+  occur separately, so an interrupted run can leave partial output. Inspect
+  that output before retrying in a fresh directory. No release was built.
+- `packages/media/src/index.ts` exposes timeline execution, source identity,
+  cancellation, budget accounting and decoded verification through existing
+  exports. Keep these interfaces stable for core and CLI callers. The media
+  implementation owns process execution and core owns render planning.
+- `tests/integration/live-preview.browser.spec.ts` distinguishes a successful
+  build from a frame displayed by a connected viewer. Its copy-context test
+  substitutes a clipboard and checks generation and frame. Preserve both
+  identifiers so feedback refers to the picture the viewer actually saw.
+  This is a review of the test contract. The offline checks do not establish
+  a browser run.
+
+### Media execution and public interfaces
+
+- `packages/sdk/src/index.ts` forwards the core SDK and selected media
+  operations, errors and types. Keep this entry point as a thin public API.
+  Wrapping errors here could change their identity for callers that handle
+  cancellation, encoder probe failures or source changes.
+- `packages/media/src/process.ts` tracks child processes and stops work on
+  cancellation, timeout or a failed output callback. It checks cancellation
+  again after registering the listener to cover an abort during startup.
+  Keep this check alongside process creation. Moving it to CLI validation
+  would leave the startup race open.
+- The media runner refreshes the timeout on FFmpeg stdout when progress is
+  enabled. It retains the last 4,096 diagnostic characters in failure
+  messages and preserves the cause. Keep progress handling separate from
+  the CLI display so JSON and terminal consumers share cancellation and
+  error behavior. Output activity alone cannot prove frame advancement.
+
+### Live Preview and recording
+
+- `native/live-preview/src/session.rs` replaces queued requests from the
+  same client while retaining other clients' requests. Window reuse checks
+  the revision, requested frame and available playback lead. Adaptive
+  playback can advance with one cached frame. Other clients require enough
+  lead for playback, capped at the timeline end. Preserve these separate
+  policies to avoid invalidating useful windows at short joins.
+- The session suppresses speculative window warming during recording and
+  review. A full review render is exempt from interactive preemption.
+  Cached delivery also waits when the candidate is still being verified
+  and has yet to become the last good generation. Keep scheduling and
+  revision checks together in the native service.
+- `apps/preview-web/src/app.ts` and `packages/core/src/video-review.ts`
+  register video frame callbacks for their respective players. Keep player
+  presentation local to each surface. The live session reports the latest
+  successful build separately from viewer presentation. A build completing
+  alone cannot establish which frame a person saw. Keep playback,
+  navigation, selection and feedback copying in the browser and project
+  edits in the CLI and declarative definitions.
+- `apps/cli/src/live-recording.ts` validates newline-delimited capture
+  marks before recording. A hold must be finite and between 0.1 and 30
+  seconds. An optional frame must be a nonnegative safe integer. The
+  recorder orders captures within the requested interval, falls back to
+  a screenshot when none arrive and reuses decoded JPEG bytes until the
+  selected capture changes. Preserve the fallback for static views and
+  the revision identifiers in JSON events.
+- Recording rejects an existing output path, opens the intermediate image
+  stream exclusively and combines command cancellation with child failure.
+  Keep file handling and encoder invocation in the CLI. The initial output
+  check alone cannot guarantee exclusive publication if another process
+  creates the destination during recording.
+
+### Build and verification boundaries
+
+The root manifest pins pnpm 11.20.0 and requires Node 24.12.0 or later
+within Node 24. The recursive build covers workspace packages. Type checking
+also checks `tsconfig.tools.json`. Lint treats warnings as errors and the
+format check uses Prettier without rewriting files. Keep these checks
+independent so a passing build cannot mask a failed quality check.
+
+The consistency script rebuilds before running definition and watch tests.
+The media script builds packages and the CLI before running native specs.
+The Live Preview script invokes the browser integration file directly.
+These commands exercise different prerequisites and failure modes. Their
+results cannot be inferred from the default Vitest run. The supplied host
+record contains no separate candidate results for those suites, fixture
+validation, conformance or release packaging.
+
+The review covers the entry points, implementation excerpts and scripts
+identified here. Workflow configuration and the ESLint configuration were
+unavailable for inspection. File-by-file coverage of the remaining modules
+and browser animation equivalence are unverified. The measured checks do
+not establish CI scheduling behavior or render and preview latency.
+
+### Render planning and example comparisons
+
+The recorded 600-frame software encode completed publication in 3.727 seconds.
+The historical suite counts below cover fixture validation, core behavior,
+native media, conformance, consistency and Live Preview. They describe the
+original checkout and cannot establish the performance of the revised code.
+
+The previous cut sampler filtered the sorted unique request list for every
+layer. For 10,000 unique requested frames and 100 layers that means 1,000,000
+frame predicate evaluations. The indexed sampler locates both boundaries
+with binary search and copies the matching positions. Requests containing
+NaN retain the original filter behavior. These are algorithmic counts.
+
+Storage estimation previously flattened transition layers and copied the
+visual layer list before counting transformed frames. It now visits each
+layer directly and skips that traversal when no picture frames need rebuilding.
+Compare the delivery estimate, every component and peak scratch bytes for
+cached, uncached and fully reused plans.
+
+For the synthetic [motion examples](../examples/motion/README.md), compare
+Bloom at 120 frames, Kinetic studies at 144 frames and Foundry at 216 frames.
+Check the frame-70 crossing separately from the encoded outputs. Foundry
+retains its two render passes and seeded 48 kHz stereo score. These frame
+counts are expected values derived from the definitions. No new render or
+pixel comparison was performed in the isolated worker.
+
 ## Reproduction and results
 
 Run the build and suites sequentially from the repository root with

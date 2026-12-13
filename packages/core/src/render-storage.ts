@@ -67,22 +67,24 @@ export function estimateStorage({
     cache || splitPicture
       ? outputWidth * outputHeight * 1.5 * pictureFramesToBuild
       : 0;
-  const layers = [
-    ...plan.visualClips,
-    ...(plan.visualTransitions?.flatMap(({ layers }) => layers) ?? []),
-  ];
-  const transformedFrames = layers.reduce(
-    (sum, clip) =>
-      sum +
-      (clip.graphic ||
+  let transformedFrames = 0;
+  let hasGraphics = false;
+  function inspectLayer(clip: Plan['visualClips'][number]) {
+    if (clip.graphic) hasGraphics = true;
+    if (
+      clip.graphic ||
       clip.grade ||
       clip.crop ||
       'ramp' in clip ||
       usesLayerTransform(clip.rotation, !!clip.animation)
-        ? clip.frameCount
-        : 0),
-    0,
-  );
+    )
+      transformedFrames += clip.frameCount;
+  }
+  if (pictureFramesToBuild) {
+    for (const clip of plan.visualClips) inspectLayer(clip);
+    for (const transition of plan.visualTransitions ?? [])
+      for (const layer of transition.layers) inspectLayer(layer);
+  }
   const transformIntermediates =
     pictureFramesToBuild && plan.width * plan.height * 4 * transformedFrames;
   const audioIntermediates =
@@ -106,7 +108,7 @@ export function estimateStorage({
     transformIntermediates,
     audioIntermediates,
     graphicsCache:
-      cache && pictureFramesToBuild && layers.some(({ graphic }) => graphic)
+      cache && pictureFramesToBuild && hasGraphics
         ? Math.min(256 * 1024 ** 2, transformIntermediates)
         : 0,
     stagedDelivery: delivery * (savePicture ? 2 : 1),

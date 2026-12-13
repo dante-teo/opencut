@@ -10,6 +10,10 @@ permissions:
 
 jobs:
   validate:
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [checks, media, browser]
     runs-on: ubuntu-24.04
     container: debian:trixie
     timeout-minutes: 20
@@ -34,19 +38,23 @@ jobs:
           # Keep atomic publication on the checkout mount inside the container.
           scratch=$(mktemp -d "$(dirname "$GITHUB_WORKSPACE")/opencut-ci.XXXXXX")
           echo "TMPDIR=$scratch" >> "$GITHUB_ENV"
+      - name: Build packages and CLI
+        run: pnpm build
       - name: Check and test
+        if: matrix.lane == 'checks'
         run: |
           other_lockfiles=$(git -c "safe.directory=$PWD" ls-files -- '*package-lock.json' '*npm-shrinkwrap.json' '*yarn.lock' '*bun.lock' '*bun.lockb')
           test -z "$other_lockfiles"
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo test --workspace --locked
-          pnpm build
-          pnpm typecheck
+          pnpm -r typecheck
+          pnpm exec tsc -p tsconfig.tools.json
           pnpm lint
           pnpm format:check
-          pnpm test
-      - name: Test source video and Live Preview
+          pnpm exec vitest run
+      - name: Prepare media fixtures
+        if: matrix.lane != 'checks'
         run: |
           tracked_fixtures=$(git -c "safe.directory=$PWD" ls-files -- tests/fixtures/generated/)
           test -z "$tracked_fixtures"
@@ -56,6 +64,10 @@ jobs:
           fixtures_parent=$(mktemp -d tests/fixtures/generated/linux-fixtures.XXXXXX)
           export OPENCUT_TEST_FIXTURES="$PWD/$fixtures_parent/media"
           pnpm fixtures:generate
+          echo "OPENCUT_TEST_FIXTURES=$OPENCUT_TEST_FIXTURES" >> "$GITHUB_ENV"
+      - name: Test source video
+        if: matrix.lane == 'media'
+        run: |
           node --import tsx --test --test-concurrency=1 \
             tests/integration/compositing.native.spec.ts \
             tests/integration/live-adapter.native.spec.ts \
@@ -66,15 +78,18 @@ jobs:
             tests/integration/media-engine.native.spec.ts
           node --import tsx --test --test-name-pattern='bounded quick preview|bounded readback preserves|fixed crop and zoom|held transformed title|held still overlays' \
             tests/integration/picture-backend.native.spec.ts
-          node --import tsx --test --test-name-pattern='throwing .*observer|layout assertions|coverage assertions|unsupported HDR|BT.470BG and SMPTE|encoders used by the planned' \
+          node --import tsx --test --test-name-pattern='scratch budget stops|throwing .*observer|layout assertions|coverage assertions|unsupported HDR|BT.470BG and SMPTE|encoders used by the planned' \
             tests/integration/cli-render-qa.native.spec.ts
           node --import tsx --test --test-name-pattern='share a private copy|watch observes imports|cached revision evidence|source preparation reports|approved picture and audio use private inputs|stage change after MP4 verification' \
             tests/integration/video-build.native.spec.ts tests/integration/video-watch.native.spec.ts \
             tests/integration/video-definition.native.spec.ts tests/integration/video-revision.native.spec.ts
           node --import tsx --test --test-name-pattern='source comparison preserves|changed picture revision stage' \
             tests/integration/video-picture-revision.native.spec.ts
-          OPENCUT_LIVE_BROWSER_PATH=/usr/bin/chromium pnpm test:live-preview
+      - name: Test Live Preview
+        if: matrix.lane == 'browser'
+        run: OPENCUT_LIVE_BROWSER_PATH=/usr/bin/chromium pnpm test:live-preview
       - name: Render and verify the opening card
+        if: matrix.lane == 'media'
         run: |
           mkdir -p tests/fixtures/generated
           output_dir=$(mktemp -d tests/fixtures/generated/linux-export.XXXXXX)

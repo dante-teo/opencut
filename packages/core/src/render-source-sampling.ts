@@ -13,7 +13,12 @@ import { nativeKernels } from '@opencut/media/native-kernels';
 import type { CompiledVideo } from './video-compiler.js';
 import type { VideoRecipeInspection } from './video-recipe.js';
 import { frameTime, type FrameRate, type RationalTime } from './time.js';
-import { fingerprintFile, missing } from './video-integrity.js';
+import { samplePositions } from './sample-positions.js';
+import {
+  fingerprintFile,
+  matchesFingerprint,
+  missing,
+} from './video-integrity.js';
 import { videoInputIdentity } from './video-input.js';
 
 export function pictureSampleWindow(
@@ -72,9 +77,7 @@ export function planCutSamples(
   frameIndex: ReturnType<typeof cachePictureFrameIndices>,
   requested?: readonly number[],
 ) {
-  const sortedUnique = (frames: readonly number[]) =>
-    [...new Set(frames)].sort((a, b) => a - b);
-  const positions = requested && sortedUnique(requested);
+  const positions = requested && samplePositions(requested);
   const provenance = new Map<string, Promise<Buffer | undefined>>();
   async function sampleReport(
     entry: NonNullable<VideoRecipeInspection['interpolationSamples']>,
@@ -82,7 +85,7 @@ export function planCutSamples(
     try {
       if (entry.bytes > 32 * 1024 * 1024) return;
       const hash = await fingerprintFile(entry.path, signal);
-      if (hash.bytes !== entry.bytes || hash.sha256 !== entry.sha256) return;
+      if (!matchesFingerprint(hash, entry)) return;
       const bytes = await readFile(entry.path, { signal });
       if (
         bytes.length === entry.bytes &&
@@ -117,13 +120,11 @@ export function planCutSamples(
     const compositionFrame = (frame: number) =>
       kernels.framePosition(frameTime(frame, outputRate), rate).floor;
     const candidates =
-      positions ?? sortedUnique([first, first + 1, last - 2, last - 1]);
-    const frames = candidates
-      .filter((frame) => frame >= first && frame < last)
-      .map((outputFrame) => ({
-        outputFrame,
-        compositionFrame: compositionFrame(outputFrame),
-      }));
+      positions ?? samplePositions([first, first + 1, last - 2, last - 1]);
+    const frames = candidates(first, last).map((outputFrame) => ({
+      outputFrame,
+      compositionFrame: compositionFrame(outputFrame),
+    }));
     if (requested && !frames.length) return;
     if (pending) return { status: 'pending-recipe' as const, frames };
     const { ticks, timeBase, firstPts } = await frameIndex(path);

@@ -114,6 +114,27 @@ type AuditOptions = {
   progress: (stage: string, n: number) => void;
 };
 
+function verifiedReport(
+  raw: string,
+  fingerprint: Mp4FrameIndex['fingerprint'],
+  frameCount: number,
+) {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  const parsed = reportSchema.safeParse(value);
+  if (
+    !parsed.success ||
+    !matchesFingerprint(fingerprint, parsed.data.outputFingerprint) ||
+    parsed.data.frameCount !== frameCount
+  )
+    return undefined;
+  return parsed.data;
+}
+
 async function resolveEvidence(
   path: string,
   fingerprint: Mp4FrameIndex['fingerprint'],
@@ -134,24 +155,10 @@ async function resolveEvidence(
   const raw = await ifPresent(
     readFile(reportPath, { encoding: 'utf8', signal }),
   );
-  let report: z.infer<typeof reportSchema> | undefined;
-  if (raw !== undefined) {
-    let value: unknown;
-    try {
-      value = JSON.parse(raw);
-    } catch {
-      value = null;
-    }
-    const parsed = reportSchema.safeParse(value);
-    if (
-      parsed.success &&
-      matchesFingerprint(fingerprint, parsed.data.outputFingerprint) &&
-      parsed.data.frameCount === n
-    ) {
-      report = parsed.data;
-      evidence.renderReport = 'verified';
-    } else evidence.renderReport = 'mismatched';
-  }
+  const report =
+    raw === undefined ? undefined : verifiedReport(raw, fingerprint, n);
+  if (raw !== undefined)
+    evidence.renderReport = report ? 'verified' : 'mismatched';
   const revision = report?.revisionEvidence;
   let plan: Awaited<ReturnType<typeof compiledExecutionPlan>> | undefined;
   let definitionError: string | undefined;

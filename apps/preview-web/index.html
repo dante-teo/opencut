@@ -31,13 +31,14 @@
             <button id="retry" type="button">Retry preview</button>
           </details>
         </div>
-        <div class="transport" aria-label="Playback controls">
+        <div class="transport" role="group" aria-label="Playback controls">
           <div class="buttons">
             <button
               id="previous"
               type="button"
               title="Previous frame (←) · Previous boundary (Shift+←)"
               aria-label="Previous frame"
+              aria-keyshortcuts="ArrowLeft"
             >
               ‹
             </button>
@@ -47,6 +48,7 @@
               type="button"
               title="Play or pause (Space)"
               aria-label="Play"
+              aria-keyshortcuts="Space"
             >
               ▶
             </button>
@@ -55,6 +57,7 @@
               type="button"
               title="Next frame (→) · Next boundary (Shift+→)"
               aria-label="Next frame"
+              aria-keyshortcuts="ArrowRight"
             >
               ›
             </button>
@@ -67,16 +70,18 @@
               Loop
             </button>
           </div>
-          <output id="time">00:00.000 / 00:00.000</output>
-          <label class="volume" for="volume">Volume</label>
-          <input
-            id="volume"
-            type="range"
-            min="0"
-            max="1"
-            step="0.01"
-            value="1"
-          />
+          <output id="time" aria-live="off">00:00.000 / 00:00.000</output>
+          <div class="audio-controls">
+            <label class="volume" for="volume">Volume</label>
+            <input
+              id="volume"
+              type="range"
+              min="0"
+              max="1"
+              step="0.01"
+              value="1"
+            />
+          </div>
         </div>
       </section>
       <section class="editor" aria-label="Timeline">
@@ -108,10 +113,26 @@
           class="timeline"
           tabindex="0"
           aria-label="Project timeline"
+          aria-describedby="timeline-help"
+          aria-keyshortcuts="ArrowUp ArrowDown Escape Home End Shift+ArrowLeft Shift+ArrowRight"
+          title="↑ ↓ Select active clip · Esc Clear · Shift+← → Jump to boundary"
         >
           <div id="sheet" class="sheet"></div>
         </div>
-        <div id="timeline-motion" class="timeline-motion"></div>
+        <div id="timeline-help" class="visually-hidden">
+          Up and down select active clips. Escape clears selection. Shift and
+          left or right jump between boundaries.
+        </div>
+        <span
+          id="selection-status"
+          class="visually-hidden"
+          role="status"
+        ></span>
+        <div
+          id="timeline-motion"
+          class="timeline-motion"
+          aria-hidden="true"
+        ></div>
       </section>
     </main>
   </body>

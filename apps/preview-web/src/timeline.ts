@@ -198,6 +198,12 @@ export class TimelineView {
       node.toggleAttribute('data-motion-pending', this.motion?.hides(item));
   }
 
+  selectForReview(id: string | undefined) {
+    if (this.pointer !== null || this.selection === id) return false;
+    this.select(id);
+    return true;
+  }
+
   reveal(frame: number, model: Timeline) {
     const width = this.viewportWidth - this.measure().label;
     const left = seconds(frame, model.frameRate) * this.pxPerSecond;

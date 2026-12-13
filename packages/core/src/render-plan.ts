@@ -25,7 +25,7 @@ import { continuesMediaRun, resolveValidatedTimeline } from './evaluation.js';
 import { stillAsset } from './transitions.js';
 import type { ResolvedMediaClip } from './evaluation.js';
 import { resolveAudioFade } from './audio.js';
-import { compareTimes, frameTime } from './time.js';
+import { compareTimes, frameTime, rationalTime } from './time.js';
 import type { FrameRate, RationalTime } from './time.js';
 
 export class RenderError extends Error {
@@ -137,13 +137,12 @@ export function planValidatedProjectRender(
     throw new RenderError(
       'H.264 rendering requires even dimensions: each side 2–3840, at most 3840×2160 pixels. Update project settings.',
     );
-  let { numerator, denominator } = project.settings.frameRate;
-  let a = numerator;
-  let b = denominator;
-  while (b) [a, b] = [b, a % b];
-  numerator /= a;
-  denominator /= a;
-  const frameRate = { numerator, denominator };
+  const rate = project.settings.frameRate;
+  const frameRate = rationalTime(
+    BigInt(rate.numerator),
+    BigInt(rate.denominator),
+  );
+  const { numerator, denominator } = frameRate;
   if (
     numerator > 2147483647 ||
     denominator > 2147483647 ||

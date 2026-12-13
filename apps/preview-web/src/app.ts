@@ -16,7 +16,11 @@ import type {
   Version,
 } from './protocol.js';
 import { reducedMotion } from './timeline-motion.js';
-import { adjacentBoundary, frameContext } from './timeline-layout.js';
+import {
+  adjacentBoundary,
+  adjacentSelection,
+  frameContext,
+} from './timeline-layout.js';
 import { TimelineView } from './timeline.js';
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) =>
@@ -260,7 +264,8 @@ function renderState() {
   play.disabled = !canPlay;
   loop.disabled = !canPlay;
   loop.setAttribute('aria-pressed', String(looping));
-  copyContext.disabled = !shown || !actual || !display;
+  copyContext.disabled =
+    !shown || !actual || !display || activeSeek || !!target;
   previous.disabled = !canPlay;
   next.disabled = !canPlay;
   play.textContent = playing ? 'Ⅱ' : '▶';
@@ -279,8 +284,10 @@ function renderPosition(model: Timeline) {
   const frame = clamp(actual, model);
   const stamp = clock(seconds(frame, model.frameRate));
   const duration = clock(seconds(model.frameCount, model.frameRate));
-  byId('time').textContent =
-    stamp + ' / ' + duration + (model.frameCount ? ' · F' + frame : '');
+  const time = byId('time');
+  const suffix = model.frameCount ? ' · F' + frame : '';
+  const label = stamp + ' / ' + duration + suffix;
+  if (time.textContent !== label) time.textContent = label;
   timeline.move(actual, target, playing && !target);
 }
 
@@ -348,6 +355,13 @@ function update() {
       if (isPlaybackDisplay(display) && !display.node.paused)
         prepareNextWindow(display.node);
     });
+}
+
+function mediaPath(resource: string) {
+  // Resource names are opaque identifiers, never paths supplied by a project.
+  if (!/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(resource))
+    throw new Error('Invalid preview resource.');
+  return 'media/' + resource;
 }
 
 function matchesVersion(media: Media, version: Version) {
@@ -445,7 +459,11 @@ function parkFrame(entry: Display) {
   for (const { media } of recentFrames.values())
     pixels += media.width * media.height;
   for (const [frame, oldest] of recentFrames) {
-    if (recentFrames.size <= 3 && pixels <= maxFramePixels) break;
+    // Keep a short five-frame jog (display plus four neighbours) for
+    // small previews. Respect the decoded pixel cap and reserve three
+    // leases for playback, scrubbing and an in-flight request.
+    if (recentFrames.size <= 4 && pixels <= maxFramePixels && own.size <= 5)
+      break;
     recentFrames.delete(frame);
     pixels -= oldest.media.width * oldest.media.height;
     dispose(oldest);
@@ -593,7 +611,7 @@ async function showFrame(version: Version, signal: AbortSignal) {
       () => image.complete && image.naturalWidth > 0,
       AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
     );
-    image.src = 'media/' + media.resource;
+    image.src = mediaPath(media.resource);
     await ready;
     if (image.decode) await image.decode();
     signal.throwIfAborted();
@@ -669,12 +687,13 @@ function scrubMedia(version: Version, frame: number) {
   if (isPlaybackDisplay(display) && contains(display.media, frame))
     return display.media;
   if (scrub && contains(scrub.media, frame)) return scrub.media;
-  return (
-    version.full ??
-    Array.from(watched.values()).findLast(
-      (entry) => matchesVersion(entry, version) && contains(entry, frame),
-    )
-  );
+  if (version.full) return version.full;
+  let latest: Media | undefined;
+  for (const entry of watched.values()) {
+    if (contains(entry, frame) && matchesVersion(entry, version))
+      latest = entry;
+  }
+  return latest;
 }
 
 function previewDrag() {
@@ -689,13 +708,10 @@ function previewDrag() {
     return;
   const frame = clamp(target, shown.timeline);
   const media = scrubMedia(version, frame);
-  if (
-    !media ||
-    !(media === scrub?.media
-      ? canScrub(shown)
-      : matchesVersion(media, shown)) ||
-    !contains(media, frame)
-  ) {
+  const valid =
+    media &&
+    (media === scrub?.media ? canScrub(shown) : matchesVersion(media, shown));
+  if (!media || !valid || !contains(media, frame)) {
     hideScrub();
     return;
   }
@@ -776,10 +792,11 @@ function stagePlayback(media: Media): PlaybackDisplay {
     return { node: stage(node), media };
   }
   releaseScrub();
+  const path = mediaPath(media.resource);
   const node = stage(players.find((player) => player !== display?.node)!);
   node.muted = true;
   node.loop = false;
-  node.src = 'media/' + media.resource;
+  node.src = path;
   return { media, node };
 }
 
@@ -818,24 +835,21 @@ function clearLookahead() {
 }
 
 function promoteLookahead(current: Lookahead) {
+  const { owner, version, frame } = current;
   if (
     lookahead !== current ||
     current.state.kind !== 'ready' ||
-    !current.owner.node.ended ||
+    !owner.node.ended ||
     !playing ||
     target ||
-    display !== current.owner ||
-    preferred()?.generation !== current.version.generation ||
-    nextPlaybackFrame(
-      current.owner.media,
-      current.version.timeline,
-      looping,
-    ) !== current.frame
+    display !== owner ||
+    preferred()?.generation !== version.generation ||
+    nextPlaybackFrame(owner.media, version.timeline, looping) !== frame
   )
     return false;
   lookahead = null;
   const { next } = current.state;
-  commit(current.version, current.frame, next);
+  commit(version, frame, next);
   void startPlayback(next.node);
   return true;
 }
@@ -1092,7 +1106,7 @@ function watchPlayback(video: HTMLVideoElement) {
         sendPresence();
       }
     }
-    prepareNextWindow(video);
+    if (!lookahead && !task) prepareNextWindow(video);
   };
   if (typeof video.requestVideoFrameCallback === 'function') {
     let callback: number;
@@ -1227,8 +1241,9 @@ function step(delta: -1 | 1, boundary = false) {
   const frame = boundary
     ? adjacentBoundary(model, current, delta)
     : current + delta;
-  if (boundary) timeline.reveal(frame, model);
-  seek(frame, model, true, true);
+  const destination = Math.max(0, Math.min(model.frameCount - 1, frame));
+  timeline.reveal(destination, model);
+  seek(destination, model, true, true);
 }
 
 function toggleLoop() {
@@ -1250,7 +1265,7 @@ function toggleLoop() {
 
 let copyTimer: number | undefined;
 copyContext.addEventListener('click', async () => {
-  if (!shown || !actual || !display) return;
+  if (!shown || !actual || !display || activeSeek || target) return;
   const context = {
     ...frameContext(shown, clamp(actual, shown.timeline)),
     selection: timeline.selection,
@@ -1281,14 +1296,53 @@ volume.addEventListener('input', () => {
 });
 document.addEventListener('keydown', (event) => {
   if (
-    (event.target as HTMLElement).closest('input, button, summary, details') ||
+    event.defaultPrevented ||
+    event.isComposing ||
+    (event.target as HTMLElement).closest(
+      'input, button, summary, details, textarea, select, [contenteditable]',
+    ) ||
+    event.altKey ||
     event.metaKey ||
     event.ctrlKey
   )
     return;
-  if (event.code === 'Space') {
+  if (
+    event.target === byId('timeline') &&
+    !event.shiftKey &&
+    (event.code === 'ArrowUp' ||
+      event.code === 'ArrowDown' ||
+      event.code === 'Escape')
+  ) {
+    if (!shown || !actual || !display || activeSeek) return;
+    event.preventDefault();
+    let selection: string | undefined;
+    if (event.code !== 'Escape') {
+      const direction = event.code === 'ArrowDown' ? 1 : -1;
+      const frame = clamp(actual, shown.timeline);
+      selection = adjacentSelection(
+        shown,
+        frame,
+        timeline.selection,
+        direction,
+      );
+    }
+    if (timeline.selectForReview(selection)) {
+      byId('selection-status').textContent = selection
+        ? 'Selected ' + selection
+        : 'Selection cleared';
+      void sendPresence();
+    }
+  } else if (event.code === 'Space') {
     event.preventDefault();
     if (!event.repeat) toggle();
+  } else if (event.code === 'Home' || event.code === 'End') {
+    const model = shown?.timeline ?? preferred()?.timeline;
+    if (!model?.frameCount) return;
+    event.preventDefault();
+    playing = false;
+    const frame = event.code === 'Home' ? 0 : model.frameCount - 1;
+    timeline.reveal(frame, model);
+    seek(frame, model, true, true);
   } else if (event.code === 'ArrowLeft' || event.code === 'ArrowRight') {
     event.preventDefault();
     step(event.code === 'ArrowLeft' ? -1 : 1, event.shiftKey);

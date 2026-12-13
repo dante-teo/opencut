@@ -77,12 +77,14 @@ export function boundPictureInputs(
       maxPictureInputs,
     );
   }
+  let inputCount = 0;
   const starts = new Map<number, string[]>();
   const ends = new Map<number, string[]>();
   function include(key: string, from: number, to: number) {
     const start = Math.max(startFrame, from);
     const end = Math.min(endFrame, to);
     if (start >= end) return;
+    inputCount++;
     const opening = starts.get(start) ?? [];
     const closing = ends.get(end) ?? [];
     opening.push(key);
@@ -99,11 +101,7 @@ export function boundPictureInputs(
   for (const [index, transition] of transitions.entries())
     for (const { clipId, ramp } of transition.layers)
       include(`transition:${index}:${clipId}`, ramp.startFrame, ramp.endFrame);
-  if (
-    [...starts.values()].reduce((total, ids) => total + ids.length, 0) <=
-    maxPictureInputs
-  )
-    return [];
+  if (inputCount <= maxPictureInputs) return [];
   const edges = [
     ...new Set([startFrame, endFrame, ...starts.keys(), ...ends.keys()]),
   ].sort((a, b) => a - b);
@@ -111,17 +109,21 @@ export function boundPictureInputs(
   let window = new Set<string>();
   let boundary = startFrame;
   const ranges = [];
-  for (const frame of edges.slice(0, -1)) {
+  for (const frame of edges) {
+    if (frame === endFrame) break;
     for (const key of ends.get(frame) ?? []) active.delete(key);
-    for (const key of starts.get(frame) ?? []) active.add(key);
-    const combined = new Set([...window, ...active]);
+    // Continuing inputs already belong to this window. Only openings can grow it.
+    for (const key of starts.get(frame) ?? []) {
+      active.add(key);
+      window.add(key);
+    }
     // An overlapping stack is split spatially by the compositor. Do not
     // keep adding unrelated inputs to its time window.
-    if (frame > boundary && combined.size > maxPictureInputs) {
+    if (frame > boundary && window.size > maxPictureInputs) {
       ranges.push({ startFrame: boundary, endFrame: frame });
       boundary = frame;
       window = new Set(active);
-    } else window = combined;
+    }
   }
   ranges.push({ startFrame: boundary, endFrame });
   return ranges;

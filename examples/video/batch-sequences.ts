@@ -24,26 +24,23 @@ export function titleCard(
 export function cameraSequence(scope: string, at: number) {
   const first = videoId(scope, 'first');
   const second = videoId(scope, 'second');
-  const clips: Track<'video'>['clips'] = [
-    {
-      id: first,
-      at,
+  const duration = 18;
+  function shot(
+    id: string,
+    start: number,
+    sourceIn: number,
+  ): Track<'video'>['clips'][number] {
+    return {
+      id,
+      at: start,
       asset: 'picture',
-      sourceIn: 2,
-      sourceOut: 20,
+      sourceIn,
+      sourceOut: sourceIn + duration,
       muted: true,
       visual: { fit: 'cover' },
-    },
-    {
-      id: second,
-      at: at + 18,
-      asset: 'picture',
-      sourceIn: 22,
-      sourceOut: 40,
-      muted: true,
-      visual: { fit: 'cover' },
-    },
-  ];
+    };
+  }
+  const clips = [shot(first, at, 2), shot(second, at + duration, 22)];
   const transitions: Transition[] = [
     {
       id: videoId(scope, 'dissolve'),

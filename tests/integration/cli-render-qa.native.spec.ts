@@ -4884,8 +4884,8 @@ test(
 );
 
 test(
-  'a throwing encode observer leaves the previous MP4 and report intact',
-  { timeout: 15_000 },
+  'scratch budget stops and a throwing encode observer preserve the previous MP4 and report',
+  { timeout: 30_000 },
   async (t) => {
     const directory = await testDirectory(t, 'progress-failure-');
     const definition = join(directory, 'edit.video.ts');
@@ -4907,23 +4907,61 @@ test(
     );
     const picture = await readFile(output);
     const report = await readFile(saved.renderReport);
-    const cause = new Error('encode observer');
-    await assert.rejects(
-      renderVideo(definition, output, {
-        encoder: 'software',
-        overwrite: true,
-        onProgress(event) {
-          if (event.stage === 'encoding' && event.processedFrames > 0)
-            throw cause;
-        },
-      }),
-      (error: Error) => error.cause === cause,
+    // Both failure paths must preserve the same real delivery.
+    await t.test(
+      'rejects an insufficient scratch budget before encoding',
+      async () => {
+        const args = [definition, '-o', output, '--encoder', 'software'];
+        const plan = json(
+          'render',
+          'plan',
+          ...args,
+          '--overwrite',
+          '--scratch-budget-bytes',
+          '1024',
+        ).data;
+        assert.equal(plan.storage.budget.limitBytes, 1024);
+        const stopped = run(
+          'render',
+          ...args,
+          '--overwrite',
+          '--scratch-budget-bytes',
+          '1024',
+        );
+        assert.equal(stopped.status, 1, stopped.stderr);
+        const result = JSON.parse(stopped.stderr.trim().split('\n').at(-1)!);
+        assert.equal(result.error.code, 'SCRATCH_BUDGET_EXCEEDED');
+        assert.equal(result.error.storage.limitBytes, 1024);
+        assert.deepEqual(await readFile(output), picture);
+        assert.deepEqual(await readFile(saved.renderReport), report);
+        assert.ok(
+          (await readdir(directory)).every(
+            (name) => !name.startsWith('.opencut-'),
+          ),
+        );
+      },
     );
-    assert.deepEqual(await readFile(output), picture);
-    assert.deepEqual(await readFile(saved.renderReport), report);
-    assert.ok(
-      (await readdir(directory)).every((name) => !name.startsWith('.opencut-')),
-    );
+    await t.test('rolls back after encoding starts', async () => {
+      const cause = new Error('encode observer');
+      await assert.rejects(
+        renderVideo(definition, output, {
+          encoder: 'software',
+          overwrite: true,
+          onProgress(event) {
+            if (event.stage === 'encoding' && event.processedFrames > 0)
+              throw cause;
+          },
+        }),
+        (error: Error) => error.cause === cause,
+      );
+      assert.deepEqual(await readFile(output), picture);
+      assert.deepEqual(await readFile(saved.renderReport), report);
+      assert.ok(
+        (await readdir(directory)).every(
+          (name) => !name.startsWith('.opencut-'),
+        ),
+      );
+    });
   },
 );
 
@@ -5106,50 +5144,6 @@ test('BT.470BG and SMPTE 170M sources agree across direct and transformed SDR re
       else assert.equal(pixels, exports.get(rotation));
     }
   }
-});
-
-test('scratch budget stops an export and preserves a previous delivery', async (t) => {
-  const directory = await testDirectory(t, 'scratch-limit-');
-  const definition = join(directory, 'edit.video.ts');
-  const output = join(directory, 'delivery.mp4');
-  await writeFile(
-    definition,
-    `export default {
-    canvas: { width: 128, height: 72, frameRate: 30, durationFrames: 15 },
-    tracks: [{ type: 'text', clips: [{ at: 0, duration: 15, text: { content: 'Opening' } }] }],
-  };`,
-  );
-  const args = [definition, '-o', output, '--encoder', 'software'];
-  const saved = json('render', ...args).data;
-  const [picture, report] = await Promise.all([
-    readFile(output),
-    readFile(saved.renderReport),
-  ]);
-  const plan = json(
-    'render',
-    'plan',
-    ...args,
-    '--overwrite',
-    '--scratch-budget-bytes',
-    '1024',
-  ).data;
-  assert.equal(plan.storage.budget.limitBytes, 1024);
-  const stopped = run(
-    'render',
-    ...args,
-    '--overwrite',
-    '--scratch-budget-bytes',
-    '1024',
-  );
-  assert.equal(stopped.status, 1, stopped.stderr);
-  const result = JSON.parse(stopped.stderr.trim().split('\n').at(-1)!);
-  assert.equal(result.error.code, 'SCRATCH_BUDGET_EXCEEDED');
-  assert.equal(result.error.storage.limitBytes, 1024);
-  assert.deepEqual(await readFile(output), picture);
-  assert.deepEqual(await readFile(saved.renderReport), report);
-  assert.ok(
-    (await readdir(directory)).every((name) => !name.startsWith('.opencut-')),
-  );
 });
 
 test(

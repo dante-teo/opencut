@@ -147,7 +147,13 @@ impl ClipPreviewCache {
     pub fn get(&self, source: &ClipPreviewSource) -> Option<Arc<Slot>> {
         let key = Key::from(source);
         let mut entries = self.entries.lock().unwrap();
-        if let Some(index) = entries.iter().position(|(entry, _)| *entry == key) {
+        // Repeated requests for the newest sample need neither a scan nor a move.
+        if let Some((recent, slot)) = entries.back() {
+            if *recent == key {
+                return Some(slot.clone());
+            }
+        }
+        if let Some(index) = entries.iter().rposition(|(entry, _)| *entry == key) {
             let entry = entries.remove(index).unwrap();
             let slot = entry.1.clone();
             entries.push_back(entry);

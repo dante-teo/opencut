@@ -57,6 +57,111 @@ sidecar. See the [definition format](VIDEO_DEFINITIONS.md) for supported
 effects. Use the same `--quality` profile when comparing preview and export
 for AI-processed media.
 
+## Comparing export and preview performance
+
+Local comparison against `061524ea` on Apple Silicon, Node 24.12 and pnpm
+11.20. Both builds used the same machine, inputs and software encoder.
+Times are median milliseconds after a warmup. Five samples for in-process
+loops and Chromium, eleven alternating pairs for the final CLI measurements.
+Each CLI call used a fresh process and output with warm filesystem caches.
+
+| Work                                               | Original | Revised |
+| -------------------------------------------------- | -------: | ------: |
+| Ten export plans including completion and progress |   111.25 |    4.89 |
+| 100 preview layer preparations at 480 × 270        |    21.49 |   10.47 |
+| 100,000 black to white color samples               |    58.94 |   25.99 |
+| Opening card export including process startup      |      985 |     964 |
+| Opening card preview frame 20 including startup    |      648 |     628 |
+| Live Preview launch to first loaded picture        |   641.95 |  621.66 |
+| First eight keyboard steps                         |   230.19 |  205.64 |
+| Repeated eight steps (third pass)                  |    66.66 |   12.60 |
+
+For the first three rows, repeat the placement fixture in
+`tests/integration/factory-performance.test.ts` with 2,000 placements,
+one 12-frame range per placement and four workers. For each new
+`ExportEstimate`, plan from authored visuals, finish every range as rendered
+and observe 100 encoding updates from zero through 99 percent. Time the
+three loops separately in one process per build, sampling color at
+`(i % 100) / 100`. The aggregate counts, positions and color checksum
+matched. Peak Node RSS across the loops increased from 74.4 to 88.6 MiB.
+These are observed peaks for a fixed workload, not a limit on encoder or
+browser memory. Snapshot reuse retains only the latest state.
+
+The revised code processes about 2,045 dense plans per second versus 90.
+The first short export comparison (1,102 vs 1,121 ms) showed no benefit.
+Profiling showed substantial startup work before the media engine ran.
+The CLI now reuses V8 bytecode in a private user cache directory where
+available, respects Node cache settings and still isolates authored scripts.
+On the final build the 48-frame `examples/video/opening-card.video.ts`
+export rose from 48.73 to 49.79 fps including startup. All eleven paired
+exports were faster (975–994 vs 954–969 ms). Compositing, encoding and
+verification still run. This small gain does not imply faster long encodes.
+Maximum Node RSS across measured exports was 297.0 vs 300.4 MiB, and across
+preview frame commands 257.3 vs 260.0 MiB, excluding child processes.
+
+Across all twelve pairs including warmup, SHA-256 digests matched for
+decoded RGB24, signed 16-bit PCM, preview RGB24 and per-stream packet PTS,
+DTS and duration. Both streams lasted two seconds. This checks timing and
+pixels on the card. Audible speech sync needs separate listening.
+
+For Live Preview, launch `preview --watch --ui --no-open --json` with a
+320 × 180, 30 fps, 120-frame timeline and one 90-frame title. In an
+already open headless Chromium instance with GPU disabled, load the URL,
+wait for a decoded image, press Home and repeat four right arrows then
+four left arrows three times. Wait for the expected loaded frame after
+each key. The browser made four preview requests instead of nine across
+24 steps. Four parked neighbours now fit this sequence. Larger pictures
+still obey the 6,291,456-pixel limit on parked frames and the cache
+reserves three leases for other activity.
+
+### Sustained workloads and process memory
+
+After moving bytecode out of disposable scratch storage, repeat the
+opening card with both durations set to 720 frames at 1280 × 720, 24 fps.
+One warmup and three alternating pairs took 7.086, 7.095, 7.096 seconds
+originally and 7.066, 7.072, 7.076 seconds revised. Throughput was
+101.5 vs 101.8 fps. Treat the small difference as essentially flat.
+All eight renders matched on decoded picture, PCM and packet timing.
+The same browser fixture run for 40 round trips (320 steps) took a
+median 2,847 vs 618 ms, with 83 vs 4 requests and 643 vs 626 ms to
+the first loaded picture (three paired sessions after warmup).
+
+Sample the sum of resident memory for the entire process tree every
+100 ms, including the media worker and Chromium descendants. Maximum
+samples including warmup were 474.3 vs 476.4 MiB for the long exports
+and 879.4 vs 862.0 MiB for browser sessions. Sampling can miss brief
+peaks and shared pages can count twice. The extra cached neighbour stays
+within the same pixel cap. Repeated revisits did not require more leases.
+
+### Local workflow comparison
+
+Timed the Linux development workflow's build and test commands locally
+on macOS using isolated checkouts, cloned offline dependencies, the same
+Rust build cache seed, two Vitest workers and local Chromium. These are
+wall times, including staging and separate builds in **every** job.
+Hosted runner provisioning, apt, network downloads and GitHub queue
+time are excluded. The original serial run took 463 seconds. The other serial
+run took 466 seconds of active work (236 through unit and fixture
+checks plus 230 for generation, media, browser and delivery). The
+latter resumed with a fresh fixture directory because the first one
+was already present. The idle interval is excluded.
+The revised runs took 289 and 277 seconds on the critical path.
+Checks, media and browser jobs took 241/246/289 and 228/236/277 seconds
+respectively. Parallelism lowers latency but increases total runner time.
+The test step alone fell from 38 seconds in both original runs to 28
+and 27 seconds with the built CLI reused.
+
+Both revised runs passed Rust formatting, Clippy and workspace tests,
+type checking, lint, formatting, 535 Vitest cases (531 originally),
+fixture validation, 51 native media cases, 14 browser tests and the
+48-frame software delivery check. The Linux-only thumbnail termination
+test skips on macOS. Native coverage here means the development workflow
+selection, not every release-only suite. The macOS arm64 package and
+formula checksums passed, the unpacked CLI reported 1.10.0 and all 14
+browser cases passed against that unpacked CLI, including scratch cleanup.
+The cache test checks reuse through frame four and eviction at frame five.
+No hosted run, installation or release is implied.
+
 ## Preflight and delivery checks
 
 Use [layout assertions](VIDEO_DEFINITIONS.md#layout-assertions) to check

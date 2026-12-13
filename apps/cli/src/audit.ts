@@ -3,6 +3,7 @@ import {
   auditOptionsSchema,
   exportSourceMappingSchema,
 } from '@opencut/core/video';
+import { auditLines } from './audit-output.js';
 import { type CommandOptions } from './commands.js';
 import { frameIndices } from './frame-sampling.js';
 import { withCommandCancellation } from './cancellation.js';
@@ -73,24 +74,9 @@ export function runAudit(file: string, values: CommandOptions) {
       if (e instanceof RangeError) throw new UsageError(e.message);
       throw e;
     });
-    const { media, coverage, summary, status } = result;
+    const { status } = result;
     if (json) console.log(JSON.stringify(result));
-    else {
-      console.log('OpenCut delivery audit · ' + status);
-      console.log(
-        `${media.video?.width} × ${media.video?.height} · ${media.video?.frameRate} fps · ${media.durationSeconds.toFixed(3)}s · ${coverage.decodedFrames} frames`,
-      );
-      console.log(
-        `${coverage.verifiedCues}/${coverage.audioCues} cues verified · ${coverage.segmentBoundaries} seams · ${summary.warning} warnings · ${summary.fail} failures · ${summary.inconclusive} inconclusive · ${summary.skipped} skipped`,
-      );
-      for (const f of result.findings
-        .filter((f) => f.status !== 'pass')
-        .sort(
-          (a, b) => Number(b.status === 'fail') - Number(a.status === 'fail'),
-        )
-        .slice(0, 16))
-        console.log(`${f.timestamp.toFixed(3)}s · ${f.id} · ${f.reason}`);
-    }
+    else for (const line of auditLines(result)) console.log(line);
     if (status === 'fail' || (values.strict && status !== 'pass'))
       process.exitCode = 1;
   });

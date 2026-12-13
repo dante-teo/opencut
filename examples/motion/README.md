@@ -41,6 +41,10 @@ The first pass uses [camera.ts](foundry/camera.ts) to photograph the moving
 parts. The second pass reads the resulting plate and adds [steam, sparks and
 bloom](foundry/finish.ts) plus a [synthesized stereo score](foundry/sound.mjs).
 The finished nine-second shot is `foundry-take/Foundry.mp4` at 1920×1080, 24 fps.
+The render script stages the definitions and their local dependencies together.
+It synthesizes the score before rendering `plate.mp4`, then uses that plate for
+`Foundry.mp4`. The expected final duration is 216 frames and 432,000 stereo
+sample pairs at 48 kHz. These counts follow from the composition settings.
 To change the geometry or joint timing, edit [forge.mjs](foundry/forge.mjs)
 and run `node forge.mjs` inside the example folder after `pnpm i` at the root.
 

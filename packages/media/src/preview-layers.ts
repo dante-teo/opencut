@@ -52,14 +52,15 @@ export function previewLayers(
   const previewScale = options.previewAtSize
     ? Math.min(width / projectWidth, height / projectHeight)
     : 1;
-  let cursor = 0;
-  const authoredVisuals: VisualTimelineClip[] =
-    options.visualClips ??
-    (options.segments ?? []).flatMap((segment) => {
-      const timelineStartFrame = cursor;
+  const authoredVisuals: VisualTimelineClip[] = options.visualClips ?? [];
+  if (!options.visualClips && options.segments) {
+    let cursor = 0;
+    for (const segment of options.segments) {
+      if (segment.kind !== 'gap')
+        authoredVisuals.push({ ...segment, timelineStartFrame: cursor });
       cursor += segment.frameCount;
-      return segment.kind === 'gap' ? [] : [{ ...segment, timelineStartFrame }];
-    });
+    }
+  }
   const authoredTransitions = options.visualTransitions ?? [];
   const geometry = {
     width,

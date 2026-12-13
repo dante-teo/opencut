@@ -68,12 +68,38 @@ export async function writeCheckpoint(path: string, value: unknown) {
   }
 }
 
+type LeaseMode = 'write' | 'read' | 'exclusive';
+type LeaseDatabase = import('node:sqlite').DatabaseSync;
+
+function beginLease(database: LeaseDatabase, mode: LeaseMode) {
+  if (mode !== 'read') {
+    database.exec(mode === 'exclusive' ? 'BEGIN EXCLUSIVE' : 'BEGIN IMMEDIATE');
+    return;
+  }
+  database.exec('BEGIN');
+  try {
+    database.prepare('SELECT count(*) FROM sqlite_master').get();
+  } catch (error) {
+    database.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+function isDatabaseBusy(error: unknown) {
+  return (
+    error instanceof Error &&
+    'errcode' in error &&
+    typeof error.errcode === 'number' &&
+    (error.errcode & 0xff) === 5
+  );
+}
+
 // A rollback-mode write lease is released by the OS on process exit.
 export async function fileLease(
   path: string,
   signal?: AbortSignal,
   wait = true,
-  mode: 'write' | 'read' | 'exclusive' = 'write',
+  mode: LeaseMode = 'write',
 ) {
   const { DatabaseSync } = await import('node:sqlite');
   const database = new DatabaseSync(path);
@@ -81,27 +107,10 @@ export async function fileLease(
     for (;;) {
       signal?.throwIfAborted();
       try {
-        if (mode === 'read') {
-          database.exec('BEGIN');
-          try {
-            database.prepare('SELECT count(*) FROM sqlite_master').get();
-          } catch (error) {
-            database.exec('ROLLBACK');
-            throw error;
-          }
-        } else
-          database.exec(
-            mode === 'exclusive' ? 'BEGIN EXCLUSIVE' : 'BEGIN IMMEDIATE',
-          );
+        beginLease(database, mode);
         return () => database.close();
       } catch (error) {
-        if (!(
-          error instanceof Error &&
-          'errcode' in error &&
-          typeof error.errcode === 'number' &&
-          (error.errcode & 0xff) === 5
-        ))
-          throw error;
+        if (!isDatabaseBusy(error)) throw error;
         if (!wait) {
           database.close();
           return null;

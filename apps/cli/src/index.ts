@@ -9,6 +9,37 @@ import {
 } from './commands.js';
 import { positiveIntegerOption, UsageError } from './usage.js';
 
+// Reuse V8 bytecode for the large render graph across CLI invocations.
+// Keep authored definitions in their isolated workers with fresh module URLs.
+async function cacheRenderModules() {
+  if (
+    process.env.NODE_DISABLE_COMPILE_CACHE ||
+    process.env.NODE_COMPILE_CACHE ||
+    !process.getuid
+  )
+    return;
+  try {
+    const { enableCompileCache, getCompileCacheDir } =
+      await import('node:module');
+    if (getCompileCacheDir()) return;
+    const { homedir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { mkdirSync, lstatSync } = await import('node:fs');
+    const uid = process.getuid();
+    const directory = join(
+      homedir(),
+      process.platform === 'darwin' ? 'Library/Caches' : '.cache',
+      'opencut-bytecode-' + uid,
+    );
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const stat = lstatSync(directory);
+    if (stat.isDirectory() && stat.uid === uid && (stat.mode & 0o077) === 0)
+      enableCompileCache(directory);
+  } catch {
+    // Read-only or unavailable temp storage must not block rendering.
+  }
+}
+
 async function run(args: string[]) {
   const { values, positionals } = parseCommandLine(args);
   const { help, version, json } = values;
@@ -27,6 +58,12 @@ async function run(args: string[]) {
   }
 
   const { command, file, retainCache } = resolveCommand(positionals, values);
+  if (
+    command === 'render' ||
+    command === 'preview' ||
+    command.startsWith('preview ')
+  )
+    await cacheRenderModules();
   const executeCommandWithRetry = async () => {
     try {
       return await executeCommand(command, file, values);

@@ -378,7 +378,7 @@ export class TimelineMotion {
     const impactY = target.y + clipHeight / 2;
     const originX =
       impactX < bounds.width * 0.46 && bounds.width > 650
-        ? bounds.width * 0.69
+        ? Math.min(bounds.width * 0.69, bounds.width - 302)
         : 30;
     const originY = Math.max(25, top - 135);
     const word = element('motion-word', titles[edit.action]);

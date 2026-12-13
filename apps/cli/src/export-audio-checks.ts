@@ -9,7 +9,22 @@ function invalid(field: string, message: string): never {
   throw new UsageError('--audio-checks ' + field + ': ' + message);
 }
 
-function object(value: unknown, field: string, keys: string[]) {
+const checkTypes = ['silence', 'level', 'match'] as const;
+const rangeFields = {
+  silence: ['start', 'end', 'peakDbfs'],
+  level: ['start', 'end', 'minPeakDbfs', 'maxPeakDbfs'],
+  match: [
+    'start',
+    'end',
+    'reference',
+    'sourceStart',
+    'minimumCorrelation',
+    'timingToleranceMs',
+    'searchMs',
+  ],
+} satisfies Record<(typeof checkTypes)[number], readonly string[]>;
+
+function object(value: unknown, field: string, keys: readonly string[]) {
   if (value === null || typeof value !== 'object' || Array.isArray(value))
     invalid(field, 'Expected an object.');
   const item = value as Record<string, unknown>;
@@ -59,9 +74,13 @@ function number(
 
 export async function readAudioChecks(path: string, signal: AbortSignal) {
   const raw = await readJsonArgument('audio-checks', path, signal, 1024 * 1024);
-  const manifest = object(raw, 'manifest', ['silence', 'level', 'match']);
+  return parseAudioChecks(raw, dirname(path));
+}
+
+function parseAudioChecks(raw: unknown, directory: string) {
+  const manifest = object(raw, 'manifest', checkTypes);
   const checks: DecodedAudioCheck[] = [];
-  for (const type of ['silence', 'level', 'match'] as const) {
+  for (const type of checkTypes) {
     const entries = manifest[type];
     if (entries === undefined) continue;
     if (!Array.isArray(entries)) invalid(type, 'Expected an array of ranges.');
@@ -69,51 +88,27 @@ export async function readAudioChecks(path: string, signal: AbortSignal) {
       if (checks.length >= 128)
         invalid('manifest', 'Split more than 128 ranges into separate runs.');
       const field = type + '[' + index + ']';
-      const item = object(value, field, [
-        'start',
-        'end',
-        ...(type === 'silence'
-          ? ['peakDbfs']
-          : type === 'level'
-            ? ['minPeakDbfs', 'maxPeakDbfs']
-            : [
-                'reference',
-                'sourceStart',
-                'minimumCorrelation',
-                'timingToleranceMs',
-                'searchMs',
-              ]),
-      ]);
+      const item = object(value, field, rangeFields[type]);
       const start = time(item.start, field + '.start');
       const end = time(item.end, field + '.end');
       if (compareTimes(start, end) >= 0)
         invalid(field + '.end', 'End must follow start.');
-      if (type === 'silence') {
-        const peakDbfs = number(
-          item.peakDbfs,
-          field + '.peakDbfs',
-          -60,
+      const peak = (key: 'peakDbfs' | 'minPeakDbfs' | 'maxPeakDbfs') =>
+        number(
+          item[key],
+          field + '.' + key,
+          key === 'maxPeakDbfs' ? 0 : -60,
           -180,
           0,
         );
+      if (type === 'silence') {
+        const peakDbfs = peak('peakDbfs');
         checks.push({ type, start, end, peakDbfs });
         continue;
       }
       if (type === 'level') {
-        const minPeakDbfs = number(
-          item.minPeakDbfs,
-          field + '.minPeakDbfs',
-          -60,
-          -180,
-          0,
-        );
-        const maxPeakDbfs = number(
-          item.maxPeakDbfs,
-          field + '.maxPeakDbfs',
-          0,
-          -180,
-          0,
-        );
+        const minPeakDbfs = peak('minPeakDbfs');
+        const maxPeakDbfs = peak('maxPeakDbfs');
         if (minPeakDbfs >= maxPeakDbfs)
           invalid(field, 'Minimum must be below maximum.');
         checks.push({ type, start, end, minPeakDbfs, maxPeakDbfs });
@@ -138,7 +133,7 @@ export async function readAudioChecks(path: string, signal: AbortSignal) {
         type,
         start,
         end,
-        reference: resolve(dirname(path), item.reference),
+        reference: resolve(directory, item.reference),
         sourceStart: time(
           item.sourceStart === undefined ? 0 : item.sourceStart,
           field + '.sourceStart',

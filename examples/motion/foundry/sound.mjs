@@ -6,8 +6,13 @@ const hz = 48000,
 let seed = 934;
 const sin = (x) => Math.sin(Math.PI * 2 * x);
 const env = (t, d) => (t < 0 ? 0 : Math.exp(-t / d));
-const ring = (t, f, d) => env(t, d) * sin(t * f);
+const ring = (t, f, d) => (t < 0 ? 0 : env(t, d) * sin(t * f));
+const hitTimes = [2.26, 3.13, 3.45, 3.77, 4.28, 5.88, 6.58];
 for (let channel = 0; channel < 2; channel++) {
+  const hits = hitTimes.map((time, index) => ({
+    time,
+    pan: (index % 2 === channel ? 1 : 0.65) * (index === 6 ? 1.55 : 1),
+  }));
   let air = 0,
     low = 0,
     body = 0;
@@ -32,11 +37,8 @@ for (let channel = 0; channel < 2; channel++) {
       env(tooth, 0.053) *
       Math.min(1, Math.max(0, 2.4 - t) * 3);
     y += 0.09 * ring(tooth, 286, 0.043) * Math.max(0, 1 - 0.41 * t);
-    for (const [k, hit] of [
-      2.26, 3.13, 3.45, 3.77, 4.28, 5.88, 6.58,
-    ].entries()) {
-      const a = t - hit,
-        pan = (k % 2 === channel ? 1 : 0.65) * (k === 6 ? 1.55 : 1);
+    for (const { time, pan } of hits) {
+      const a = t - time;
       const snap =
         0.24 * ring(a, 92, 0.12) +
         0.15 * ring(a, 216, 0.089) +

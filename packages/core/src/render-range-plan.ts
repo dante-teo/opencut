@@ -31,6 +31,7 @@ export async function inspectPictureRanges(
 ) {
   const lookups = new Map<string, Decision>();
   let observedBytes = 0;
+  let pictureFramesToBuild = 0;
   const pictureRanges = [];
   for (const range of timeline.ranges) {
     signal.throwIfAborted();
@@ -45,23 +46,19 @@ export async function inspectPictureRanges(
         : { status: 'rebuild', reason: await mediaCacheMissReason(cache, key) };
       lookups.set(key, decision);
     }
+    const framesToBuild =
+      decision.status === 'rebuild' ? endFrame - startFrame : 0;
+    pictureFramesToBuild += framesToBuild;
     pictureRanges.push({
       startFrame,
       endFrame,
       ...decision,
       ...(key && !pending && { key }),
       ...(pending && { recipeAssets: pending }),
-      ...(decision.status === 'rebuild' &&
-        endFrame - startFrame > timeline.pictureRangeLimit && {
-          timeoutRisk: 'large-picture-range',
-        }),
+      ...(framesToBuild > timeline.pictureRangeLimit && {
+        timeoutRisk: 'large-picture-range',
+      }),
     });
   }
-  const pictureFramesToBuild = pictureRanges.reduce(
-    (total, range) =>
-      total +
-      (range.status === 'rebuild' ? range.endFrame - range.startFrame : 0),
-    0,
-  );
   return { pictureRanges, pictureFramesToBuild, observedBytes };
 }

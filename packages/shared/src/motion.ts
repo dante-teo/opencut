@@ -206,45 +206,42 @@ export function linearToSrgb(value: number) {
     : 1.055 * value ** (1 / 2.4) - 0.055;
 }
 
+// Hex inputs have only 256 possible channel values. Keep full precision
+// through premultiplication and round only when writing the result.
+const linearBytes = Float64Array.from({ length: 256 }, (_, i) =>
+  srgbToLinear(i / 255),
+);
+const hexBytes = Array.from({ length: 256 }, (_, i) =>
+  i.toString(16).padStart(2, '0'),
+);
+
+function packedRgba(color: string) {
+  if (!/^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(color))
+    throw new TypeError('Expected #RRGGBB or #RRGGBBAA.');
+  const value = parseInt(color.slice(1), 16);
+  return color.length === 7 ? (value << 8) | 255 : value;
+}
+
+function hexChannel(value: number) {
+  return hexBytes[Math.round(unit(value) * 255)] ?? 'NaN';
+}
+
 /** Blend #RRGGBB and #RRGGBBAA in premultiplied linear-light sRGB. */
 export function interpolateColor(from: string, to: string, progress: number) {
-  const channels = (color: string) => {
-    if (!/^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(color))
-      throw new TypeError('Expected #RRGGBB or #RRGGBBAA.');
-    return [1, 3, 5, 7].map((offset) =>
-      offset < color.length
-        ? parseInt(color.slice(offset, offset + 2), 16) / 255
-        : 1,
-    );
-  };
-  const a = channels(from);
-  const b = channels(to);
+  const a = packedRgba(from);
+  const b = packedRgba(to);
   const t = unit(progress);
-  const alpha = lerp(a[3]!, b[3]!, t);
-  const hex = (value: number) =>
-    Math.round(unit(value) * 255)
-      .toString(16)
-      .padStart(2, '0');
-  return (
-    '#' +
-    a
-      .slice(0, 3)
-      .map((value, i) =>
-        hex(
-          alpha === 0
-            ? 0
-            : linearToSrgb(
-                lerp(
-                  srgbToLinear(value) * a[3]!,
-                  srgbToLinear(b[i]!) * b[3]!,
-                  t,
-                ) / alpha,
-              ),
-        ),
-      )
-      .join('') +
-    hex(alpha)
-  );
+  const opacityA = (a & 255) / 255;
+  const opacityB = (b & 255) / 255;
+  const alpha = lerp(opacityA, opacityB, t);
+  if (alpha === 0) return '#00000000';
+  let result = '#';
+  for (let shift = 24; shift >= 8; shift -= 8) {
+    const left = linearBytes[(a >>> shift) & 255]! * opacityA;
+    const right = linearBytes[(b >>> shift) & 255]! * opacityB;
+    result += hexChannel(linearToSrgb(lerp(left, right, t) / alpha));
+  }
+  return result + hexChannel(alpha);
 }
 
 /** Stateless variation keyed by a seed and a stable item ID. */

@@ -157,6 +157,21 @@ export function adjacentBoundary(
   return frames[direction === 1 ? index : index - 1] ?? frame;
 }
 
+// Cycle through the displayed frame in track order, including virtualized rows.
+export function adjacentSelection(
+  version: Version,
+  frame: number,
+  selection: string | undefined,
+  direction: -1 | 1,
+) {
+  const { items } = frameContext(version, frame);
+  if (!items.length) return undefined;
+  const current = items.findIndex(({ id }) => id === selection);
+  if (current < 0) return items[direction === 1 ? 0 : items.length - 1]!.id;
+  const index = (current + direction + items.length) % items.length;
+  return items[index]!.id;
+}
+
 // Include offscreen tracks, but never pending ghosts, labels or media URLs.
 export function frameContext(version: Version, frame: number) {
   const { timeline, revision, generation } = version;
