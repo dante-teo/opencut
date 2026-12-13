@@ -15,9 +15,9 @@ audio, add captions, and build motion graphics in a `.video.ts` file you can
 review in Git. Edit it yourself or work with a coding agent, then preview the
 timeline in your browser and export an MP4 from the terminal.
 
-![OpenCut Live Preview builds the Astra timeline from scratch, then plays a 3D tennis animation.](docs/media/live-preview-demo.webp)
+![Live Preview shows new tracks appearing and clips shifting on the Astra timeline.](docs/media/astra-live-preview.webp)
 
-_Watch 108 clips come together across 11 tracks, including motion graphics, 3D models, dialogue, sound effects, and music. The recording speeds up the edits and shows playback at normal speed._
+_Live Preview animates timeline changes each time you save. Watch dialogue and sound effects appear, clips move and shorten, and the title change from “ASTRA” to “ASTRA 6.3”._
 
 ## Foundry · 3D animation
 
