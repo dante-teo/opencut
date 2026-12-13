@@ -79,7 +79,9 @@ opencut render opening-card.video.ts --output final.mp4
 ```
 
 For the bundled SDK, optional React graphics browser, and local model setup,
-see the [installation guide](docs/INSTALL.md).
+see the [installation guide](docs/INSTALL.md). For low-resolution video,
+[set a target size on the source clip](docs/VIDEO_DEFINITIONS.md#ai-enhancement).
+OpenCut can use [SwiftVR](docs/INSTALL.md#swiftvr) locally on Apple Silicon.
 
 ## What an edit looks like
 

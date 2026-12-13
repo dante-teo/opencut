@@ -12,6 +12,7 @@ import {
   MediaError,
   SourceChangedError,
   enhancementBackendVersion,
+  swiftVRVersion,
   hostRenderResources,
   interpolationBackendVersion,
   interpolationSampleBytes,
@@ -31,7 +32,7 @@ import {
   isEnhancementStep,
   isInterpolationStep,
 } from './video-recipe-schema.js';
-import type { RecipeFormat } from './video-recipe-schema.js';
+import type { EnhancementStep, RecipeFormat } from './video-recipe-schema.js';
 import {
   findMediaEntry,
   materializeMediaEntry,
@@ -98,6 +99,12 @@ export interface RecipePlanStep {
   estimatedBytes?: number;
   observedBytes?: number;
   pictureTrim?: NonNullable<RecipeStep['pictureTrim']>;
+}
+
+function enhancementDependencies(backend: EnhancementStep['backend']) {
+  return backend === 'swiftvr'
+    ? ['SwiftVR', 'MLX-Gen 0.41.1', 'Apple Silicon']
+    : ['VideoToolbox', 'enhancement-worker'];
 }
 
 const MiB = 1024 * 1024;
@@ -174,10 +181,13 @@ export async function processVideoRecipes(
   > = {};
   let enhancementVersion:
     ReturnType<typeof enhancementBackendVersion> | undefined;
+  let swiftVersion: ReturnType<typeof swiftVRVersion> | undefined;
   const backends = {
     ffmpeg,
-    enhancement: () =>
-      (enhancementVersion ??= enhancementBackendVersion(processingSignal)),
+    enhancement: (backend: EnhancementStep['backend']) =>
+      backend === 'swiftvr'
+        ? (swiftVersion ??= swiftVRVersion(processingSignal))
+        : (enhancementVersion ??= enhancementBackendVersion(processingSignal)),
     interpolation: (backend: InterpolationPlan['backend']) =>
       (interpolationVersions[backend] ??= interpolationBackendVersion(
         backend,
@@ -246,7 +256,9 @@ async function processRecipe(
   directory: string,
   backends: {
     ffmpeg: string;
-    enhancement: () => ReturnType<typeof enhancementBackendVersion>;
+    enhancement: (
+      backend: EnhancementStep['backend'],
+    ) => ReturnType<typeof enhancementBackendVersion>;
     interpolation: (
       backend: InterpolationPlan['backend'],
     ) => ReturnType<typeof interpolationBackendVersion>;
@@ -276,7 +288,7 @@ async function processRecipe(
           parameters.type === 'beauty'
             ? ['beauty-analysis', 'beauty-worker']
             : isEnhancementStep(parameters)
-              ? ['VideoToolbox', 'enhancement-worker']
+              ? enhancementDependencies(parameters.backend)
               : isInterpolationStep(parameters)
                 ? ['VideoToolbox', 'Apple Silicon']
                 : [],
@@ -297,6 +309,7 @@ async function processRecipe(
       // Old derived-media manifests predate the color and timing fields
       // needed by VideoToolbox. Refresh those inputs before planning the step.
       const enhancement = isEnhancementStep(parameters) ? parameters : null;
+      const swift = enhancement?.backend === 'swiftvr';
       const protectDetail = delivery && parameters.type === 'superResolution';
       const source =
         (enhancement && current.metadata.video?.hasHdrMetadata === undefined) ||
@@ -334,7 +347,7 @@ async function processRecipe(
           : undefined;
       const maxNativeBytes =
         enhancement?.type === 'superResolution' &&
-        enhancement.quality !== 'fast'
+        (swift || enhancement.quality !== 'fast')
           ? limits.highQualityNativeBytes
           : step.interpolation?.backend === 'offline'
             ? limits.offlineInterpolationNativeBytes
@@ -345,7 +358,7 @@ async function processRecipe(
         ? await backends.interpolation(step.interpolation.backend)
         : undefined;
       const enhancementVersions = enhancement
-        ? await backends.enhancement()
+        ? await backends.enhancement(enhancement.backend)
         : [];
       const key = hashJson([
         3,
@@ -372,6 +385,11 @@ async function processRecipe(
           inspection.beauty = entry.beauty;
           inspection.beautyArtifact = entry.metadata.path;
         }
+        if (entry.swiftVRTextureWarnings)
+          (inspection.swiftVRTextureWarnings ??= []).push({
+            step: index,
+            shots: entry.swiftVRTextureWarnings,
+          });
         if (entry.superResolutionFallbackShots)
           (inspection.superResolutionFallbacks ??= []).push({
             step: index,
@@ -392,9 +410,10 @@ async function processRecipe(
       };
       const requirements = {
         requiresBeauty: !!analysis,
-        requiresTextureAudit: protectDetail,
+        requiresTextureAudit:
+          protectDetail && (swift ? 'swiftvr' : 'videotoolbox'),
         requiresInterpolationSamples: !!step.interpolation,
-      };
+      } as const;
       if (plan) {
         if (plan.captureRebuildEvidence) {
           const [first, digest] = dependency.split(':');
@@ -434,7 +453,7 @@ async function processRecipe(
               externalDependencies: analysis
                 ? ['beauty-analysis', 'beauty-worker']
                 : enhancement
-                  ? ['VideoToolbox', 'enhancement-worker']
+                  ? enhancementDependencies(enhancement.backend)
                   : step.interpolation
                     ? [
                         'VideoToolbox',
@@ -512,7 +531,7 @@ async function processRecipe(
               'Recipe step exceeds its decoded pixel limit.',
             );
           let beauty: BeautyRenderReport | undefined;
-          let fallbackShots = 0;
+          let flaggedShots = 0;
           const release = await admit(maxNativeBytes);
           try {
             report('started');
@@ -534,7 +553,7 @@ async function processRecipe(
                 ...execution,
               );
             else if (enhancement)
-              fallbackShots = await runEnhancement(
+              flaggedShots = await runEnhancement(
                 source,
                 enhancement,
                 output,
@@ -591,9 +610,10 @@ async function processRecipe(
           return {
             metadata,
             ...(beauty && { beauty }),
-            ...(protectDetail && {
-              superResolutionFallbackShots: fallbackShots,
-            }),
+            ...(protectDetail &&
+              (swift
+                ? { swiftVRTextureWarnings: flaggedShots }
+                : { superResolutionFallbackShots: flaggedShots })),
             ...(interpolationSamples && { interpolationSamples }),
           };
         },

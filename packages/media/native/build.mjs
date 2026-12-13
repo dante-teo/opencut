@@ -20,6 +20,7 @@ buildRustTools(
   ],
 );
 
+cpSync('native/swiftvr.py', 'dist/swiftvr.py');
 cpSync('native/beauty', 'dist/beauty', {
   recursive: true,
   filter: (file) => !file.includes('__pycache__'),

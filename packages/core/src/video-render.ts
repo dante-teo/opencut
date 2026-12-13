@@ -291,6 +291,12 @@ async function executeCompiledRender(
                       `Asset '${assetId}' recipe step ${step} used Lanczos for ${shots} shot(s) after the texture check.`,
                   ),
               ),
+              ...video.recipes.flatMap(({ assetId, swiftVRTextureWarnings }) =>
+                (swiftVRTextureWarnings ?? []).map(
+                  ({ step, shots }) =>
+                    `Asset '${assetId}' recipe step ${step} kept SwiftVR output for ${shots} shot(s) with local texture changes. Review fine details.`,
+                ),
+              ),
               ...(maximumRecipeWarning
                 ? [
                     'Maximum uses the same AI interpolation and super-resolution settings as quality. Authored recipe overrides still apply.',

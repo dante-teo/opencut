@@ -1,6 +1,7 @@
 import { lstat, rename, rm } from 'node:fs/promises';
 import { availableParallelism, release } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { swiftVRCanvas, swiftVRWorker } from './swiftvr.js';
 import { interpolationTiming } from './interpolate.js';
 import { auditSuperResolution } from './media-engine.js';
 import { recipeInputArguments, videoSourceDuration } from './probe.js';
@@ -25,6 +26,7 @@ const worker = fileURLToPath(new URL('./video-enhance', import.meta.url));
 type Enhancement =
   | {
       type: 'superResolution';
+      backend?: 'swiftvr' | 'videotoolbox' | undefined;
       quality: 'fast' | 'quality' | 'maximum';
       width: number;
       height: number;
@@ -172,8 +174,14 @@ export async function runEnhancement(
   const cuts = output + '.cuts';
   const graph = output + '.filter';
   const fallback = output + '.fallback.mov';
-  const offline = upscale && operation.quality !== 'fast';
-  const portrait = offline && width < height;
+  const swift = upscale && operation.backend === 'swiftvr';
+  const offline = swift || (upscale && operation.quality !== 'fast');
+  if (swift && limits.maxBufferedFrames < 32)
+    throw new MediaError(
+      'SwiftVR requires a buffer limit of at least 32 frames.',
+    );
+  const offlineVideoToolbox = offline && !swift;
+  const portrait = offlineVideoToolbox && width < height;
   const targetWidth = upscale ? operation.width : width;
   const targetHeight = upscale ? operation.height : height;
   const nativeWidth = portrait ? height : width;
@@ -185,21 +193,24 @@ export async function runEnhancement(
       : targetWidth <= width * 1.5 && width % 4 === 0 && height % 4 === 0
         ? 1.5
         : 2;
-  if (offline && (nativeWidth > 1920 || nativeHeight > 1080))
+  if (offlineVideoToolbox && (nativeWidth > 1920 || nativeHeight > 1080))
     throw new MediaError(
       'Offline VideoToolbox super-resolution supports inputs up to 1920×1080 or 1080×1920.',
     );
-  const rawWidth = nativeWidth * nativeScale;
-  const rawHeight = nativeHeight * nativeScale;
+  const { width: rawWidth, height: rawHeight } = swift
+    ? swiftVRCanvas(width, height, targetWidth, targetHeight)
+    : { width: nativeWidth * nativeScale, height: nativeHeight * nativeScale };
 
   const colorSpace = recipeColorSpace(video);
   const matrix = recipeScaleMatrices[colorSpace];
   if (offline && !matrix)
     throw new MediaError(
-      'Offline VideoToolbox super-resolution cannot round-trip the source color matrix.',
+      'Offline super-resolution cannot round-trip the source color matrix.',
     );
   const { ratio, scale, frame, count, lastDuration, tolerance } =
     enhancementTiming(input);
+  const timingArgs = [count, scale, frame, tolerance].map(String);
+  const cutArgs = audit ? [cuts] : [];
   const { origin, videoOffset, audioOffset } = clock(input);
   const offset = Math.round(videoOffset * scale);
   const audio = input.audio;
@@ -207,7 +218,9 @@ export async function runEnhancement(
     audioOffset !== null && audio?.durationSeconds != null
       ? audioOffset + audio.durationSeconds
       : null;
-  const rawFormat = offline ? 'rgba' : 'nv12';
+  const rawFormat = swift ? 'rgb24' : offline ? 'rgba' : 'nv12';
+  const inputSize = swift ? `${rawWidth}:${rawHeight}:` : '';
+  const rgbFlags = swift ? 'bilinear+' : '';
   const decodeFilters = [
     'format=yuv420p',
     'setpts=PTS-STARTPTS',
@@ -217,7 +230,7 @@ export async function runEnhancement(
     ...(portrait ? ['transpose=clock'] : []),
     ...(offline
       ? [
-          `scale=in_range=tv:out_range=pc:in_color_matrix=${matrix}:flags=accurate_rnd+full_chroma_int`,
+          `scale=${inputSize}in_range=tv:out_range=pc:in_color_matrix=${matrix}:flags=${rgbFlags}accurate_rnd+full_chroma_int`,
         ]
       : []),
     `format=${rawFormat}`,
@@ -287,26 +300,31 @@ export async function runEnhancement(
           'rawvideo',
           'pipe:1',
         ],
-        worker: {
-          executable: worker,
-          args: [
-            offline ? 'video' : operation.type === 'denoise' ? 'noise' : 'fast',
-            String(nativeWidth),
-            String(nativeHeight),
-            String(nativeScale),
-            String(count),
-            String(scale),
-            String(frame),
-            String(tolerance),
-            String(
-              operation.type === 'denoise'
-                ? { light: 0.25, medium: 0.5, strong: 0.75 }[operation.strength]
-                : 0,
-            ),
-            String(limits.maxBufferedFrames),
-            ...(audit ? [cuts] : []),
-          ],
-        },
+        worker: swift
+          ? swiftVRWorker(rawWidth, rawHeight, ...timingArgs, ...cutArgs)
+          : {
+              executable: worker,
+              args: [
+                offline
+                  ? 'video'
+                  : operation.type === 'denoise'
+                    ? 'noise'
+                    : 'fast',
+                String(nativeWidth),
+                String(nativeHeight),
+                String(nativeScale),
+                ...timingArgs,
+                String(
+                  operation.type === 'denoise'
+                    ? { light: 0.25, medium: 0.5, strong: 0.75 }[
+                        operation.strength
+                      ]
+                    : 0,
+                ),
+                String(limits.maxBufferedFrames),
+                ...cutArgs,
+              ],
+            },
         encoder: [
           '-copyts',
           ...(!offline ? colors : []),
@@ -360,7 +378,9 @@ export async function runEnhancement(
       signal,
       remainingTime(),
     );
-    if (fallbackShots > 0) {
+    // SwiftVR reconstructs texture. Report disagreements with the source
+    // without silently replacing the requested generative result.
+    if (!swift && fallbackShots > 0) {
       const maxTemporaryBytes =
         limits.maxTemporaryBytes - (await lstat(output)).size;
       if (maxTemporaryBytes <= 0)

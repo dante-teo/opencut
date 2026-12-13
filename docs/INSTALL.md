@@ -125,7 +125,57 @@ without a browser.
 
 ## Optional AI
 
-`opencut doctor --json` reports native worker versions, hardware, VideoToolbox configurations and model status for sample input sizes. Apple manages those models with macOS. Offline interpolation needs macOS 15.4 or later. Low-latency interpolation, super-resolution and denoising require macOS 26 or later. Hardware, input format, dimensions and model readiness also affect support. Selecting an unavailable recipe fails with a diagnostic.
+`opencut doctor --json` reports native worker versions, hardware, VideoToolbox configurations and model status for sample input sizes. Apple manages those models with macOS. Offline interpolation needs macOS 15.4 or later. VideoToolbox requires macOS 26 or later for low-latency interpolation, super-resolution and denoising. Hardware, input format, dimensions and model readiness also affect support. Selecting an unavailable recipe fails with a diagnostic.
+
+### SwiftVR
+
+SwiftVR is optional. OpenCut can select it for an authored `superResolution`
+step on an Apple Silicon Mac with at least 24 GiB of unified memory. The
+first setup needs [uv](https://docs.astral.sh/uv/) and about 20 GB for the
+[model weights](https://huggingface.co/H-oliday/SwiftVR), plus space for
+Python dependencies. Review the model license before deployment.
+
+OpenCut uses the streaming API from [MLX-Gen](https://github.com/lpalbou/mlx-gen)
+0.41.1. Keep the environment path, version and checkpoint revision below.
+If the environment already exists, skip the `uv venv` line.
+
+```sh
+env_dir="$HOME/.local/share/opencut-swiftvr"
+uv venv --python 3.12 "$env_dir"
+uv pip install --python "$env_dir/bin/python" mlx-gen==0.41.1
+"$env_dir/bin/python" - <<'PYTHON'
+from pathlib import Path
+from huggingface_hub import snapshot_download
+
+snapshot_download(
+    "H-oliday/SwiftVR",
+    revision="a0b09461bd89847712dd91dbb4c63541b4693936",
+    cache_dir=Path.home() / ".cache/huggingface/hub",
+    allow_patterns=["*.safetensors", "*.json"],
+)
+PYTHON
+```
+
+Verify the installation in the same account that will render the video.
+
+```sh
+"$HOME/.local/share/opencut-swiftvr/bin/python" -I -B -c 'from importlib.metadata import version; print(version("mlx-gen"))'
+opencut system inspect --json
+```
+
+Expect `0.41.1` and `rendering.superResolutionProcessors.quality` set to
+`swiftvr`. If it says `video-super-resolution`, check the hardware, the
+Python path and version, and the downloaded snapshot. Reinstall the pinned
+package in the existing environment if the version differs. A build with
+SwiftVR support includes the Python worker. The probe checks files and
+package metadata. Render a short [test clip](VIDEO_DEFINITIONS.md#ai-enhancement)
+to verify that the model loads and processes frames.
+
+Rendering runs offline. Only one SwiftVR job at a time can load the model
+in this environment. Allow memory for MLX GPU allocations beyond the native
+process memory budget.
+
+### Dialogue separation
 
 For dialogue separation, install ELUATE 0.0.3 in a Python 3.10–3.12 virtual environment using its [upstream installation instructions](https://pypi.org/project/eluate/0.0.3/). Set `OPENCUT_DIALOGUE_PYTHON` to that environment's Python executable. Model installation explicitly downloads the multilingual Bandit v2 checkpoint (about 447 MB), verifies SHA-256 and then makes it available to ELUATE. The [checkpoint from the authors](https://zenodo.org/records/12701995) is licensed CC BY-SA 4.0. The commands use ELUATE's shared multilingual checkpoint path, so removal also affects other ELUATE installations that use that file.
 

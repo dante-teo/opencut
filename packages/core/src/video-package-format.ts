@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import {
   enhancementBackendId,
+  swiftVRBackendId,
   inspectGraphicsRuntime,
   interpolationBackendId,
 } from '@opencut/media';
@@ -63,10 +65,13 @@ const requirements = z.strictObject({
   ffmpeg: z.literal('ffmpeg and ffprobe on PATH'),
   native: z.array(
     z.strictObject({
-      kind: z.enum(['interpolation', 'enhancement']),
+      kind: z.enum(['interpolation', 'enhancement', 'swiftvr']),
       version: z.string(),
       platform: z.literal('Apple Silicon, macOS 26+'),
-      model: z.literal('Apple VideoToolbox system model'),
+      model: z.enum([
+        'Apple VideoToolbox system model',
+        'H-oliday/SwiftVR via MLX-Gen',
+      ]),
     }),
   ),
   authoringPackages: z.array(z.string()),
@@ -130,6 +135,7 @@ export const staticGraphicsBackend = 'svg-sharp-v1';
 const nativeContracts = {
   interpolation: interpolationBackendId,
   enhancement: enhancementBackendId,
+  swiftvr: swiftVRBackendId,
 };
 
 export function packageRecipes(definition: ParsedVideoDefinition) {
@@ -138,20 +144,25 @@ export function packageRecipes(definition: ParsedVideoDefinition) {
       asset.kind !== 'graphic' && asset.recipe ? [[id, asset.recipe]] : [],
     ),
   );
-  const steps = Object.values(recipes).flat();
+  const required = new Set<keyof typeof nativeContracts>();
+  for (const step of Object.values(recipes).flat()) {
+    if (isInterpolationStep(step)) required.add('interpolation');
+    if (isEnhancementStep(step))
+      required.add(step.backend === 'swiftvr' ? 'swiftvr' : 'enhancement');
+  }
+  // Keep manifest order independent of asset order.
   const native = (
     Object.keys(nativeContracts) as (keyof typeof nativeContracts)[]
   )
-    .filter((kind) =>
-      steps.some(
-        kind === 'interpolation' ? isInterpolationStep : isEnhancementStep,
-      ),
-    )
+    .filter((kind) => required.has(kind))
     .map((kind) => ({
       kind,
       version: nativeContracts[kind],
       platform: 'Apple Silicon, macOS 26+' as const,
-      model: 'Apple VideoToolbox system model' as const,
+      model:
+        kind === 'swiftvr'
+          ? ('H-oliday/SwiftVR via MLX-Gen' as const)
+          : ('Apple VideoToolbox system model' as const),
     }));
   return { recipes, native };
 }
@@ -384,7 +395,7 @@ export async function verifyPackageContents(
     );
   const recorded = packageRecipes(definition);
   if (
-    JSON.stringify(recorded.recipes) !== JSON.stringify(manifest.recipes) ||
+    !isDeepStrictEqual(recorded.recipes, manifest.recipes) ||
     JSON.stringify(recorded.native.map(({ kind }) => kind)) !==
       JSON.stringify(manifest.requirements.native.map(({ kind }) => kind))
   )

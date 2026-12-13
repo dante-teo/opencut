@@ -160,3 +160,11 @@ export { readBoundedFile, readFilePrefix } from './bounded-file.js';
 export { inspectMediaWindow } from './media-window.js';
 export { auditPicture, pictureDefaults } from './audit-picture.js';
 export { auditAudio } from './audit-audio.js';
+
+export {
+  defaultSuperResolutionBackend,
+  swiftVRCanvas,
+  swiftVRInstalled,
+  swiftVRVersion,
+  swiftVRBackendId,
+} from './swiftvr.js';

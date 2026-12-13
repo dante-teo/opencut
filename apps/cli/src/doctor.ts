@@ -363,10 +363,13 @@ async function compactDoctor() {
         'interpolation',
         interpolationProcessors.fast,
       ),
-      superResolution: processor(
-        'enhancement',
-        superResolutionProcessors.quality,
-      ),
+      superResolution:
+        superResolutionProcessors.quality === 'swiftvr'
+          ? capability(
+              'ready',
+              'Local SwiftVR runtime and weights found. Inference has not been tested.',
+            )
+          : processor('enhancement', superResolutionProcessors.quality),
       lowLatencySuperResolution: processor(
         'enhancement',
         superResolutionProcessors.fast,

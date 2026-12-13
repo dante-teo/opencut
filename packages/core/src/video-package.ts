@@ -1,4 +1,7 @@
-import { withOutputScratch } from '@opencut/media';
+import {
+  withOutputScratch,
+  defaultSuperResolutionBackend,
+} from '@opencut/media';
 import {
   lstat,
   mkdir,
@@ -177,6 +180,13 @@ export async function packageVideo(
     }
   }
   const definition = parseVideoDefinition(value);
+  // Freeze the local choice so a package cannot silently switch models.
+  for (const asset of Object.values(definition.assets ?? {})) {
+    if (asset.kind === 'graphic') continue;
+    for (const step of asset.recipe ?? [])
+      if (step.type === 'superResolution')
+        step.backend ??= defaultSuperResolutionBackend(step.quality);
+  }
   checkGraphicAudio(definition);
   const graphics = await compileVideoGraphics(
     source,

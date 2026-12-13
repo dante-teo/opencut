@@ -841,3 +841,78 @@ test('shared pixel transfer preserves conversion across padded rows and strips',
   );
   await exec(binary, [], { timeout: 15_000 });
 });
+
+test('implicit super-resolution backends survive packaging and match explicit cache parameters', async (t) => {
+  const dir = await scratch(t);
+  await makeSource(dir, 640, 360, 6);
+  for (const quality of ['fast', 'quality'] as const) {
+    const step = {
+      type: 'superResolution',
+      width: 960,
+      height: 540,
+      quality,
+    } as const;
+    const file = await writeDefinition(dir, 960, 540, [step], quality);
+    const implicit = (await inspectVideoRecipes(file)).recipes[0]!.steps[0]!
+      .parameters;
+    assert.equal(implicit.type, 'superResolution');
+    assert.ok(implicit.backend);
+    const { entry } = await packageVideo(file, join(dir, 'package-' + quality));
+    const pinned = (await inspectVideoRecipes(entry)).recipes[0]!.steps[0]!
+      .parameters;
+    assert.deepEqual(pinned, implicit);
+    // Cache fingerprints use the JSON representation, including key order.
+    assert.equal(JSON.stringify(implicit), JSON.stringify(pinned));
+  }
+});
+
+test('SwiftVR plans a bounded inference size and packages the pinned model', async (t) => {
+  const dir = await scratch(t);
+  await makeSource(dir, 320, 180, 6);
+  const file = await writeDefinition(dir, 960, 540, [
+    { ...preset, backend: 'swiftvr' },
+  ]);
+  const step = (await inspectVideoRecipes(file)).recipes[0]!.steps[0]!;
+  assert.deepEqual(step.inferenceSize, { width: 640, height: 360 });
+  assert.equal(step.media.width, 960);
+  const { entry, manifest } = await packageVideo(file, join(dir, 'package'));
+  assert.deepEqual(
+    manifest.requirements.native.map((item) => item.kind),
+    ['swiftvr'],
+  );
+  await inspectVideoRecipes(entry);
+});
+
+test('installed SwiftVR handles partial chunks and reuses the result', async (t) => {
+  const { swiftVRInstalled } =
+    await import('../../packages/media/dist/swiftvr.js');
+  if (!swiftVRInstalled())
+    return t.skip('Requires local SwiftVR weights and MLX-Gen');
+  const dir = await scratch(t);
+  const source = await makeSource(dir, 320, 180, 30);
+  const file = await writeDefinition(dir, 960, 540, [
+    { type: 'superResolution', quality: 'quality', width: 960, height: 540 },
+  ]);
+  const step = (await inspectVideoRecipes(file)).recipes[0]!.steps[0]!;
+  assert.equal(
+    step.parameters.type === 'superResolution' && step.parameters.backend,
+    'swiftvr',
+  );
+  const cache = join(dir, 'cache');
+  const result = await compiledMedia(file, cache);
+  assert.deepEqual(await videoPackets(result), await videoPackets(source));
+  assert.equal((await probeMedia(result)).video?.width, 960);
+  const reused: VideoProcessingProgress[] = [];
+  const explicit = await writeDefinition(
+    dir,
+    960,
+    540,
+    [{ ...preset, backend: 'swiftvr', quality: 'quality' }],
+    'explicit',
+  );
+  assert.equal(await compiledMedia(explicit, cache, reused), result);
+  assert.deepEqual(
+    reused.map(({ status }) => status),
+    ['cache-hit'],
+  );
+});

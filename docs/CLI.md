@@ -1942,11 +1942,14 @@ super-resolution step that has no authored quality override.
 `timeline inspect` defaults to `quality` and accepts the same flag to inspect
 another recipe profile.
 
-| Profile   | AI interpolation                                                        | AI super-resolution                  | MP4 encoder preset and CRF |
-| --------- | ----------------------------------------------------------------------- | ------------------------------------ | -------------------------- |
-| `fast`    | VideoToolbox low-latency midpoint                                       | VideoToolbox low-latency 1.5× or 2×  | ultrafast, 28              |
-| `quality` | VideoToolbox offline frame-rate conversion revision 1, quality priority | VideoToolbox temporal 4×, revision 1 | veryfast, 17               |
-| `maximum` | Same as `quality`                                                       | Same as `quality`                    | medium, 16                 |
+The table assumes automatic processor selection. An explicit
+`superResolution.backend` in the recipe takes precedence.
+
+| Profile   | AI interpolation                                                        | AI super-resolution                                        | MP4 encoder preset and CRF |
+| --------- | ----------------------------------------------------------------------- | ---------------------------------------------------------- | -------------------------- |
+| `fast`    | VideoToolbox low-latency midpoint                                       | VideoToolbox low-latency 1.5× or 2×                        | ultrafast, 28              |
+| `quality` | VideoToolbox offline frame-rate conversion revision 1, quality priority | SwiftVR when available, otherwise VideoToolbox temporal 4× | veryfast, 17               |
+| `maximum` | Same as `quality`                                                       | Same as `quality`                                          | medium, 16                 |
 
 CRF applies when the video bitrate is unspecified. H.264 and HEVC use
 libx264 and libx265 respectively. PNG previews use lossless encoding.
@@ -2102,15 +2105,15 @@ The normal `validate`, `inspect`, and `render`
 commands and all preview modes accept these processing options when compiling referenced
 recipes.
 
-| Option                     | Default and scope                                                                                                                                                                                                            |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--recipe-cache`           | `$XDG_CACHE_HOME/opencut/recipes-v3`, or `~/.cache/opencut/recipes-v3`. Use a private local directory that supports file locks and atomic rename.                                                                            |
-| `--recipe-workers`         | Defaults to 1. Accepts up to 16 as a ceiling, with a host cap based on CPUs and memory (at most 4). macOS memory-pressure warnings limit new work to one active stage.                                                       |
-| `--recipe-temp-bytes`      | 4 GiB for staged media per invocation, split evenly among workers. The OS file limit rounds down and can be stricter on Linux depending on the shell.                                                                        |
-| `--recipe-memory-bytes`    | Total native budget, capped at a quarter of installed memory (up to 8 GiB on Apple Silicon). Stages reserve up to 1 GiB normally, 2 GiB for offline interpolation, and 4 GiB for offline super-resolution.                   |
-| `--recipe-buffered-frames` | 32 frames per FFmpeg filter graph. VideoToolbox interpolation needs 3 surfaces, fast super-resolution 2, and offline super-resolution 4. Denoise needs the current and output surfaces plus the configured reference window. |
-| `--recipe-max-pixels`      | 8,847,360 pixels per input or output frame.                                                                                                                                                                                  |
-| `--recipe-timeout-ms`      | 1,800,000 milliseconds per step.                                                                                                                                                                                             |
+| Option                     | Default and scope                                                                                                                                                                                                                                                 |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--recipe-cache`           | `$XDG_CACHE_HOME/opencut/recipes-v3`, or `~/.cache/opencut/recipes-v3`. Use a private local directory that supports file locks and atomic rename.                                                                                                                 |
+| `--recipe-workers`         | Defaults to 1. Accepts up to 16 as a ceiling, with a host cap based on CPUs and memory (at most 4). macOS memory-pressure warnings limit new work to one active stage.                                                                                            |
+| `--recipe-temp-bytes`      | 4 GiB for staged media per invocation, split evenly among workers. The OS file limit rounds down and can be stricter on Linux depending on the shell.                                                                                                             |
+| `--recipe-memory-bytes`    | Total native budget, capped at a quarter of installed memory (up to 8 GiB on Apple Silicon). Stages reserve up to 1 GiB normally, 2 GiB for offline interpolation, and 4 GiB for offline super-resolution.                                                        |
+| `--recipe-buffered-frames` | 32 frames per FFmpeg filter graph. VideoToolbox interpolation needs 3 surfaces, fast super-resolution 2 and offline VideoToolbox super-resolution 4. SwiftVR needs 32 frames. Denoise needs the current and output surfaces plus the configured reference window. |
+| `--recipe-max-pixels`      | 8,847,360 pixels per input or output frame.                                                                                                                                                                                                                       |
+| `--recipe-timeout-ms`      | 1,800,000 milliseconds per step.                                                                                                                                                                                                                                  |
 
 Processing limits apply to fresh recipe work. Matching inputs, effective AI
 profiles, algorithm settings, and backend fingerprints reuse completed entries.
@@ -2155,9 +2158,17 @@ is critical. Native inference checks happen on a fresh execution of
 
 `superResolution` and `denoise` use the same cache, progress, and cancellation
 controls. Put `trim` first to limit inference to a source range. For UHD,
-start with one recipe worker. Use `system inspect --json` for the supported
-configurations and model readiness, then `validate` to run the actual job.
-See [enhancement presets and limits](VIDEO_DEFINITIONS.md#ai-enhancement).
+start with one recipe worker. After [setting up SwiftVR](INSTALL.md#swiftvr),
+check the host defaults and the plan for the specific clip.
+
+```sh
+opencut system inspect --json
+opencut recipes inspect edit.video.ts --quality quality --json
+```
+
+Check `parameters.backend` and `inferenceSize` on the upscaling step before
+running `validate`, which can process the clip. See
+[enhancement presets and limits](VIDEO_DEFINITIONS.md#ai-enhancement).
 
 ### Verify interpolation and upscale
 
@@ -2165,8 +2176,10 @@ For a comparison, make two definitions with the same clip trim, timeline
 placement, canvas and frame rate. Use the original asset in the comparison
 without interpolation. For upscale, use a `resize` recipe with `lanczos`
 at the same target dimensions as `superResolution`. Final renders sample
-local texture per shot and warn when a shot uses Lanczos because the AI
-output softened it. Keep the timeline at
+local texture per shot. When a shot loses texture, VideoToolbox falls back
+to Lanczos for that shot. SwiftVR keeps its result and reports a warning.
+
+Keep the timeline at
 60 fps for a 30-to-60 fps interpolation comparison. A 30 fps timeline
 samples the composition on a 30 fps grid even if the export is set to 60.
 
@@ -2299,7 +2312,13 @@ the inventory and hashes. Rendering checks the backend requirements on the
 receiving machine. Package only assets and fonts you can redistribute.
 Caches, native models, system frameworks and third-party Node packages
 are not copied. Choose a compatible OpenCut build and FFmpeg
-installation. VideoToolbox recipes still require supported Apple Silicon
+installation.
+
+Packaging pins the selected super-resolution backend. If the recipe omits
+`quality`, packaging selects the backend using the quality profile.
+For SwiftVR packages, [install MLX-Gen and the weights](INSTALL.md#swiftvr)
+on the receiving Mac and run `system inspect --json` there.
+VideoToolbox recipes still require supported Apple Silicon
 hardware and macOS; Apple does not expose a separate model version, so
 results can vary with the OS. The recorded backend version identifies the
 required processing behavior. A compatible worker or encoder update can

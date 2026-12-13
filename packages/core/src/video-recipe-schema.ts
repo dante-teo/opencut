@@ -51,7 +51,7 @@ export const videoRecipeSchema = z
         speed: z.number().min(0.125).lt(1),
       }),
       recipeStep('superResolution', {
-        backend: enhancementBackend,
+        backend: z.enum(['videotoolbox', 'swiftvr']).optional(),
         ...dimensions,
         quality: z.enum(renderQualities).optional(),
       }),

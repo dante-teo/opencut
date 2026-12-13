@@ -30,11 +30,16 @@ For 3:4 delivery at 2880 × 3840, compose on a 3:4 canvas such as
 the composition and audio together. Custom output sizes allow up to
 2880 × 3840 total pixels with even sides of at most 3840 pixels. The authored
 canvas retains its existing limit. Ordinary output scaling adds no source
-detail. Use a per-source `superResolution` recipe for AI enhancement and an
+detail. Use a per-source [`superResolution` recipe](VIDEO_DEFINITIONS.md#ai-enhancement)
+for AI enhancement and an
 `interpolateFrames` recipe for 30-to-60 fps motion synthesis. Set the authored
 timeline to 60 fps to sample those new source frames. For an approved 16:9
 or 9:16 edit, the SDK's [4K60 delivery helper](SDK.md#4k60-delivery-variants)
 builds a 60 fps composition and applies interpolation to selected shots.
+
+For a recipe that inherits the render profile, use `preview --quality quality`
+to match the default export processor. Check the final render warnings
+and review any flagged shots for changes to faces, text and fine detail.
 
 Choose an output path in an existing directory. The renderer stages output in
 the system temporary directory and publishes it after encoding and verification.

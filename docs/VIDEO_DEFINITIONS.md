@@ -421,8 +421,12 @@ the [CLI processing limits and cache behavior](CLI.md#media-recipes).
 
 ### AI enhancement
 
-This asset recipe processes seconds 2 through 6 of a 720p or 1080p 16:9
-source. The SDK types these steps with `VideoRecipe`.
+Add `superResolution` to the source asset’s `recipe`. Set the size you want
+from that step. OpenCut calculates how many pixels SwiftVR should process.
+Changing the export dimensions alone scales the finished composition.
+
+Start with a short section that includes motion and fine detail. This
+example processes seconds 2 through 6 of a 720p or 1080p 16:9 source.
 
 ```ts
 import type { VideoRecipe } from '@opencut/sdk';
@@ -431,7 +435,6 @@ const recipe: VideoRecipe = [
   { type: 'trim', start: 2, end: 6 },
   {
     type: 'superResolution',
-    backend: 'videotoolbox',
     quality: 'quality',
     width: 3840,
     height: 2160,
@@ -443,7 +446,7 @@ Set 2160 × 3840 for a 9:16 portrait input. Both dimensions must be even and
 match the source aspect ratio. To deliver UHD, set the composition canvas
 to the matching dimensions as well.
 
-Both enhancement operations set time zero to the earliest retained video or
+Both `superResolution` and `denoise` set time zero to the earliest retained video or
 audio stream and preserve the delay between them. A `trim` before enhancement
 uses the source container's clock. A `trim` after enhancement uses the derived
 file's clock. For example, if an unselected track starts at 0 s, the selected
@@ -456,38 +459,72 @@ enhances half as many frames, but interpolation then has to support and
 process the larger frames. Interpolating first keeps interpolation at the
 original dimensions and doubles the number of frames sent to enhancement.
 
-| Step and preset                           | Processor                                      | Supported geometry and settings                                                                                                                                                                                                          |
-| ----------------------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `superResolution`, `fast`                 | VideoToolbox low-latency super-resolution      | Uses a 1.5× or 2× model at supported source sizes. It picks 1.5× if that covers the target with even intermediate dimensions, and 2× otherwise. Select `quality` if the required scale is unavailable.                                   |
-| `superResolution`, `quality` or `maximum` | VideoToolbox video super-resolution revision 1 | Runs the temporal 4× model on supported sizes up to 1920 × 1080 or 1080 × 1920. Portrait frames rotate for inference and rotate back. The model uses the previous input and output, with a reset at detected cuts.                       |
-| `denoise`                                 | VideoToolbox temporal noise filter             | Keeps the dimensions. `light`, `medium`, and `strong` correspond to strengths 0.25, 0.5, and 0.75. It uses references from the same detected shot, so an isolated frame has no filter result. A range with no eligible references fails. |
+#### Choose a processor
 
-The accepted `backend` value is `videotoolbox`, also the default. Both
-super-resolution presets run AI inference and use Lanczos to reduce the
-model output to the target size when needed. The requested size controls the
-result. The temporal model still computes its full 4× output. Its input size
-limit applies to the frame reaching the step, after any explicit crop or
-resize. OpenCut reports unsupported dimensions and leaves any source resize
-to the recipe author.
+| Recipe setting                             | Processor                                                                        |
+| ------------------------------------------ | -------------------------------------------------------------------------------- |
+| Omit `backend`, use `quality` or `maximum` | [SwiftVR](INSTALL.md#swiftvr) when available, otherwise VideoToolbox temporal 4× |
+| Omit `backend`, use `fast`                 | VideoToolbox low-latency 1.5× or 2×                                              |
+| `backend: 'swiftvr'`                       | Require local SwiftVR for every profile. Missing dependencies stop processing.   |
+| `backend: 'videotoolbox'`                  | Use the Apple model for the selected profile.                                    |
 
-For final exports, OpenCut samples up to three frames per detected source shot
-and compares local luma texture with a Lanczos resize. Clear texture loss in
-multiple samples causes the whole shot to use Lanczos at the requested size.
-A one-frame shot is assessed from its single frame. Render warnings identify
-the asset, recipe step, and number of shots that used Lanczos. The export and
-preview use separate cached results for super-resolution.
+The example fixes `quality: 'quality'` so previews and exports select the
+same processor on this machine. Omit `quality` to inherit the command’s
+profile. Preview defaults to `fast` and render defaults to `quality`.
+Use an explicit backend when sharing a definition that must use a specific
+model. [Packaging](CLI.md#portable-projects) records the chosen backend.
 
-Temporal denoising may help with compression noise. Apple exposes no
-separate deblocking control here.
+#### SwiftVR processing size
 
-Use Apple Silicon with macOS 26 or later and an OpenCut build made with the
-macOS 26+ SDK. Run `opencut system inspect --json` and look for
-`low-latency-super-resolution`, `video-super-resolution`, or
+SwiftVR restores the frames at the size it receives. For small inputs,
+OpenCut uses bilinear scaling. It stops at the requested size, 2× per
+side, 1,048,576 pixels or 1920 pixels on the long edge, whichever comes first.
+It rounds each side down to an even number. Sources already above the
+pixel target stay at their original size. Lanczos handles any remaining
+enlargement to the requested dimensions, up to 4× per side.
+
+| Source      | SwiftVR processes | Recipe output |
+| ----------- | ----------------- | ------------- |
+| 320 × 320   | 640 × 640         | 1280 × 1280   |
+| 640 × 360   | 960 × 540         | 960 × 540     |
+| 750 × 1000  | 886 × 1182        | 1500 × 2000   |
+| 1920 × 1080 | 1920 × 1080       | 3840 × 2160   |
+
+Check the plan before running the model.
+
+```sh
+opencut recipes inspect edit.video.ts --quality quality --json
+```
+
+Find the `superResolution` step in `recipes[].steps[]`. Its
+`parameters.backend` identifies the processor. For SwiftVR, `inferenceSize`
+is the size sent to the model and `media.width` and `media.height` are the
+output dimensions. SwiftVR internally pads each side to a multiple of 32.
+The padded area must fit within 1920 × 1088 pixels and neither side may
+exceed 1920. Crop or resize larger inputs first. The worker resets at scene
+cuts and discards the padding it adds to incomplete frame groups.
+
+#### VideoToolbox settings
+
+The fast model selects 1.5× if it covers the target and gives even dimensions,
+otherwise 2×. The largest fast output is 2×. The quality and maximum profiles
+use the temporal 4× model (revision 1) on inputs up to 1920 × 1080 or
+1080 × 1920. Portrait frames rotate for processing and rotate back.
+The model uses the previous input and output and resets at detected cuts.
+
+`denoise` always uses the VideoToolbox temporal noise filter and preserves
+dimensions. The strengths `light`, `medium` and `strong` correspond to 0.25,
+0.5 and 0.75. An isolated frame has no neighboring frames in its shot for
+the filter to use. A range with no eligible references fails. Apple exposes
+no separate deblocking control here.
+
+These VideoToolbox operations require Apple Silicon, macOS 26 or later
+and a build made with the macOS 26+ SDK. In `opencut system inspect --json`,
+check `low-latency-super-resolution`, `video-super-resolution` or
 `temporal-noise-filter`. For offline portrait upscaling, check the transposed
-dimensions under `video-super-resolution`. The system probe reports known
-configurations and the offline model's readiness. The actual job verifies
-the model can initialize and process frames. OpenCut uses system-managed
-models and leaves model downloads to the system or user.
+dimensions. macOS manages the Apple models.
+
+#### Input requirements and export checks
 
 Inputs need a constant frame cadence from 1 through 120 fps, square pixels,
 progressive 8-bit video-range SDR 4:2:0, and even dimensions. With audio,
@@ -501,10 +538,17 @@ interpreted as video range. HDR, full-range, higher-bit-depth, alpha, and
 unsupported model configurations produce errors. The preview and final MP4
 use the timeline renderer's BT.709 output space.
 
-Check `system inspect` for both processors when chaining them. For a
-comparison, use `resize` with `"method": "lanczos"` at the same target
-dimensions. Review several consecutive frames with fine text, faces,
-texture, and motion. UHD dimensions alone do not establish recovered detail.
+Final exports compare local texture with a Lanczos resize on up to three
+frames per shot. When the check flags a shot, VideoToolbox exports use
+Lanczos for that whole shot. SwiftVR exports keep the generated frames and
+warn about the affected asset, recipe step and shot count. Preview and
+export use separate cache entries.
+
+For a visual check, replace `superResolution` in a comparison definition
+with `resize` using `method: 'lanczos'` at the same dimensions. Compare
+several consecutive frames. Watch for changes to facial features, hair,
+lettering and moving edges. SwiftVR can generate plausible detail that
+was absent from the source.
 
 ## Layout assertions
 

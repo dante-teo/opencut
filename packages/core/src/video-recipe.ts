@@ -11,6 +11,8 @@ import {
   MediaError,
   probePictureTrim,
   recipeInputArguments,
+  defaultSuperResolutionBackend,
+  swiftVRCanvas,
   renderQualityProfiles,
   videoSourceDuration,
   validateEnhancementOutput,
@@ -54,6 +56,7 @@ export type RecipeStep = {
   parameters: Step;
   format: RecipeFormat;
   media: RecipeMedia;
+  inferenceSize?: { width: number; height: number };
   pictureTrim?: PictureTrimWindow['check'];
 };
 
@@ -128,6 +131,7 @@ export interface VideoRecipeInspection {
   steps: RecipeStep[];
   beauty?: BeautyRenderReport;
   beautyArtifact?: string;
+  swiftVRTextureWarnings?: { step: number; shots: number }[];
   superResolutionFallbacks?: { step: number; shots: number }[];
   interpolationSamples?: {
     path: string;
@@ -164,13 +168,30 @@ export function inspectRecipe(
         ];
       const parameters =
         authored.type === 'superResolution'
-          ? { ...authored, quality: profile.superResolution }
+          ? {
+              // Keep the schema's field order for JSON-based cache keys.
+              type: authored.type,
+              backend:
+                authored.backend ??
+                defaultSuperResolutionBackend(profile.superResolution),
+              width: authored.width,
+              height: authored.height,
+              quality: profile.superResolution,
+            }
           : isInterpolationStep(authored)
             ? { ...authored, quality: profile.interpolation }
             : authored;
-      const { format, media } = resolveRecipeStep(input, parameters);
+      const { format, media, inferenceSize } = resolveRecipeStep(
+        input,
+        parameters,
+      );
       input = media;
-      return { parameters, format, media };
+      return {
+        parameters,
+        format,
+        media,
+        ...(inferenceSize && { inferenceSize }),
+      };
     } catch (cause) {
       throw recipeStepError(assetId, index, cause);
     }
@@ -346,7 +367,8 @@ function resolveEnhancement(
   if (parameters.type === 'denoise')
     return { parameters, format: 'mov', media: { ...input, ...rebased } };
   const { width: targetWidth, height: targetHeight, quality } = parameters;
-  const maximumScale = quality === 'fast' ? 2 : 4;
+  const maximumScale =
+    quality === 'fast' && parameters.backend !== 'swiftvr' ? 2 : 4;
   if (
     targetWidth % 2 ||
     targetHeight % 2 ||
@@ -361,6 +383,9 @@ function resolveEnhancement(
     parameters,
     format: 'mov',
     media: { ...input, ...rebased, width: targetWidth, height: targetHeight },
+    ...(parameters.backend === 'swiftvr' && {
+      inferenceSize: swiftVRCanvas(width, height, targetWidth, targetHeight),
+    }),
   };
 }
 

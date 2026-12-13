@@ -35,6 +35,7 @@ import type { IdentifiedMedia } from './video-input.js';
 export type MediaEntry = IdentifiedMedia & {
   sha256: string;
   beauty?: BeautyRenderReport;
+  swiftVRTextureWarnings?: number;
   superResolutionFallbackShots?: number;
   interpolationSamples?: { bytes: number; sha256: string };
 };
@@ -49,6 +50,7 @@ const mediaCacheReceipt = z.strictObject({
   metadataSha256: z.string(),
   beauty: beautyReportSchema.optional(),
   beautySha256: z.string().optional(),
+  swiftVRTextureWarnings: z.int().nonnegative().optional(),
   superResolutionFallbackShots: z.int().nonnegative().optional(),
   interpolationSamples: z
     .strictObject({
@@ -69,7 +71,7 @@ const mediaCacheReceipt = z.strictObject({
 type MediaReceipt = z.infer<typeof mediaCacheReceipt>;
 type ReceiptRequirements = {
   requiresBeauty?: boolean;
-  requiresTextureAudit?: boolean;
+  requiresTextureAudit?: false | 'swiftvr' | 'videotoolbox';
   requiresInterpolationSamples?: boolean;
 };
 type Fingerprint = Awaited<ReturnType<typeof fingerprintFile>>;
@@ -86,6 +88,7 @@ type EncodedMediaEntry = Omit<
     | 'metadata'
     | 'beauty'
     | 'interpolationSamples'
+    | 'swiftVRTextureWarnings'
     | 'superResolutionFallbackShots'
   >,
   'interpolationSamples'
@@ -286,7 +289,11 @@ export async function materializeMediaEntry(
     };
     delete metadata.path;
     const beauty = result.beauty;
-    const { interpolationSamples, superResolutionFallbackShots } = result;
+    const {
+      interpolationSamples,
+      superResolutionFallbackShots,
+      swiftVRTextureWarnings,
+    } = result;
     if (requirements.requiresBeauty && !beauty)
       throw new MediaError(
         'Beauty cache entry is missing its processing report.',
@@ -302,6 +309,7 @@ export async function materializeMediaEntry(
       sha256: media.sha256,
       metadataSha256: hashJson(metadata),
       metadata,
+      ...(swiftVRTextureWarnings !== undefined && { swiftVRTextureWarnings }),
       ...(superResolutionFallbackShots !== undefined && {
         superResolutionFallbackShots,
       }),
@@ -427,11 +435,15 @@ export async function readMediaEntry(
       beauty,
       interpolationSamples,
       superResolutionFallbackShots,
+      swiftVRTextureWarnings,
     } = receipt;
     if (
       receipt.key !== key ||
       (requiresBeauty && !beauty) ||
-      (requiresTextureAudit && superResolutionFallbackShots === undefined) ||
+      (requiresTextureAudit === 'videotoolbox' &&
+        superResolutionFallbackShots === undefined) ||
+      (requiresTextureAudit === 'swiftvr' &&
+        swiftVRTextureWarnings === undefined) ||
       (requiresInterpolationSamples && !interpolationSamples) ||
       hashJson(metadata) !== receipt.metadataSha256 ||
       (beauty && hashJson(beauty) !== receipt.beautySha256)
@@ -474,6 +486,7 @@ export async function readMediaEntry(
       identity: media.identity,
       sha256: media.sha256,
       artifacts,
+      ...(swiftVRTextureWarnings !== undefined && { swiftVRTextureWarnings }),
       ...(superResolutionFallbackShots !== undefined && {
         superResolutionFallbackShots,
       }),

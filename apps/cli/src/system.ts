@@ -14,6 +14,7 @@ import {
   hostRenderResources,
   renderQualityProfiles,
   sampleMemoryPressure,
+  swiftVRInstalled,
 } from '@opencut/media';
 
 const exec = promisify(execFile);
@@ -170,7 +171,7 @@ export async function inspectSystem() {
       },
       superResolutionProcessors: {
         fast: 'low-latency-super-resolution',
-        quality: 'video-super-resolution',
+        quality: swiftVRInstalled() ? 'swiftvr' : 'video-super-resolution',
       },
       resources: { ...hostRenderResources(), memoryPressure },
     },

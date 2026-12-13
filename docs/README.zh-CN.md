@@ -65,7 +65,7 @@ opencut preview frame opening-card.video.ts --frame 24 --output review.png
 opencut render opening-card.video.ts --output final.mp4
 ```
 
-内置 SDK、React 图形所需的可选浏览器，以及本地模型的配置方法，见[安装指南](INSTALL.md)。
+内置 SDK、React 图形所需的可选浏览器，以及本地模型的配置方法，见[安装指南](INSTALL.md)。如果原片分辨率较低，可以在[素材处理步骤](VIDEO_DEFINITIONS.md#ai-enhancement)中指定目标尺寸。支持的 Apple 芯片 Mac 可在本地运行 [SwiftVR](INSTALL.md#swiftvr)，由 OpenCut 自动选择处理分辨率。
 
 ## 剪辑代码长什么样
 
