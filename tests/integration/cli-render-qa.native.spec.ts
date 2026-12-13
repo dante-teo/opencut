@@ -4796,7 +4796,13 @@ if (isMainThread) {
   if (linux || macosTrash) {
     const trash = join(directory, 'test-trash');
     const receipt = await readFile(join(ownedPath, 'result.json'));
-    const result = runCli(applyCloseout, { XDG_DATA_HOME: trash });
+    // Renaming and restoring the source can change its filesystem identity.
+    const refreshed = json(...closeoutArgs, '--cleanup-plan').data.cleanupPlan;
+    assert.deepEqual(refreshed.eligible, closeout.eligible);
+    const result = runCli(
+      [...closeoutArgs, '--apply-cleanup', refreshed.planId],
+      { XDG_DATA_HOME: trash },
+    );
     assert.equal(result.status, 0, result.stderr || result.stdout);
     const applied = JSON.parse(result.stdout);
     assert.equal(applied.status, 'applied');
