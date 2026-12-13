@@ -78,9 +78,13 @@ export interface RecipeRecovery {
 export interface RecipeCachePlan {
   steps: RecipePlanStep[];
   pendingSources: Map<string, string>;
+  captureRebuildEvidence?: boolean;
+  rebuildStages?: import('./video-closeout.js').RebuildStage[];
 }
 
 export interface RecipePlanStep {
+  /** Captured during planning from the same inputs used to derive the cache key. */
+  rebuildEvidence?: import('./video-closeout.js').RebuildEvidence;
   assetId: string;
   step: number;
   format: RecipeFormat;
@@ -257,6 +261,22 @@ async function processRecipe(
   delivery = false,
 ) {
   const { assetId, steps } = inspection;
+  // Collect every active declaration before a cache miss can end traversal.
+  if (plan?.rebuildStages) {
+    for (const [step, { parameters, format }] of steps.entries()) {
+      if (parameters.type === 'beauty' && !isActiveBeautyStep(parameters)) continue;
+      plan.rebuildStages.push({
+        assetId, step, format, parameters, ffmpeg: backends.ffmpeg,
+        externalDependencies: parameters.type === 'beauty'
+          ? ['beauty-analysis', 'beauty-worker']
+          : isEnhancementStep(parameters)
+            ? ['VideoToolbox', 'enhancement-worker']
+            : isInterpolationStep(parameters)
+              ? ['VideoToolbox', 'Apple Silicon']
+              : [],
+      });
+    }
+  }
   let current = input;
   // A partial final packet affects ffprobe's average, but not the cadence of
   // an interpolation result or subsequent steps that preserve its frame rate.
@@ -315,6 +335,10 @@ async function processRecipe(
             : analysis && pixels(inputMedia) >= 3_000_000
               ? limits.highResolutionBeautyNativeBytes
               : limits.maxNativeBytes;
+      const interpolationVersion = step.interpolation
+        ? await backends.interpolation(step.interpolation.backend)
+        : undefined;
+      const enhancementVersions = enhancement ? await backends.enhancement() : [];
       const key = hashJson([
         3,
         backends.ffmpeg,
@@ -323,13 +347,8 @@ async function processRecipe(
         step.parameters,
         step.format,
         ...(trim ? ['picture-trim-v2'] : []),
-        ...(step.interpolation
-          ? [
-              step.interpolation,
-              await backends.interpolation(step.interpolation.backend),
-            ]
-          : []),
-        ...(enhancement ? await backends.enhancement() : []),
+        ...(step.interpolation ? [step.interpolation, interpolationVersion] : []),
+        ...enhancementVersions,
         ...(protectDetail ? ['delivery-texture-v1'] : []),
         ...(analysis
           ? [analysis.identity.workerSha256, analysis.sha256, maxNativeBytes]
@@ -367,6 +386,49 @@ async function processRecipe(
         requiresInterpolationSamples: !!step.interpolation,
       };
       if (plan) {
+        if (plan.captureRebuildEvidence) {
+          const [first, digest] = dependency.split(':');
+          const toolVersions: Record<string, string> = { ffmpeg: backends.ffmpeg };
+          if (step.interpolation)
+            toolVersions[step.interpolation.backend] =
+              typeof interpolationVersion === 'string'
+                ? interpolationVersion
+                : JSON.stringify(interpolationVersion) ?? '';
+          if (enhancement)
+            toolVersions.enhancement = JSON.stringify(enhancementVersions);
+          Object.assign(fields, {
+            rebuildEvidence: {
+              input: current.metadata.path,
+              inputSha256: digest ?? first!,
+              ...(digest && { upstreamKey: first }),
+              recipe: {
+                parameters: step.parameters,
+                inputMedia,
+                format: step.format,
+                interpolation: step.interpolation,
+                pictureTrim: trim?.check,
+                protectDetail,
+                limits: {
+                  maxPixels: limits.maxPixels,
+                  maxTemporaryBytes: limits.maxTemporaryBytes,
+                  maxNativeBytes,
+                  maxBufferedFrames: limits.maxBufferedFrames,
+                  timeoutMs: limits.timeoutMs,
+                },
+              },
+              toolVersions,
+              // A worker fingerprint alone cannot establish availability of
+              // VideoToolbox capabilities or the bound beauty analysis.
+              externalDependencies: analysis
+                ? ['beauty-analysis', 'beauty-worker']
+                : enhancement
+                  ? ['VideoToolbox', 'enhancement-worker']
+                  : step.interpolation
+                    ? ['VideoToolbox', 'Apple Silicon', step.interpolation.backend]
+                    : [],
+            },
+          });
+        }
         const cached = await findMediaEntry(
           directory,
           key,

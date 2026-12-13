@@ -27,6 +27,8 @@ import { scanPackageImports } from './video-package-imports.js';
 import { fileLease, hashJson, ifPresent } from './video-integrity.js';
 import { videoRecipeCacheDirectory } from './video-processing.js';
 import type { RecipePlanStep } from './video-processing.js';
+import { closeoutProof, verifyCloseoutInputs, verifyRebuildStages, type RebuildStage } from './video-closeout.js';
+import type { CloseoutRequiredFile } from './video-closeout.js';
 import {
   buildReceiptsDirectory,
   buildRetainsRecipeMedia,
@@ -436,7 +438,24 @@ export async function inspectVideoDependencies(
       options.params,
       signal,
       options.closeout
-        ? { delivery, missingInputs: unavailableInputs }
+        ? {
+            delivery,
+            missingInputs: unavailableInputs,
+            requiredFiles: inventory
+              .filter(({ resolvedPath, roles }) =>
+                requiredFiles.has(resolvedPath) ||
+                resolvedPath === delivery?.output ||
+                resolvedPath === delivery?.reportPath ||
+                roles.includes('export'),
+              )
+              .map(({ resolvedPath, status }) => ({
+                path: resolvedPath,
+                identity: status === 'present'
+                  ? videoInputIdentity(resolvedPath) ?? null
+                  : null,
+              }))
+              .sort((a, b) => a.path.localeCompare(b.path)),
+          }
         : undefined,
     ));
   return {
@@ -508,6 +527,7 @@ async function planRecipeCleanup(
   closeout?: {
     delivery: Awaited<ReturnType<typeof readDeliveryReport>> | undefined;
     missingInputs: string[];
+    requiredFiles: CloseoutRequiredFile[];
   },
 ) {
   const delivery = closeout?.delivery;
@@ -540,6 +560,7 @@ async function planRecipeCleanup(
   const deliveryKeys = new Set<string>();
   const currentKeys = new Set<string>();
   const currentSteps: RecipePlanStep[] = [];
+  const rebuildStages: RebuildStage[] = [];
   let currentBuildError: string | undefined;
   if (dependenciesComplete) {
     try {
@@ -548,7 +569,11 @@ async function planRecipeCleanup(
         signal,
         ...(delivery?.quality && { quality: delivery.quality }),
         processing: { cacheDirectory: root },
-        recipePlan: { steps: currentSteps, pendingSources: new Map() },
+        recipePlan: {
+          steps: currentSteps,
+          pendingSources: new Map(),
+          ...(closeout && { captureRebuildEvidence: true, rebuildStages }),
+        },
       });
     } catch (error) {
       signal?.throwIfAborted();
@@ -559,11 +584,7 @@ async function planRecipeCleanup(
   for (const { key, assetId, step } of currentSteps)
     if (key) currentKeys.add(key);
     else unknownSteps.add(JSON.stringify([assetId, step]));
-  const rebuildableKeys = new Set(
-    currentSteps.flatMap(({ key, status }) =>
-      key && status === 'reuse' ? [key] : [],
-    ),
-  );
+  const completed: Array<Parameters<typeof closeoutProof>[2][number]> = [];
   const recordedInputs = new Map<string, string[]>();
   for await (const record of readCompileReceipts(root, signal)) {
     const { path, shape } = record;
@@ -640,6 +661,12 @@ async function planRecipeCleanup(
     }
     const { definition: owner } = record.receipt;
     const ours = owner === definition;
+    if (closeout && ours && state === 'compiled')
+      completed.push({
+        path,
+        inputs: record.receipt.inputs,
+        steps: record.receipt.steps,
+      });
     const retainsMedia =
       ours && (await buildRetainsRecipeMedia(dirname(path), signal));
     for (const { key, format, assetId, step } of receipt.steps) {
@@ -699,6 +726,8 @@ async function planRecipeCleanup(
     bytes: number | null;
     reason: string;
     referencedBy?: string[];
+    rebuild?: ReturnType<typeof closeoutProof>;
+    rebuildImpact?: string;
   };
   const keep: Item[] = [];
   const eligible: (Item & { bytes: number; files: CacheFile[] })[] = [];
@@ -720,7 +749,10 @@ async function planRecipeCleanup(
       if (file.info.isFile()) bytes += file.info.size;
     const recipe = recorded.get(key);
     const referencedBy = [...(recipe?.owners ?? [])].sort();
-    const item = { path, bytes, referencedBy };
+    const rebuild = closeout
+      ? closeoutProof(currentSteps, key, completed, rebuildStages)
+      : undefined;
+    const item = { path, bytes, referencedBy, ...(rebuild && { rebuild }) };
     const keepReason = protectedKeys.has(key)
       ? 'contains-project-input-or-delivery'
       : referencedBy.some((owner) => owner !== definition)
@@ -748,7 +780,8 @@ async function planRecipeCleanup(
     else if (
       closeout &&
       (closeout.missingInputs.length ||
-        !rebuildableKeys.has(key) ||
+        closeout.requiredFiles.some(({ identity }) => !identity) ||
+        !rebuild?.verified ||
         !recipe?.completed)
     )
       uncertainReason = 'rebuild-inputs-or-recipe-not-verified';
@@ -773,6 +806,7 @@ async function planRecipeCleanup(
         ...item,
         files,
         bytes: files.reduce((sum, file) => sum + file.bytes, 0),
+        ...(closeout && { rebuildImpact: 'regenerate-listed-recipe-steps-on-next-render' }),
         reason: closeout
           ? 'rebuildable-cache-owned-by-delivered-timeline'
           : 'verified-unused-cache-owned-by-this-timeline',
@@ -792,10 +826,25 @@ async function planRecipeCleanup(
     delivery: verifiedDelivery ?? null,
     blocked: !verifiedDelivery
       ? 'no-verified-delivery-for-this-timeline'
-      : closeout.missingInputs.length || currentBuildError
+      : closeout.missingInputs.length || currentBuildError ||
+          closeout.requiredFiles.some(({ identity }) => !identity)
         ? 'rebuild-inputs-or-recipe-not-verified'
-        : null,
+        : !ownershipComplete
+          ? 'incomplete-dependency-or-build-records'
+          : null,
     missingInputs: closeout.missingInputs,
+    requiredFiles: closeout.requiredFiles,
+    rebuildStages: rebuildStages.sort((a, b) =>
+      a.assetId.localeCompare(b.assetId) || a.step - b.step,
+    ),
+    rebuildRoots: currentSteps
+      .filter(({ rebuildEvidence }) =>
+        rebuildEvidence && !rebuildEvidence.upstreamKey,
+      )
+      .map(({ assetId, step, key, format, rebuildEvidence }) => ({
+        assetId, step, key, format, rebuildEvidence,
+      }))
+      .sort((a, b) => a.assetId.localeCompare(b.assetId) || a.step - b.step),
   };
   return {
     planVersion: 1,
@@ -886,6 +935,10 @@ export async function applyVideoCleanup(
         return { ...closeout, status: 'plan-changed' };
       if (dryRun)
         return { ...closeout, status: 'dry-run', wouldMove: plan.eligible };
+      const required = plan.requiredFiles ?? [];
+      if (required.some(({ path, identity }) =>
+        !identity || videoInputIdentity(path) !== identity,
+      )) return { ...closeout, status: 'plan-changed' };
       const moved: { path: string; bytes: number }[] = [];
       const skipped: { path: string; reason: string }[] = [];
       for (const { path, files, bytes } of plan.eligible) {
@@ -894,12 +947,43 @@ export async function applyVideoCleanup(
         if (error) skipped.push({ path, reason: error });
         else moved.push({ path, bytes });
       }
+      // Keep the original asset set even when the second inspection has no hits.
+      const affected = new Set(plan.eligible.flatMap(({ rebuild }) =>
+        rebuild?.chains.map(({ assetId }) => assetId) ?? [],
+      ));
+      const affectedStages = (stages: readonly RebuildStage[] = []) =>
+        stages.filter(({ assetId }) => affected.has(assetId));
+      const verification = await inspect().then((after) => {
+        const next = after.cleanupPlan!;
+        const inputs = verifyCloseoutInputs(required, next.requiredFiles ?? []);
+        const deliveryVerified = !!next.delivery &&
+          next.delivery.observedIdentity === plan.delivery?.observedIdentity;
+        const rebuildDependenciesVerified =
+          !next.blocked && after.summary.requiredInputs.status === 'available' &&
+          hashJson(next.rebuildRoots ?? []) === hashJson(plan.rebuildRoots ?? []) &&
+          (!plan.eligible.length || verifyRebuildStages(
+            affectedStages(plan.rebuildStages),
+            affectedStages(next.rebuildStages),
+          ));
+        return {
+          verified: inputs.verified && deliveryVerified && rebuildDependenciesVerified,
+          inputs,
+          deliveryVerified,
+          rebuildDependenciesVerified,
+          blocked: next.blocked ?? null,
+        };
+      }).catch((error: unknown) => ({
+        verified: false,
+        rebuildDependenciesVerified: false,
+        error: errorMessage(error),
+      }));
       return {
         ...closeout,
-        status: skipped.length ? 'partial' : 'applied',
+        status: skipped.length || !verification.verified ? 'partial' : 'applied',
         moved,
         movedBytes: moved.reduce((total, { bytes }) => total + bytes, 0),
         skipped,
+        verification,
       };
     }
     if (plan.planId !== planId)
