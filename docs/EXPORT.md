@@ -140,6 +140,10 @@ within the same pixel cap. Repeated revisits did not require more leases.
 
 ### Local workflow comparison
 
+These measurements cover the earlier three-job Linux workflow. See
+[CI and release checks](INSTALL.md#ci-and-release-checks) for the current
+two-job workflow.
+
 Timed the Linux development workflow's build and test commands locally
 on macOS using isolated checkouts, cloned offline dependencies, the same
 Rust build cache seed, two Vitest workers and local Chromium. These are

@@ -183,7 +183,7 @@ pnpm build
 pnpm cli --help
 ```
 
-[Source quick start](docs/README.md) · [Media preprocessing](docs/VIDEO_DEFINITIONS.md#media-preprocessing-recipes) · [Convert a legacy JSON project](docs/CLI.md#convert-a-legacy-definition)
+[Source quick start](docs/README.md) · [CI and release checks](docs/INSTALL.md#ci-and-release-checks) · [Media preprocessing](docs/VIDEO_DEFINITIONS.md#media-preprocessing-recipes) · [Convert a legacy JSON project](docs/CLI.md#convert-a-legacy-definition)
 
 ## Support OpenCut
 

@@ -145,7 +145,7 @@ pnpm build
 pnpm cli --help
 ```
 
-[源码快速上手](README.md) · [媒体预处理](VIDEO_DEFINITIONS.md#media-preprocessing-recipes) · [转换旧版 JSON 项目](CLI.md#convert-a-legacy-definition)
+[源码快速上手](README.md) · [持续集成与发布检查](INSTALL.md#ci-and-release-checks) · [媒体预处理](VIDEO_DEFINITIONS.md#media-preprocessing-recipes) · [转换旧版 JSON 项目](CLI.md#convert-a-legacy-definition)
 
 ## 支持 OpenCut
 

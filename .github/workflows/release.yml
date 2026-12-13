@@ -1,22 +1,16 @@
 name: OpenCut release
 
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/release.yml'
-      - '.node-version'
-      - 'Cargo.*'
-      - 'package.json'
-      - 'pnpm-*.yaml'
-      - 'apps/**'
-      - 'native/**'
-      - 'packages/**'
-      - 'scripts/release/**'
-      - 'tests/**'
+  schedule:
+    - cron: '27 18 * * *'
   workflow_dispatch:
     inputs:
       publish:
         description: Publish the GitHub release assets for Homebrew
+        type: boolean
+        default: false
+      full:
+        description: Run the full macOS regression suite
         type: boolean
         default: false
       runner:
@@ -31,10 +25,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: release-${{ github.event_name }}-${{ github.ref }}
 
 env:
+  FULL: ${{ github.event_name == 'schedule' || inputs.full }}
   HOMEBREW_NO_AUTO_UPDATE: '1'
 
 jobs:
@@ -69,46 +63,53 @@ jobs:
           brew install ffmpeg
           rustup toolchain install stable --profile minimal --component clippy --component rustfmt
           rustup override set stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: false
+          key: mac-${{ inputs.runner || 'macos-26' }}
+      - name: Build the CLI and Apple Silicon workers
+        run: |
+          # Packaging reads offline Cargo metadata for the entire workspace.
+          cargo fetch --locked --target aarch64-apple-darwin
+          pnpm build
+          test -x packages/media/dist/video-interpolate
+          test -x packages/media/dist/video-enhance
       - name: Install pinned graphics browser
+        if: env.FULL == 'true'
         run: |
           export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/opencut-playwright"
           echo "PLAYWRIGHT_BROWSERS_PATH=$PLAYWRIGHT_BROWSERS_PATH" >> "$GITHUB_ENV"
           pnpm --filter @opencut/graphics exec playwright-core install chromium
-      - name: Validate dialogue review, interpolation evidence and OS Trash
+      - name: Run macOS regression tests against the existing build
+        if: env.FULL == 'true'
         env:
           OPENCUT_TEST_MACOS_TRASH: '1'
         run: |
-          pnpm build
-          pnpm fixtures:generate
-          test -x packages/media/dist/video-interpolate
-          export OPENCUT_LIVE_BROWSER_PATH="$(node --input-type=module -e 'import { chromium } from "playwright-core"; console.log(chromium.executablePath())')"
+          OPENCUT_LIVE_BROWSER_PATH="$(node --input-type=module -e 'import { chromium } from "playwright-core"; console.log(chromium.executablePath())')"
+          export OPENCUT_LIVE_BROWSER_PATH
           test -x "$OPENCUT_LIVE_BROWSER_PATH"
-          node --import tsx --test --test-concurrency=1 \
-            --test-name-pattern='dialogue review|30-to-60 interpolation|cleanup applies' \
-            tests/integration/video-export-review.native.spec.ts \
-            tests/integration/cli-render-qa.native.spec.ts
-      - name: Validate
-        run: |
-          cargo fmt --all -- --check
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo test --workspace --locked
-          cargo build --workspace --release --locked
-          pnpm typecheck
-          pnpm lint
-          pnpm format:check
           python3 tests/reference-motion/fixtures.py --adapters-only
+          pnpm fixtures:generate
           pnpm fixtures:validate
           pnpm test:fixtures
-          pnpm test
-          pnpm test:media
-          pnpm test:conformance
-          pnpm test:consistency
-      - name: Build and test the release artifacts
+          pnpm exec vitest run
+          # Includes video-definition, video-watch and the macOS-only cases.
+          node --import tsx --test tests/integration/*.native.spec.ts
+          node --import tsx scripts/conformance.ts
+      - name: Package once
+        run: pnpm release:pack
+      - name: Test packaged Live Preview
+        if: env.FULL == 'true'
         run: |
-          pnpm release:pack
           package_dir=$(mktemp -d "$RUNNER_TEMP/opencut-preview.XXXXXX")
           tar -xf dist/release/opencut-cli-*.tgz -C "$package_dir"
           OPENCUT_LIVE_CLI="$package_dir/package/dist/index.js" pnpm test:live-preview
+      - name: Install from the formula and verify a rendered video
+        env:
+          OPENCUT_BREW_SMOKE: ${{ env.FULL != 'true' && '1' || '0' }}
+        run: |
           bash scripts/release/test-brew.sh dist/release/opencut-cli-*.tgz dist/release/opencut.rb
           cd dist/release
           shasum -a 256 -c SHA256SUMS
@@ -120,12 +121,40 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-  publish:
+  linux-ci:
     if: github.event_name == 'workflow_dispatch' && inputs.publish
     needs: prepare
     runs-on: ubuntu-latest
+    # Allow 20 minutes for Linux validation plus 10 minutes of queue time.
+    timeout-minutes: 30
+    env:
+      GH_REPO: ${{ github.repository }}
+    permissions:
+      actions: read
+    steps:
+      - name: Require successful main CI on the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          endpoint="repos/$GH_REPO/actions/workflows/linux.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA&per_page=1"
+          while true; do
+            result=$(gh api "$endpoint" \
+              --jq '.workflow_runs[0] | if . == null then "missing" elif .status == "completed" then .conclusion else "pending" end')
+            case "$result" in
+              success) break ;;
+              pending) sleep 10 ;;
+              *) echo "::error::Linux CI on main for $GITHUB_SHA returned $result"; exit 1 ;;
+            esac
+          done
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: [prepare, linux-ci]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release-publish
+    env:
+      GH_REPO: ${{ github.repository }}
     permissions:
       contents: write
     steps:
@@ -137,9 +166,9 @@ jobs:
         working-directory: distribution
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
           sha256sum -c SHA256SUMS
+          test "$(gh api "repos/$GH_REPO/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             echo "Release already exists. Choose a new version." >&2
             exit 1

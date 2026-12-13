@@ -1,8 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 
-if [[ $# != 2 && $# != 4 ]]; then
-  printf '%s\n' "Usage: $0 archive formula [previous-archive previous-formula]" >&2
+smoke="${OPENCUT_BREW_SMOKE:-0}"
+if [[ $# != 2 && ( $# != 4 || "$smoke" == 1 ) ]]; then
+  printf '%s\n' "Usage: $0 archive formula [previous-archive previous-formula]" \
+    "       OPENCUT_BREW_SMOKE=1 $0 archive formula" >&2
   exit 2
 fi
 archive="$(realpath "$1")"
@@ -40,7 +42,7 @@ if [[ -n "${OPENCUT_TEST_BREW_PREFIX:-}" ]] &&
   printf '%s\n' "Homebrew prefix and Cellar do not match the requested test installation." >&2
   exit 1
 fi
-if brew list --formula --versions opencut >/dev/null 2>&1 || brew tap | grep -qx 'local/opencut-release'; then
+if brew list --formula --versions opencut >/dev/null 2>&1 || brew tap | grep -x 'local/opencut-release' >/dev/null; then
   printf '%s\n' "Use a Homebrew installation without an existing OpenCut keg or test tap." >&2
   exit 1
 fi
@@ -62,11 +64,14 @@ local_formula() {
   sed -E "s#^  url .*#  url \"http://127.0.0.1:$port/$(basename "$1")\"#" "$2"
 }
 local_formula "$archive" "$formula" > "$work/opencut.rb"
-if [[ -n "$previous_archive" ]]; then
-  local_formula "$previous_archive" "$previous_formula" > "$work/tap/Formula/opencut.rb"
+tap_formula="$work/tap/Formula/opencut.rb"
+if [[ "$smoke" == 1 ]]; then
+  cp "$work/opencut.rb" "$tap_formula"
+elif [[ -n "$previous_archive" ]]; then
+  local_formula "$previous_archive" "$previous_formula" > "$tap_formula"
 else
   # Exercise the lifecycle for a first release using a synthetic older keg.
-  sed -E 's/^  version .*/  version "0.0.0"/' "$work/opencut.rb" > "$work/tap/Formula/opencut.rb"
+  sed -E 's/^  version .*/  version "0.0.0"/' "$work/opencut.rb" > "$tap_formula"
 fi
 git -C "$work/tap" init -q
 git -C "$work/tap" add Formula
@@ -75,19 +80,24 @@ brew tap local/opencut-release "$work/tap"
 tapped=yes
 brew install "$formula_name"
 bin="$brew_prefix/bin/opencut"
-old_executable="$(realpath "$bin")"
-if [[ -n "$previous_archive" ]]; then
-  brew test "$formula_name"
+if [[ "$smoke" != 1 ]]; then
+  old_executable="$(realpath "$bin")"
+  if [[ -n "$previous_archive" ]]; then
+    brew test "$formula_name"
+  fi
+  tap_path="$(brew --repository local/opencut-release)"
+  cp "$work/opencut.rb" "$tap_path/Formula/opencut.rb"
+  brew upgrade "$formula_name"
+  test "$(realpath "$bin")" != "$old_executable"
 fi
-tap_path="$(brew --repository local/opencut-release)"
-cp "$work/opencut.rb" "$tap_path/Formula/opencut.rb"
-brew upgrade "$formula_name"
 brew test "$formula_name"
 prefix="$(brew --prefix "$formula_name")"
 test "$(realpath "$bin")" = "$(realpath "$prefix/bin/opencut")"
-test "$(realpath "$bin")" != "$old_executable"
 "$bin" render smoke.video.ts -o final.mp4
 test "$(ffprobe -v error -select_streams v:0 -show_entries stream=nb_frames -of csv=p=0 final.mp4)" = 12
+
+# The EXIT trap also removes the smoke installation and temporary tap.
+if [[ "$smoke" == 1 ]]; then exit 0; fi
 
 # Exercise the documented SDK link in a project outside the installed keg.
 node_bin="$(brew --prefix node@24)/bin/node"

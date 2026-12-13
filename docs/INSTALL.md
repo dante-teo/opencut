@@ -201,9 +201,8 @@ uses the frozen pnpm lockfile and defaults to macOS 26 with Xcode 26.6.
 If the macOS 26 runner is unavailable, select `macos-15` when dispatching
 the workflow. This Apple Silicon image builds against the macOS 26 SDK
 using Xcode 26.3. VideoToolbox cases that require a newer runtime are
-reported as skipped. Run it on a branch with `publish` off to validate
-changes before tagging. A tag run or a publication request requires a
-tag matching the workspace version.
+reported as skipped. A tag run or a publication request requires a tag
+matching the workspace version.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -221,7 +220,7 @@ fonts, the Rust media engine and Node addon, the Live Preview service and
 browser assets, VideoToolbox workers and the macOS RSS helper.
 The media package ships `dist/kernel-bindings.d.ts`, generated from the Rust
 addon. The installed SDK also includes the Node and React types used by its
-declarations. The Homebrew release test links the installed SDK into a separate
+declarations. The full Homebrew test links the installed SDK into a separate
 project and compiles its fixture with `skipLibCheck` disabled.
 It checks the Rust protocol, loads the addon, and checks the Mach-O architecture,
 deployment target, library paths and executable versions. The CLI archive
@@ -231,17 +230,70 @@ notices and package manifests. Rust dependency licenses are under
 and [component versions](https://github.com/lovell/sharp-libvips/releases/tag/v1.3.4)
 for the shared library bundled with sharp.
 
-Before cutting a release, synchronize the version in the root and workspace
-package manifests. Run the manually dispatched [release workflow](https://github.com/dante-teo/opencut/actions/workflows/release.yml)
-on the release branch with `publish` off to generate test artifacts. The
-workflow runs the Live Preview browser test against the
-unpacked CLI archive. It also checks installation, upgrade, and uninstall
-in a temporary Homebrew tap, then renders the bundled opening card and runs
-the installed-runtime suite with Python 3.11+, FFmpeg and ffprobe.
-For an isolated local check, put the test Homebrew first on `PATH` and set
+### CI and release checks
+
+Pull requests and pushes to `main` run two Linux jobs in parallel.
+`checks` runs Rust formatting, Clippy, Rust tests, ESLint and Prettier.
+`core` builds and type-checks the CLI and packages, runs Vitest, validates
+synthetic fixtures, tests still and MP4 delivery, and verifies a 48-frame
+software render. A new push to a PR cancels its previous run.
+
+Both platforms run extended checks nightly. To run them on a branch
+before merging, choose the branch in GitHub Actions and dispatch the
+workflow that covers your change.
+
+- [Linux development](https://github.com/dante-teo/opencut/actions/workflows/linux.yml)
+  adds optimized native workers, extended media tests and Chromium playback.
+- [OpenCut release](https://github.com/dante-teo/opencut/actions/workflows/release.yml)
+  with `full` on and `publish` off runs the macOS native and conformance
+  suites, Live Preview from the unpacked archive, Homebrew upgrade and
+  uninstall, SDK linking and installed runtime tests. Leave both options
+  off for a test package with just the release smoke checks.
+
+Scheduled runs never publish. Manual macOS runs save the tested package,
+formula and checksums in the `distribution` artifact.
+
+### Publish a release
+
+1. Synchronize the root and workspace package versions. Push the release
+   commit to `main` and push a matching `vMAJOR.MINOR.PATCH` tag on that commit.
+2. Dispatch [OpenCut release](https://github.com/dante-teo/opencut/actions/workflows/release.yml)
+   **once on the tag** with `publish` on and `full` off. A separate dry run
+   is optional and builds its own package.
+3. After publication, [update the Homebrew tap](#update-the-homebrew-tap).
+
+The `prepare` job builds the Apple Silicon CLI once, installs it through a
+temporary Homebrew tap, runs the formula test and verifies a 12-frame render.
+The `linux-ci` job then checks the latest **push to main** run of Linux
+development for the exact tagged commit. PR, scheduled and manual runs
+cannot satisfy this check.
+
+If publication stops at `linux-ci`, check the tagged commit in
+[Linux development](https://github.com/dante-teo/opencut/actions/workflows/linux.yml).
+
+- **Missing run** — Check that the tag points to a commit pushed as the
+  tip of `main`. The gate fails immediately if it finds no matching push.
+- **Failed or cancelled run** — Inspect the original push run. For a
+  transient failure, rerun that workflow on the same commit. If a code
+  fix is needed, release the corrected commit with a matching version tag.
+- **Timeout** — The gate waits up to 30 minutes for a queued or running
+  check. Each Linux job has a 20-minute limit. Once the matching push
+  succeeds, rerun the failed jobs in the release workflow.
+
+The `publish` job has its own 10-minute limit. It verifies the checksums
+and tag, then uploads the tested archive, formula and checksums to a new
+GitHub release. An existing release for that tag blocks publication.
+
+### Test Homebrew locally
+
+For a local check with `scripts/release/test-brew.sh`, put an isolated
+Homebrew installation first on `PATH` and set
 `OPENCUT_TEST_BREW_PREFIX` to its absolute prefix. The script checks that
-prefix and its Cellar before installing. Supply a previous archive and
-formula as arguments three and four to test an upgrade from that release.
+prefix and its Cellar before installing. Pass the archive and formula with
+`OPENCUT_BREW_SMOKE=1` for the short release check. The default full check
+also accepts a previous archive and formula as arguments three and four to
+test an upgrade from that release.
+
 For local release checks, set `PLAYWRIGHT_BROWSERS_PATH` to the cache
 containing the pinned Headless Shell to include graphics package relocation.
 Software rendering, Lanczos upscaling, and failure handling run on every host.
@@ -267,12 +319,6 @@ worker versions, profiles and cache keys. Sampled process RSS measures
 the CLI and observed descendants. Check system memory pressure separately
 for allocations outside those processes. When both UHD outputs are present,
 compare the decoded AI and Lanczos results.
-
-After validation passes, tag the release commit with the matching
-`vMAJOR.MINOR.PATCH` tag and dispatch the workflow on that tag with
-`publish` on. The workflow reruns validation and uploads the verified CLI
-archive, formula, and checksums to a new release. Homebrew downloads the
-archive from that release. Publication fails if the tag already has a release.
 
 ## Update the Homebrew tap
 
