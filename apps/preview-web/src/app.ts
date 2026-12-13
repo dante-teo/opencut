@@ -91,6 +91,26 @@ const timeline = new TimelineView(
   },
   byId('timeline-motion'),
 );
+async function monitorCache() {
+  try {
+    if (!snapshot?.review && snapshot?.candidate?.revision) {
+      const response = await fetch('status', { cache: 'no-store' });
+      if (response.ok) {
+        const state = await response.json();
+        if (
+          state.sessionId === snapshot?.sessionId &&
+          state.cache?.generation === snapshot?.candidate?.generation
+        )
+          timeline.cache(state.cache ?? null);
+      }
+    } else timeline.cache(null);
+  } catch {
+    // The event stream handles connection errors.
+  } finally {
+    window.setTimeout(monitorCache, 750);
+  }
+}
+if (!recording) void monitorCache();
 if (recording) {
   document.body.classList.add('recording');
   zoom.value = '0';
@@ -1127,18 +1147,30 @@ function watchPlayback(video: HTMLVideoElement) {
       () => position(video.currentTime),
       options,
     );
+  // A native loop can emit waiting and playing in the same paint.
+  // Avoid flashing a status overlay on every cached wraparound.
+  let loopWait: number | undefined;
+  const cancelLoopWait = () => clearTimeout(loopWait);
+  lifetime.signal.addEventListener('abort', cancelLoopWait, { once: true });
+  function showWait() {
+    if (display?.node !== video || !playing || video.paused || target) return;
+    message = 'Buffering…';
+    renderState();
+  }
   video.addEventListener(
     'waiting',
     () => {
-      if (display?.node !== video || !playing) return;
-      message = 'Buffering…';
-      renderState();
+      cancelLoopWait();
+      if (video.loop && video.currentTime < 0.25)
+        loopWait = window.setTimeout(showWait, 120);
+      else showWait();
     },
     options,
   );
   video.addEventListener(
     'playing',
     () => {
+      cancelLoopWait();
       if (display?.node !== video) return;
       message = '';
       renderState();

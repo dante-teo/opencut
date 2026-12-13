@@ -67,10 +67,17 @@ Change the title in `opening-card.video.ts` and save. Live Preview updates the
 browser player and timeline. Press Ctrl+C to stop the preview, or keep it
 running and export from a second terminal in the same directory.
 
-For [full-video review](docs/CLI.md#playback-quality-and-buffering), add
-`--review` to the preview command. The first render can take a while.
-When **Ready for review** appears, you can play, seek and replay the
-prepared video. Keep the server running to reuse it across page reloads.
+Start watching as soon as the opening is ready. Live Preview prepares the
+rest of the cut even while paused. Green sections on the ruler are ready
+to replay. After a save, OpenCut reuses unchanged sections and prepares
+the affected ones. Once the complete video is ready, you can seek and
+loop through it in the same player.
+
+Add [`--review`](docs/CLI.md#playback-quality-and-buffering) if you want
+Play to stay disabled until the full video is ready. In default mode,
+rendered sections can persist across restarts. Set
+`OPENCUT_LIVE_DISK_BYTES=0` before launch to disable the
+[local cache](docs/CLI.md#preview-cache-storage).
 
 ```sh
 opencut validate opening-card.video.ts

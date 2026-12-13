@@ -229,3 +229,60 @@ export async function renderTimelineAudioReference(
   await renderAudioFile([...args, '-f', 'mp4'], reference, options.signal);
   return reference;
 }
+
+/** Mix a pinned live timeline once, retaining limiter history across seeks. */
+export async function renderLivePcm(
+  options: Pick<
+    VideoTimelineOptions,
+    | 'audioClips'
+    | 'frameRate'
+    | 'frameCount'
+    | 'sourceMetadata'
+    | 'audioComparison'
+    | 'signal'
+  >,
+  path: string,
+) {
+  const { frameCount, frameRate, signal } = options;
+  const total = audioSampleAtFrame(frameCount, frameRate);
+  const args: string[] = [],
+    filters: string[] = [];
+  let input = 0;
+  await buildAudioGraph(
+    options,
+    {
+      filters,
+      inputPathFor: (path) => path,
+      readSource: async (clip) =>
+        options.sourceMetadata?.get(clip.path) ?? probeMedia(clip.path, signal),
+      openInput(_clip, path) {
+        args.push('-protocol_whitelist', 'file', '-threads', '1', '-i', path);
+        return input++;
+      },
+    },
+    { from: 0, to: total, total },
+    undefined,
+    { signal },
+  );
+  await renderAudioFile(
+    [
+      ...args,
+      '-filter_complex_threads',
+      '1',
+      '-filter_complex',
+      filters.join(';'),
+      '-map',
+      '[audio]',
+      '-ar',
+      '48000',
+      '-ac',
+      '2',
+      '-c:a',
+      'pcm_f32le',
+      '-f',
+      'f32le',
+    ],
+    path,
+    signal,
+  );
+}

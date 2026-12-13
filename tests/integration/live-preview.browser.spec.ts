@@ -78,6 +78,146 @@ function statusPoller(statusUrl: string, diagnostics: () => string) {
   };
 }
 
+// Keep ordinary synthetic runs out of the user's persistent media cache.
+process.env.OPENCUT_LIVE_DISK_BYTES ??= '0';
+
+test(
+  'restarts restore only intact sections and preserve the mix offset',
+  { timeout: 60000 },
+  async (t) => {
+    await mkdir(fixtureDirectory, { recursive: true });
+    const root = await mkdtemp(join(fixtureDirectory, 'live-restart-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const file = join(root, 'mix.video.ts'),
+      cache = join(root, 'opencut', 'live-v1');
+    await run('ffmpeg', [
+      '-v',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      "sine=duration=12:sample_rate=48000,volume=enable='not(between(t,5,10))':volume=0",
+      join(root, 'tone.wav'),
+    ]);
+    async function save(content: string) {
+      await writeFile(
+        file,
+        'export default ' +
+          JSON.stringify({
+            canvas: {
+              width: 640,
+              height: 360,
+              frameRate: 30,
+              durationFrames: 360,
+            },
+            assets: { tone: { kind: 'audio', path: 'tone.wav' } },
+            tracks: [
+              {
+                type: 'text',
+                clips: [
+                  { at: 150, duration: 150, text: { content, fontSize: 40 } },
+                ],
+              },
+              {
+                type: 'audio',
+                clips: [{ asset: 'tone', at: 0, sourceOut: 360 }],
+              },
+            ],
+          }),
+      );
+    }
+    async function launch(expected: number) {
+      const child = spawn(
+        process.execPath,
+        [
+          cli,
+          'preview',
+          file,
+          '--watch',
+          '--ui',
+          '--no-open',
+          '--json',
+          '--size',
+          '320',
+        ],
+        {
+          env: {
+            ...process.env,
+            XDG_CACHE_HOME: resolve(root),
+            OPENCUT_LIVE_DISK_BYTES: String(1024 ** 2),
+          },
+        },
+      );
+      const exited = once(child, 'exit');
+      let diagnostics = '';
+      child.stderr.on('data', (chunk) => (diagnostics += chunk));
+      try {
+        const [line] = await Promise.race([
+          once(createInterface({ input: child.stdout }), 'line'),
+          exited.then(() => {
+            throw new Error(diagnostics);
+          }),
+        ]);
+        const { statusUrl } = JSON.parse(line);
+        const state = await statusPoller(
+          statusUrl,
+          () => diagnostics,
+        )((state) => state.playbackReady);
+        assert.equal(state.cache.diskHits, expected);
+      } finally {
+        child.kill();
+        await exited;
+      }
+    }
+    await save('Test');
+    await launch(0);
+    const files = await readdir(cache);
+    assert.equal(files.length, 4);
+    for (const f of files) {
+      const mp4 = join(root, 'sample.mp4');
+      await writeFile(mp4, (await readFile(join(cache, f))).subarray(40));
+      const { stdout: data } = await run(
+        'ffmpeg',
+        [
+          '-v',
+          'error',
+          '-ss',
+          '1',
+          '-i',
+          mp4,
+          '-t',
+          '0.5',
+          '-ac',
+          '1',
+          '-f',
+          's16le',
+          '-',
+        ],
+        { encoding: 'buffer' },
+      );
+      const { stdout: duration } = await run('ffprobe', [
+        '-v',
+        'error',
+        '-show_entries',
+        'format=duration',
+        '-of',
+        'csv=p=0',
+        mp4,
+      ]);
+      let peak = 0;
+      for (let i = 0; i < data.length; i += 2)
+        peak = Math.max(peak, Math.abs(data.readInt16LE(i)));
+      // The five-second section starts at the tone. All other sections are silent.
+      assert.equal(peak > 100, Math.abs(Number(duration) - 5) < 0.01);
+    }
+    await launch(4);
+    await writeFile(join(cache, files[0]!), 'damaged');
+    await launch(3);
+    await save('Changed');
+    await launch(3);
+  },
+);
+
 test(
   'status reports the built and browser-displayed generations independently',
   { timeout: 45_000 },
@@ -1585,7 +1725,7 @@ test(
           frame: request.frame,
           waitForFullMs: request.waitForFullMs,
         });
-        if (windowsOnly && (request.frame === 209 || request.frame === 418)) {
+        if (windowsOnly && (request.frame === 150 || request.frame === 300)) {
           const stillPlaying = await page.evaluate(() => {
             const node = document.querySelector<HTMLVideoElement>(
               'video[data-kind="window"]:not([data-staged])',
@@ -1596,8 +1736,8 @@ test(
         }
         // A warm first window can make recent latency a poor estimate for
         // the next chunk, which may need to render more expensive footage.
-        if (windowsOnly && request.frame === 209) await delay(4_000);
-        if (windowsOnly && request.frame === 627) {
+        if (windowsOnly && request.frame === 150) await delay(4_000);
+        if (windowsOnly && request.frame === 450) {
           requestedFourth.open();
           await fourth.promise;
         }
@@ -1622,15 +1762,15 @@ test(
         requestId: 1,
         generation: Number(await still.getAttribute('data-generation')),
         kind: 'window',
-        frame: 0,
+        frame: 20,
       },
     });
     assert.equal(seed.status(), 200);
     const cached = (await seed.json()) as { resource: string; end: number };
-    assert.equal(cached.end, 209);
+    assert.equal(cached.end, 150);
     const audioClip = await page.locator('.audio-clip').boundingBox();
     assert.ok(audioClip);
-    const seekFrame = 55;
+    const seekFrame = 20;
     await page.mouse.click(
       audioClip.x + (audioClip.width * (seekFrame + 0.5)) / 740,
       audioClip.y + audioClip.height / 2,
@@ -1737,7 +1877,7 @@ test(
         const playing = document.querySelector<HTMLElement>(
           'video[data-kind="window"]:not([data-staged])',
         );
-        return Number(playing?.dataset.frame) >= 442;
+        return Number(playing?.dataset.frame) >= 420;
       },
       undefined,
       { timeout: 35_000 },
@@ -1774,18 +1914,18 @@ test(
         ).windowPlaybackEvidence!,
     );
     assert.deepEqual(evidence.windows, [
-      { frame: seekFrame, start: 0, end: 209 },
-      { frame: 209, start: 180, end: 418 },
-      { frame: 418, start: 389, end: 627 },
+      { frame: seekFrame, start: 10, end: 150 },
+      { frame: 150, start: 150, end: 300 },
+      { frame: 300, start: 300, end: 450 },
     ]);
     assert.deepEqual(
       requests.slice(0, 3).map(({ frame }) => frame),
-      [seekFrame, 209, 418],
+      [seekFrame, 150, 300],
     );
-    assert.deepEqual(beforeBoundary, [209, 418]);
+    assert.deepEqual(beforeBoundary, [150, 300]);
     assert.deepEqual(
       evidence.presentation.map(({ start }) => start),
-      [0, 180, 389],
+      [10, 150, 300],
       diagnostics,
     );
     const firstFrameMs =

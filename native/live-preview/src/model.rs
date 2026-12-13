@@ -265,6 +265,8 @@ pub struct Media {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Settings {
+    #[serde(default, skip_serializing)]
+    pub restored: bool,
     pub width: u32,
     pub height: u32,
     pub quality: String,

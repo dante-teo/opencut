@@ -275,6 +275,10 @@ async fn read_media(
     let Ok(permit) = web.streams.try_acquire_owned() else {
         return busy();
     };
+    if !resource.intact() {
+        return StatusCode::GONE.into_response();
+    }
+    resource.touch();
     let size = resource.length;
     let tag = format!("\"{id}\"");
     if headers

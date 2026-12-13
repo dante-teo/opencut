@@ -32,6 +32,46 @@ export class TimelineView {
   private readonly ticks = new Map<number, HTMLElement>();
   private readonly media = new TimelineMedia();
   private readonly motion: TimelineMotion | undefined;
+  private readonly coverage = element('coverage');
+  private readonly progress = element('progress-label');
+  cache(
+    data: {
+      generation: number;
+      percent: number;
+      ranges: {
+        start: number;
+        end: number;
+        state: 'ready' | 'rendering' | 'invalidated' | 'pending';
+      }[];
+    } | null,
+  ) {
+    const model = this.shown?.timeline;
+    if (!model || !data || data.generation !== this.shown?.generation) {
+      this.coverage.style.background = '';
+      this.progress.textContent = '';
+      return;
+    }
+    const colors = {
+      ready: '#43c78d',
+      rendering: '#509cf6',
+      pending: '#666c75',
+      invalidated: '#ee9945',
+    };
+    const stops = data.ranges.map(
+      (r) =>
+        colors[r.state] +
+        ' ' +
+        (100 * r.start) / model.frameCount +
+        '% ' +
+        (100 * r.end) / model.frameCount +
+        '%',
+    );
+    this.coverage.style.background =
+      'linear-gradient(to right,' + stops.join(',') + ')';
+    this.progress.textContent = data.percent + '%';
+    this.progress.title =
+      'Playback cache · green ready · blue rendering · gray pending · orange changed';
+  }
   private readonly ruler = element('ruler');
   private readonly head = element('head');
   private readonly goal = element('head target');
@@ -68,7 +108,9 @@ export class TimelineView {
         (generation, id) => this.media.motionImages(generation, id),
         (id) => this.items.get(id)?.node.removeAttribute('data-motion-pending'),
       );
-    this.ruler.append(element('label', 'Time'));
+    const label = element('label', 'Time');
+    label.append(this.progress);
+    this.ruler.append(label, this.coverage);
     sheet.append(this.ruler, this.head, this.goal);
     const redraw = () => {
       if (this.queued) return;
@@ -153,6 +195,7 @@ export class TimelineView {
       this.viewport.clientWidth,
       label + Math.max(modelSeconds, pendingSeconds) * this.pxPerSecond + 24,
     );
+    this.coverage.style.width = modelSeconds * this.pxPerSecond + 'px';
     this.sheet.style.width = width + 'px';
     this.sheet.style.height =
       ruler + (this.layout?.rows.length ?? 0) * row + 'px';
@@ -185,6 +228,7 @@ export class TimelineView {
       )
     )
       this.select(undefined);
+    if (shown?.generation !== this.shown?.generation) this.cache(null);
     this.shown = shown;
     this.candidate = candidate;
     this.layout = layoutTimeline(shown, candidate);

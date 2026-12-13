@@ -644,9 +644,12 @@ to review the rendered frames around a cut or caption boundary.
 Watch mode defaults to the `fast` profile. Use `--quality quality`
 to preview recipes that require offline AI processing.
 
-For browser playback, add `--ui` to the watch command. Add `--review` as
-well to prepare the entire cut before enabling Play. With `--ui --json`,
-the CLI prints a player URL and a [session status URL](CLI.md#session-status).
+For browser playback, add `--ui` to the watch command. OpenCut prepares
+the entire timeline in the background and keeps compatible sections across
+saves. Play becomes available after the opening section renders. Add
+`--review` to wait for the complete video before enabling Play. With
+`--ui --json`, the CLI prints a player URL and a
+[session status URL](CLI.md#session-status).
 
 Without `--ui`, watch prints the build stages and the path of each playable MP4. Use
 `--size` to change the default 640-pixel cap on the longest side. Open the

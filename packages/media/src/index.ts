@@ -1,6 +1,6 @@
 /// <reference types="node" preserve="true" />
 export * from './reactive-audio.js';
-export { audioReuseDependencies } from './timeline-audio.js';
+export { audioReuseDependencies, renderLivePcm } from './timeline-audio.js';
 export {
   audioSampleAtFrame,
   planAudioSamples,

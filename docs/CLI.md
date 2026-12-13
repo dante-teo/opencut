@@ -1696,24 +1696,46 @@ working directory.
 
 ### Playback quality and buffering
 
-Choose how much to prepare before playback.
+Both modes prepare the whole cut, even before a browser connects. Choose
+when the viewer can start watching.
 
-| Goal                    | Command                                               | When playback starts                                                 |
-| ----------------------- | ----------------------------------------------------- | -------------------------------------------------------------------- |
-| Check edits as you work | `opencut preview edit.video.ts --watch --ui`          | After a short section renders. Uncached sections can pause playback. |
-| Watch the whole cut     | `opencut preview edit.video.ts --watch --ui --review` | After the full video is ready. Seeking and replay use the same file. |
+| Mode    | Command                                               | When Play becomes available                                                            |
+| ------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Default | `opencut preview edit.video.ts --watch --ui`          | After the opening section renders. Playback can pause if it catches up with rendering. |
+| Review  | `opencut preview edit.video.ts --watch --ui --review` | After the complete video loads.                                                        |
 
-**Review mode.** For animation or 3D scenes, try a smaller preview with
-fewer frames per second to reduce preparation time.
+**Continuous preparation.** The default player prepares a short opening
+and then sections ending at roughly five-second intervals, even when paused.
+The ruler shows ready sections in green, rendering in blue, pending in gray
+and changed sections awaiting rendering in orange. The percentage measures
+prepared time. Play while sections are still arriving, or let OpenCut finish
+and switch to a single verified video for continuous playback and looping.
 
-```sh
-opencut preview edit.video.ts --watch --ui --review --size 540 --fps 15
-```
+OpenCut prioritizes the current position and upcoming playback, then
+recently changed sections and gaps elsewhere. It periodically picks the
+earliest gap so repeated seeks still leave time for background work.
+Depending on available resources, it can prepare two sections at once.
+A save cancels obsolete work in both workers and preserves completed
+sections whose inputs still match.
 
-OpenCut starts rendering the full video and audio even before a browser
-connects. The player shows **Ready for review** when it has loaded the
-prepared video. Reloading the page reuses the file. Stopping the server
-clears the temporary cache.
+On save, OpenCut compares resolved layers, transitions, graphics, media and
+mix settings for each section. Split independently editable React scenes
+into separate clips and modules. Changes inside a shared bundle can affect
+every use of it. Timed edits invalidate whole intersecting sections. Routed
+audio, mastering and audio-reactive graphics can require broader updates.
+Compatible sections reuse encoded picture packets when the sound changes.
+For ordinary mixes of at least ten seconds, OpenCut can prepare one
+sample-aligned audio track in session storage (up to 128 MiB) and read each
+section at its original offset. A music-only edit can reuse the previous
+full video and replace the audio in one pass. OpenCut aligns section cuts
+to the playback frame grid when possible. An incompatible frame rate,
+a short final section or missing pictures can require a fresh full render.
+If that happens, a seek to an uncached frame can interrupt the full render.
+When the sections are compatible, OpenCut lets the short join finish.
+
+**Review mode.** The player shows **Ready for review** when it has loaded
+the prepared video. Reloading the page reuses the file. Stopping the
+server clears the temporary review file.
 
 After a save, you can keep watching the previous cut while OpenCut prepares
 the update. When the new video is ready, playback switches at the current
@@ -1737,24 +1759,42 @@ shows a single picture. Frame stepping uses the project frame rate, and
 exports use their own render settings. `--quality`, recipe processing
 options, and audio mix options also apply to Live Preview.
 
-**Streaming mode.** Without `--review`, OpenCut prepares a short section
-around the playhead while paused. About one third of a second of video is
-enough to start. The player requests more footage as the buffer grows.
-Seeking back can reuse any cached section covering that frame in the same
-revision, even its last frame.
+For animation or 3D scenes, try `--size 540 --fps 15` to reduce the
+preview rendering workload without affecting final export quality.
 
-OpenCut also tries to render the complete preview in the background.
-Visible thumbnails, waveforms, still frames and short playback requests
-take priority. If a full render is close to finishing, the player can give
-it a short chance to finish before requesting more footage.
+### Preview cache storage
 
-**Cache limits.** The playback cache holds up to 768 MiB. During a review
+**Cache limits.** The default playback cache holds up to 768 MiB and 192
+media entries per server session. Set `OPENCUT_LIVE_CACHE_BYTES` before
+launch to change the session byte budget. Active readers and browser leases
+protect their files. OpenCut also protects the sections used to assemble
+the full video until the join finishes. It can then evict those sections
+to make space for the finished video, starting with the least recently
+used files. Restarting the server clears session storage. During a review
 update the outgoing video has a separate temporary allowance, up to
-1.5 GiB combined. Each video
-must still fit within 768 MiB. OpenCut frees the extra space when readers
-release the old video. Source snapshots have their own limit.
+1.5 GiB combined. Each video must still fit within 768 MiB. OpenCut frees
+the extra space when readers release the old video. Source snapshots have
+their own limit.
 New recipe output written to scratch has a separate per-revision limit.
 Verified recipe cache hits are counted separately.
+
+**Across restarts.** Default streaming mode also stores rendered audio and
+video sections locally in `$XDG_CACHE_HOME/opencut/live-v1` (normally
+`~/.cache/opencut/live-v1`). These files can contain private project media.
+OpenCut checks each section's identity and checksum before copying it into a
+new session. It skips files over 32 MiB and evicts least recently used
+entries on write to stay within 512 entries and 512 MiB by default.
+Set `OPENCUT_LIVE_DISK_BYTES` to change the byte limit or use
+`OPENCUT_LIVE_DISK_BYTES=0` to disable both reads and writes. Disabling
+the cache leaves existing files in place. To clear them, stop the preview
+and remove the `live-v1` directory. The final joined video remains temporary.
+
+For a session that keeps playback sections only until the server stops,
+launch with the disk cache disabled.
+
+```sh
+OPENCUT_LIVE_DISK_BYTES=0 opencut preview edit.video.ts --watch --ui
+```
 
 If older files are still in use, close unused tabs. OpenCut retries when
 space becomes available. If a single video exceeds 768 MiB, restart with
@@ -1763,11 +1803,10 @@ sections. Review mode requires the complete file.
 
 ### Session status
 
-Use `--watch --ui` with `--review`, `--no-open`, `--watch-file` or `--fps`.
-To prepare a review before opening a tab, start the server in one terminal.
+To monitor preparation while editing, start a session without opening a tab.
 
 ```sh
-opencut preview edit.video.ts --watch --ui --review --no-open --json
+opencut preview edit.video.ts --watch --ui --no-open --json
 ```
 
 The startup record contains a private player `url` and a `statusUrl`.
@@ -1787,9 +1826,40 @@ Read these fields together when checking readiness.
 | `playbackReady` | The latest revision has a complete playback file and no newer save is queued. Streaming can play short sections while this is false. An empty timeline has no playback file. |
 | `previewError`  | A preview failure, including render or storage errors. Check its generation and message.                                                                                     |
 
-For a nonempty review, wait for `playbackReady` to become true before
-reporting that the cut is ready. The server can reach this state before
-anyone opens the player.
+For a nonempty cut, wait for `playbackReady` before reporting the full
+video ready. The server can reach this state before anyone opens the player.
+To check a particular save, first confirm that the watcher has seen it,
+`buildStatus` is `succeeded` and `latestBuildSourceRevision` equals
+`sourceRevision`. Check `buildError` if the definition fails to build.
+
+#### Reading the timeline cache
+
+In default mode, match `cache.generation` to `latestSuccessfulBuildGeneration`.
+The `cache` object can be null during a rebuild, on an empty timeline, or in
+review and recording sessions.
+
+| Field under `cache`                           | Meaning                                                                                                                                    |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `cachedSeconds`, `durationSeconds`, `percent` | Prepared duration, total duration and whole percentage of the timeline ready to play.                                                      |
+| `ranges`                                      | Project-frame intervals with inclusive `start`, exclusive `end`, `state` and `reason`.                                                     |
+| `hits`, `misses`                              | Sections found or missing in session storage when this generation was planned. A miss can still reuse the picture when only sound changed. |
+| `diskHits`                                    | Sections subsequently restored from disk. These can also count as initial misses.                                                          |
+| `activeWorkers`, `bytes`                      | Active render jobs for this generation and bytes held in session media storage.                                                            |
+| `fullyCached`                                 | All sections are playable. The complete playback file may still be assembling.                                                             |
+
+For a 30 fps project, this range covers 01:30 up to 01:35 even if the
+preview plays at 15 fps.
+
+```json
+{ "start": 2700, "end": 2850, "state": "invalidated", "reason": "picture" }
+```
+
+The states match the timeline colors. `pending` is gray, `invalidated` is
+orange, `rendering` is blue and `ready` is green. The reason can be
+`picture`, `audio` or null. It describes the change for this generation
+and can remain after rendering. Use `state` to decide whether a range is ready.
+
+#### Confirming what a viewer sees
 
 The status endpoint uses `statusVersion: 1`. It reports the latest seen
 `sourceRevision`, the most recent build attempt with its source revision,
@@ -2484,7 +2554,7 @@ system browser.
 ```sh
 cargo test --locked -p opencut-live-preview
 node --import tsx --test \
-  --test-name-pattern='^(review prepares|capped playback captures|full preview keeps|pausing a 1 fps|cold playback|window playback)' \
+  --test-name-pattern='^(restarts restore|review prepares|capped playback captures|full preview keeps|pausing a 1 fps|cold playback|window playback)' \
   tests/integration/live-preview.browser.spec.ts
 ```
 
@@ -2495,7 +2565,54 @@ which animation frames the renderer captures. They also verify the FPS cap
 on a long fractional-rate edit, pause and resume at 1 fps, and looping with
 short windows or the complete preview. The continuity test delays a window by
 four seconds and measures startup time and gaps in picture and audio at window
-joins. It also checks the switch to the complete preview.
+joins. It also checks the switch to the complete preview. The restart test
+checks a tone at a nonzero mix offset, damages one synthetic cache entry
+and changes one title across four launches.
+
+For the three-minute animation workload, build the checkout and run
+`node scripts/benchmark-live-cache.mjs`. It generates all inputs in a
+temporary directory, measures the service process tree with `ps`, and
+uses Chromium at accelerated playback speed. The default 640×360, 30 fps
+run uses alternating tones for the two dialogue tracks. On macOS, set
+`OPENCUT_LIVE_SPEECH=1` to use synthetic dialogue from `say`, a generated
+music bed, full-resolution React surfaces and 320×180, 15 fps playback.
+Set `OPENCUT_LIVE_CLI` to an earlier build's `dist/index.js` for the
+initial preparation, replay and subtitle measurements only. Browser
+`waiting` events include seeks and native loop restarts. Use
+`OPENCUT_LIVE_TIMINGS=1` to check whether they involved a render.
+
+One macOS run of this workload at 640×360 and 30 fps produced the
+following measurements. The projects were 180 seconds long on a 4K60
+canvas. The runs overlapped other tests, so these are workload examples,
+not isolated throughput measurements. CPU is summed across the CLI process
+tree, with 100% representing one core. Memory is the sum of resident sizes.
+Both exclude the viewer browser. Timing ends when `playbackReady` is true.
+
+| Measurement                                                 |                    1.12.0 | Continuous preparation |
+| ----------------------------------------------------------- | ------------------------: | ---------------------: |
+| Cold preparation                                            |                    99.1 s |                 54.2 s |
+| Five-second subtitle edit                                   |                    85.0 s |                  4.8 s |
+| Reused sections after the edit                              | No section count reported |               36 of 37 |
+| Browser waiting events during first minute and replay at 4× |                         0 |                      1 |
+| Peak sampled resident memory through the edit               |                  1164 MiB |               1022 MiB |
+| Peak sampled CPU through the edit                           |                      444% |                   363% |
+
+The continuous run prepared the first section in about 2.7 seconds. No
+new playback sections rendered during the first minute and replay. One
+browser waiting event occurred in that interval. A separate run with
+synthetic speech at 320×180 and 15 fps recorded zero such events.
+Editing the opening while playing the middle took 4.8 seconds to prepare
+at 640×360. Appending a three-second outro took 6.9 seconds. Both changed
+one section. Changing music volume reused the full picture and took
+5.3 seconds including audio encoding.
+
+Before the full file is available, staged video elements can still switch
+a few frames late. A separate Chromium test measured 67 ms and 17 ms of
+extra video presentation time at two joins with no measured audio dropout.
+Across two full loops at 4×, Chromium reported waits of 1.0 and 1.6 ms.
+The joined audio and video both started at zero and measured 183 seconds.
+After three quick caption saves, the latest generation was ready in 5.3
+seconds from the end of the benchmark's edit sequence.
 
 Use the browser benchmark mode to measure warm Live Preview edits and
 seeks. Set `OPENCUT_LIVE_CLI` to compare with another built checkout.

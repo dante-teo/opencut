@@ -1,3 +1,4 @@
+mod sections;
 use crate::{
     adapter::{self, Adapter, Event, Launch, Op, Output, Reply, Request},
     clip_decode::MediaAdmission,
@@ -5,6 +6,7 @@ use crate::{
     revision_diff,
 };
 use opencut_source_watch::{self as watch, FileWatch, Inputs};
+use sections::Preparation;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -45,7 +47,19 @@ pub struct Resource {
     pub kind: Kind,
     pub length: u64,
     settings: model::Settings,
-    touched: Instant,
+    touched: Mutex<Instant>,
+    modified: std::time::SystemTime,
+}
+
+impl Resource {
+    pub fn intact(&self) -> bool {
+        fs::metadata(&self.path).is_ok_and(|stat| {
+            stat.len() == self.length && stat.modified().ok() == Some(self.modified)
+        })
+    }
+    pub fn touch(&self) {
+        *self.touched.lock().unwrap() = Instant::now();
+    }
 }
 
 impl Drop for Resource {
@@ -153,9 +167,11 @@ struct Pending {
 }
 
 impl Pending {
-    fn full_deadline(&self, full: &Key) -> Option<Instant> {
+    fn full_deadline(&self, generation: u64, full: &Key) -> Option<Instant> {
+        // Segmented requests carry a picture or window hash instead of the
+        // full revision hash. Their playback grace still belongs to this build.
         self.full_deadline
-            .filter(|_| self.key.revision == full.revision)
+            .filter(|_| self.generation == generation || self.key.revision == full.revision)
     }
 }
 
@@ -175,6 +191,37 @@ struct Active {
     job: Job,
     phase: ActivePhase,
     full_slot: Option<OwnedRwLockWriteGuard<()>>,
+    sources: Vec<(Arc<Resource>, u64)>,
+}
+
+impl Active {
+    fn protected_full(&self, review: bool) -> bool {
+        matches!(self.job, Job::Render(RenderJob::Full(_))) && (review || !self.sources.is_empty())
+    }
+
+    async fn cancel(&mut self, adapter: &mut AdapterState) -> io::Result<()> {
+        if self.cancelled.is_some() {
+            return Ok(());
+        }
+        self.cancelled = Some(Instant::now());
+        if !matches!(self.phase, ActivePhase::Adapter) {
+            return Ok(());
+        }
+        let AdapterState::Running(adapter) = adapter else {
+            return Err(io::Error::other("Active preview has no adapter."));
+        };
+        adapter
+            .send(&Request {
+                protocol: PROTOCOL,
+                request_id: self.id,
+                generation: self.generation,
+                op: Op::Cancel,
+                pictures: vec![],
+                start: 0,
+                end: 0,
+            })
+            .await
+    }
 }
 
 enum ActivePhase {
@@ -229,6 +276,7 @@ impl RenderJob {
 }
 
 struct Resolved {
+    plan: Preparation,
     version: Version,
     inputs: Inputs,
     handle: bool,
@@ -304,12 +352,14 @@ pub struct Session {
     admission: Arc<MediaAdmission>,
     background_after: Instant,
     cache: HashMap<Key, String>,
+    pictures: HashMap<String, Key>,
     clients: HashMap<String, Client>,
     queue: Vec<Pending>,
     warm: Option<(u64, Key)>,
     revisions: BTreeMap<u64, Resolved>,
     release: Vec<u64>,
     active: Option<Active>,
+    background: Option<Active>,
     adapter: AdapterState,
     watcher: FileWatch,
     inputs: Inputs,
@@ -400,12 +450,14 @@ impl Session {
             admission: Arc::default(),
             background_after: Instant::now(),
             cache: HashMap::new(),
+            pictures: HashMap::new(),
             clients: HashMap::new(),
             queue: Vec::new(),
             warm: None,
             revisions: BTreeMap::new(),
             release: Vec::new(),
             active: None,
+            background: None,
             source_revision: 1,
             build_source_revision: 0,
             successful_build: None,
@@ -458,7 +510,8 @@ impl Session {
                     None => break,
                 },
                 Some(()) = changes.recv() => self.notice_source_changes().await,
-                result = verify_inputs(&mut self.active) => self.complete_verification(result).await,
+                (job, result) = verify_inputs(&mut self.background) => self.complete_verification(job, result).await,
+                (job, result) = verify_inputs(&mut self.active) => self.complete_verification(job, result).await,
                 _ = admission.clip_activity() => {
                     self.background_after = self.background_after.max(Instant::now() + CLIP_BURST_GRACE);
                     Ok(())
@@ -539,37 +592,77 @@ impl Session {
             }
             self.publish();
         }
-        if self.active.as_ref().is_some_and(|active| {
-            active.generation == self.snapshot.generation && !matches!(active.job, Job::Release)
-        }) {
-            self.cancel().await?;
+        for active in [&mut self.active, &mut self.background]
+            .into_iter()
+            .flatten()
+        {
+            if active.generation == self.snapshot.generation && !matches!(active.job, Job::Release)
+            {
+                active.cancel(&mut self.adapter).await?;
+            }
         }
         Ok(())
     }
 
-    async fn cancel(&mut self) -> io::Result<()> {
+    async fn cancel_foreground(&mut self) -> io::Result<()> {
         if let Some(active) = &mut self.active {
-            if active.cancelled.is_none() {
-                active.cancelled = Some(Instant::now());
-                if !matches!(active.phase, ActivePhase::Adapter) {
-                    return Ok(());
-                }
-                let AdapterState::Running(adapter) = &mut self.adapter else {
-                    return Err(io::Error::other("Active preview has no adapter."));
-                };
-                adapter
-                    .send(&Request {
-                        protocol: PROTOCOL,
-                        request_id: active.id,
-                        generation: active.generation,
-                        op: Op::Cancel,
-                        start: 0,
-                        end: 0,
-                    })
-                    .await?;
-            }
+            active.cancel(&mut self.adapter).await?;
         }
         Ok(())
+    }
+
+    // A damaged file must not suppress a retry or leave stale readiness.
+    fn prune_media(&mut self) {
+        let mut files = self.resources.lock().unwrap();
+        let broken: HashSet<_> = files
+            .iter()
+            .filter(|(_, f)| !f.intact())
+            .map(|(id, _)| id.clone())
+            .collect();
+        if !broken.is_empty() {
+            for rev in self.revisions.values_mut() {
+                for section in &rev.plan.sections {
+                    if self
+                        .cache
+                        .get(&section.window())
+                        .is_some_and(|id| broken.contains(id))
+                    {
+                        rev.plan.attempted.remove(&section.start);
+                    }
+                }
+            }
+            files.retain(|id, _| !broken.contains(id));
+        }
+        self.cache.retain(|_, id| files.contains_key(id));
+        self.pictures.retain(|_, key| self.cache.contains_key(key));
+        for revision in self.revisions.values_mut() {
+            if revision
+                .version
+                .full
+                .as_ref()
+                .is_some_and(|m| !files.contains_key(&m.resource))
+            {
+                revision.version.full = None;
+                revision.full = FullPlayback::Pending;
+            }
+        }
+        let mut changed = false;
+        for v in [&mut self.snapshot.candidate, &mut self.snapshot.last_good]
+            .into_iter()
+            .flatten()
+        {
+            if v.full
+                .as_ref()
+                .is_some_and(|m| !files.contains_key(&m.resource))
+            {
+                v.full = None;
+                changed = true;
+            }
+        }
+        drop(files);
+        if changed {
+            self.publish()
+        }
     }
 
     async fn maintain(&mut self) -> io::Result<()> {
@@ -587,14 +680,18 @@ impl Session {
                 self.cache.retain(|_, id| resources.contains_key(id));
             }
         }
+        self.prune_media();
         self.trim_revisions();
         self.finish_adapter_cleanup().await;
-        if self
-            .active
-            .as_ref()
-            .filter(|active| matches!(active.phase, ActivePhase::Adapter))
-            .and_then(|active| active.cancelled)
-            .is_some_and(|since| since.elapsed() > Duration::from_secs(6))
+        if [&self.active, &self.background]
+            .into_iter()
+            .flatten()
+            .any(|active| {
+                matches!(active.phase, ActivePhase::Adapter)
+                    && active
+                        .cancelled
+                        .is_some_and(|since| since.elapsed() > Duration::from_secs(6))
+            })
         {
             return Err(io::Error::other("Preview adapter did not cancel its task."));
         }
@@ -602,11 +699,15 @@ impl Session {
             .active
             .as_ref()
             .is_some_and(|active| match &active.job {
-                Job::Render(RenderJob::Interactive(request)) => request.answer.is_closed(),
+                Job::Render(RenderJob::Interactive(request)) => {
+                    request.answer.is_closed()
+                        && (request.key.kind != Kind::Window
+                            || self.revisions[&request.generation].plan.sections.is_empty())
+                }
                 _ => false,
             })
         {
-            self.cancel().await?;
+            self.cancel_foreground().await?;
         }
         Ok(())
     }
@@ -614,6 +715,7 @@ impl Session {
     fn trim_revisions(&mut self) {
         // Always retain the latest presentable and candidate handles. A browser
         // can pin a previous revision for additional requests while paused there.
+        let background = self.background.as_ref().map(|job| job.generation);
         let active = self.active.as_ref().map(|job| job.generation);
         let good = self
             .snapshot
@@ -630,6 +732,7 @@ impl Session {
         self.revisions.retain(|generation, revision| {
             let keep = Some(*generation) == good
                 || Some(*generation) == candidate
+                || Some(*generation) == background
                 || Some(*generation) == active
                 || Arc::strong_count(&revision.clip_leases) > 1
                 || clients
@@ -649,29 +752,6 @@ impl Session {
         if !matches!(self.adapter, AdapterState::Running(_)) {
             return Ok(());
         }
-        if let Some(active) = &self.active {
-            if self.snapshot.review && matches!(active.job, Job::Render(RenderJob::Full(_))) {
-                return Ok(());
-            }
-            if active.full_slot.is_some() && self.admission.clips_requested() {
-                return self.cancel().await;
-            }
-            if let Job::Render(RenderJob::Full(full)) = &active.job {
-                let now = Instant::now();
-                if active.cancelled.is_none()
-                    && self.queue.iter().any(|request| {
-                        !request.answer.is_closed()
-                            && request
-                                .full_deadline(full)
-                                .is_some_and(|deadline| deadline <= now)
-                            && self.lookup(&request.key).is_none()
-                    })
-                {
-                    return self.cancel().await;
-                }
-            }
-            return Ok(());
-        }
         self.queue.retain(|request| !request.answer.is_closed());
         let mut index = 0;
         while index < self.queue.len() {
@@ -685,6 +765,53 @@ impl Session {
             } else {
                 index += 1;
             }
+        }
+        // Only speculative sections can share the adapter. Move the first
+        // to the background slot and use the same policy to refill the other.
+        self.dispatch_one().await?;
+        if self.background.is_none()
+            && self.active.as_ref().is_some_and(|a| {
+                matches!(a.job, Job::Render(RenderJob::Warm(_)))
+                    && self.revisions[&a.generation].plan.parallel
+                    && a.cancelled.is_none()
+            })
+        {
+            self.background = self.active.take();
+            self.dispatch_one().await?;
+        }
+        Ok(())
+    }
+
+    async fn dispatch_one(&mut self) -> io::Result<()> {
+        if self.background.is_some()
+            && (self.dirty.is_some() || !self.release.is_empty() || self.resolving)
+        {
+            return Ok(());
+        }
+        if let Some(active) = &self.active {
+            // A packet join is short. A fallback re-render must yield to
+            // uncached interactive work even on a segmented timeline.
+            if active.protected_full(self.snapshot.review) {
+                return Ok(());
+            }
+            if active.full_slot.is_some() && self.admission.clips_requested() {
+                return self.cancel_foreground().await;
+            }
+            if let Job::Render(RenderJob::Full(full)) = &active.job {
+                let now = Instant::now();
+                if active.cancelled.is_none()
+                    && self.queue.iter().any(|request| {
+                        !request.answer.is_closed()
+                            && request
+                                .full_deadline(active.generation, full)
+                                .is_some_and(|deadline| deadline <= now)
+                            && self.lookup(&request.key).is_none()
+                    })
+                {
+                    return self.cancel_foreground().await;
+                }
+            }
+            return Ok(());
         }
         self.warm =
             self.warm.take().filter(|(generation, key)| {
@@ -713,7 +840,7 @@ impl Session {
             .queue
             .iter()
             .position(|entry| entry.key.kind == Kind::Frame)
-            .or_else(|| (!self.queue.is_empty()).then_some(0))
+            .or_else(|| self.queue.iter().position(|e| !self.preparing(&e.key)))
         {
             let request = self.queue.remove(index);
             let generation = request.generation;
@@ -738,6 +865,18 @@ impl Session {
             return Ok(());
         } else if let Some((generation, key)) = self.warm.take() {
             (Job::Render(RenderJob::Warm(key)), generation, None)
+        } else if let Some((generation, key)) = self.next_section() {
+            // Let the initial still take the foreground slot before filling
+            // both lanes. Background work is independent of any viewer.
+            if self.revisions[&generation].plan.attempted.is_empty()
+                && self.revisions[&generation].plan.focus == 0
+                && Instant::now() < self.background_after
+            {
+                return Ok(());
+            }
+            (Job::Render(RenderJob::Warm(key)), generation, None)
+        } else if self.background.is_some() {
+            return Ok(());
         } else if let Some((full, generation, permit)) = self.next_full_render() {
             (full, generation, Some(permit))
         } else {
@@ -746,15 +885,32 @@ impl Session {
         let id = self.next_id + 1;
         self.next_id = id;
         let (start, end) = job.range();
+        let sources = self.picture_sources(generation, &job);
         let request = Request {
             protocol: PROTOCOL,
             request_id: id,
             generation,
             op: job.op(),
+            pictures: sources
+                .iter()
+                .map(|(file, frames)| adapter::Picture {
+                    path: file.path.clone(),
+                    frames: *frames,
+                })
+                .collect(),
             start,
             end,
         };
+        if let Job::Render(render) = &job {
+            if render.key().kind == Kind::Window {
+                let plan = &mut self.revisions.get_mut(&generation).unwrap().plan;
+                if !plan.sections.is_empty() {
+                    plan.attempted.insert(start);
+                }
+            }
+        }
         self.active = Some(Active {
+            sources,
             id,
             generation,
             started: Instant::now(),
@@ -781,6 +937,12 @@ impl Session {
             return None;
         }
         let key = make_key(version, Kind::Full, 0, None)?;
+        if let [section] = resolved.plan.sections.as_slice() {
+            let window = section.window();
+            if let Some((id, _)) = self.lookup(&window) {
+                self.cache.insert(key.clone(), id);
+            }
+        }
         let cached = self.lookup(&key).is_some();
         if !cached {
             if Instant::now() < self.background_after {
@@ -805,7 +967,16 @@ impl Session {
     }
 
     fn reply(&mut self, reply: Reply) -> io::Result<()> {
-        let Some(active) = &mut self.active else {
+        let background = self
+            .background
+            .as_ref()
+            .is_some_and(|a| a.id == reply.request_id);
+        let slot = if background {
+            &mut self.background
+        } else {
+            &mut self.active
+        };
+        let Some(active) = slot else {
             return Ok(());
         };
         if reply.generation != active.generation
@@ -838,12 +1009,15 @@ impl Session {
             };
             return Ok(());
         }
-        let active = self.active.take().unwrap();
+        let active = slot.take().unwrap();
         self.complete_reply(active, reply.event)
     }
 
-    async fn complete_verification(&mut self, result: io::Result<bool>) -> io::Result<()> {
-        let mut active = self.active.take().expect("a verifying preview job");
+    async fn complete_verification(
+        &mut self,
+        mut active: Active,
+        result: io::Result<bool>,
+    ) -> io::Result<()> {
         let ActivePhase::Verifying { event, .. } =
             std::mem::replace(&mut active.phase, ActivePhase::Adapter)
         else {
@@ -890,6 +1064,9 @@ impl Session {
             }
             return Ok(());
         }
+        // FFmpeg has closed its inputs. Admission may reclaim them for the
+        // joined video now, while respecting leases held by other readers.
+        drop(active.sources);
         let generation = active.generation;
         match (active.job, event) {
             (
@@ -907,7 +1084,14 @@ impl Session {
             (
                 Job::Resolve,
                 Event::Done {
-                    result: Some(Output::Resolved { timeline, revision }),
+                    result:
+                        Some(Output::Resolved {
+                            timeline,
+                            revision,
+                            sections,
+                            parallel,
+                            can_join,
+                        }),
                 },
             ) => {
                 self.trim_revisions();
@@ -922,9 +1106,11 @@ impl Session {
                     return Ok(());
                 }
                 let version = self.version(generation, timeline, Some(revision));
+                let plan = self.plan_sections(sections, parallel, can_join);
                 self.revisions.insert(
                     generation,
                     Resolved {
+                        plan,
                         version: version.clone(),
                         inputs: self.inputs.clone(),
                         handle: true,
@@ -932,6 +1118,7 @@ impl Session {
                         clip_leases: Arc::new(()),
                     },
                 );
+                self.reuse_sections(generation);
                 self.snapshot.candidate = Some(version.clone());
                 self.publish_edit(&version);
                 // Give the browser a chance to request the new revision's
@@ -952,6 +1139,9 @@ impl Session {
             ) => self.finish_render(active.id, generation, render, settings),
             (Job::Release, Event::Done { .. }) => {}
             (job, Event::Error { cancelled, message }) => {
+                if self.timings {
+                    eprintln!("Preview task failed: {message}");
+                }
                 match job {
                     Job::Evaluate | Job::Resolve => {
                         self.release.push(generation);
@@ -964,7 +1154,7 @@ impl Session {
                             RenderJob::Interactive(request) => {
                                 reject(request.answer, 422, &message)
                             }
-                            RenderJob::Full(_) if self.snapshot.review => {}
+                            RenderJob::Full(_) => {}
                             _ => return Ok(()),
                         }
                     }
@@ -1065,8 +1255,15 @@ impl Session {
         render: RenderJob,
         settings: model::Settings,
     ) {
-        let message = match self.register(id, render.key(), settings) {
+        let restored = settings.restored;
+        let message = match self.register(id, generation, render.key(), settings) {
             Ok(Registration::Stored) => {
+                if render.key().kind == Kind::Window {
+                    if restored {
+                        self.revisions.get_mut(&generation).unwrap().plan.disk_hits += 1;
+                    }
+                    self.reuse_sections(generation);
+                }
                 match render {
                     RenderJob::Interactive(request) => {
                         self.deliver(request, None);
@@ -1100,6 +1297,11 @@ impl Session {
             Job::Evaluate | Job::Resolve => self.release.push(active.generation),
             Job::Render(render) => {
                 self.remove_output(active.id, render.key().kind);
+                if render.key().kind == Kind::Window {
+                    if let Some(revision) = self.revisions.get_mut(&active.generation) {
+                        revision.plan.attempted.remove(&render.key().start);
+                    }
+                }
                 if matches!(render, RenderJob::Full(_)) {
                     if let Some(revision) = self.revisions.get_mut(&active.generation) {
                         revision.full = FullPlayback::Pending;
@@ -1125,6 +1327,9 @@ impl Session {
             return;
         };
         let active = self.active.take();
+        if let Some(background) = self.background.take() {
+            self.discard(&background)
+        }
         let restart = self.adapter_error.is_none();
         self.adapter = AdapterState::Stopping {
             restart,
@@ -1331,10 +1536,11 @@ impl Session {
             });
             let displayed = presence.displayed.and_then(|frame| {
                 let generation = request.generation?;
-                let version = &self.revisions.get(&generation)?.version;
-                let key = self.cache.iter().find_map(|(key, id)| {
-                    (id == &frame.resource && Some(&key.revision) == version.revision.as_ref()
-                        && key.start <= frame.frame && frame.frame < key.end).then_some(key)
+                let revision=self.revisions.get(&generation)?;
+                let version=&revision.version;
+                let key=self.cache.iter().find_map(|(key,id)|{
+                    (id==&frame.resource && key.start<=frame.frame && frame.frame<key.end &&
+                    (Some(&key.revision)==version.revision.as_ref() || revision.plan.owns(key))).then_some(key)
                 })?;
                 if !request.hold.contains(&frame.resource) {
                     return None;
@@ -1432,6 +1638,7 @@ impl Session {
             .collect::<Vec<_>>();
         json!({
             "statusVersion": 1,
+            "cache":self.cache_status(),
             "sessionId": self.snapshot.session_id,
             "sourceRevision": self.source_revision,
             "latestBuildSourceRevision": (latest != 0).then_some(self.build_source_revision),
@@ -1474,17 +1681,30 @@ impl Session {
             return Ok(());
         }
         client.latest = request.request_id;
-        let Some(revision) = self.revisions.get(&request.generation) else {
+        let Some(revision) = self.revisions.get_mut(&request.generation) else {
             reject(answer, 409, "That preview revision is no longer available.");
             return Ok(());
         };
-        let version = &revision.version;
-        let Some(mut key) = make_key(version, request.kind, request.frame, request.lead_frames)
-        else {
+        let Some(mut key) = make_key(
+            &revision.version,
+            request.kind,
+            request.frame,
+            request.lead_frames,
+        ) else {
             reject(answer, 422, "Select a frame within the project.");
             return Ok(());
         };
-        if request.kind == Kind::Window {
+        revision.plan.focus = request.frame;
+        let revision = &self.revisions[&request.generation];
+        let version = &revision.version;
+        let segmented = !revision.plan.sections.is_empty();
+        if let Some(section) = revision.plan.at(request.frame) {
+            match request.kind {
+                Kind::Frame => key.revision = section.picture.clone(),
+                Kind::Window => key = section.window(),
+                Kind::Full => unreachable!(),
+            }
+        } else if request.kind == Kind::Window {
             key = self
                 .reusable_window(version, request.frame, &key, request.lead_frames.is_some())
                 .cloned()
@@ -1505,8 +1725,8 @@ impl Session {
         let current_revision = self.snapshot.candidate.as_ref().is_some_and(|candidate| {
             candidate.generation == request.generation && candidate.full.is_none()
         });
-        let warming = if let Some((frame, lead)) =
-            window_to_warm.filter(|_| current_revision && !self.recording && !self.snapshot.review)
+        let warming = if let Some((frame, lead)) = window_to_warm
+            .filter(|_| current_revision && !segmented && !self.recording && !self.snapshot.review)
         {
             self.warm = make_key(version, Kind::Window, frame, Some(lead))
                 .filter(|next| self.reusable_window(version, frame, next, true).is_none())
@@ -1539,7 +1759,10 @@ impl Session {
         });
         let full = self.ready_full_key(&pending);
         let cached = full.is_some() || self.lookup(&pending.key).is_some();
-        if let Some(lead) = request.lead_frames.filter(|lead| !cached && *lead != 0) {
+        if let Some(lead) = request
+            .lead_frames
+            .filter(|lead| !segmented && !cached && *lead != 0)
+        {
             // Avoid starting a speculative full render only to cancel it at
             // the next short join. Cached windows still give it time to run.
             let rate = &version.timeline.frame_rate;
@@ -1554,15 +1777,22 @@ impl Session {
             .active
             .as_ref()
             .is_some_and(|active| match &active.job {
-                Job::Render(RenderJob::Full(_)) if self.snapshot.review => false,
+                Job::Render(RenderJob::Full(_)) if active.protected_full(self.snapshot.review) => {
+                    false
+                }
                 Job::Render(RenderJob::Full(full)) => {
                     warming
                         || (!cached
                             && pending
-                                .full_deadline(full)
+                                .full_deadline(active.generation, full)
                                 .is_none_or(|deadline| deadline <= now))
                 }
-                Job::Render(RenderJob::Warm(key)) => !cached && key != &pending.key,
+                Job::Render(RenderJob::Warm(key)) => !segmented && !cached && key != &pending.key,
+                Job::Render(RenderJob::Interactive(current))
+                    if segmented && current.key.kind == Kind::Window =>
+                {
+                    false
+                }
                 Job::Render(RenderJob::Interactive(current)) => {
                     current.client == pending.client
                         || (current.key.kind == Kind::Window && pending.key.kind == Kind::Frame)
@@ -1582,7 +1812,7 @@ impl Session {
             self.queue.push(pending);
         }
         if preempt {
-            self.cancel().await?;
+            self.cancel_foreground().await?;
         }
         Ok(())
     }
@@ -1629,7 +1859,7 @@ impl Session {
         request.full_deadline?;
         let version = &self.revisions.get(&request.generation)?.version;
         let key = make_key(version, Kind::Full, 0, None)?;
-        self.cache.contains_key(&key).then_some(key)
+        self.lookup(&key).map(|_| key)
     }
 
     fn deliver(&mut self, request: Pending, full: Option<Key>) {
@@ -1661,18 +1891,20 @@ impl Session {
             .lock()
             .unwrap()
             .get(id)
+            .filter(|f| f.intact())
             .cloned()
             .map(|file| (id.clone(), file))
     }
 
     fn media(&self, generation: u64, id: u64, key: &Key) -> Option<Media> {
         let (resource, file) = self.lookup(key)?;
+        file.touch();
         Some(Media {
             protocol: PROTOCOL,
             session_id: self.snapshot.session_id.clone(),
             generation,
             request_id: id,
-            revision: key.revision.clone(),
+            revision: self.revisions.get(&generation)?.version.revision.clone()?,
             resource,
             kind: key.kind,
             start: key.start,
@@ -1696,7 +1928,14 @@ impl Session {
     // Only the outgoing review gets a separate allowance. Count every byte,
     // including files still leased by readers of even older revisions.
     fn storage_limit(&self, resources: &HashMap<String, Arc<Resource>>, kind: Kind) -> u64 {
-        if !self.snapshot.review || kind != Kind::Full {
+        if !self.snapshot.review {
+            return std::env::var("OPENCUT_LIVE_CACHE_BYTES")
+                .ok()
+                .and_then(|s| s.parse::<u64>().ok())
+                .filter(|n| *n > 0)
+                .unwrap_or(MEDIA_BYTES);
+        }
+        if kind != Kind::Full {
             return MEDIA_BYTES;
         }
         let outgoing = self
@@ -1714,17 +1953,22 @@ impl Session {
     fn register(
         &mut self,
         id: u64,
+        generation: u64,
         key: &Key,
         settings: model::Settings,
     ) -> io::Result<Registration> {
         let path = adapter::output_path(&self.launch.directory, id, key.kind.extension());
         let file = fs::metadata(&path)?;
+        if file.len() == 0 {
+            return Err(io::Error::other("Empty preview media"));
+        }
         let resource = Arc::new(Resource {
             path,
             kind: key.kind,
             length: file.len(),
             settings,
-            touched: Instant::now(),
+            modified: file.modified()?,
+            touched: Mutex::new(Instant::now()),
         });
         let id = opaque_id()?;
         {
@@ -1740,9 +1984,17 @@ impl Session {
             }
             resources.insert(id.clone(), resource);
         }
+        if let Some(section) = self
+            .revisions
+            .get(&generation)
+            .and_then(|r| r.plan.window_for(key))
+        {
+            self.pictures.insert(section.picture.clone(), key.clone());
+        }
         self.cache.insert(key.clone(), id);
         let registry = self.resources.lock().unwrap();
         self.cache.retain(|_, id| registry.contains_key(id));
+        self.pictures.retain(|_, key| self.cache.contains_key(key));
         Ok(Registration::Stored)
     }
 
@@ -1806,7 +2058,7 @@ fn eviction_plan(
     let mut free: Vec<_> = resources
         .iter()
         .filter(|(id, file)| evictable(id, file, protected))
-        .map(|(id, file)| (file.touched, id, file.length))
+        .map(|(id, file)| (*file.touched.lock().unwrap(), id, file.length))
         .collect();
     free.sort_unstable();
     let mut victims = Vec::new();
@@ -1864,11 +2116,17 @@ async fn receive(adapter: &mut AdapterState) -> io::Result<Reply> {
     }
 }
 
-async fn verify_inputs(active: &mut Option<Active>) -> io::Result<bool> {
-    match active.as_mut().map(|active| &mut active.phase) {
-        Some(ActivePhase::Verifying { inputs, .. }) => inputs.await.map_err(io::Error::other),
-        _ => std::future::pending().await,
-    }
+async fn verify_inputs(slot: &mut Option<Active>) -> (Active, io::Result<bool>) {
+    let Some(Active {
+        phase: ActivePhase::Verifying { inputs, .. },
+        ..
+    }) = slot
+    else {
+        return std::future::pending().await;
+    };
+    // Leave the job in its lane if another select branch wins.
+    let result = inputs.await.map_err(io::Error::other);
+    (slot.take().expect("a verifying preview job"), result)
 }
 
 async fn wait_deadline(deadline: Option<Instant>) {
@@ -1884,6 +2142,7 @@ mod tests {
 
     fn settings() -> model::Settings {
         model::Settings {
+            restored: false,
             width: 640,
             height: 360,
             quality: "fast".into(),
@@ -1911,6 +2170,7 @@ mod tests {
         session.revisions.insert(
             generation,
             Resolved {
+                plan: Preparation::default(),
                 version,
                 inputs: Inputs::new(),
                 handle: true,
@@ -2048,6 +2308,7 @@ mod tests {
             cancelled: None,
             job: Job::Evaluate,
             phase: ActivePhase::Adapter,
+            sources: vec![],
             full_slot: None,
         });
         fs::write(source, "after the edit").unwrap();
@@ -2061,8 +2322,11 @@ mod tests {
             })
             .unwrap();
         assert_eq!(session.status()["sourceRevision"], 1);
-        let verification = verify_inputs(&mut session.active).await;
-        session.complete_verification(verification).await.unwrap();
+        let (job, verification) = verify_inputs(&mut session.active).await;
+        session
+            .complete_verification(job, verification)
+            .await
+            .unwrap();
         assert_eq!(session.status()["sourceRevision"], 2);
         assert_eq!(session.status()["buildStatus"], "queued");
         session.notice_source_changes().await.unwrap();
@@ -2092,6 +2356,7 @@ mod tests {
                 event: Box::new(Event::Done { result: None }),
                 inputs: tokio::spawn(async { waiting.await.is_ok() }),
             },
+            sources: vec![],
             full_slot: None,
         });
         let (control, controls) = mpsc::channel(1);
@@ -2182,6 +2447,233 @@ mod tests {
         let (mut session, _) = Session::new(launch, vec![], "test".into()).unwrap();
         resolve_revision(&mut session, 1);
         session
+    }
+
+    fn test_sections(session: &mut Session, count: u64, parallel: bool) -> Vec<adapter::Section> {
+        let frames = session.revisions[&1].version.timeline.frame_count;
+        let parts = (0..count)
+            .map(|i| adapter::Section {
+                start: i * frames / count,
+                end: (i + 1) * frames / count,
+                key: format!("mix{i}"),
+                picture: format!("picture{i}"),
+            })
+            .collect::<Vec<_>>();
+        session.revisions.get_mut(&1).unwrap().plan =
+            session.plan_sections(parts.clone(), parallel, true);
+        parts
+    }
+
+    fn cache_sections(session: &mut Session, parts: &[adapter::Section], bytes: u64) {
+        for (i, part) in parts.iter().enumerate() {
+            finish_output(
+                session,
+                i as u64 + 1,
+                1,
+                RenderJob::Warm(part.window()),
+                bytes,
+            );
+        }
+    }
+
+    #[test]
+    fn repeated_picture_keys_still_require_exact_window_bounds() {
+        let mut plan = Preparation::default();
+        for start in [0, 100] {
+            plan.sections.push(adapter::Section {
+                start,
+                end: start + 100,
+                key: "hold".into(),
+                picture: "title".into(),
+            });
+        }
+        let window = plan.sections[1].window();
+        assert!(plan.owns(&window));
+        assert!(!plan.owns(&Key {
+            start: 50,
+            ..window.clone()
+        }));
+        assert!(!plan.owns(&Key {
+            end: 199,
+            ..window.clone()
+        }));
+        assert!(!plan.owns(&Key {
+            revision: "changed".into(),
+            ..window.clone()
+        }));
+        assert!(!plan.owns(&Key {
+            kind: Kind::Full,
+            ..window
+        }));
+    }
+
+    #[tokio::test]
+    async fn prioritize_seek_then_lead_then_changed_and_retry_broken_sections() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut session = playback_session(&temp);
+        let mut parts = test_sections(&mut session, 10, false);
+        parts[2].key = "edit".into();
+        let mut plan = session.plan_sections(parts.clone(), false, true);
+        plan.focus = 211;
+        resolve_revision(&mut session, 2);
+        session.revisions.get_mut(&2).unwrap().plan = plan;
+        for i in [5, 6, 2, 0, 1, 3] {
+            let (generation, key) = session.next_section().unwrap();
+            assert_eq!(key, parts[i].window());
+            session
+                .revisions
+                .get_mut(&generation)
+                .unwrap()
+                .plan
+                .attempted
+                .insert(key.start);
+            finish_output(
+                &mut session,
+                i as u64 + 1,
+                generation,
+                RenderJob::Warm(key),
+                10,
+            );
+        }
+        let key = parts[5].window();
+        let (_, resource) = session.lookup(&key).unwrap();
+        fs::write(&resource.path, b"short").unwrap();
+        assert!(session.lookup(&key).is_none());
+        session.maintain().await.unwrap();
+        assert_eq!(session.next_section(), Some((2, key)));
+    }
+
+    #[tokio::test]
+    async fn sections_survive_revisions_and_cancelled_work_is_rescheduled() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut session = playback_session(&temp);
+        let mut parts = test_sections(&mut session, 4, true);
+        cache_sections(&mut session, &parts, 10);
+        assert!(session.next_section().is_none());
+        parts[1].key = "new audio".to_owned();
+        let mut plan = session.plan_sections(parts.clone(), true, true);
+        plan.focus = 350;
+        resolve_revision(&mut session, 2);
+        session.revisions.get_mut(&2).unwrap().plan = plan;
+        let key = parts[1].window();
+        assert_eq!(session.next_section(), Some((2, key.clone())));
+        assert_eq!(
+            session.media(2, 1, &parts[0].window()).unwrap().revision,
+            "2"
+        );
+        let status = session.cache_status().unwrap();
+        assert_eq!(status["hits"], 3);
+        assert_eq!(status["percent"], 75);
+        assert_eq!(status["ranges"][1]["reason"], "audio");
+        let job = Job::Render(RenderJob::Warm(key.clone()));
+        assert_eq!(session.picture_sources(2, &job).len(), 1);
+        session
+            .revisions
+            .get_mut(&2)
+            .unwrap()
+            .plan
+            .attempted
+            .insert(100);
+        session.background = Some(Active {
+            id: 8,
+            generation: 2,
+            job,
+            started: Instant::now(),
+            cancelled: None,
+            phase: ActivePhase::Adapter,
+            sources: vec![],
+            full_slot: None,
+        });
+        assert!(session.next_section().is_none());
+        assert_eq!(session.cache_status().unwrap()["activeWorkers"], 1);
+        let active = session.background.take().unwrap();
+        session.discard(&active);
+        assert_eq!(session.next_section(), Some((2, key)));
+    }
+
+    #[tokio::test]
+    async fn remix_reuses_full_then_joins_unchanged_picture_packets_on_the_next_edit() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut session = playback_session(&temp);
+        let mut parts = test_sections(&mut session, 2, false);
+        cache_sections(&mut session, &parts, 10);
+        let full = make_key(&session.revisions[&1].version, Kind::Full, 0, None).unwrap();
+        finish_output(&mut session, 3, 1, RenderJob::Full(full), 10);
+        for s in &mut parts {
+            s.key.push_str("-mix");
+        }
+        let plan = session.plan_sections(parts.clone(), false, true);
+        resolve_revision(&mut session, 2);
+        session.revisions.get_mut(&2).unwrap().plan = plan;
+        assert!(session.next_section().is_none());
+        let full = make_key(&session.revisions[&2].version, Kind::Full, 0, None).unwrap();
+        assert_eq!(
+            session
+                .picture_sources(2, &Job::Render(RenderJob::Full(full.clone())))
+                .len(),
+            1
+        );
+        finish_output(&mut session, 4, 2, RenderJob::Full(full), 10);
+        parts[0].picture = "new".into();
+        parts[0].key = "replacement".into();
+        let plan = session.plan_sections(parts.clone(), false, true);
+        resolve_revision(&mut session, 3);
+        session.revisions.get_mut(&3).unwrap().plan = plan;
+        assert_eq!(session.next_section(), Some((3, parts[0].window())));
+        finish_output(&mut session, 5, 3, RenderJob::Warm(parts[0].window()), 10);
+        assert!(session.next_section().is_none());
+        let full = make_key(&session.revisions[&3].version, Kind::Full, 0, None).unwrap();
+        assert_eq!(
+            session
+                .picture_sources(3, &Job::Render(RenderJob::Full(full)))
+                .len(),
+            2
+        );
+        assert!(session.lookup(&parts[1].window()).is_none());
+    }
+
+    #[tokio::test]
+    async fn completed_join_releases_its_inputs_before_reserving_storage() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut session = playback_session(&temp);
+        let parts = test_sections(&mut session, 2, false);
+        cache_sections(&mut session, &parts, 100);
+        let key = make_key(&session.revisions[&1].version, Kind::Full, 0, None).unwrap();
+        let job = Job::Render(RenderJob::Full(key));
+        let sources = session.picture_sources(1, &job);
+        assert_eq!(sources.len(), 2);
+        let protected = HashSet::new();
+        assert!(!can_reserve(
+            &session.resources.lock().unwrap(),
+            &protected,
+            MEDIA_BYTES,
+            MEDIA_BYTES
+        ));
+        let path = adapter::output_path(&session.launch.directory, 3, Kind::Full.extension());
+        fs::File::create(path)
+            .unwrap()
+            .set_len(MEDIA_BYTES)
+            .unwrap();
+        let active = Active {
+            id: 3,
+            generation: 1,
+            job,
+            sources,
+            started: Instant::now(),
+            cancelled: None,
+            phase: ActivePhase::Adapter,
+            full_slot: None,
+        };
+        session
+            .complete_reply(
+                active,
+                Event::Done {
+                    result: Some(Output::Media(settings())),
+                },
+            )
+            .unwrap();
+        assert!(session.revisions[&1].version.full.is_some());
+        assert_eq!(session.resources.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]
@@ -2281,6 +2773,7 @@ mod tests {
             cancelled: None,
             job: Job::Render(RenderJob::Warm(longer)),
             phase: ActivePhase::Adapter,
+            sources: vec![],
             full_slot: None,
         });
         let (answer, mut received) = oneshot::channel();
@@ -2306,9 +2799,7 @@ mod tests {
         assert!(session.active.as_ref().unwrap().cancelled.is_none());
     }
 
-    #[tokio::test]
-    async fn playback_continuations_give_full_renders_bounded_time() {
-        let temp = tempfile::tempdir().unwrap();
+    fn running_session(temp: &tempfile::TempDir) -> Session {
         let script = temp.path().join("reader.sh");
         fs::write(&script, "exec /bin/cat >/dev/null\n").unwrap();
         let launch = Launch {
@@ -2321,6 +2812,97 @@ mod tests {
         session.adapter = AdapterState::Running(Box::new(Adapter::start(&session.launch).unwrap()));
         session.dirty = None;
 
+        session
+    }
+
+    #[tokio::test]
+    async fn invalidation_cancels_both_lanes_and_detects_a_stuck_background_job() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut session = running_session(&temp);
+        resolve_revision(&mut session, 1);
+        test_sections(&mut session, 4, true);
+        session.dispatch().await.unwrap();
+        assert!(session.active.is_some() && session.background.is_some());
+        session.source_changed().await.unwrap();
+        let foreground = session.active.take().unwrap();
+        assert!(foreground.cancelled.is_some());
+        session.discard(&foreground);
+        let background = session.background.as_mut().unwrap();
+        assert!(background.cancelled.is_some());
+        background.cancelled = Some(Instant::now() - Duration::from_secs(7));
+        assert!(
+            session
+                .maintain()
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("did not cancel")
+        );
+        let AdapterState::Running(adapter) = session.adapter else {
+            unreachable!()
+        };
+        adapter.stop().await;
+    }
+
+    #[tokio::test]
+    async fn seeks_preempt_only_fallback_full_renders() {
+        for (can_join, missing, preempt) in [
+            (true, false, false),
+            (false, false, true),
+            (true, true, true),
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let mut session = running_session(&temp);
+            resolve_revision(&mut session, 1);
+            let parts = test_sections(&mut session, 2, false);
+            let plan = &mut session.revisions.get_mut(&1).unwrap().plan;
+            plan.can_join = can_join;
+            plan.attempted.extend(parts.iter().map(|s| s.start));
+            cache_sections(&mut session, &parts[..if missing { 1 } else { 2 }], 10);
+            session.next_id = 2;
+            session.dispatch().await.unwrap();
+            let full = session.active.as_ref().unwrap();
+            assert_eq!(full.job.op(), Op::Full);
+            assert_eq!(full.sources.is_empty(), preempt);
+            let (answer, _response) = oneshot::channel();
+            session
+                .enqueue(
+                    PreviewRequest {
+                        protocol: PROTOCOL,
+                        client_id: "1111111111111111".into(),
+                        request_id: 1,
+                        generation: 1,
+                        kind: Kind::Frame,
+                        lead_frames: None,
+                        frame: 210,
+                        wait_for_full_ms: None,
+                    },
+                    answer,
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                session.active.as_ref().unwrap().cancelled.is_some(),
+                preempt
+            );
+            if preempt {
+                let active = session.active.take().unwrap();
+                session.discard(&active);
+                drop(active);
+                session.dispatch().await.unwrap();
+                assert_eq!(session.active.as_ref().unwrap().job.op(), Op::Frame);
+            }
+            let AdapterState::Running(adapter) = session.adapter else {
+                unreachable!()
+            };
+            adapter.stop().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn playback_continuations_give_full_renders_bounded_time() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut session = running_session(&temp);
         for (generation, full_finishes) in [(1, true), (2, false)] {
             resolve_revision(&mut session, generation);
             session.dispatch().await.unwrap();
@@ -2556,7 +3138,8 @@ mod tests {
                     length: MEDIA_BYTES / 3,
                     kind: Kind::Window,
                     settings: settings(),
-                    touched: Instant::now() + Duration::from_millis(idx as u64),
+                    modified: std::time::SystemTime::now(),
+                    touched: Mutex::new(Instant::now() + Duration::from_millis(idx as u64)),
                 }),
             );
         }

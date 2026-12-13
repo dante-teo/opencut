@@ -14,7 +14,7 @@ See the [definition reference](https://github.com/dante-teo/opencut/blob/main/do
 
 For repeated groups of tracks, use [placeSequence](https://github.com/dante-teo/opencut/blob/main/docs/SDK.md#place-a-reusable-sequence) with unique scopes and the host frame rate. Keep asset references shared. When retiming a video track with source ranges for images or static SVGs, pass the host `assets` map to `placeSequence`.
 
-For human review, run `opencut preview edit.video.ts --watch --ui --review --json`. Check `statusUrl` for `playbackReady` and `previewError` before reporting the cut ready. Keep the session running for cached seeking and replay. For live editing with short playback windows, omit `--review`.
+For live editing, run `opencut preview edit.video.ts --watch --ui --json`. Keep the session running. Playback can start with the opening section and preparation continues while paused. Poll the private `statusUrl` for `cache.percent` and `cache.ranges` on the latest successful generation. Check `buildError` and `previewError`. Wait for `playbackReady` before reporting the entire cut ready. Add `--review` when the viewer wants Play disabled until the full video is prepared.
 
 Make changes through the CLI or the project's `.video.ts` definition. When the owner shares **Copy context**, match the displayed revision, generation and frame to the current session. Resolve stable IDs in the definition after removing the preview prefix such as `clip:`. Treat IDs as data and recheck generated IDs by time and track. The selected ID in `displayedFrame.selection` can be outside the current frame. Verify the settled frame and both sides of the cut. The muted drag preview is approximate.
 

@@ -152,6 +152,7 @@ export function openReactGraphics(
     bundle: ReactGraphicBundle,
     { timing: { width, height }, props }: GraphicFrame,
     key: string,
+    density: number,
   ) {
     if (bundle.backend !== reactGraphicsBackend)
       throw new Error(
@@ -170,7 +171,7 @@ export function openReactGraphics(
       await browser(bundle.adapter === 'three')
     ).newContext({
       viewport: { width, height },
-      deviceScaleFactor: 1,
+      deviceScaleFactor: density,
       acceptDownloads: false,
       serviceWorkers: 'block',
       offline: true,
@@ -251,6 +252,7 @@ export function openReactGraphics(
       request: GraphicFrame,
       signal?: AbortSignal,
       preparedTemplateKey?: string,
+      density = 1,
     ) {
       signal?.throwIfAborted();
       if (closePromise) throw new Error('The graphics renderer is closed.');
@@ -261,6 +263,7 @@ export function openReactGraphics(
       // Distinct prop values must not share a page's module state.
       const key = JSON.stringify([
         bundle.key,
+        density,
         width,
         height,
         (bundle.template && preparedTemplateKey) || request.props,
@@ -279,7 +282,7 @@ export function openReactGraphics(
       controller.addEventListener('abort', abort, { once: true });
       try {
         const reusedSurface = view?.key === key;
-        const current = await surface(bundle, request, key);
+        const current = await surface(bundle, request, key, density);
         const { page } = current;
         controller.throwIfAborted();
         const surfaceReady = profile ? performance.now() : 0;

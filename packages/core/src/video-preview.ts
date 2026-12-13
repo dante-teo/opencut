@@ -3,7 +3,7 @@ import {
   renderTimelineFrame,
   renderVideoTimeline,
 } from '@opencut/media';
-import type { RenderControls } from '@opencut/media';
+import type { RenderControls, VideoTimelineOptions } from '@opencut/media';
 import {
   inspectCompiledTimeline,
   inspectProject,
@@ -217,7 +217,8 @@ function createVideoPreview(
           | 'audioBitrateKbps'
           | 'audioChannels'
           | 'audioSampleRate'
-        > & {
+        > &
+        Pick<VideoTimelineOptions, 'previewPcm' | 'previewPictures'> & {
           audioMixCacheDirectory?: string | undefined;
           pictureCacheDirectory?: string | undefined;
           quick?: boolean | undefined;
@@ -281,7 +282,11 @@ function createVideoPreview(
             maxDimension: options.maxDimension ?? 640,
             previewFrameRateLimit: options.maxFrameRate,
             ...(quick && { previewAtSize: true }),
-            ...(pinnedPlan && { indexedPictureSeek: true }),
+            ...(pinnedPlan && {
+              indexedPictureSeek: true,
+              previewPictures: options.previewPictures,
+              previewPcm: options.previewPcm,
+            }),
             ...(pictureCacheDirectory !== undefined && {
               pictureCache: await openPictureCache(
                 pictureCacheDirectory,

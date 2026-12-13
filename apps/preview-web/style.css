@@ -991,3 +991,15 @@ input[type='range'] {
   right: 6px;
   z-index: 2;
 }
+
+.coverage {
+  position: absolute;
+  pointer-events: none;
+  left: var(--label-width);
+  bottom: 0;
+  height: 3px;
+}
+.progress-label {
+  float: right;
+  font-variant-numeric: tabular-nums;
+}

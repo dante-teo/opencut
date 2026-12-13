@@ -30,17 +30,23 @@ for thresholds, external boundaries, marker declarations and strict mode.
 
 ## Prepare a cut for someone to watch
 
-Run this from the project directory and keep the process running.
+For feedback while editing, start Live Preview in the project directory
+and keep the process running.
 
 ```sh
-opencut preview edit.video.ts --watch --ui --review --no-open --json
+opencut preview edit.video.ts --watch --ui --no-open --json
 ```
 
-Poll the printed `statusUrl` until `playbackReady` is true for the latest
-revision. Check `buildError` and `previewError` if preparation fails. Open
-the private `url` on the same machine. After an edit, the previous cut
-remains available during rendering. [Check the tab's displayed generation](CLI.md#session-status)
-before acting on feedback about the new version.
+Open the private `url` on the same machine. The viewer can start watching
+as soon as the opening is ready. Pausing gives OpenCut time to prepare
+the rest of the cut. For a screening where Play should stay disabled until
+the complete video is available, add `--review` at launch.
+
+Poll the printed `statusUrl` for `playbackReady` before reporting that the
+whole cut is ready. A timeline at 100% can still be assembling the final
+playback file. Check `buildError` and `previewError` if preparation fails.
+[Confirm the tab's displayed generation](CLI.md#session-status) before
+acting on feedback about a new save.
 
 For frame-specific feedback, pause, select the clip, step to the exact
 frame with the arrow keys and choose **Copy context**. The preview can have a lower frame rate

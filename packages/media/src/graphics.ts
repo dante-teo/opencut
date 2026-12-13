@@ -52,6 +52,7 @@ export async function inspectGraphicsRuntime() {
 }
 
 export interface GraphicLayer {
+  previewDensity?: number;
   key: string;
   bundleKey: string;
   width: number;
@@ -110,7 +111,11 @@ export function openGraphicsRenderer() {
       const sourceId = exact
         ? `${exact.numerator}/${exact.denominator}`
         : frame;
-      const cacheKey = `${graphic.key}:${sourceId}:${audio?.key ?? ''}`;
+      const density =
+        bundle.renderer === 'react' && bundle.adapter !== 'three'
+          ? (graphic.previewDensity ?? 1)
+          : 1;
+      const cacheKey = `${density}:${graphic.key}:${sourceId}:${audio?.key ?? ''}`;
       const cached = frames.get(cacheKey);
       if (cached) return cached;
       const { durationFrames, width, height, props } = graphic;
@@ -150,12 +155,13 @@ export function openGraphicsRenderer() {
           signal,
           // This immutable layer key includes its effective props and surface.
           bundle.template ? graphic.key : undefined,
+          density,
         );
       }
       if (
         png.length < 24 ||
-        png.readUInt32BE(16) !== width ||
-        png.readUInt32BE(20) !== height
+        png.readUInt32BE(16) !== Math.round(width * density) ||
+        png.readUInt32BE(20) !== Math.round(height * density)
       )
         throw new MediaError(
           'Graphics renderer returned unexpected frame dimensions.',

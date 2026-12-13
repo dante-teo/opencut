@@ -1,5 +1,9 @@
+import { liveDisk } from './live-disk.js';
+import { availableParallelism, freemem, totalmem, homedir } from 'node:os';
+import { planPlayback, previewDependencies } from './live-sections.js';
+import { liveMix } from './live-mix.js';
 import { randomUUID } from 'node:crypto';
-import { mkdir, realpath, rm, stat } from 'node:fs/promises';
+import { mkdir, realpath, rm, stat, statfs } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, join, relative } from 'node:path';
 import { createInterface } from 'node:readline';
 import {
@@ -38,6 +42,14 @@ const directory = await realpath(outputDirectory);
 const runtime = join(directory, 'adapter');
 const sources = join(runtime, 'sources');
 const derived = videoRecipeCacheDirectory(config.processing.cacheDirectory);
+const disk = liveDisk(
+  join(
+    process.env.XDG_CACHE_HOME || join(homedir(), '.cache'),
+    'opencut',
+    'live-v1',
+  ),
+  Number(process.env.OPENCUT_LIVE_DISK_BYTES ?? 512 * 1024 ** 2),
+);
 const sourceLimit = Number(process.env.OPENCUT_LIVE_SOURCE_BYTES);
 const maxTemporaryBytes = Number(process.env.OPENCUT_LIVE_RENDER_BYTES);
 if (
@@ -54,17 +66,41 @@ type Command = {
   generation: number;
 } & (
   | { op: 'evaluate' | 'resolve' | 'release' | 'cancel' }
-  | { op: 'frame' | 'window' | 'full'; start: number; end: number }
+  | {
+      op: 'frame' | 'window' | 'full';
+      start: number;
+      end: number;
+      pictures?: { path: string; frames: number }[];
+    }
 );
 type Handle = {
   inputs: Map<string, VideoInput>;
   snapshots: Set<string>;
+  bindings: Map<string, string>;
   evaluated?: Awaited<ReturnType<typeof evaluateLiveVideo>>;
-  render?: { preview: ReturnType<typeof previewPinnedVideo>; quick: boolean };
+  render?: {
+    preview: ReturnType<typeof previewPinnedVideo>;
+    quick: boolean;
+    playback: ReturnType<typeof planPlayback> | undefined;
+  };
   mix?: Awaited<ReturnType<typeof readMixControls>>;
   signal: AbortSignal;
   command: Command;
 };
+
+const mixCache = liveMix(runtime, maxTemporaryBytes);
+async function allowParallelRender() {
+  return (
+    availableParallelism() >= 6 &&
+    totalmem() >= 12 * 1024 ** 3 &&
+    freemem() > 1024 ** 3 &&
+    config.size <= 1280 &&
+    (await statfs(directory).then(
+      (s) => s.bavail * s.bsize > 8 * 1024 ** 3,
+      () => false,
+    ))
+  );
+}
 
 const handles = new Map<number, Handle>();
 type SourceSnapshot = {
@@ -75,8 +111,10 @@ type SourceSnapshot = {
 };
 const snapshots = new Map<string, Promise<SourceSnapshot>>();
 const probes: VideoSourceProbes = new Map();
-let running:
-  { command: Command; abort: AbortController; task: Promise<void> } | undefined;
+const running = new Map<
+  number,
+  { abort: AbortController; task: Promise<void> }
+>();
 let closing = false;
 
 function send(command: Command, data: object) {
@@ -155,6 +193,7 @@ async function evaluate(command: Command, signal: AbortSignal) {
   const handle: Handle = {
     inputs: new Map(),
     snapshots: new Set(),
+    bindings: new Map(),
     signal,
     command,
   };
@@ -197,6 +236,7 @@ async function evaluate(command: Command, signal: AbortSignal) {
           handle.signal,
         );
         const snapshot = await pending;
+        handle.bindings.set(snapshot.path, key);
         if (!handle.snapshots.has(key)) {
           handle.snapshots.add(key);
           snapshot.refs++;
@@ -286,9 +326,9 @@ async function execute(command: Command, signal: AbortSignal) {
   const handle = handles.get(command.generation);
   if (!handle?.evaluated || !handle.mix)
     throw new Error('Preview revision is unavailable.');
-  handle.signal = signal;
-  handle.command = command;
   if (command.op === 'resolve') {
+    handle.signal = signal;
+    handle.command = command;
     verifyInputs(handle);
     const { evaluated } = handle;
     if (evaluated.empty) {
@@ -302,7 +342,8 @@ async function execute(command: Command, signal: AbortSignal) {
     );
     verifyInputs(handle);
     const pinnedPlan = await video.resolveRender();
-    const { sourceMetadata, ...plan } = pinnedPlan;
+    const dependencies = previewDependencies(pinnedPlan, video.project.clips);
+    const { sourceMetadata, ...plan } = dependencies;
     const timeline = liveTimeline(
       video.project,
       video.definition,
@@ -320,13 +361,31 @@ async function execute(command: Command, signal: AbortSignal) {
     ]);
     verifyInputs(handle);
     // Pixel-exact scenes and motion-blur surfaces keep their authored dimensions.
+    const quick = !plan.visualClips.some(
+      ({ graphic }) =>
+        graphic?.sampling === 'exact' || graphic?.motionBlur !== undefined,
+    );
+    const playback =
+      config.recording || config.values.review
+        ? undefined
+        : planPlayback(
+            dependencies,
+            (path) => video.sourceIdentity(path),
+            {
+              ...config,
+              renderer: videoInputIdentity(process.argv[1]!),
+              audioComparison,
+              quick,
+            },
+            handle.bindings,
+          );
+    await mixCache.select(playback?.mixKey, pinnedPlan, audioComparison);
     handle.render = {
       preview: previewPinnedVideo(video, pinnedPlan, runtime),
-      quick: !plan.visualClips.some(
-        ({ graphic }) =>
-          graphic?.sampling === 'exact' || graphic?.motionBlur !== undefined,
-      ),
+      quick,
+      playback,
     };
+
     return {
       timeline: {
         ...timeline,
@@ -335,6 +394,9 @@ async function execute(command: Command, signal: AbortSignal) {
         ),
         frameCount: video.frameCount,
       },
+      parallel: !!playback && quick && (await allowParallelRender()),
+      sections: playback?.sections ?? [],
+      canJoin: playback?.canJoin ?? false,
       revision,
     };
   }
@@ -354,11 +416,38 @@ async function execute(command: Command, signal: AbortSignal) {
     audioComparison,
     audioMixCacheDirectory,
   };
-  const { preview, quick } = handle.render;
+  const { preview, quick, playback } = handle.render;
+  const key =
+    op === 'window'
+      ? playback?.sections.find((s) => s.start === start && s.end === end)?.key
+      : undefined;
+  const settings = {
+    quality: config.quality,
+    composition: quick ? 'preview-size' : 'project-size',
+  };
+  if (key) {
+    const hit = await disk.restore(key, output);
+    if (hit) return { ...settings, ...hit, restored: true };
+  }
+  // A whole-picture remix or a single window already has the exact
+  // requested duration. Multi-part joins need a shared cadence.
+  const pictures = command.pictures;
   const playbackControls = {
+    previewPcm:
+      op === 'frame'
+        ? undefined
+        : await mixCache.read(
+            playback?.mixKey,
+            op === 'window' && start > 0,
+            signal,
+          ),
     ...controls,
     quick,
     maxFrameRate: config.frameRateLimit,
+    ...(pictures?.length &&
+      (pictures.length === 1 || playback?.canJoin) && {
+        previewPictures: pictures,
+      }),
   };
   try {
     await mkdir(runtime, { recursive: true, mode: 0o700 });
@@ -383,11 +472,11 @@ async function execute(command: Command, signal: AbortSignal) {
       { maxTemporaryBytes },
     );
     signal.throwIfAborted();
+    if (key) await disk.store(key, output, result);
     return {
       width: result.width,
       height: result.height,
-      quality: config.quality,
-      composition: quick ? 'preview-size' : 'project-size',
+      ...settings,
     };
   } catch (error) {
     await rm(output, { force: true });
@@ -401,8 +490,10 @@ function close() {
   closing = true;
   input.close();
   process.stdin.destroy();
-  running?.abort.abort();
-  void (running?.task ?? Promise.resolve()).finally(() => process.exit(0));
+  for (const job of running.values()) job.abort.abort();
+  void Promise.allSettled([...running.values()].map((job) => job.task)).finally(
+    () => process.exit(0),
+  );
 }
 input.on('line', (line) => {
   const command = JSON.parse(line) as Command;
@@ -411,10 +502,10 @@ input.on('line', (line) => {
     return;
   }
   if (command.op === 'cancel') {
-    if (running?.command.requestId === command.requestId) running.abort.abort();
+    running.get(command.requestId)?.abort.abort();
     return;
   }
-  if (closing || running) {
+  if (closing || running.size >= 2) {
     send(command, { event: 'error', message: 'Preview adapter is busy.' });
     return;
   }
@@ -430,9 +521,9 @@ input.on('line', (line) => {
         }),
     )
     .finally(() => {
-      running = undefined;
+      running.delete(command.requestId);
     });
-  running = { command, task, abort };
+  running.set(command.requestId, { task, abort });
 });
 input.on('close', close);
 process.on('SIGTERM', close);

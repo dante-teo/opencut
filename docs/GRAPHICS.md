@@ -110,7 +110,7 @@ remain clip-local. Use opacity keyframes or component animation for graphics
 entrances and exits.
 
 For a graphics-heavy cut, try
-`opencut preview edit.video.ts --watch --ui --review --fps 15`.
+`opencut preview edit.video.ts --watch --ui --size 540 --fps 15`.
 When the preview samples evenly spaced project frames, OpenCut can skip
 drawing the frames in between. For example, a one-second animation at
 60 fps can use frames 0, 4, 8, …, 56 for a 15 fps preview. Clips that start
@@ -118,6 +118,11 @@ midway through the preview follow the same sampling grid. Transition blends
 and uneven sampling intervals can still require every project frame.
 This optimization applies to [Live Preview](CLI.md#playback-quality-and-buffering).
 Exporting with `render --fps 15` still resamples the completed composition.
+
+For faster updates during editing, put independently editable scenes in
+separate clips and React modules. Changing a shared module can invalidate
+every section that uses it. For an animation that settles into a still
+image, see [Reuse a settled graphic](#reuse-a-settled-graphic).
 
 ## Runtime API and assets
 
@@ -548,6 +553,12 @@ sample rate, or AAC bitrate invalidates the analysis and affected picture
 cache entries. Beat marker changes invalidate picture samples while retaining
 the reusable FFT. OpenCut stores verified analysis features in the recipe
 cache for reuse across CLI runs.
+
+Live Preview tracks which clips feed each track-specific graphic. For
+example, moving a named clip from `dialogue` to `music` can change a meter
+listening to `dialogue` even if the audible mix sounds identical. OpenCut
+refreshes the sections showing that meter, including transitions that use
+it. This also applies when reopening a preview with cached sections.
 
 ## Reuse a settled graphic
 

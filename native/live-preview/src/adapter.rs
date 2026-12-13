@@ -30,6 +30,8 @@ pub struct Request {
     pub request_id: u64,
     pub generation: u64,
     pub op: Op,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<Picture>,
     pub start: u64,
     pub end: u64,
 }
@@ -60,12 +62,32 @@ pub enum Event {
     },
 }
 
+#[derive(Serialize)]
+pub struct Picture {
+    pub path: PathBuf,
+    pub frames: u64,
+}
+
+#[derive(Clone, Deserialize)]
+pub struct Section {
+    pub start: u64,
+    pub end: u64,
+    pub picture: String,
+    pub key: String,
+}
+
 #[derive(Deserialize)]
 #[serde(untagged)]
 pub enum Output {
     Resolved {
         timeline: Timeline,
         revision: String,
+        #[serde(default)]
+        sections: Vec<Section>,
+        #[serde(default)]
+        parallel: bool,
+        #[serde(default, rename = "canJoin")]
+        can_join: bool,
     },
     Declared {
         timeline: Timeline,

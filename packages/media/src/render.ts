@@ -250,6 +250,10 @@ export interface VideoTimelineOptions extends RenderControls {
   /** Share an encoder check between planning and execution of the same render. */
   encoderProbe?: RenderEncoderProbe | undefined;
   pictureCache?: PictureCache | undefined;
+  /** Pinned 48 kHz stereo float mix, starting at project frame zero. */
+  previewPcm?: string | undefined;
+  /** Session-owned, already verified preview sections in presentation order. */
+  previewPictures?: readonly { path: string; frames: number }[] | undefined;
   previewAtSize?: boolean | undefined;
   /** Reduce playback frames while keeping the exact project range duration. */
   previewFrameRateLimit?: RenderControls['outputFrameRate'];
@@ -630,11 +634,18 @@ async function prepareTimeline(
           inspect?.skipEncoderProbe,
         )
       : undefined;
+  const sections =
+    mode === 'mp4' &&
+    options.indexedPictureSeek &&
+    options.previewPictures?.length
+      ? options.previewPictures
+      : undefined;
   const external = mode === 'mp4' && options.pictureFrom;
+  const copyVideo = external || sections;
   const encoders = new Set(
     encoder
       ? [
-          ...(external ? [] : [encoder.name]),
+          ...(copyVideo ? [] : [encoder.name]),
           ...(options.audioFrom ? [] : ['aac']),
         ]
       : [],
@@ -713,7 +724,7 @@ async function prepareTimeline(
   );
   validateSubtitleBurnIn(visibleClips);
   const pictureSources = new Map<string, string>();
-  if (!external) {
+  if (!copyVideo) {
     for (const clip of [
       ...visibleClips,
       ...transitions.flatMap(({ layers }) => layers),
@@ -744,7 +755,7 @@ async function prepareTimeline(
   });
   let scratchBytes = 0;
   let segmentId = 0;
-  const pictureScratch = mode === 'mp4' && !external ? scratch : undefined;
+  const pictureScratch = mode === 'mp4' && !copyVideo ? scratch : undefined;
   const temporaryPictureCache: PictureCache | undefined =
     pictureScratch && bounded.length > 1 && !options.pictureCache
       ? {
@@ -804,7 +815,7 @@ async function prepareTimeline(
   if (options.pictureCache) encoders.add('ffv1');
   const clock = { start: startFrame, end: endFrame, numerator, denominator };
   const compositor = openPictureCompositor(filters, width, height, clock);
-  if (!pictureCache && !external)
+  if (!pictureCache && !copyVideo)
     compositor.background(
       opaqueCanvasColor(options.backgroundColor ?? '#000000'),
     );
@@ -955,9 +966,14 @@ async function prepareTimeline(
         (source.kind === 'text' ||
           (source.kind === 'media' && !source.sampling) ||
           (source.kind === 'graphic' && source.still));
-      // Align graphics to the preview grid. Blends require every project tick.
+      // Align graphics and animated titles to the preview grid. Blends require every project tick.
       const stride =
-        source.kind === 'graphic' && !hold && !ramp ? playbackStride : 1;
+        (source.kind === 'graphic' ||
+          (options.indexedPictureSeek && source.kind === 'text')) &&
+        !hold &&
+        !ramp
+          ? playbackStride
+          : 1;
       const sampleStart =
         startFrame + Math.ceil((first - startFrame) / stride) * stride;
       if (sampleStart >= last) return;
@@ -1084,7 +1100,24 @@ async function prepareTimeline(
     const { graphic } = clip;
     if (graphic) {
       const { width, height, durationFrames } = graphic;
-      const sourceClip = { ...clip, graphic };
+      // Preserve authored CSS geometry and React timing. Reduce only the
+      // backing surface of ordinary pinned previews at integral pixel sizes.
+      const density = Math.min(
+        1,
+        Math.max(outputWidth / width, outputHeight / height),
+      );
+      const scaled =
+        options.indexedPictureSeek &&
+        options.previewAtSize &&
+        !graphic.motionBlur &&
+        !graphic.sampling &&
+        density < 1 &&
+        Number.isInteger(width * density) &&
+        Number.isInteger(height * density);
+      const sourceClip = {
+        ...clip,
+        graphic: scaled ? { ...graphic, previewDensity: density } : graphic,
+      };
       return transform({
         kind: 'graphic',
         aspect: width / height,
@@ -1350,7 +1383,7 @@ async function prepareTimeline(
       const { startFrame: from, endFrame: to } = layers[0]!.ramp;
       return from < endFrame && startFrame < to ? count + layers.length : count;
     }, 0);
-  const inlineClips = pictureCache || external ? [] : visibleClips;
+  const inlineClips = pictureCache || copyVideo ? [] : visibleClips;
   const groupInputs = new Map<number, number>();
   for (const clip of groups.size ? inlineClips : []) {
     const id = groups.get(clip.trackId ?? '')?.id;
@@ -1425,7 +1458,41 @@ async function prepareTimeline(
   };
   if (!pictureCache) estimate?.plan(costPlan, [], 1, geometry);
   let videoMap = '[video]';
-  if (external && scratch) {
+  if (sections && scratch) {
+    // Ignore AAC padding at each join. Copy the video packets on the project
+    // clock and run the audio graph once for the requested range.
+    const list = sections
+      .map(({ path, frames }) => {
+        if (/[\r\n]/.test(path))
+          throw new MediaError('Invalid preview section path.');
+        return (
+          "file '" +
+          path.replaceAll("'", "'\\''") +
+          "'\nduration " +
+          ((frames * denominator) / numerator).toFixed(9) +
+          '\n'
+        );
+      })
+      .join('');
+    args.push(
+      '-copyts',
+      '-f',
+      'concat',
+      '-safe',
+      '0',
+      '-protocol_whitelist',
+      'file',
+    );
+    const index = registerInput('preview.ffconcat', (destination) =>
+      writeFile(destination, list, { flag: 'wx', signal: options.signal }),
+    );
+    videoMap = index + ':v:0';
+    prepared.sourcePicture = {
+      id: 'preview',
+      path: sections[0]!.path,
+      status: 'reused',
+    };
+  } else if (external && scratch) {
     await protectSourceFiles(options, existing, external.path);
     const snapshot = join(await scratch.open(), 'external-picture.mp4');
     await pinReusedSource(external, snapshot, 'picture reuse', options.signal);
@@ -1639,7 +1706,27 @@ async function prepareTimeline(
   const reusedAudio = scratch && options.audioFrom;
   let audioMap = '[audio]';
   try {
-    if (reusedAudio) {
+    if (options.indexedPictureSeek && options.previewPcm) {
+      // Stereo float PCM has eight bytes per sample pair. Byte seeking
+      // avoids rounding fractional frame boundaries to milliseconds.
+      const from = audioSampleAtFrame(startFrame, frameRate);
+      const count = audioSampleAtFrame(endFrame, frameRate) - from;
+      args.push(
+        '-f',
+        'f32le',
+        '-ar',
+        '48000',
+        '-ac',
+        '2',
+        '-skip_initial_bytes',
+        String(from * 8),
+        '-i',
+        options.previewPcm,
+      );
+      filters.push(
+        `[${input++}:a]atrim=end_sample=${count},asettb=1/48000,asetpts=N[audio]`,
+      );
+    } else if (reusedAudio) {
       checkExternalSource(reusedAudio, 'audio reuse');
       const suffix = extname(reusedAudio.path);
       if (
