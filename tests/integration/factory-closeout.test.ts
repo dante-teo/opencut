@@ -142,7 +142,16 @@ async function snapshot(root: string) {
 test(
   'closeout protects shared recipes and verifies a delivered project without rebuilding',
   { timeout: 240_000 },
-  async () => {
+  async ({ skip }) => {
+    if (process.platform === 'linux') {
+      const help = spawnSync('ffmpeg', ['-hide_banner', '-h', 'full'], {
+        encoding: 'utf8',
+        maxBuffer: 16 * 1024 * 1024,
+      });
+      assert.equal(help.status, 0, help.stderr);
+      if (!help.stdout.includes('filter_buffered_frames'))
+        skip('Software recipes require FFmpeg filter buffer limits.');
+    }
     const parent = process.env.OPENCUT_SYNTHETIC_PARENT;
     const root = parent
       ? join(await realpath(parent), 'project')

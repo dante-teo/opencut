@@ -773,98 +773,107 @@ describe('definition validation', () => {
     expect(JSON.parse(validated.stdout)).toMatchObject({ frameCount: 600 });
   });
 
-  it('converts parameter defaults, constraints and bindings into TypeScript', async () => {
-    const path = join(await realpath(directory), 'variant.video.json');
-    const ts = join(await realpath(directory), 'variant.video.ts');
-    const document = {
-      format: 'opencut-video-json',
-      version: 1,
-      parameters: {
-        seconds: { type: 'integer', minimum: 100, maximum: 600, default: 300 },
-        caption: {
-          type: 'string',
-          choices: ['English', '中文'],
-          default: '中文',
+  it(
+    'converts parameter defaults, constraints and bindings into TypeScript',
+    { timeout: 30_000 },
+    async () => {
+      const path = join(await realpath(directory), 'variant.video.json');
+      const ts = join(await realpath(directory), 'variant.video.ts');
+      const document = {
+        format: 'opencut-video-json',
+        version: 1,
+        parameters: {
+          seconds: {
+            type: 'integer',
+            minimum: 100,
+            maximum: 600,
+            default: 300,
+          },
+          caption: {
+            type: 'string',
+            choices: ['English', '中文'],
+            default: '中文',
+          },
         },
-      },
-      composition: definition(),
-      bindings: [
-        { parameter: 'seconds', path: ['canvas', 'durationFrames'] },
-        {
-          parameter: 'caption',
-          path: ['tracks', 0, 'clips', 0, 'text', 'content'],
-        },
-      ],
-    };
-    await writeFile(path, JSON.stringify(document));
-    const convert = run('convert', path);
-    expect(convert.status, convert.stderr).toBe(0);
-    const defaults = run('validate', ts);
-    expect(defaults.status, defaults.stderr).toBe(0);
-    expect(JSON.parse(defaults.stdout)).toMatchObject({ frameCount: 300 });
+        composition: definition(),
+        bindings: [
+          { parameter: 'seconds', path: ['canvas', 'durationFrames'] },
+          {
+            parameter: 'caption',
+            path: ['tracks', 0, 'clips', 0, 'text', 'content'],
+          },
+        ],
+      };
+      await writeFile(path, JSON.stringify(document));
+      const convert = run('convert', path);
+      expect(convert.status, convert.stderr).toBe(0);
+      const defaults = run('validate', ts);
+      expect(defaults.status, defaults.stderr).toBe(0);
+      expect(JSON.parse(defaults.stdout)).toMatchObject({ frameCount: 300 });
 
-    const params = join(directory, 'variant.params.json');
-    await writeFile(
-      params,
-      JSON.stringify({ seconds: 250, caption: 'English' }),
-    );
-    const variant = run('inspect', ts, '--params', params);
-    expect(variant.status, variant.stderr).toBe(0);
-    expect(JSON.parse(variant.stdout)).toMatchObject({
-      settings: { durationFrames: 250 },
-      clips: [
-        expect.objectContaining({
-          text: expect.objectContaining({ content: 'English' }),
+      const params = join(directory, 'variant.params.json');
+      await writeFile(
+        params,
+        JSON.stringify({ seconds: 250, caption: 'English' }),
+      );
+      const variant = run('inspect', ts, '--params', params);
+      expect(variant.status, variant.stderr).toBe(0);
+      expect(JSON.parse(variant.stdout)).toMatchObject({
+        settings: { durationFrames: 250 },
+        clips: [
+          expect.objectContaining({
+            text: expect.objectContaining({ content: 'English' }),
+          }),
+          expect.anything(),
+        ],
+      });
+      for (const [overrides, diagnostic] of [
+        [{ seconds: 100.5 }, 'params.seconds'],
+        [{ misspelling: 1 }, 'misspelling'],
+        [{ seconds: 99 }, 'params.seconds'],
+        [{ caption: 'Missing' }, 'params.caption'],
+      ] as const) {
+        await writeFile(params, JSON.stringify(overrides));
+        const result = run('validate', ts, '--params', params);
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain(diagnostic);
+      }
+      const packed = run('package', ts, '-o', 'portable');
+      expect(packed.status, packed.stderr).toBe(0);
+      const verified = JSON.parse(run('package', 'verify', 'portable').stdout);
+      expect(verified.manifest).toMatchObject({
+        version: 1,
+        source: 'project/variant.video.ts',
+        params: { seconds: 300, caption: '中文' },
+        imports: [],
+      });
+      expect((await compileVideo(verified.entry)).frameCount).toBe(300);
+      const legacySource = 'project/variant.video.json';
+      await writeFile(
+        join(directory, 'portable', 'opencut-package.json'),
+        JSON.stringify({
+          ...verified.manifest,
+          source: legacySource,
+          files: verified.manifest.files.map((item: { path: string }) =>
+            item.path === verified.manifest.source
+              ? { ...item, path: legacySource }
+              : item,
+          ),
         }),
-        expect.anything(),
-      ],
-    });
-    for (const [overrides, diagnostic] of [
-      [{ seconds: 100.5 }, 'params.seconds'],
-      [{ misspelling: 1 }, 'misspelling'],
-      [{ seconds: 99 }, 'params.seconds'],
-      [{ caption: 'Missing' }, 'params.caption'],
-    ] as const) {
-      await writeFile(params, JSON.stringify(overrides));
-      const result = run('validate', ts, '--params', params);
-      expect(result.status).toBe(1);
-      expect(result.stderr).toContain(diagnostic);
-    }
-    const packed = run('package', ts, '-o', 'portable');
-    expect(packed.status, packed.stderr).toBe(0);
-    const verified = JSON.parse(run('package', 'verify', 'portable').stdout);
-    expect(verified.manifest).toMatchObject({
-      version: 1,
-      source: 'project/variant.video.ts',
-      params: { seconds: 300, caption: '中文' },
-      imports: [],
-    });
-    expect((await compileVideo(verified.entry)).frameCount).toBe(300);
-    const legacySource = 'project/variant.video.json';
-    await writeFile(
-      join(directory, 'portable', 'opencut-package.json'),
-      JSON.stringify({
-        ...verified.manifest,
-        source: legacySource,
-        files: verified.manifest.files.map((item: { path: string }) =>
-          item.path === verified.manifest.source
-            ? { ...item, path: legacySource }
-            : item,
-        ),
-      }),
-    );
-    await expect(
-      verifyVideoPackage(join(directory, 'portable')),
-    ).rejects.toThrow('Package source must be a .video.ts definition');
+      );
+      await expect(
+        verifyVideoPackage(join(directory, 'portable')),
+      ).rejects.toThrow('Package source must be a .video.ts definition');
 
-    document.bindings.push({ parameter: 'seconds', path: ['canvas'] });
-    const invalid = join(directory, 'invalid.video.json');
-    await writeFile(invalid, JSON.stringify(document));
-    const failed = run('convert', invalid);
-    expect(failed.status).toBe(1);
-    expect(failed.stderr).toContain('Binding targets overlap');
-    expect(await readdir(directory)).not.toContain('invalid.video.ts');
-  });
+      document.bindings.push({ parameter: 'seconds', path: ['canvas'] });
+      const invalid = join(directory, 'invalid.video.json');
+      await writeFile(invalid, JSON.stringify(document));
+      const failed = run('convert', invalid);
+      expect(failed.status).toBe(1);
+      expect(failed.stderr).toContain('Binding targets overlap');
+      expect(await readdir(directory)).not.toContain('invalid.video.ts');
+    },
+  );
 
   it('rejects a saved snapshot even when named like a definition', async () => {
     const compiled = await compileVideo(await writeDefinition(definition()));

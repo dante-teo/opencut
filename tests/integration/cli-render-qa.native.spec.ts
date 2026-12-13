@@ -4729,13 +4729,17 @@ if (isMainThread) {
     ).reason,
     'incomplete-dependency-or-build-records',
   );
-  const legacyDryRun = json(
+  const blockedDryRun = run(
     ...closeoutArgs,
     '--apply-cleanup',
     blockedReceipts.planId,
     '--dry-run',
-  ).data;
-  assert.deepEqual(legacyDryRun.wouldMove, []);
+  );
+  assert.equal(blockedDryRun.status, 1, blockedDryRun.stderr);
+  const legacyDryRun = JSON.parse(blockedDryRun.stdout);
+  assert.equal(legacyDryRun.status, 'closeout-blocked');
+  assert.equal(legacyDryRun.reason, 'incomplete-dependency-or-build-records');
+  assert.deepEqual(legacyDryRun.moved, []);
   assert.deepEqual(
     legacyDryRun.receiptDiagnostics,
     blockedReceipts.receiptDiagnostics,
