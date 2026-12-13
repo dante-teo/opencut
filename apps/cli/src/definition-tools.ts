@@ -108,12 +108,17 @@ export async function runDefinitionTool(
         const separation = await separateDialogue(file, output, signal);
         result = separation;
         if (!values.json) {
-          const { sourceMeanVolumeDb, dialogueMeanVolumeDb, levelDifferenceDb } =
-            separation.diagnostics;
+          const {
+            sourceMeanVolumeDb,
+            dialogueMeanVolumeDb,
+            levelDifferenceDb,
+          } = separation.diagnostics;
           const level = (db: number | null) =>
             db === null ? 'silent or unavailable' : `${db.toFixed(1)} dB`;
           const difference =
-            levelDifferenceDb === null ? 'unavailable' : level(levelDifferenceDb);
+            levelDifferenceDb === null
+              ? 'unavailable'
+              : level(levelDifferenceDb);
           formatted = [
             `Dialogue: ${separation.dialogue}`,
             `Background: ${separation.background}`,

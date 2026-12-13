@@ -308,7 +308,8 @@ function collectSemanticIssues(
   }
   project.clips.forEach((clip, index) => {
     clip.effects?.forEach((effect, position) => {
-      if (effect.id) registerId(effect.id, `/clips/${index}/effects/${position}/id`);
+      if (effect.id)
+        registerId(effect.id, `/clips/${index}/effects/${position}/id`);
     });
   });
   const checkedEffectBuses = new Set<string>();
@@ -317,7 +318,11 @@ function collectSemanticIssues(
     if (!bus || checkedEffectBuses.has(bus.id)) return;
     checkedEffectBuses.add(bus.id);
     bus.effects.forEach((effect, position) => {
-      if (effect.id) registerId(effect.id, `/tracks/${index}/audioBus/effects/${position}/id`);
+      if (effect.id)
+        registerId(
+          effect.id,
+          `/tracks/${index}/audioBus/effects/${position}/id`,
+        );
     });
   });
   project.markers?.forEach((marker, index) => {

@@ -272,22 +272,36 @@ const commands = {
   'skills show': command('[--reference <path>]'),
   doctor: command('[--json [--compact]]'),
   'audio capabilities': command(''),
-  'audio separate': command(`${definition} ${params} --request <request.json> --output <new-directory>`),
-  'audio inspect': command(`${definition} ${params} [--request <request.json>]`),
+  'audio separate': command(
+    `${definition} ${params} --request <request.json> --output <new-directory>`,
+  ),
+  'audio inspect': command(
+    `${definition} ${params} [--request <request.json>]`,
+  ),
   'audio room': command(`${definition} ${params} [--request <request.json>]`),
-  'audio clipping': command(`${definition} ${params} [--request <request.json>]`),
+  'audio clipping': command(
+    `${definition} ${params} [--request <request.json>]`,
+  ),
   'audio enhance': command(`${definition} ${params} --request <request.json>`),
   'audio pitch': command(`${definition} ${params} --request <request.json>`),
   'audio master': command(`${definition} ${params} --request <request.json>`),
   'audio analyze': command(`${definition} ${params} --request <request.json>`),
-  'audio recommend': command(`${definition} ${params} --request <request.json>`),
+  'audio recommend': command(
+    `${definition} ${params} --request <request.json>`,
+  ),
   'audio verify': command(`${definition} ${params} --request <request.json>`),
   'audio quality': command(`${definition} ${params} --request <request.json>`),
   'audio compare': command(`${definition} ${params} --request <request.json>`),
   'audio select': command(`${definition} ${params} --request <request.json>`),
-  'audio engineer': command(`${definition} ${params} --request <request.json> --output <new-directory>`),
-  'audio render': command(`${definition} ${params} [--request <request.json>] --output <new.wav>`),
-  'audio revise': command(`${definition} ${params} --request <request.json> [--output <new.video.ts>]`),
+  'audio engineer': command(
+    `${definition} ${params} --request <request.json> --output <new-directory>`,
+  ),
+  'audio render': command(
+    `${definition} ${params} [--request <request.json>] --output <new.wav>`,
+  ),
+  'audio revise': command(
+    `${definition} ${params} --request <request.json> [--output <new.video.ts>]`,
+  ),
   'models inspect': command(''),
   'models install': command('<bandit-v2>'),
   'models remove': command('<bandit-v2>'),

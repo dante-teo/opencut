@@ -1,5 +1,15 @@
-export const engineeringCategories = ['noise', 'clipping', 'echo', 'reverb', 'pitch', 'balance', 'masking', 'dynamics', 'delivery'] as const;
-export type EngineeringCategory = typeof engineeringCategories[number];
+export const engineeringCategories = [
+  'noise',
+  'clipping',
+  'echo',
+  'reverb',
+  'pitch',
+  'balance',
+  'masking',
+  'dynamics',
+  'delivery',
+] as const;
+export type EngineeringCategory = (typeof engineeringCategories)[number];
 export type EngineeringCoverage = {
   category: EngineeringCategory;
   state: 'measured' | 'partial' | 'unavailable' | 'inapplicable';
@@ -7,7 +17,18 @@ export type EngineeringCoverage = {
 };
 export type EngineeringMetric = {
   name: string;
-  unit: 'Hz' | 'cents' | 'ms' | 'samples' | 'dB' | 'dBFS' | 'dBTP' | 'LU' | 'LUFS' | 'ratio' | 'count';
+  unit:
+    | 'Hz'
+    | 'cents'
+    | 'ms'
+    | 'samples'
+    | 'dB'
+    | 'dBFS'
+    | 'dBTP'
+    | 'LU'
+    | 'LUFS'
+    | 'ratio'
+    | 'count';
   method: string;
   methodVersion: string;
   uncertainty: string;
@@ -22,7 +43,9 @@ export type EngineeringFinding = EngineeringInterval & {
   confidence: number;
   limitations: string[];
   suggestion: string;
-} & ({ evidence: 'measured' } | { evidence: 'inferred'; evidenceIds: string[] });
+} & (
+    { evidence: 'measured' } | { evidence: 'inferred'; evidenceIds: string[] }
+  );
 export type QualityAsset = { path: string; sha256: string };
 export type QualityCandidate = {
   id: string;
@@ -68,7 +91,17 @@ export type QualityEvaluation = {
   improvement: 'supported' | 'unsupported' | 'unknown';
   metrics: QualityMetric[];
   conflicts: string[];
-  failures: { code: 'STALE_INPUT' | 'PARTIAL_OUTPUT' | 'CORRUPT_OUTPUT' | 'MISALIGNED' | 'LAYOUT_MISMATCH' | 'SYNC_ERROR' | 'CONSTRAINT_FAILED'; message: string }[];
+  failures: {
+    code:
+      | 'STALE_INPUT'
+      | 'PARTIAL_OUTPUT'
+      | 'CORRUPT_OUTPUT'
+      | 'MISALIGNED'
+      | 'LAYOUT_MISMATCH'
+      | 'SYNC_ERROR'
+      | 'CONSTRAINT_FAILED';
+    message: string;
+  }[];
   limitations: string[];
 };
 export type EngineeringAnalysis = {

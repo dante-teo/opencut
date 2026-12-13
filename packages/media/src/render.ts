@@ -1670,9 +1670,17 @@ async function prepareTimeline(
         readSource,
         openInput(clip, path) {
           // A picture input with this clip ID still contains the original mix.
-          const stagedAudio = clip.effects?.some(effect => effect.enabled !== false &&
-            (effect.type === 'declip' || effect.type === 'pitch' || effect.type === 'denoise'));
-          const existing = clip.vocalMix || clip.stemRoute || stagedAudio ? undefined : inputs.get(clip.clipId);
+          const stagedAudio = clip.effects?.some(
+            (effect) =>
+              effect.enabled !== false &&
+              (effect.type === 'declip' ||
+                effect.type === 'pitch' ||
+                effect.type === 'denoise'),
+          );
+          const existing =
+            clip.vocalMix || clip.stemRoute || stagedAudio
+              ? undefined
+              : inputs.get(clip.clipId);
           if (existing !== undefined) return existing;
           args.push('-threads', '1', '-i', path);
           return input++;

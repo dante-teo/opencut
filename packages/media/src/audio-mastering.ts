@@ -1,6 +1,12 @@
 import { readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
-import { masterCodecDelta, sampleStats, solveMaster, type MasterReading, type MasterTarget } from './master-control.js';
+import {
+  masterCodecDelta,
+  sampleStats,
+  solveMaster,
+  type MasterReading,
+  type MasterTarget,
+} from './master-control.js';
 import { join } from 'node:path';
 import {
   deliveryTargets,
@@ -81,7 +87,13 @@ function normalizationOptions(target: Target) {
   return `loudnorm=I=${target.integratedLufs}:TP=${target.truePeakDbtp}:LRA=${target.loudnessRange}`;
 }
 
-async function measure(path: string, target: Target, signal?: AbortSignal, inputArgs: string[] = [], frames?: number) {
+async function measure(
+  path: string,
+  target: Target,
+  signal?: AbortSignal,
+  inputArgs: string[] = [],
+  frames?: number,
+) {
   let result: Record<string, string> = {};
   await runMediaTool(
     'ffmpeg',
@@ -99,7 +111,9 @@ async function measure(path: string, target: Target, signal?: AbortSignal, input
       '-map',
       '0:a:0',
       '-af',
-      (frames === undefined ? '' : `atrim=end_sample=${frames},`) + normalizationOptions(target) + ':print_format=json',
+      (frames === undefined ? '' : `atrim=end_sample=${frames},`) +
+        normalizationOptions(target) +
+        ':print_format=json',
       '-f',
       'null',
       '-',
@@ -136,13 +150,28 @@ export async function measureAudioLoudness(path: string, signal?: AbortSignal) {
   return (await measure(path, deliveryTargets.web, signal)).loudness;
 }
 
-async function readMasterPcm(path: string, frames: number, channels: number, padding: number, signal?: AbortSignal) {
+async function readMasterPcm(
+  path: string,
+  frames: number,
+  channels: number,
+  padding: number,
+  signal?: AbortSignal,
+) {
   const size = (await stat(path)).size;
   const length = size / (4 * channels);
-  if (!Number.isSafeInteger(frames) || frames < 1 || !Number.isInteger(length) || length < frames || length > frames + padding)
-    throw new MediaError('INVALID_MEASUREMENT: Incomplete or excessive master PCM duration.');
+  if (
+    !Number.isSafeInteger(frames) ||
+    frames < 1 ||
+    !Number.isInteger(length) ||
+    length < frames ||
+    length > frames + padding
+  )
+    throw new MediaError(
+      'INVALID_MEASUREMENT: Incomplete or excessive master PCM duration.',
+    );
   const bytes = await readFile(path, { signal });
-  if (bytes.byteLength !== size) throw new MediaError('STALE_INPUT: Master PCM changed while reading.');
+  if (bytes.byteLength !== size)
+    throw new MediaError('STALE_INPUT: Master PCM changed while reading.');
   return new Float32Array(bytes.buffer, bytes.byteOffset, frames * channels);
 }
 
@@ -150,30 +179,90 @@ function masterFormat(rate: number, channels: number) {
   return ['-f', 'f32le', '-ar', String(rate), '-ac', String(channels)];
 }
 
-export async function meterEngineeringPcm(samples: Float32Array, folder: string, signal: AbortSignal): Promise<MasterReading> {
+export async function meterEngineeringPcm(
+  samples: Float32Array,
+  folder: string,
+  signal: AbortSignal,
+): Promise<MasterReading> {
   signal.throwIfAborted();
-  if (!samples.length || samples.length % 2 || samples.length > 2 * 48000 * 600 || !samples.every(Number.isFinite)) throw new MediaError('INVALID_MEASUREMENT: Expected finite stereo PCM of at most 600 seconds.');
+  if (
+    !samples.length ||
+    samples.length % 2 ||
+    samples.length > 2 * 48000 * 600 ||
+    !samples.every(Number.isFinite)
+  )
+    throw new MediaError(
+      'INVALID_MEASUREMENT: Expected finite stereo PCM of at most 600 seconds.',
+    );
   const path = join(folder, 'analysis-' + randomUUID() + '.f32');
   accountRenderBytes(samples.byteLength);
-  await writeFile(path, new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength), { flag: 'wx', signal });
+  await writeFile(
+    path,
+    new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength),
+    { flag: 'wx', signal },
+  );
   return meterMasterPcm(path, samples, 48000, 2, signal);
 }
 
-async function meterMasterPcm(path: string, samples: Float32Array, rate: number, channels: number, signal?: AbortSignal): Promise<MasterReading> {
+async function meterMasterPcm(
+  path: string,
+  samples: Float32Array,
+  rate: number,
+  channels: number,
+  signal?: AbortSignal,
+): Promise<MasterReading> {
   signal?.throwIfAborted();
   const stats = sampleStats(samples);
   const frames = samples.length / channels;
-  const { loudness, measuredRange } = await measure(path, deliveryTargets.web, signal, masterFormat(rate, channels), frames);
-  const integratedLufs = stats.samplePeakDbfs === null || frames < rate * 0.4 || loudness.integratedLufs === null || loudness.integratedLufs <= -70 ? null : loudness.integratedLufs;
+  const { loudness, measuredRange } = await measure(
+    path,
+    deliveryTargets.web,
+    signal,
+    masterFormat(rate, channels),
+    frames,
+  );
+  const integratedLufs =
+    stats.samplePeakDbfs === null ||
+    frames < rate * 0.4 ||
+    loudness.integratedLufs === null ||
+    loudness.integratedLufs <= -70
+      ? null
+      : loudness.integratedLufs;
   return {
-    ...stats, integratedLufs,
-    truePeakDbtp: stats.samplePeakDbfs === null || loudness.truePeakDbtp === null ? null : Math.max(stats.samplePeakDbfs, loudness.truePeakDbtp),
-    loudnessRangeLu: integratedLufs === null || frames < rate * 3 ? null : measuredRange,
+    ...stats,
+    integratedLufs,
+    truePeakDbtp:
+      stats.samplePeakDbfs === null || loudness.truePeakDbtp === null
+        ? null
+        : Math.max(stats.samplePeakDbfs, loudness.truePeakDbtp),
+    loudnessRangeLu:
+      integratedLufs === null || frames < rate * 3 ? null : measuredRange,
   };
 }
 
-async function decodeMasterPcm(args: string[], path: string, frames: number, padding: number, rate: number, channels: number, signal?: AbortSignal) {
-  await renderAudioFile([...args, '-map', '0:a:0', '-af', `aresample=${rate},atrim=end_sample=${frames + padding + 1}`, '-c:a', 'pcm_f32le', ...masterFormat(rate, channels)], path, signal);
+async function decodeMasterPcm(
+  args: string[],
+  path: string,
+  frames: number,
+  padding: number,
+  rate: number,
+  channels: number,
+  signal?: AbortSignal,
+) {
+  await renderAudioFile(
+    [
+      ...args,
+      '-map',
+      '0:a:0',
+      '-af',
+      `aresample=${rate},atrim=end_sample=${frames + padding + 1}`,
+      '-c:a',
+      'pcm_f32le',
+      ...masterFormat(rate, channels),
+    ],
+    path,
+    signal,
+  );
   return readMasterPcm(path, frames, channels, padding, signal);
 }
 
@@ -184,7 +273,10 @@ export async function renderDeliveryMaster(
   source: string | Float32Array,
   folder: string,
   target: MasterTarget,
-  options: Pick<RenderControls, 'audioSampleRate' | 'audioChannels' | 'audioBitrateKbps' | 'signal'>,
+  options: Pick<
+    RenderControls,
+    'audioSampleRate' | 'audioChannels' | 'audioBitrateKbps' | 'signal'
+  >,
   timelineSamples: number,
 ) {
   const rate = options.audioSampleRate ?? 48000;
@@ -192,20 +284,42 @@ export async function renderDeliveryMaster(
   const bitrate = options.audioBitrateKbps ?? 192;
   const signal = options.signal;
   signal?.throwIfAborted();
-  if (!Number.isSafeInteger(timelineSamples) || timelineSamples < 1 || timelineSamples > 48000 * 600)
-    throw new MediaError('BUDGET: Mastering requires a nonempty timeline of at most 600 seconds.');
-  if (![44100, 48000].includes(rate) || ![1, 2].includes(channels) || !Number.isInteger(bitrate) || bitrate < 32 || bitrate > 320)
-    throw new MediaError('INVALID_REQUEST: Unsupported master delivery format.');
+  if (
+    !Number.isSafeInteger(timelineSamples) ||
+    timelineSamples < 1 ||
+    timelineSamples > 48000 * 600
+  )
+    throw new MediaError(
+      'BUDGET: Mastering requires a nonempty timeline of at most 600 seconds.',
+    );
+  if (
+    ![44100, 48000].includes(rate) ||
+    ![1, 2].includes(channels) ||
+    !Number.isInteger(bitrate) ||
+    bitrate < 32 ||
+    bitrate > 320
+  )
+    throw new MediaError(
+      'INVALID_REQUEST: Unsupported master delivery format.',
+    );
   const prefix = join(folder, 'master-' + randomUUID());
   const format = masterFormat(rate, channels);
-  const expected = Math.round(timelineSamples * rate / 48000);
+  const expected = Math.round((timelineSamples * rate) / 48000);
   const save = async (path: string, samples: Float32Array) => {
     signal?.throwIfAborted();
     accountRenderBytes(samples.byteLength);
-    await writeFile(path, new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength), { flag: 'wx', signal });
+    await writeFile(
+      path,
+      new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength),
+      { flag: 'wx', signal },
+    );
   };
-  const decode = (args: string[], path: string, frames: number, padding: number) =>
-    decodeMasterPcm(args, path, frames, padding, rate, channels, signal);
+  const decode = (
+    args: string[],
+    path: string,
+    frames: number,
+    padding: number,
+  ) => decodeMasterPcm(args, path, frames, padding, rate, channels, signal);
   const meter = (path: string, samples: Float32Array) =>
     meterMasterPcm(path, samples, rate, channels, signal);
   let input: Float32Array;
@@ -213,36 +327,91 @@ export async function renderDeliveryMaster(
   if (typeof source === 'string') {
     input = await decode(['-i', source], premasterPath, expected, 1);
   } else {
-    if (source.length !== timelineSamples * 2) throw new MediaError('INVALID_MEASUREMENT: Expected full 48 kHz stereo premaster.');
+    if (source.length !== timelineSamples * 2)
+      throw new MediaError(
+        'INVALID_MEASUREMENT: Expected full 48 kHz stereo premaster.',
+      );
     if (rate === 48000 && channels === 2) {
       input = source;
       await save(premasterPath, input);
     } else {
       const original = prefix + '-stereo.f32';
       await save(original, source);
-      input = await decode([...masterFormat(48000, 2), '-i', original], premasterPath, expected, 1);
+      input = await decode(
+        [...masterFormat(48000, 2), '-i', original],
+        premasterPath,
+        expected,
+        1,
+      );
     }
   }
-  const digest = createHash('sha256').update(new Uint8Array(input.buffer, input.byteOffset, input.byteLength)).digest('hex');
+  const digest = createHash('sha256')
+    .update(new Uint8Array(input.buffer, input.byteOffset, input.byteLength))
+    .digest('hex');
   const premaster = await meter(premasterPath, input);
-  const solved = await solveMaster(input, rate, channels, target, digest, premaster, async (samples, attempt) => {
-    const stem = `${prefix}-${attempt}`;
-    const pcmPath = stem + '.f32';
-    const path = stem + '.m4a';
-    const decodedPath = stem + '-decoded.f32';
-    await save(pcmPath, samples);
-    const pcm = await meter(pcmPath, samples);
-    await renderAudioFile([...format, '-i', pcmPath, '-map', '0:a:0', ...aacEncoderArguments(options), '-threads', '1', '-f', 'mp4'], path, signal);
-    const decodedSamples = await decode(['-i', path], decodedPath, samples.length / channels, 1023);
-    const decoded = await meter(decodedPath, decodedSamples);
-    return { pcm, decoded, delivery: { path, pcmPath, frames: samples.length / channels, decodedFrames: decodedSamples.length / channels } };
-  }, signal);
+  const solved = await solveMaster(
+    input,
+    rate,
+    channels,
+    target,
+    digest,
+    premaster,
+    async (samples, attempt) => {
+      const stem = `${prefix}-${attempt}`;
+      const pcmPath = stem + '.f32';
+      const path = stem + '.m4a';
+      const decodedPath = stem + '-decoded.f32';
+      await save(pcmPath, samples);
+      const pcm = await meter(pcmPath, samples);
+      await renderAudioFile(
+        [
+          ...format,
+          '-i',
+          pcmPath,
+          '-map',
+          '0:a:0',
+          ...aacEncoderArguments(options),
+          '-threads',
+          '1',
+          '-f',
+          'mp4',
+        ],
+        path,
+        signal,
+      );
+      const decodedSamples = await decode(
+        ['-i', path],
+        decodedPath,
+        samples.length / channels,
+        1023,
+      );
+      const decoded = await meter(decodedPath, decodedSamples);
+      return {
+        pcm,
+        decoded,
+        delivery: {
+          path,
+          pcmPath,
+          frames: samples.length / channels,
+          decodedFrames: decodedSamples.length / channels,
+        },
+      };
+    },
+    signal,
+  );
   return {
     ...solved.delivery,
-    report: { ...solved.report, audioRate: rate, audioChannels: channels, audioBitrateKbps: bitrate,
-      pcmFrames: solved.delivery.frames, decodedFrames: solved.delivery.decodedFrames,
-      measurement: 'FFmpeg loudnorm input BS.1770 integrated loudness and oversampled true peak, EBU R128 LRA, float sample statistics',
-      processor: 'linked-lookahead-v1' },
+    report: {
+      ...solved.report,
+      audioRate: rate,
+      audioChannels: channels,
+      audioBitrateKbps: bitrate,
+      pcmFrames: solved.delivery.frames,
+      decodedFrames: solved.delivery.decodedFrames,
+      measurement:
+        'FFmpeg loudnorm input BS.1770 integrated loudness and oversampled true peak, EBU R128 LRA, float sample statistics',
+      processor: 'linked-lookahead-v1',
+    },
   };
 }
 
@@ -254,22 +423,38 @@ export async function deliverMasterRange(
   { base, from, to }: { base: number; from: number; to: number },
   warnings: string[],
 ) {
-  if (![base, from, to].every(Number.isSafeInteger) || from < 0 || from >= base || to <= from || to > 48000 * 600)
+  if (
+    ![base, from, to].every(Number.isSafeInteger) ||
+    from < 0 ||
+    from >= base ||
+    to <= from ||
+    to > 48000 * 600
+  )
     throw new MediaError('INVALID_REQUEST: Empty or invalid master range.');
-  const selected = await renderDeliveryMaster(source, folder, target, options, base);
+  const selected = await renderDeliveryMaster(
+    source,
+    folder,
+    target,
+    options,
+    base,
+  );
   const master = selected.report;
   if (master.outcome !== 'met') {
-    const code = master.outcome === 'unmeasurable' ? 'UNMEASURABLE' : 'INFEASIBLE_TARGET';
-    throw new MediaError(`${code}: Full mix failed delivery verification. ${master.compromises.join(' ')}`);
+    const code =
+      master.outcome === 'unmeasurable' ? 'UNMEASURABLE' : 'INFEASIBLE_TARGET';
+    throw new MediaError(
+      `${code}: Full mix failed delivery verification. ${master.compromises.join(' ')}`,
+    );
   }
   const rate = master.audioRate;
-  const start = Math.round(from * rate / 48000);
-  const end = Math.round(to * rate / 48000);
+  const start = Math.round((from * rate) / 48000);
+  const end = Math.round((to * rate) / 48000);
   if (start < 0 || start >= selected.frames || end <= start)
     throw new MediaError('INVALID_REQUEST: Empty or invalid master range.');
   let path = selected.path;
   const legacy = (reading: MasterReading): LoudnessMeasurement => ({
-    integratedLufs: reading.integratedLufs, truePeakDbtp: reading.truePeakDbtp,
+    integratedLufs: reading.integratedLufs,
+    truePeakDbtp: reading.truePeakDbtp,
     loudnessRange: reading.loudnessRangeLu ?? 0,
   });
   let output = legacy(master.decoded);
@@ -284,32 +469,104 @@ export async function deliverMasterRange(
     const frames = end - start;
     const { signal } = options;
     // Preserve full-mix limiter context and any timeline padding after the mix.
-    await renderAudioFile([
-      ...format, '-i', selected.pcmPath,
-      '-af', `apad,atrim=start_sample=${start}:end_sample=${end},asettb=1/${rate},asetpts=N`,
-      '-c:a', 'pcm_f32le', ...format,
-    ], pcmPath, signal);
-    const pcm = await meterMasterPcm(pcmPath, await readMasterPcm(pcmPath, frames, channels, 0, signal), rate, channels, signal);
-    await renderAudioFile([
-      ...format, '-i', pcmPath, '-map', '0:a:0',
-      ...aacEncoderArguments(options), '-threads', '1', '-f', 'mp4',
-    ], path, signal);
-    const decodedSamples = await decodeMasterPcm(['-i', path], decodedPath, frames, 1023, rate, channels, signal);
-    const decoded = await meterMasterPcm(decodedPath, decodedSamples, rate, channels, signal);
+    await renderAudioFile(
+      [
+        ...format,
+        '-i',
+        selected.pcmPath,
+        '-af',
+        `apad,atrim=start_sample=${start}:end_sample=${end},asettb=1/${rate},asetpts=N`,
+        '-c:a',
+        'pcm_f32le',
+        ...format,
+      ],
+      pcmPath,
+      signal,
+    );
+    const pcm = await meterMasterPcm(
+      pcmPath,
+      await readMasterPcm(pcmPath, frames, channels, 0, signal),
+      rate,
+      channels,
+      signal,
+    );
+    await renderAudioFile(
+      [
+        ...format,
+        '-i',
+        pcmPath,
+        '-map',
+        '0:a:0',
+        ...aacEncoderArguments(options),
+        '-threads',
+        '1',
+        '-f',
+        'mp4',
+      ],
+      path,
+      signal,
+    );
+    const decodedSamples = await decodeMasterPcm(
+      ['-i', path],
+      decodedPath,
+      frames,
+      1023,
+      rate,
+      channels,
+      signal,
+    );
+    const decoded = await meterMasterPcm(
+      decodedPath,
+      decodedSamples,
+      rate,
+      channels,
+      signal,
+    );
     for (const reading of [pcm, decoded]) {
       if (reading.samplePeakDbfs !== null && reading.truePeakDbtp === null)
-        throw new MediaError('UNMEASURABLE: Missing true peak for a non-silent master range.');
-      if (reading.clippedSamples || (reading.truePeakDbtp !== null && reading.truePeakDbtp > target.truePeakDbtp))
-        throw new MediaError('INFEASIBLE_TARGET: Master range clips or exceeds the true-peak ceiling.');
+        throw new MediaError(
+          'UNMEASURABLE: Missing true peak for a non-silent master range.',
+        );
+      if (
+        reading.clippedSamples ||
+        (reading.truePeakDbtp !== null &&
+          reading.truePeakDbtp > target.truePeakDbtp)
+      )
+        throw new MediaError(
+          'INFEASIBLE_TARGET: Master range clips or exceeds the true-peak ceiling.',
+        );
     }
-    masterRange = { startFrame: start, endFrame: end, pcm, decoded, codecDelta: masterCodecDelta(pcm, decoded) };
+    masterRange = {
+      startFrame: start,
+      endFrame: end,
+      pcm,
+      decoded,
+      codecDelta: masterCodecDelta(pcm, decoded),
+    };
     output = legacy(decoded);
-    warnings.push('Master loudness compliance covers the full mix. Range measurements describe the cropped PCM and its separately encoded AAC.');
+    warnings.push(
+      'Master loudness compliance covers the full mix. Range measurements describe the cropped PCM and its separately encoded AAC.',
+    );
   }
   const report: Omit<AudioMixReport, 'automation'> = {
-    master, ...(masterRange && { masterRange }), input: legacy(master.premaster), output,
-    target: { integratedLufs: target.integratedLufs, truePeakDbtp: target.truePeakDbtp, loudnessRange: (master.premaster.loudnessRangeLu ?? 0) + target.maxLraLossLu },
-    comparison: 'after', normalization: master.maxReductionDb > 0 ? 'dynamic' : master.gainDb === 0 ? 'none' : 'linear', warnings,
+    master,
+    ...(masterRange && { masterRange }),
+    input: legacy(master.premaster),
+    output,
+    target: {
+      integratedLufs: target.integratedLufs,
+      truePeakDbtp: target.truePeakDbtp,
+      loudnessRange:
+        (master.premaster.loudnessRangeLu ?? 0) + target.maxLraLossLu,
+    },
+    comparison: 'after',
+    normalization:
+      master.maxReductionDb > 0
+        ? 'dynamic'
+        : master.gainDb === 0
+          ? 'none'
+          : 'linear',
+    warnings,
   };
   return { path, report };
 }
@@ -423,7 +680,14 @@ export async function masterAudioMix(
   const wet = join(folder, 'wet.wav');
   await render(wet, 'wet', rate, channels);
   if (explicitMaster && options.audioComparison !== 'before')
-    return deliverMasterRange(wet, folder, explicitMaster, options, { base, from, to }, warnings);
+    return deliverMasterRange(
+      wet,
+      folder,
+      explicitMaster,
+      options,
+      { base, from, to },
+      warnings,
+    );
   const after = await normalize(
     wet,
     join(folder, 'after.wav'),

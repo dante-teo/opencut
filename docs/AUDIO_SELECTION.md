@@ -14,17 +14,17 @@ Hard constraints use inclusive `lte`, `gte` or `eq` bounds and matching absolute
 
 ## Priority metrics
 
-| Metric | Unit | Favorable direction | Normalization span |
-| --- | --- | --- | ---: |
-| clippedSamples, flatSamples | count | Lower | 100 |
-| spectralLoss, worstActiveLoss | dB | Lower | 3 |
-| transientLoss | dB | Closer to zero | 3 |
-| lostActiveFraction | ratio | Lower | 0.1 |
-| waveformResidual, distortionResidual, worstActiveResidual, maximumJump | ratio | Lower | 0.2 |
-| quietResidual | dBFS | Lower | 6 |
-| integratedLufs | LUFS | Closer to reference | 6 |
-| loudnessRangeLu | LU | Closer to reference | 4 |
-| crestFactorDb | dB | Closer to reference | 4 |
+| Metric                                                                 | Unit  | Favorable direction | Normalization span |
+| ---------------------------------------------------------------------- | ----- | ------------------- | -----------------: |
+| clippedSamples, flatSamples                                            | count | Lower               |                100 |
+| spectralLoss, worstActiveLoss                                          | dB    | Lower               |                  3 |
+| transientLoss                                                          | dB    | Closer to zero      |                  3 |
+| lostActiveFraction                                                     | ratio | Lower               |                0.1 |
+| waveformResidual, distortionResidual, worstActiveResidual, maximumJump | ratio | Lower               |                0.2 |
+| quietResidual                                                          | dBFS  | Lower               |                  6 |
+| integratedLufs                                                         | LUFS  | Closer to reference |                  6 |
+| loudnessRangeLu                                                        | LU    | Closer to reference |                  4 |
+| crestFactorDb                                                          | dB    | Closer to reference |                  4 |
 
 These spans are scoring scales. They do not establish audibility or perceptual quality. A reference level match alone cannot demonstrate vocal preservation or artifact safety.
 

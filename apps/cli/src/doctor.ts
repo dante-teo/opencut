@@ -253,7 +253,9 @@ function dialogueCapability(
       `Set OPENCUT_DIALOGUE_PYTHON to a Python 3.10+ environment with ELUATE ${backend.requiredVersion}, torch and torchaudio.`,
     );
   if (model.status === 'missing')
-    steps.push('To download the checkpoint, run opencut models install bandit-v2.');
+    steps.push(
+      'To download the checkpoint, run opencut models install bandit-v2.',
+    );
   else if (model.status !== 'verified')
     steps.push('Check the existing checkpoint file and its read permissions.');
   steps.push('Run opencut models inspect --json for setup details.');

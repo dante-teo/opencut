@@ -1,5 +1,9 @@
 import { masterAudioMix, renderAudioFile } from './audio-mastering.js';
-import { fingerprintSourceFile, sourceIdentity, SourceChangedError } from './source-integrity.js';
+import {
+  fingerprintSourceFile,
+  sourceIdentity,
+  SourceChangedError,
+} from './source-integrity.js';
 import type { AudioMixReport } from './audio-mastering.js';
 import { localEnhancer } from './deepfilter.js';
 import { createHash } from 'node:crypto';
@@ -51,7 +55,16 @@ interface Placement {
 }
 
 type SourceReader = (clip: AudioRenderClip) => Promise<MediaMetadata>;
-type PremasterOptions = Pick<VideoTimelineOptions, 'frameRate' | 'audioClips' | 'audioComparison' | 'signal' | 'snapshotSource' | 'boundSourceIdentity' | 'audioMixCache'>;
+type PremasterOptions = Pick<
+  VideoTimelineOptions,
+  | 'frameRate'
+  | 'audioClips'
+  | 'audioComparison'
+  | 'signal'
+  | 'snapshotSource'
+  | 'boundSourceIdentity'
+  | 'audioMixCache'
+>;
 type GraphControl = Parameters<typeof buildAudioGraph>[4];
 
 function presetSettings(mix: ProfessionalMix) {
@@ -100,7 +113,11 @@ export async function renderAudioGraph(
     },
     { total: samples, from: 0, to: samples },
     mode,
-    { ...control, signal: options.signal, scratch: async () => (await import('node:path')).dirname(script) },
+    {
+      ...control,
+      signal: options.signal,
+      scratch: async () => (await import('node:path')).dirname(script),
+    },
   );
   await writeFile(script, filters.join(';'), {
     flag: 'wx',
@@ -389,8 +406,25 @@ async function stageDialogue(
       sourceEnd,
     } = windows(clip);
     const length = timelineEnd - start;
-    const neural = [...(clip.effects ?? []), ...(clip.stemRoute?.inputs.filter((input) => clip.stemRoute?.mode === 'both' || clip.stemRoute?.mode === input.role).flatMap((input) => input.effects) ?? [])].some((effect) => effect.type === 'denoise' && effect.enabled !== false && effect.strength !== 0);
-    if (ai && neural) throw new MediaError('Choose either a denoise stage or professional mix AI enhancement for the same dialogue.');
+    const neural = [
+      ...(clip.effects ?? []),
+      ...(clip.stemRoute?.inputs
+        .filter(
+          (input) =>
+            clip.stemRoute?.mode === 'both' ||
+            clip.stemRoute?.mode === input.role,
+        )
+        .flatMap((input) => input.effects) ?? []),
+    ].some(
+      (effect) =>
+        effect.type === 'denoise' &&
+        effect.enabled !== false &&
+        effect.strength !== 0,
+    );
+    if (ai && neural)
+      throw new MediaError(
+        'Choose either a denoise stage or professional mix AI enhancement for the same dialogue.',
+      );
     const placement = crossfades.get(clip.clipId)!;
     const { pre, post, fadeIn, fadeOut } = placement;
     const samples = pre + length + post;
@@ -443,7 +477,10 @@ async function stageDialogue(
         {
           ...options,
           audioClips,
-          snapshotSource: async (path) => path === clip.path ? bound : (options.snapshotSource?.(path) ?? path),
+          snapshotSource: async (path) =>
+            path === clip.path
+              ? bound
+              : (options.snapshotSource?.(path) ?? path),
         },
         readSource,
         count,
@@ -476,7 +513,9 @@ async function stageDialogue(
     } else {
       await isolate(raw, [clip], samples, placement);
     }
-    const profileKey = neural ? digest([key, (await fingerprintSourceFile(raw, signal)).sha256]) : key;
+    const profileKey = neural
+      ? digest([key, (await fingerprintSourceFile(raw, signal)).sha256])
+      : key;
     const rawProfile = await profileDialogue(raw, profileKey, signal);
     const gainAt = authoredGain(clip, windows);
     const rawActivity = detectDialogue(rawProfile, pre, length, () => 1);
@@ -623,11 +662,27 @@ export async function renderProfessionalPremaster(
 ) {
   const windows = planAudioSamples(options);
   const { dialogue, music, warnings } = await stageDialogue(
-    options, mix, readSource, folder, base, windows, control,
+    options,
+    mix,
+    readSource,
+    folder,
+    base,
+    windows,
+    control,
   );
   const path = join(folder, 'wet.wav');
-  await renderAudioGraph(path, join(folder, 'wet.ffscript'), options, readSource,
-    base, { dialogue, music }, rate, channels, windows, control);
+  await renderAudioGraph(
+    path,
+    join(folder, 'wet.ffscript'),
+    options,
+    readSource,
+    base,
+    { dialogue, music },
+    rate,
+    channels,
+    windows,
+    control,
+  );
   return { path, warnings };
 }
 
@@ -670,7 +725,7 @@ export async function prepareProfessionalMix(
         channels,
         windows,
       ),
-    options.audioClips?.find(clip => clip.deliveryMaster)?.deliveryMaster,
+    options.audioClips?.find((clip) => clip.deliveryMaster)?.deliveryMaster,
   );
   const automation = {
     dialogue: Object.fromEntries(

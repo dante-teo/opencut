@@ -107,18 +107,43 @@ export async function prepareTimelineAudio(
     );
   analysis?.update(outputFrameCount);
   stage = 'audio source snapshot';
-  const delivery = options.audioComparison === 'before' ? undefined : music.options.audioClips?.find(clip => clip.deliveryMaster)?.deliveryMaster;
+  const delivery =
+    options.audioComparison === 'before'
+      ? undefined
+      : music.options.audioClips?.find((clip) => clip.deliveryMaster)
+          ?.deliveryMaster;
   if (scratch && delivery) {
     const base = audioSampleAtFrame(frameCount, frameRate);
     const folder = await scratch();
-    const premaster = await renderRoomScope(music.options, inputs.readSource, base, 0, base, { signal: options.signal, scratch }, snapshot);
+    const premaster = await renderRoomScope(
+      music.options,
+      inputs.readSource,
+      base,
+      0,
+      base,
+      { signal: options.signal, scratch },
+      snapshot,
+    );
     stage = 'audio mastering';
     const mastering = progress('audio-mastering');
     mastering.start();
-    const selected = await deliverMasterRange(premaster, folder, delivery, options, { base, from, to: from + samples }, []);
+    const selected = await deliverMasterRange(
+      premaster,
+      folder,
+      delivery,
+      options,
+      { base, from, to: from + samples },
+      [],
+    );
     mastering.update(outputFrameCount);
     warnings.push(...selected.report.warnings);
-    return { musicLoudness: music.musicLoudness, mastered: { path: selected.path, report: { ...selected.report, automation: { dialogue: {}, music: [] } } } };
+    return {
+      musicLoudness: music.musicLoudness,
+      mastered: {
+        path: selected.path,
+        report: { ...selected.report, automation: { dialogue: {}, music: [] } },
+      },
+    };
   }
   await buildAudioGraph(
     music.options,
@@ -131,7 +156,11 @@ export async function prepareTimelineAudio(
       to: options.range ? audioSampleAtFrame(endFrame, frameRate) : samples,
     },
     undefined,
-    { signal: options.signal, planningOnly: !scratch, ...(scratch && { scratch }) },
+    {
+      signal: options.signal,
+      planningOnly: !scratch,
+      ...(scratch && { scratch }),
+    },
   );
   return { musicLoudness: music.musicLoudness };
 }

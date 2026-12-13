@@ -74,12 +74,20 @@ async function verifyAudio(
   request: unknown,
   signal: AbortSignal,
 ) {
-  const capabilities = await runAudioOperation('capabilities', { factoryCandidate });
-  if (capabilities.status !== 'complete' || capabilities.candidateSha256 !== factoryCandidate.candidateSha256) {
+  const capabilities = await runAudioOperation('capabilities', {
+    factoryCandidate,
+  });
+  if (
+    capabilities.status !== 'complete' ||
+    capabilities.candidateSha256 !== factoryCandidate.candidateSha256
+  ) {
     throw new Error('Hold for the current factory identity.');
   }
   const report = await runAudioOperation('verify', {
-    definition: 'edit.video.ts', factoryCandidate, request, signal,
+    definition: 'edit.video.ts',
+    factoryCandidate,
+    request,
+    signal,
   });
   if (report.status !== 'complete' || report.verified !== true) {
     throw new Error(JSON.stringify(report.diagnostics));

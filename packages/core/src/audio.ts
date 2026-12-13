@@ -1,57 +1,103 @@
-import { keyframeProgress, timeDifferenceNumerator, validatePitchCurves } from '@opencut/shared';
+import {
+  keyframeProgress,
+  timeDifferenceNumerator,
+  validatePitchCurves,
+} from '@opencut/shared';
 import { z } from 'zod';
 import { compareTimes, compareValidatedTimes, timeSchema } from './time.js';
 import type { RationalTime } from './time.js';
 
 const enabled = z.boolean().optional();
-const effectId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/).optional();
+const effectId = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/)
+  .optional();
 const unit = z.number().finite().min(0).max(1);
 export const declipSettings = z.strictObject({
   sensitivity: unit.optional(),
   maxRepairMs: z.number().finite().min(0.1).max(10).optional(),
   thresholdDbfs: z.number().finite().min(-24).max(0).optional(),
 });
-export const roomEchoSettings = z.strictObject({
+export const roomEchoSettings = z
+  .strictObject({
+    strength: unit.optional(),
+    minDelayMs: z.number().finite().min(10).max(1000).optional(),
+    maxDelayMs: z.number().finite().min(10).max(1000).optional(),
+  })
+  .refine(
+    (settings) => (settings.minDelayMs ?? 30) < (settings.maxDelayMs ?? 500),
+    {
+      path: ['maxDelayMs'],
+      message: 'Maximum delay must exceed minimum delay.',
+    },
+  );
+export const roomDiffuseSettings = z.strictObject({
   strength: unit.optional(),
-  minDelayMs: z.number().finite().min(10).max(1000).optional(),
-  maxDelayMs: z.number().finite().min(10).max(1000).optional(),
-}).refine((settings) => (settings.minDelayMs ?? 30) < (settings.maxDelayMs ?? 500), {
-  path: ['maxDelayMs'], message: 'Maximum delay must exceed minimum delay.',
 });
-export const roomDiffuseSettings = z.strictObject({ strength: unit.optional() });
 export const denoiseSettings = z.strictObject({
   backend: z.literal('deepfilternet'),
   model: z.enum(['builtin', 'local']).optional(),
   strength: unit.optional(),
 });
 export const eqBandSchema = z.strictObject({
-  type: z.literal('eq'), id: effectId, enabled,
+  type: z.literal('eq'),
+  id: effectId,
+  enabled,
   frequency: z.number().finite().min(20).max(20000),
   db: z.number().finite().min(-18).max(18),
   q: z.number().finite().min(0.1).max(30).optional(),
   shape: z.enum(['bell', 'low-shelf', 'high-shelf']).optional(),
 });
-export const toneSettings = z.strictObject({ bands: z.array(eqBandSchema).min(1).max(12) });
+export const toneSettings = z.strictObject({
+  bands: z.array(eqBandSchema).min(1).max(12),
+});
 export const levelSettings = z.strictObject({
   targetLufs: z.number().finite().min(-40).max(-12).optional(),
   maxGainDb: z.number().finite().min(0).max(12).optional(),
-  automation: z.array(z.strictObject({ sample: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), db: z.number().finite().min(-12).max(12) })).min(1).max(128).refine(
-    (keys) => keys.every((key, i) => !i || key.sample > keys[i - 1]!.sample),
-    'Level key samples must increase strictly.',
-  ).optional(),
+  automation: z
+    .array(
+      z.strictObject({
+        sample: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+        db: z.number().finite().min(-12).max(12),
+      }),
+    )
+    .min(1)
+    .max(128)
+    .refine(
+      (keys) => keys.every((key, i) => !i || key.sample > keys[i - 1]!.sample),
+      'Level key samples must increase strictly.',
+    )
+    .optional(),
 });
 const pitchTimeSchema = z.union([
-  z.strictObject({ sample: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER) }),
-  z.strictObject({ seconds: z.number().finite().nonnegative().refine(value => Number.isSafeInteger(Math.round(value * 48000)), 'Time exceeds the processing clock.') }),
+  z.strictObject({
+    sample: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  }),
+  z.strictObject({
+    seconds: z
+      .number()
+      .finite()
+      .nonnegative()
+      .refine(
+        (value) => Number.isSafeInteger(Math.round(value * 48000)),
+        'Time exceeds the processing clock.',
+      ),
+  }),
 ]);
 export const pitchPointSchema = z.strictObject({
-  id: z.string().min(1).max(128).regex(/\S/), enabled: z.boolean().optional(),
-  at: pitchTimeSchema, value: z.number().finite(),
+  id: z.string().min(1).max(128).regex(/\S/),
+  enabled: z.boolean().optional(),
+  at: pitchTimeSchema,
+  value: z.number().finite(),
 });
 export const pitchCurveSchema = z.strictObject({
-  id: z.string().min(1).max(128).regex(/\S/), enabled: z.boolean().optional(),
-  anchor: z.enum(['source', 'timeline']), start: pitchTimeSchema, end: pitchTimeSchema,
-  unit: z.enum(['midi', 'cents']), interpolation: z.enum(['hold', 'linear']),
+  id: z.string().min(1).max(128).regex(/\S/),
+  enabled: z.boolean().optional(),
+  anchor: z.enum(['source', 'timeline']),
+  start: pitchTimeSchema,
+  end: pitchTimeSchema,
+  unit: z.enum(['midi', 'cents']),
+  interpolation: z.enum(['hold', 'linear']),
   rampMs: z.number().finite().min(0).max(250).optional(),
   points: z.array(pitchPointSchema).max(4096),
 });
@@ -59,8 +105,22 @@ const pitchFields = z.strictObject({
   curves: z.array(pitchCurveSchema).max(256).optional(),
   target: z.discriminatedUnion('mode', [
     z.strictObject({ mode: z.literal('curves') }),
-    z.strictObject({ mode: z.literal('notes'), notes: z.array(z.number().int().min(0).max(127)).min(1).max(128).refine(notes => new Set(notes).size === notes.length, 'Duplicate MIDI note.') }),
-    z.strictObject({ mode: z.literal('scale'), root: z.number().int().min(0).max(11), scale: z.enum(['major', 'minor', 'chromatic']) }),
+    z.strictObject({
+      mode: z.literal('notes'),
+      notes: z
+        .array(z.number().int().min(0).max(127))
+        .min(1)
+        .max(128)
+        .refine(
+          (notes) => new Set(notes).size === notes.length,
+          'Duplicate MIDI note.',
+        ),
+    }),
+    z.strictObject({
+      mode: z.literal('scale'),
+      root: z.number().int().min(0).max(11),
+      scale: z.enum(['major', 'minor', 'chromatic']),
+    }),
   ]),
   tuningHz: z.number().finite().min(400).max(480).optional(),
   strength: unit.optional(),
@@ -68,26 +128,77 @@ const pitchFields = z.strictObject({
   preserveFormants: z.boolean().optional(),
   maxShiftCents: z.number().finite().min(1).max(600).optional(),
 });
-function checkPitchSettings(settings: z.infer<typeof pitchFields>, ctx: z.RefinementCtx) {
+function checkPitchSettings(
+  settings: z.infer<typeof pitchFields>,
+  ctx: z.RefinementCtx,
+) {
   if ((settings.target.mode === 'curves') !== (settings.curves !== undefined)) {
-    ctx.addIssue({ code: 'custom', path: ['curves'], message: 'TARGET_CONFLICT: Supply curves exactly when target.mode is curves.' });
+    ctx.addIssue({
+      code: 'custom',
+      path: ['curves'],
+      message:
+        'TARGET_CONFLICT: Supply curves exactly when target.mode is curves.',
+    });
   }
-  if (settings.curves) validatePitchCurves(settings.curves, (code, path, message) => {
-    ctx.addIssue({ code: 'custom', path, message: `${code}: ${message}` });
-  });
+  if (settings.curves)
+    validatePitchCurves(settings.curves, (code, path, message) => {
+      ctx.addIssue({ code: 'custom', path, message: `${code}: ${message}` });
+    });
 }
 export const pitchSettings = pitchFields.superRefine(checkPitchSettings);
 export const audioEffectSchema = z.discriminatedUnion('type', [
-  z.strictObject({ type: z.literal('pitch'), id: effectId, enabled, ...pitchFields.shape }).superRefine(checkPitchSettings),
-  z.strictObject({ type: z.literal('tone'), id: effectId, enabled, ...toneSettings.shape }),
-  z.strictObject({ type: z.literal('level'), id: effectId, enabled, ...levelSettings.shape }),
-  z.strictObject({ type: z.literal('declip'), id: effectId, enabled, ...declipSettings.shape }),
-  z.strictObject({ type: z.literal('denoise'), id: effectId, enabled, ...denoiseSettings.shape }),
-  z.strictObject({ type: z.literal('echo-reduction'), id: effectId, enabled, ...roomEchoSettings.shape }).refine(
-    (settings) => (settings.minDelayMs ?? 30) < (settings.maxDelayMs ?? 500),
-    { path: ['maxDelayMs'], message: 'Maximum delay must exceed minimum delay.' },
-  ),
-  z.strictObject({ type: z.literal('dereverb'), id: effectId, enabled, ...roomDiffuseSettings.shape }),
+  z
+    .strictObject({
+      type: z.literal('pitch'),
+      id: effectId,
+      enabled,
+      ...pitchFields.shape,
+    })
+    .superRefine(checkPitchSettings),
+  z.strictObject({
+    type: z.literal('tone'),
+    id: effectId,
+    enabled,
+    ...toneSettings.shape,
+  }),
+  z.strictObject({
+    type: z.literal('level'),
+    id: effectId,
+    enabled,
+    ...levelSettings.shape,
+  }),
+  z.strictObject({
+    type: z.literal('declip'),
+    id: effectId,
+    enabled,
+    ...declipSettings.shape,
+  }),
+  z.strictObject({
+    type: z.literal('denoise'),
+    id: effectId,
+    enabled,
+    ...denoiseSettings.shape,
+  }),
+  z
+    .strictObject({
+      type: z.literal('echo-reduction'),
+      id: effectId,
+      enabled,
+      ...roomEchoSettings.shape,
+    })
+    .refine(
+      (settings) => (settings.minDelayMs ?? 30) < (settings.maxDelayMs ?? 500),
+      {
+        path: ['maxDelayMs'],
+        message: 'Maximum delay must exceed minimum delay.',
+      },
+    ),
+  z.strictObject({
+    type: z.literal('dereverb'),
+    id: effectId,
+    enabled,
+    ...roomDiffuseSettings.shape,
+  }),
   eqBandSchema,
   z.strictObject({
     type: z.literal('compressor'),

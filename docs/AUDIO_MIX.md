@@ -6,12 +6,12 @@ Run `opencut audio capabilities --json` without a project. Run `opencut audio in
 
 The foundation supports `capabilities`, `inspect` and `revise`. Discovery reads executable versions, hashes local files, queries the FFmpeg filter list and reads installed Python package metadata. It does not install software, download checkpoints or load checkpoint code. It can take time proportional to the size of local binaries and checkpoints. A null license means the license has not been established. An available executable does not establish model quality or domain support.
 
-| Resource | Discovery evidence | Limits |
-| --- | --- | --- |
-| FFmpeg and FFprobe | Executable digest and version, FFmpeg audio filter inventory | Local executables only |
-| DeepFilterNet | Absolute `OPENCUT_DEEPFILTER`, embedded executable digest and optional `OPENCUT_DEEPFILTER_MODEL` digest | Existing adapter uses 48 kHz signed 16-bit WAV. Stereo and inference require qualification. |
-| HTDemucs | `OPENCUT_AUDIO_PYTHON` package metadata and cached checkpoint under `TORCH_HOME` | 600 seconds. Domain and inference remain unverified. |
-| Bandit v2 | ELUATE metadata and pinned multilingual checkpoint digest | 600 seconds. Model license CC-BY-SA-4.0. |
+| Resource           | Discovery evidence                                                                                       | Limits                                                                                      |
+| ------------------ | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| FFmpeg and FFprobe | Executable digest and version, FFmpeg audio filter inventory                                             | Local executables only                                                                      |
+| DeepFilterNet      | Absolute `OPENCUT_DEEPFILTER`, embedded executable digest and optional `OPENCUT_DEEPFILTER_MODEL` digest | Existing adapter uses 48 kHz signed 16-bit WAV. Stereo and inference require qualification. |
+| HTDemucs           | `OPENCUT_AUDIO_PYTHON` package metadata and cached checkpoint under `TORCH_HOME`                         | 600 seconds. Domain and inference remain unverified.                                        |
+| Bandit v2          | ELUATE metadata and pinned multilingual checkpoint digest                                                | 600 seconds. Model license CC-BY-SA-4.0.                                                    |
 
 `available` means the reported probe succeeded. `unavailable` means a resource was missing or inaccessible. `incompatible` means the observed identity or version failed a check. `unverified` means more evidence is needed. The `denoise` stage uses the local DeepFilterNet speech model.
 
@@ -70,14 +70,14 @@ Append one final stage to the complete `audioProcessing.stages` list in the defi
 
 The top-level `proposal` is a complete revision request for `audio revise`. To edit a definition directly, use `master.proposal` as the final stage’s settings to pin `resolved.gainDb`, `resolved.limiterCeilingDbtp` and `resolved.premasterSha256`. Review the outcome before applying either form. A changed premaster fails with `STALE_INPUT`. Omit `resolved` to solve again. Disable the stage with `enabled: false` to restore implicit delivery. Competing explicit delivery or multiple masters produce `DUPLICATE_MASTER`.
 
-| Setting | Range | Default |
-| --- | --- | --- |
-| integratedLufs | −40 to −8 LUFS | required |
-| truePeakDbtp | −8 to −0.1 dBTP | required |
-| toleranceLu | 0.1–2 LU | 0.5 |
-| maxGainDb | 0–24 dB absolute adjustment | 12 |
-| maxReductionDb | 0–12 dB linked limiting | 3 |
-| maxLraLossLu | 0–10 LU allowable range loss | 2 |
+| Setting        | Range                        | Default  |
+| -------------- | ---------------------------- | -------- |
+| integratedLufs | −40 to −8 LUFS               | required |
+| truePeakDbtp   | −8 to −0.1 dBTP              | required |
+| toleranceLu    | 0.1–2 LU                     | 0.5      |
+| maxGainDb      | 0–24 dB absolute adjustment  | 12       |
+| maxReductionDb | 0–12 dB linked limiting      | 3        |
+| maxLraLossLu   | 0–10 LU allowable range loss | 2        |
 
 With `professionalMix` enabled and its `delivery` omitted, `audio master`, full-mix inspection of an enabled master and mastered WAV rendering use the same professional dialogue processing and music automation as export. The final master replaces implicit preset delivery. Explicit professional delivery conflicts with an enabled master. Professional PCM operations without an active master remain unsupported. WAV rendering and inspection use 48 kHz stereo and 192 kbps AAC verification. Pin settings for that format when using those operations, since a different rate or layout can change the premaster identity.
 
@@ -149,7 +149,25 @@ Use `midi` for absolute fractional notes from 0 through 127 or `cents` for offse
 Inspect the current revision with `opencut audio inspect lesson.video.ts --json`. Supply its digest to `audio revise` with a new output path and a request such as the following, replacing `REVISION_ID` with the digest.
 
 ```json
-{"version":1,"expectedRevisionId":"REVISION_ID","stageId":"lead-pitch","curveEdits":[{"action":"replace","curveId":"phrase","pointId":"release","value":{"id":"release","at":{"seconds":1.8},"value":25}},{"action":"enable","curveId":"phrase","pointId":"onset","value":false}]}
+{
+  "version": 1,
+  "expectedRevisionId": "REVISION_ID",
+  "stageId": "lead-pitch",
+  "curveEdits": [
+    {
+      "action": "replace",
+      "curveId": "phrase",
+      "pointId": "release",
+      "value": { "id": "release", "at": { "seconds": 1.8 }, "value": 25 }
+    },
+    {
+      "action": "enable",
+      "curveId": "phrase",
+      "pointId": "onset",
+      "value": false
+    }
+  ]
+}
 ```
 
 Omit `pointId` to edit a whole curve. `add` and `replace` require complete values with matching IDs. `enable` takes a boolean and `remove` takes no value. Point edits are inserted in clock order. The batch operates on a private copy and the resulting stage list is validated before revision. Keep the original revision for dry comparison. Render reports include resolved timeline coordinates, active intersections and the tracked synthesis controls. Verify source offsets on trimmed material before relying on source-anchored output.

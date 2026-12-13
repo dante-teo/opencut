@@ -1,7 +1,17 @@
 // The supervisor owns all media I/O. The worker receives and returns only interleaved float PCM.
 export const stemModels = {
-  'bandit-v2': { domain: 'speech', version: '0.0.3', modelId: 'zenodo:12701995/multi', sha256: 'abcfccf65446752a057f4a302c941479a54b7560ebf8d7bca039d2ea98e64cfc' },
-  htdemucs: { domain: 'singing', version: '4.0.1', modelId: '955717e8', sha256: '8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4' },
+  'bandit-v2': {
+    domain: 'speech',
+    version: '0.0.3',
+    modelId: 'zenodo:12701995/multi',
+    sha256: 'abcfccf65446752a057f4a302c941479a54b7560ebf8d7bca039d2ea98e64cfc',
+  },
+  htdemucs: {
+    domain: 'singing',
+    version: '4.0.1',
+    modelId: '955717e8',
+    sha256: '8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4',
+  },
 } as const;
 export type StemBackend = keyof typeof stemModels;
 

@@ -72,11 +72,20 @@ export async function withRenderSources<T>(
       },
     };
     for (const clip of plan.audioClips) {
-      const { stemRoute } = clip as NonNullable<VideoTimelineOptions['audioClips']>[number];
+      const { stemRoute } = clip as NonNullable<
+        VideoTimelineOptions['audioClips']
+      >[number];
       if (!stemRoute) continue;
-      for (const file of [clip.path, stemRoute.manifest, ...stemRoute.inputs.map((input) => input.path)]) {
+      for (const file of [
+        clip.path,
+        stemRoute.manifest,
+        ...stemRoute.inputs.map((input) => input.path),
+      ]) {
         const identity = plan.boundSourceIdentity(file);
-        if (!identity) throw new MediaError(`MISSING_ASSET: Missing compiled input '${file}'.`);
+        if (!identity)
+          throw new MediaError(
+            `MISSING_ASSET: Missing compiled input '${file}'.`,
+          );
         assertSourceIdentity(file, identity, 'stem render');
       }
     }

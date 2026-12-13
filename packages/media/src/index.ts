@@ -1,15 +1,40 @@
 /// <reference types="node" preserve="true" />
 export * from './reactive-audio.js';
 export { audioReuseDependencies } from './timeline-audio.js';
-export { audioSampleAtFrame, planAudioSamples, renderRoomScope, detectClipDamage, readIsolatedClip } from './audio-graph.js';
-export { processClipping, cropClipping, resolveDeclip, declipVersion, type DeclipReport, type DeclipSettings } from './declip.js';
+export {
+  audioSampleAtFrame,
+  planAudioSamples,
+  renderRoomScope,
+  detectClipDamage,
+  readIsolatedClip,
+} from './audio-graph.js';
+export {
+  processClipping,
+  cropClipping,
+  resolveDeclip,
+  declipVersion,
+  type DeclipReport,
+  type DeclipSettings,
+} from './declip.js';
 export { inspectRoom, roomVersion } from './room-restoration.js';
-export { measureEnhancement, enhancementLevelKeys } from './enhancement-analysis.js';
+export {
+  measureEnhancement,
+  enhancementLevelKeys,
+} from './enhancement-analysis.js';
 export * from './vocal-pitch.js';
-export type { RoomReport, RoomControl, RoomEffect } from './room-restoration.js';
+export type {
+  RoomReport,
+  RoomControl,
+  RoomEffect,
+} from './room-restoration.js';
 export type { DenoiseReport } from './denoise.js';
 export { discoverAudioBackends } from './audio-discovery.js';
-export { possibleStemIds, separateStems, verifyStemManifest, type StemManifest } from './stem-assets.js';
+export {
+  possibleStemIds,
+  separateStems,
+  verifyStemManifest,
+  type StemManifest,
+} from './stem-assets.js';
 export { stemModels, type StemBackend } from './stem-worker.js';
 export type { AudioCapability } from './audio-discovery.js';
 export * from './graphic-exposure.js';
@@ -76,7 +101,11 @@ export {
 } from './export-verification.js';
 export type { AudioPacketComparison } from './export-verification.js';
 export { scanPicture } from './picture-scan.js';
-export { verifyDecodedAudio, decodeQualityAsset, decodeComparisonReference } from './export-audio-checks.js';
+export {
+  verifyDecodedAudio,
+  decodeQualityAsset,
+  decodeComparisonReference,
+} from './export-audio-checks.js';
 export { comparisonCopy, comparisonSpectrum } from './comparison-spectrum.js';
 export type { DecodedAudioCheck } from './export-audio-checks.js';
 export * from './review-audio.js';
@@ -100,7 +129,10 @@ export {
 export * from './host-resources.js';
 
 export type { AudioMixReport, LoudnessMeasurement } from './audio-mastering.js';
-export { renderDeliveryMaster, meterEngineeringPcm } from './audio-mastering.js';
+export {
+  renderDeliveryMaster,
+  meterEngineeringPcm,
+} from './audio-mastering.js';
 export { compareQualitySignal } from './quality-signal.js';
 export type { MasterTarget, MasterReading } from './master-control.js';
 export type { AudioMixCache } from './professional-mix.js';

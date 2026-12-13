@@ -25,9 +25,10 @@ export async function runTimelineEdit(
   if (!edit || (!graphic && Boolean(output) === Boolean(dryRun)))
     throw new UsageError(commandUsage(command));
   await withCommandCancellation(async (signal) => {
-    const input = !graphic && edit.trimStart().startsWith('{')
-      ? JSON.parse(edit) as unknown
-      : await readJsonArgument('edit', edit, signal);
+    const input =
+      !graphic && edit.trimStart().startsWith('{')
+        ? (JSON.parse(edit) as unknown)
+        : await readJsonArgument('edit', edit, signal);
     if (!graphic) {
       const audio = audioPatchSchema.safeParse(input);
       if (audio.success) {
@@ -35,7 +36,12 @@ export async function runTimelineEdit(
         const result = await runAudioOperation('revise', {
           definition: file,
           params: await readParams(values.params, signal),
-          request: { version: 1, expectedRevisionId, stages, dryRun: Boolean(dryRun) },
+          request: {
+            version: 1,
+            expectedRevisionId,
+            stages,
+            dryRun: Boolean(dryRun),
+          },
           output,
           signal,
         });

@@ -151,7 +151,13 @@ async function decodeWindow(
   return new Float32Array(pcm.buffer, pcm.byteOffset, pcm.length / 4);
 }
 
-export async function decodeComparisonReference(path: string, start: number, end: number | undefined, maxBytes: number, signal: AbortSignal) {
+export async function decodeComparisonReference(
+  path: string,
+  start: number,
+  end: number | undefined,
+  maxBytes: number,
+  signal: AbortSignal,
+) {
   const identity = sourceIdentity(path);
   const check = () => {
     checkRenderSignal(signal);
@@ -159,20 +165,53 @@ export async function decodeComparisonReference(path: string, start: number, end
   };
   const media = await probeRecipeMedia(path, signal).finally(check);
   const audio = media.audio;
-  if (!audio || media.formatName !== 'wav' || !audio.codec?.startsWith('pcm_') || audio.durationSeconds == null) throw new MediaError('UNSUPPORTED: Reference requires a local PCM WAV with known duration.');
+  if (
+    !audio ||
+    media.formatName !== 'wav' ||
+    !audio.codec?.startsWith('pcm_') ||
+    audio.durationSeconds == null
+  )
+    throw new MediaError(
+      'UNSUPPORTED: Reference requires a local PCM WAV with known duration.',
+    );
   const count = Math.round(audio.durationSeconds * 48000);
   const stop = end ?? count;
-  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(stop) || start < 0 || start >= stop || stop > count) throw new MediaError('INVALID_REQUEST: Reference range falls outside the recording.');
-  if (count * 8 > Math.min(maxBytes, maxPcmBytes)) throw new MediaError('BUDGET: Reference exceeds decoded memory allowance.');
-  const { pcm } = await decodeQualityAsset(path, count, false, signal).finally(check);
-  return { pcm: pcm.subarray(start * 2, stop * 2), startSample: start, endSample: stop, totalSamples: count };
+  if (
+    !Number.isSafeInteger(start) ||
+    !Number.isSafeInteger(stop) ||
+    start < 0 ||
+    start >= stop ||
+    stop > count
+  )
+    throw new MediaError(
+      'INVALID_REQUEST: Reference range falls outside the recording.',
+    );
+  if (count * 8 > Math.min(maxBytes, maxPcmBytes))
+    throw new MediaError('BUDGET: Reference exceeds decoded memory allowance.');
+  const { pcm } = await decodeQualityAsset(path, count, false, signal).finally(
+    check,
+  );
+  return {
+    pcm: pcm.subarray(start * 2, stop * 2),
+    startSample: start,
+    endSample: stop,
+    totalSamples: count,
+  };
 }
 
 // Quality assets are standalone renders of the exact requested half-open scope.
 // Decode the entire stream without timestamp compensation, padding or resampling.
-export async function decodeQualityAsset(path: string, count: number, delivery: boolean, signal: AbortSignal) {
+export async function decodeQualityAsset(
+  path: string,
+  count: number,
+  delivery: boolean,
+  signal: AbortSignal,
+) {
   const bytes = count * 8;
-  if (!Number.isSafeInteger(count) || count <= 0 || bytes > maxPcmBytes) throw new MediaError('BUDGET: Quality requires a positive scope of at most 64 MiB per decoded stream.');
+  if (!Number.isSafeInteger(count) || count <= 0 || bytes > maxPcmBytes)
+    throw new MediaError(
+      'BUDGET: Quality requires a positive scope of at most 64 MiB per decoded stream.',
+    );
   const identity = sourceIdentity(path);
   const check = () => {
     checkRenderSignal(signal);
@@ -180,25 +219,88 @@ export async function decodeQualityAsset(path: string, count: number, delivery: 
   };
   const media = await probeRecipeMedia(path, signal).finally(check);
   const { audio, video } = media;
-  if (!audio || media.streams.filter(s => s.type === 'audio').length !== 1 || media.streams.filter(s => s.type === 'video').length > 1) throw new MediaError('CORRUPT_OUTPUT: Expected exactly one unambiguous audio stream.');
-  if (audio.channels !== 2 || audio.sampleRate !== 48000 || (audio.channelLayout && audio.channelLayout !== 'stereo' && audio.channelLayout !== 'unknown')) throw new MediaError('LAYOUT_MISMATCH: Expected stereo at 48000 Hz.');
-  if (!delivery && (!audio.codec?.startsWith('pcm_') || video || media.formatName !== 'wav')) throw new MediaError('CORRUPT_OUTPUT: Expected an uncompressed PCM WAV.');
-  const start = audio.startTimeSeconds ?? (media.formatName === 'wav' ? 0 : null);
-  if (start === null || Math.round(start * 48000) !== 0) throw new MediaError('MISALIGNED: Audio must start at scope origin.');
-  if (audio.durationSeconds === null || Math.round(audio.durationSeconds * 48000) !== count) throw new MediaError('PARTIAL_OUTPUT: Declared audio duration differs from the requested sample count.');
-  const pictureSyncSamples = video?.startTimeSeconds == null ? null : Math.round((start - video.startTimeSeconds) * 48000);
-  if (video && (pictureSyncSamples !== 0 || video.durationSeconds === null || Math.round(video.durationSeconds * 48000) !== count)) throw new MediaError('SYNC_ERROR: Picture and audio presentation bounds must match the requested range.');
+  if (
+    !audio ||
+    media.streams.filter((s) => s.type === 'audio').length !== 1 ||
+    media.streams.filter((s) => s.type === 'video').length > 1
+  )
+    throw new MediaError(
+      'CORRUPT_OUTPUT: Expected exactly one unambiguous audio stream.',
+    );
+  if (
+    audio.channels !== 2 ||
+    audio.sampleRate !== 48000 ||
+    (audio.channelLayout &&
+      audio.channelLayout !== 'stereo' &&
+      audio.channelLayout !== 'unknown')
+  )
+    throw new MediaError('LAYOUT_MISMATCH: Expected stereo at 48000 Hz.');
+  if (
+    !delivery &&
+    (!audio.codec?.startsWith('pcm_') || video || media.formatName !== 'wav')
+  )
+    throw new MediaError('CORRUPT_OUTPUT: Expected an uncompressed PCM WAV.');
+  const start =
+    audio.startTimeSeconds ?? (media.formatName === 'wav' ? 0 : null);
+  if (start === null || Math.round(start * 48000) !== 0)
+    throw new MediaError('MISALIGNED: Audio must start at scope origin.');
+  if (
+    audio.durationSeconds === null ||
+    Math.round(audio.durationSeconds * 48000) !== count
+  )
+    throw new MediaError(
+      'PARTIAL_OUTPUT: Declared audio duration differs from the requested sample count.',
+    );
+  const pictureSyncSamples =
+    video?.startTimeSeconds == null
+      ? null
+      : Math.round((start - video.startTimeSeconds) * 48000);
+  if (
+    video &&
+    (pictureSyncSamples !== 0 ||
+      video.durationSeconds === null ||
+      Math.round(video.durationSeconds * 48000) !== count)
+  )
+    throw new MediaError(
+      'SYNC_ERROR: Picture and audio presentation bounds must match the requested range.',
+    );
   const padding = delivery && audio.codec === 'aac' ? 1023 : 0;
-  const raw = await runMediaTool('ffmpeg', [
-    ...quietFfmpeg, '-xerror', '-copyts', ...recipeInputArguments(), '-i', path,
-    '-map', '0:' + audio.index, '-c:a', 'pcm_f32le', '-f', 'f32le', 'pipe:1',
-  ], Math.max(bytes + padding * 8, 1024 * 1024), undefined, { signal, stage: 'quality decode' }).finally(check);
-  if (raw.length % 8 || raw.length < bytes || raw.length > bytes + padding * 8) throw new MediaError('PARTIAL_OUTPUT: Actual decoded length differs from the requested range.');
+  const raw = await runMediaTool(
+    'ffmpeg',
+    [
+      ...quietFfmpeg,
+      '-xerror',
+      '-copyts',
+      ...recipeInputArguments(),
+      '-i',
+      path,
+      '-map',
+      '0:' + audio.index,
+      '-c:a',
+      'pcm_f32le',
+      '-f',
+      'f32le',
+      'pipe:1',
+    ],
+    Math.max(bytes + padding * 8, 1024 * 1024),
+    undefined,
+    { signal, stage: 'quality decode' },
+  ).finally(check);
+  if (raw.length % 8 || raw.length < bytes || raw.length > bytes + padding * 8)
+    throw new MediaError(
+      'PARTIAL_OUTPUT: Actual decoded length differs from the requested range.',
+    );
   // AAC decoders may return the unused suffix of the final 1024-sample access unit.
   // Only discard that suffix after verifying the exact presentation duration above.
   const pcm = new Float32Array(raw.buffer, raw.byteOffset, count * 2);
-  if (!pcm.every(Number.isFinite)) throw new MediaError('CORRUPT_OUTPUT: Non-finite audio samples.');
-  return { pcm, pictureSyncSamples, hasPicture: Boolean(video), trailingPaddingSamples: raw.length / 8 - count };
+  if (!pcm.every(Number.isFinite))
+    throw new MediaError('CORRUPT_OUTPUT: Non-finite audio samples.');
+  return {
+    pcm,
+    pictureSyncSamples,
+    hasPicture: Boolean(video),
+    trailingPaddingSamples: raw.length / 8 - count,
+  };
 }
 
 function measureChannelPeaks(samples: Float32Array, channels: number) {

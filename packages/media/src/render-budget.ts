@@ -38,10 +38,22 @@ export async function withRenderBudget<T>(
     const remaining = parent.remainingBytes;
     limits = {
       ...limits,
-      signal: limits.signal ? AbortSignal.any([parent.signal, limits.signal]) : parent.signal,
+      signal: limits.signal
+        ? AbortSignal.any([parent.signal, limits.signal])
+        : parent.signal,
       maxNativeBytes: Math.min(parent.maxNativeBytes, limits.maxNativeBytes),
-      ...(remaining !== undefined && { maxTemporaryBytes: Math.min(remaining, limits.maxTemporaryBytes ?? remaining) }),
-      ...(parent.maxThreads !== undefined && { maxThreads: Math.min(parent.maxThreads, limits.maxThreads ?? parent.maxThreads) }),
+      ...(remaining !== undefined && {
+        maxTemporaryBytes: Math.min(
+          remaining,
+          limits.maxTemporaryBytes ?? remaining,
+        ),
+      }),
+      ...(parent.maxThreads !== undefined && {
+        maxThreads: Math.min(
+          parent.maxThreads,
+          limits.maxThreads ?? parent.maxThreads,
+        ),
+      }),
     };
   }
   limits.signal?.throwIfAborted();
@@ -82,7 +94,11 @@ export async function withRenderBudget<T>(
         return;
       if (!error && measured <= limits.maxNativeBytes) return;
       budget.nativeFailure =
-        error ?? Object.assign(new MediaError('Render exceeded its native memory budget.'), { code: 'ENOMEM' });
+        error ??
+        Object.assign(
+          new MediaError('Render exceeded its native memory budget.'),
+          { code: 'ENOMEM' },
+        );
       // A sampling result applies to the render, including siblings admitted
       // while the sample was in progress.
       for (const { stop } of children.values()) stop(budget.nativeFailure);
@@ -94,7 +110,8 @@ export async function withRenderBudget<T>(
   }, 50);
   const cancel = () => {
     const reason: unknown = limits.signal?.reason;
-    const error = reason instanceof Error ? reason : new Error('Render cancelled.');
+    const error =
+      reason instanceof Error ? reason : new Error('Render cancelled.');
     budget.cancellation = error;
     for (const { stop } of [...children.values()]) stop(error);
   };
@@ -119,7 +136,8 @@ export async function withRenderBudget<T>(
     limits.signal?.removeEventListener('abort', cancel);
     finished = true;
     clearInterval(monitor);
-    if (parent?.signal && budget.writtenBytes) accountRenderBytes(budget.writtenBytes);
+    if (parent?.signal && budget.writtenBytes)
+      accountRenderBytes(budget.writtenBytes);
   }
 }
 
@@ -231,7 +249,8 @@ export function trackRenderProcess(
   if (pid === undefined || !budget) return () => {};
   const child = { stop, group };
   budget.children.set(pid, child);
-  const failure = budget.cancellation ?? budget.diskFailure ?? budget.nativeFailure;
+  const failure =
+    budget.cancellation ?? budget.diskFailure ?? budget.nativeFailure;
   if (failure) stop(failure);
   return () => {
     if (budget.children.get(pid) === child) budget.children.delete(pid);
@@ -240,7 +259,8 @@ export function trackRenderProcess(
 
 export function checkRenderBudget() {
   const budget = storage.getStore();
-  const failure = budget?.cancellation ?? budget?.diskFailure ?? budget?.nativeFailure;
+  const failure =
+    budget?.cancellation ?? budget?.diskFailure ?? budget?.nativeFailure;
   if (failure) throw failure;
 }
 
@@ -253,7 +273,10 @@ export function renderAllocationLimit() {
 export function renderNativeResources() {
   const { parallelism, nativeBudgetBytes } = hostRenderResources();
   return {
-    parallelism: Math.min(parallelism, storage.getStore()?.maxThreads ?? parallelism),
+    parallelism: Math.min(
+      parallelism,
+      storage.getStore()?.maxThreads ?? parallelism,
+    ),
     nativeBudgetBytes: storage.getStore()?.maxNativeBytes ?? nativeBudgetBytes,
   };
 }
@@ -284,15 +307,34 @@ export function renderToolCommand(
   let commandArgs = args;
   if (threads !== undefined && (tool === 'ffmpeg' || tool === 'ffprobe')) {
     checkRenderBudget();
-    const count = String(Math.min(threads, renderNativeResources().parallelism));
+    const count = String(
+      Math.min(threads, renderNativeResources().parallelism),
+    );
     commandArgs = args.map((arg, index) => {
-      if (!/^-(threads(?::[^ ]+)?|filter_threads|filter_complex_threads)$/.test(args[index - 1] ?? '')) return arg;
+      if (
+        !/^-(threads(?::[^ ]+)?|filter_threads|filter_complex_threads)$/.test(
+          args[index - 1] ?? '',
+        )
+      )
+        return arg;
       const requested = Number(arg);
-      return Number.isSafeInteger(requested) && requested > 0 && requested < Number(count) ? arg : count;
+      return Number.isSafeInteger(requested) &&
+        requested > 0 &&
+        requested < Number(count)
+        ? arg
+        : count;
     });
     if (tool === 'ffmpeg') {
-      commandArgs = commandArgs.flatMap(arg => arg === '-i' ? ['-threads', count, arg] : [arg]);
-      commandArgs = ['-filter_threads', count, '-filter_complex_threads', count, ...commandArgs];
+      commandArgs = commandArgs.flatMap((arg) =>
+        arg === '-i' ? ['-threads', count, arg] : [arg],
+      );
+      commandArgs = [
+        '-filter_threads',
+        count,
+        '-filter_complex_threads',
+        count,
+        ...commandArgs,
+      ];
     } else {
       commandArgs = ['-threads', count, ...commandArgs];
     }
