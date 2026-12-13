@@ -76,7 +76,8 @@ export {
 } from './export-verification.js';
 export type { AudioPacketComparison } from './export-verification.js';
 export { scanPicture } from './picture-scan.js';
-export { verifyDecodedAudio } from './export-audio-checks.js';
+export { verifyDecodedAudio, decodeQualityAsset, decodeComparisonReference } from './export-audio-checks.js';
+export { comparisonCopy, comparisonSpectrum } from './comparison-spectrum.js';
 export type { DecodedAudioCheck } from './export-audio-checks.js';
 export * from './review-audio.js';
 export * from './text.js';
@@ -99,7 +100,8 @@ export {
 export * from './host-resources.js';
 
 export type { AudioMixReport, LoudnessMeasurement } from './audio-mastering.js';
-export { renderDeliveryMaster } from './audio-mastering.js';
+export { renderDeliveryMaster, meterEngineeringPcm } from './audio-mastering.js';
+export { compareQualitySignal } from './quality-signal.js';
 export type { MasterTarget, MasterReading } from './master-control.js';
 export type { AudioMixCache } from './professional-mix.js';
 export { renderProfessionalPremaster } from './professional-mix.js';

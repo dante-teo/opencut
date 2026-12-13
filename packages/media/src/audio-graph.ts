@@ -787,7 +787,7 @@ export async function buildAudioGraph(
       voiceTaps.push(`[voiceTap${index}]`);
       directLabel = `[voiceMain${index}]`;
       filters.push(`[a${index}]asplit=2${directLabel}[voiceTap${index}]`);
-    } else if (measuringMix && activeRoute?.role === 'accompaniment' && vocalPlan?.ducking) {
+    } else if (measuringMix && activeRoute?.role === 'accompaniment' && (vocalPlan?.ducking || roomControl.engineeringRoles)) {
       directLabel = `[bedMain${index}]`;
       bedFilters.push({ position: filters.length, index });
       filters.push(`[a${index}]anull${directLabel}`);
@@ -840,12 +840,13 @@ export async function buildAudioGraph(
   let trimFilter = '';
   if (measuringMix && vocalPlan) {
     const control = { ...roomControl, signal: roomSignal };
-    const evidence = voiceTaps.length ? vocalActivity(await measureGraph([
+    const voicePcm = voiceTaps.length ? await measureGraph([
       ...filters.slice(graphStart),
       ...audioLabels.map(label => `${label}anullsink`),
       `anullsrc=r=48000:cl=stereo,atrim=end_sample=${totalSamples},asettb=1/48000,asetpts=N[voiceClock]`,
       mixInputs(['[voiceClock]', ...voiceTaps], 'first') + 'anull[audio]',
-    ]), vocalPlan.ducking) : { activity: [], duckingCurve: [] };
+    ]) : undefined;
+    const evidence = voicePcm ? vocalActivity(voicePcm, vocalPlan.ducking) : { activity: [], duckingCurve: [] };
     for (const tap of voiceTaps) filters.push(`${tap}anullsink`);
     if (bedFilters.length && evidence.duckingCurve.some(point => point.db < 0)) {
       // Use one bounded linear-gain stream, avoiding a filter expression whose
@@ -858,6 +859,24 @@ export async function buildAudioGraph(
       for (const [ordinal, { position, index }] of bedFilters.entries()) {
         filters[position] = (ordinal ? '' : splitter + ';') + `[a${index}][bedGain${index}]amultiply[bedMain${index}]`;
       }
+    }
+    if (roomControl.engineeringRoles && voicePcm && bedFilters.length) {
+      const parts = filters.slice(graphStart);
+      const taps = bedFilters.map(({ position, index }) => {
+        const tap = `[engineeringBed${index}]`;
+        const main = `[bedMain${index}]`;
+        const filter = parts[position - graphStart]!;
+        if (!filter.endsWith(main)) throw new MediaError('Missing accompaniment measurement output.');
+        parts[position - graphStart] = filter.slice(0, -main.length) + `,asplit=2${main}${tap}`;
+        return tap;
+      });
+      const bedPcm = await measureGraph([
+        ...parts,
+        ...audioLabels.map(label => `${label}anullsink`),
+        `anullsrc=r=48000:cl=stereo,atrim=end_sample=${totalSamples},asettb=1/48000,asetpts=N[bedClock]`,
+        mixInputs(['[bedClock]', ...taps], 'first') + 'anull[audio]',
+      ]);
+      roomControl.engineeringRoles(voicePcm, bedPcm);
     }
     const pcm = await measureGraph([...filters.slice(graphStart), mixInputs(audioLabels, 'first') + 'anull[audio]']);
     const stats = measureVocalHeadroom(pcm, vocalPlan.headroomDb, roomSignal);

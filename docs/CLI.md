@@ -23,6 +23,17 @@ including when picture is cached. Use `--json` for machine output and SIGINT
 or SIGTERM to cancel foreground work. Render runs in the CLI with FFmpeg
 subprocesses.
 
+## Verify audio deliveries
+
+The authorized host supplies `OPENCUT_FACTORY_CANDIDATE` as the JSON contents of its current `candidate.json`. Keep this value outside project files and request JSON. Use the same host identity for both commands.
+
+```sh
+opencut audio capabilities --json
+opencut audio verify edit.video.ts --request verify.json --json
+```
+
+Verification is read-only. Omit `--output`. Use the same `--params` as both renders. The [verification request and evidence](AUDIO_MIX.md#audio-verification) identify the revision, scope and two deliveries. An incomplete or failed result exits nonzero. Missing identity requires a hold. A successful check leaves release approval with the operator.
+
 ## Use the bundled agent skill
 
 Run `opencut skills show` to print the bundled `video-editor` skill as Markdown

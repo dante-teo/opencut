@@ -1,5 +1,6 @@
 export * from './keyframes.js';
 export * from './pitch-curves.js';
+export * from './engineering-analysis.js';
 export * from './motion.js';
 export const maxTimelineClips = 128;
 export const maxRenderedSubtitleCues = 512;

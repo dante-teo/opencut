@@ -62,6 +62,34 @@ selects software after a hardware probe failure. Checkpointed renders
 include `outputFingerprint` with the published MP4's byte count and SHA-256.
 See [encoder selection](CLI.md#encoder-selection-and-render-progress).
 
+## Verify audio deliveries
+
+Pass the authorized host's parsed candidate record separately from the [verification request](AUDIO_MIX.md#audio-verification). The SDK accepts the same request JSON as the CLI. Keep the definition and parameters fixed across inspection, rendering and verification.
+
+```ts
+import { runAudioOperation, type AudioOperationOptions } from '@opencut/sdk';
+
+async function verifyAudio(
+  factoryCandidate: NonNullable<AudioOperationOptions['factoryCandidate']>,
+  request: unknown,
+  signal: AbortSignal,
+) {
+  const capabilities = await runAudioOperation('capabilities', { factoryCandidate });
+  if (capabilities.status !== 'complete' || capabilities.candidateSha256 !== factoryCandidate.candidateSha256) {
+    throw new Error('Hold for the current factory identity.');
+  }
+  const report = await runAudioOperation('verify', {
+    definition: 'edit.video.ts', factoryCandidate, request, signal,
+  });
+  if (report.status !== 'complete' || report.verified !== true) {
+    throw new Error(JSON.stringify(report.diagnostics));
+  }
+  return report;
+}
+```
+
+Retain the report with the corresponding host receipt. `releaseApproved` remains false. Cancellation or unavailable evidence cannot establish a passing result.
+
 ## Build narration and captions together
 
 Use `AudioEffect[]` from `@opencut/sdk` for [clip and bus chains](AUDIO_MIX.md#effect-chains). Call `await inspectVideoMix(await compileVideo(file))` to meter decoded delivery audio. Use `analyzeVideoMix` for generated dialogue and music automation when Professional Dialogue Mix is enabled.

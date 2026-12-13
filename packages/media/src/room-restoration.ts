@@ -18,6 +18,7 @@ export interface RoomReport {
   limitations: string[];
 }
 export interface RoomControl {
+  engineeringRoles?: ((voice: Float32Array, bed: Float32Array) => void) | undefined;
   vocalMixReports?: Record<string, unknown>[] | undefined;
   pitchReports?: import('./vocal-pitch.js').PitchReport[] | undefined;
   declipReports?: import('./declip.js').DeclipReport[] | undefined;

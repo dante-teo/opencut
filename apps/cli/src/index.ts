@@ -99,6 +99,13 @@ async function executeCommand(
     case 'audio enhance':
     case 'audio pitch':
     case 'audio master':
+    case 'audio quality':
+    case 'audio compare':
+    case 'audio select':
+    case 'audio engineer':
+    case 'audio recommend':
+    case 'audio verify':
+    case 'audio analyze':
     case 'audio render':
     case 'audio revise': {
       const { runAudioCommand } = await import('./audio-command.js');

@@ -4,6 +4,10 @@ Author a complete video in one `.video.ts` file. OpenCut
 compiles the definition to an in-memory project and uses the shared timeline
 evaluator, compositor, and audio mixer.
 
+## Verify an audio revision
+
+Keep the factory identity outside the definition. Inspect the compiled revision with the same parameters used for rendering. Retain its revision ID and explicit scope with both render records. After changing a clip, stage, bypass or automation curve, inspect again and regenerate both records. Use [audio verification](AUDIO_MIX.md#audio-verification) to compare the same range against the saved revision. Live Preview remains read-only.
+
 ## Run the example
 
 With the installed CLI, start with the [opening card](../examples/video/opening-card.video.ts)

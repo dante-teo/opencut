@@ -17,7 +17,15 @@ export async function runAudioCommand(operation: string, file: string, values: C
   await withCommandCancellation(async (signal) => {
     let request: unknown;
     let params: unknown;
+    let factoryCandidate: NonNullable<Parameters<typeof runAudioOperation>[1]>['factoryCandidate'];
     try {
+      if (operation === 'verify' || operation === 'capabilities') {
+        const supplied = process.env.OPENCUT_FACTORY_CANDIDATE;
+        if (supplied !== undefined) {
+          if (Buffer.byteLength(supplied, 'utf8') > 1048576) throw new Error('Factory identity exceeds the 1 MiB JSON limit.');
+          factoryCandidate = JSON.parse(supplied);
+        }
+      }
       request = await readAudioJson('request', values.request, signal);
       params = await readAudioJson('params', values.params, signal);
     } catch (error) {
@@ -25,7 +33,7 @@ export async function runAudioCommand(operation: string, file: string, values: C
       console.log(JSON.stringify({ version: 1, operation, status: signal.aborted ? 'incomplete' : 'error', revisionId: null, scope: null, sources: [], stages: [], backends: [], measurements: [], warnings: [], outputs: [], usage: { elapsedMs: 0, hashedBytes: 0 }, diagnostics: [{ code: signal.aborted ? 'CANCELLED' : 'INVALID_REQUEST', path: 'arguments', message: error instanceof Error ? error.message : String(error) }] }));
       return;
     }
-    const result = await runAudioOperation(operation, { definition: file || undefined, params, request, output: values.output, signal });
+    const result = await runAudioOperation(operation, { definition: file || undefined, params, request, output: values.output, signal, factoryCandidate });
     if (result.status !== 'complete') process.exitCode = 1;
     console.log(JSON.stringify(result));
   });

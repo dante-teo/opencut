@@ -150,6 +150,15 @@ function masterFormat(rate: number, channels: number) {
   return ['-f', 'f32le', '-ar', String(rate), '-ac', String(channels)];
 }
 
+export async function meterEngineeringPcm(samples: Float32Array, folder: string, signal: AbortSignal): Promise<MasterReading> {
+  signal.throwIfAborted();
+  if (!samples.length || samples.length % 2 || samples.length > 2 * 48000 * 600 || !samples.every(Number.isFinite)) throw new MediaError('INVALID_MEASUREMENT: Expected finite stereo PCM of at most 600 seconds.');
+  const path = join(folder, 'analysis-' + randomUUID() + '.f32');
+  accountRenderBytes(samples.byteLength);
+  await writeFile(path, new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength), { flag: 'wx', signal });
+  return meterMasterPcm(path, samples, 48000, 2, signal);
+}
+
 async function meterMasterPcm(path: string, samples: Float32Array, rate: number, channels: number, signal?: AbortSignal): Promise<MasterReading> {
   signal?.throwIfAborted();
   const stats = sampleStats(samples);
