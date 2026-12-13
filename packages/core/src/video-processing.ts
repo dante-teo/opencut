@@ -264,16 +264,22 @@ async function processRecipe(
   // Collect every active declaration before a cache miss can end traversal.
   if (plan?.rebuildStages) {
     for (const [step, { parameters, format }] of steps.entries()) {
-      if (parameters.type === 'beauty' && !isActiveBeautyStep(parameters)) continue;
+      if (parameters.type === 'beauty' && !isActiveBeautyStep(parameters))
+        continue;
       plan.rebuildStages.push({
-        assetId, step, format, parameters, ffmpeg: backends.ffmpeg,
-        externalDependencies: parameters.type === 'beauty'
-          ? ['beauty-analysis', 'beauty-worker']
-          : isEnhancementStep(parameters)
-            ? ['VideoToolbox', 'enhancement-worker']
-            : isInterpolationStep(parameters)
-              ? ['VideoToolbox', 'Apple Silicon']
-              : [],
+        assetId,
+        step,
+        format,
+        parameters,
+        ffmpeg: backends.ffmpeg,
+        externalDependencies:
+          parameters.type === 'beauty'
+            ? ['beauty-analysis', 'beauty-worker']
+            : isEnhancementStep(parameters)
+              ? ['VideoToolbox', 'enhancement-worker']
+              : isInterpolationStep(parameters)
+                ? ['VideoToolbox', 'Apple Silicon']
+                : [],
       });
     }
   }
@@ -338,7 +344,9 @@ async function processRecipe(
       const interpolationVersion = step.interpolation
         ? await backends.interpolation(step.interpolation.backend)
         : undefined;
-      const enhancementVersions = enhancement ? await backends.enhancement() : [];
+      const enhancementVersions = enhancement
+        ? await backends.enhancement()
+        : [];
       const key = hashJson([
         3,
         backends.ffmpeg,
@@ -347,7 +355,9 @@ async function processRecipe(
         step.parameters,
         step.format,
         ...(trim ? ['picture-trim-v2'] : []),
-        ...(step.interpolation ? [step.interpolation, interpolationVersion] : []),
+        ...(step.interpolation
+          ? [step.interpolation, interpolationVersion]
+          : []),
         ...enhancementVersions,
         ...(protectDetail ? ['delivery-texture-v1'] : []),
         ...(analysis
@@ -388,12 +398,14 @@ async function processRecipe(
       if (plan) {
         if (plan.captureRebuildEvidence) {
           const [first, digest] = dependency.split(':');
-          const toolVersions: Record<string, string> = { ffmpeg: backends.ffmpeg };
+          const toolVersions: Record<string, string> = {
+            ffmpeg: backends.ffmpeg,
+          };
           if (step.interpolation)
             toolVersions[step.interpolation.backend] =
               typeof interpolationVersion === 'string'
                 ? interpolationVersion
-                : JSON.stringify(interpolationVersion) ?? '';
+                : (JSON.stringify(interpolationVersion) ?? '');
           if (enhancement)
             toolVersions.enhancement = JSON.stringify(enhancementVersions);
           Object.assign(fields, {
@@ -424,7 +436,11 @@ async function processRecipe(
                 : enhancement
                   ? ['VideoToolbox', 'enhancement-worker']
                   : step.interpolation
-                    ? ['VideoToolbox', 'Apple Silicon', step.interpolation.backend]
+                    ? [
+                        'VideoToolbox',
+                        'Apple Silicon',
+                        step.interpolation.backend,
+                      ]
                     : [],
             },
           });

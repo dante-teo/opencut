@@ -75,43 +75,135 @@ HD30 和竖屏 4K60 分别读取自己的报告和实帧。24.15 秒在 30 fps �
       "status": "verified",
       "displaySize": [2160, 3840],
       "roi": [320, 820, 900, 240],
-      "processedToDelivery": [[2, 0, 120], [0, 2, 420], [0, 0, 1]],
-      "originalToProcessed": [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
-      "originalPolygon": [[100, 200], [550, 200], [550, 320], [100, 320]],
-      "pixels": {"total": 216000, "valid": 216000, "outside": 0, "unknown": 0, "occluded": 0, "mixed": 0},
+      "processedToDelivery": [
+        [2, 0, 120],
+        [0, 2, 420],
+        [0, 0, 1]
+      ],
+      "originalToProcessed": [
+        [1, 0, 0],
+        [0, 1, 0],
+        [0, 0, 1]
+      ],
+      "originalPolygon": [
+        [100, 200],
+        [550, 200],
+        [550, 320],
+        [100, 320]
+      ],
+      "pixels": {
+        "total": 216000,
+        "valid": 216000,
+        "outside": 0,
+        "unknown": 0,
+        "occluded": 0,
+        "mixed": 0
+      },
       "coverage": 1
     },
-    "basis": {"primaries": "bt709", "white": "D65", "transfer": "linear", "range": "full", "saturation": "HSV-sRGB", "difference": "CIEDE2000"},
+    "basis": {
+      "primaries": "bt709",
+      "white": "D65",
+      "transfer": "linear",
+      "range": "full",
+      "saturation": "HSV-sRGB",
+      "difference": "CIEDE2000"
+    },
     "stages": {
       "original": {
-        "icc": {"status": "embedded", "description": "sRGB"},
-        "declared": {"primaries": "bt709", "transfer": "srgb", "matrix": "rgb", "range": "full"},
+        "icc": { "status": "embedded", "description": "sRGB" },
+        "declared": {
+          "primaries": "bt709",
+          "transfer": "srgb",
+          "matrix": "rgb",
+          "range": "full"
+        },
         "path": ["ICC relative colorimetric", "linear BT.709 D65"],
-        "meanLinearRgb": [0.125, 0.125, 0.125], "meanY": 0.125, "meanSaturation": 0
+        "meanLinearRgb": [0.125, 0.125, 0.125],
+        "meanY": 0.125,
+        "meanSaturation": 0
       },
       "processed": {
-        "icc": {"status": "not-applicable"},
-        "declared": {"primaries": "bt709", "transfer": "linear", "matrix": "rgb", "range": "full"},
+        "icc": { "status": "not-applicable" },
+        "declared": {
+          "primaries": "bt709",
+          "transfer": "linear",
+          "matrix": "rgb",
+          "range": "full"
+        },
         "path": ["pre-encode float buffer", "identity"],
-        "meanLinearRgb": [0.125, 0.125, 0.125], "meanY": 0.125, "meanSaturation": 0
+        "meanLinearRgb": [0.125, 0.125, 0.125],
+        "meanY": 0.125,
+        "meanSaturation": 0
       },
       "delivery": {
-        "icc": {"status": "not-applicable"},
-        "declared": {"primaries": "bt709", "transfer": "bt709", "matrix": "bt709", "range": "tv"},
-        "path": ["decode", "expand tv", "inverse BT.709 matrix", "inverse BT.709 transfer"],
-        "meanLinearRgb": [0.216, 0.216, 0.216], "meanY": 0.216, "meanSaturation": 0
+        "icc": { "status": "not-applicable" },
+        "declared": {
+          "primaries": "bt709",
+          "transfer": "bt709",
+          "matrix": "bt709",
+          "range": "tv"
+        },
+        "path": [
+          "decode",
+          "expand tv",
+          "inverse BT.709 matrix",
+          "inverse BT.709 transfer"
+        ],
+        "meanLinearRgb": [0.216, 0.216, 0.216],
+        "meanY": 0.216,
+        "meanSaturation": 0
       }
     },
     "comparisons": [
-      {"from": "original", "to": "processed", "status": "verified", "count": 216000, "deltaY": 0, "deltaRgb": [0, 0, 0], "deltaSaturation": 0, "deltaLStar": 0, "deltaE00": {"mean": 0, "median": 0, "p95": 0}},
-      {"from": "processed", "to": "delivery", "status": "verified", "count": 216000, "deltaY": 0.091, "deltaRgb": [0.091, 0.091, 0.091], "deltaSaturation": 0, "deltaLStar": 11.6, "deltaE00": {"mean": 11.43, "median": 11.43, "p95": 11.43}},
-      {"from": "original", "to": "delivery", "status": "verified", "count": 216000, "deltaY": 0.091, "deltaRgb": [0.091, 0.091, 0.091], "deltaSaturation": 0, "deltaLStar": 11.6, "deltaE00": {"mean": 11.43, "median": 11.43, "p95": 11.43}}
+      {
+        "from": "original",
+        "to": "processed",
+        "status": "verified",
+        "count": 216000,
+        "deltaY": 0,
+        "deltaRgb": [0, 0, 0],
+        "deltaSaturation": 0,
+        "deltaLStar": 0,
+        "deltaE00": { "mean": 0, "median": 0, "p95": 0 }
+      },
+      {
+        "from": "processed",
+        "to": "delivery",
+        "status": "verified",
+        "count": 216000,
+        "deltaY": 0.091,
+        "deltaRgb": [0.091, 0.091, 0.091],
+        "deltaSaturation": 0,
+        "deltaLStar": 11.6,
+        "deltaE00": { "mean": 11.43, "median": 11.43, "p95": 11.43 }
+      },
+      {
+        "from": "original",
+        "to": "delivery",
+        "status": "verified",
+        "count": 216000,
+        "deltaY": 0.091,
+        "deltaRgb": [0.091, 0.091, 0.091],
+        "deltaSaturation": 0,
+        "deltaLStar": 11.6,
+        "deltaE00": { "mean": 11.43, "median": 11.43, "p95": 11.43 }
+      }
     ],
-    "displayReference": {"status": "not-requested"},
+    "displayReference": { "status": "not-requested" },
     "observations": ["共同有效区域的处理后至交付相对亮度增加 0.091。"],
-    "hypotheses": [{"cause": "范围解释差异", "test": "固定像素，分别验证范围展开参数及渲染记录。"}],
+    "hypotheses": [
+      {
+        "cause": "范围解释差异",
+        "test": "固定像素，分别验证范围展开参数及渲染记录。"
+      }
+    ],
     "unknowns": ["尚未隔离编码和解码各自的贡献。", "无法推断客户设备显示。"],
-    "artifacts": {"comparison": "color/comparison.png", "mask": "color/valid.png", "difference": "color/delta-e.png"}
+    "artifacts": {
+      "comparison": "color/comparison.png",
+      "mask": "color/valid.png",
+      "difference": "color/delta-e.png"
+    }
   }
 }
 ```
@@ -132,12 +224,12 @@ HD30 和竖屏 4K60 分别读取自己的报告和实帧。24.15 秒在 30 fps �
 
 所有测试使用独立生成的色卡、坐标网格、定义和交付。以下阈值为工程验收目标，不代表肉眼可见阈值或客户交付承诺。
 
-| 阶段 | 独立交付 | 合成验证与通过条件 |
-| --- | --- | --- |
-| P0 身份和区域 | CLI 参数、实帧记录、逐帧变换、覆盖掩码与定位图 | 分别生成 1080×1920 30 fps 和 2160×3840 60 fps，覆盖 24.15 秒、首尾帧、切点两侧和关键帧之间。整数平移像素中心精确，浮点正逆往返误差不超过 0.01 个交付像素，网格实测标记中心偏差不超过 0.5 个交付像素。对旋转、非方形像素、动态裁切、缩放、锚点和缓动逐帧核对四角及中心。解码 PTS 满足半 tick 规则。错误版本、手工映射、不可逆变换均不能输出已验证的单源结论。 |
-| P0 覆盖边界 | 有效域与原因计数 | 整数边界的半幅不透明覆盖应精确排除 50%，全遮挡有效数为零。半透明层、字幕、转场和混合模式的已知受影响像素不得进入单源统计。抗锯齿边缘按滤镜支撑保守排除，对照独立生成的掩码检查无误纳。所有分类之和等于 ROI 面积。 |
-| P1 数值内核 | 共用基准、三阶段统计和逐像素色差 | 浮点无损恒等灰阶与彩色色块每通道及 Y 绝对误差不超过 0.000001，最大 ΔE00 不超过 0.0001。独立 Lab 标准样例 `[50,2.6772,-79.7751]` 与 `[50,0,-82.7485]` 的 ΔE00 为 2.0425，误差不超过 0.0001。中性灰从 0.125 提升至 0.216 时 ΔY 为 0.091、ΔL* 为 11.6，容差分别为 0.000001 和 0.0001。额外注入仅红通道增加 0.05 的色偏，检查方向、ΔY 为 0.01063 和变化所在阶段。互换两块等面积颜色时平均 RGB 不变但平均色差必须大于零。 |
-| P1 媒体与输出 | 实际解码、ICC 控制组、JSON、PNG 和 HTML | 生成嵌入 sRGB、Display P3、无 ICC、损坏 ICC、缺失矩阵、范围冲突及 HDR 提示的样本。检查声明、假设和转换路径分离。对固定编码器版本、参数与 8 位 BT.709 4:2:0 平坦色块，在距离边界至少 8 像素的内部，与独立参考解码比较，逐通道非线性码值误差不超过 2/255，平均 ΔE00 不超过 1、P95 不超过 2。超限保存实际结果并定位失败，其他编码配置需单独校准。两种规格分别核对面板、掩码、JSON 的帧与区域一致。默认调用快照保持兼容。 |
-| P2 系统参考 | 独立 macOS 适配器与降级契约 | 同一合成帧在固定系统、后端和 sRGB 目标下重复运行，匹配 PTS，平坦块重复测量平均 ΔE00 不超过 0.1。与直接解码的差异按实记录，不要求两条路径相等。模拟非 macOS、缺组件、解码异常、PTS 偏移和未知转换，主统计与关闭参考时逐项相同，输出可读原因且不生成伪参考图。 |
+| 阶段          | 独立交付                                       | 合成验证与通过条件                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P0 身份和区域 | CLI 参数、实帧记录、逐帧变换、覆盖掩码与定位图 | 分别生成 1080×1920 30 fps 和 2160×3840 60 fps，覆盖 24.15 秒、首尾帧、切点两侧和关键帧之间。整数平移像素中心精确，浮点正逆往返误差不超过 0.01 个交付像素，网格实测标记中心偏差不超过 0.5 个交付像素。对旋转、非方形像素、动态裁切、缩放、锚点和缓动逐帧核对四角及中心。解码 PTS 满足半 tick 规则。错误版本、手工映射、不可逆变换均不能输出已验证的单源结论。                                                          |
+| P0 覆盖边界   | 有效域与原因计数                               | 整数边界的半幅不透明覆盖应精确排除 50%，全遮挡有效数为零。半透明层、字幕、转场和混合模式的已知受影响像素不得进入单源统计。抗锯齿边缘按滤镜支撑保守排除，对照独立生成的掩码检查无误纳。所有分类之和等于 ROI 面积。                                                                                                                                                                                                     |
+| P1 数值内核   | 共用基准、三阶段统计和逐像素色差               | 浮点无损恒等灰阶与彩色色块每通道及 Y 绝对误差不超过 0.000001，最大 ΔE00 不超过 0.0001。独立 Lab 标准样例 `[50,2.6772,-79.7751]` 与 `[50,0,-82.7485]` 的 ΔE00 为 2.0425，误差不超过 0.0001。中性灰从 0.125 提升至 0.216 时 ΔY 为 0.091、ΔL* 为 11.6，容差分别为 0.000001 和 0.0001。额外注入仅红通道增加 0.05 的色偏，检查方向、ΔY 为 0.01063 和变化所在阶段。互换两块等面积颜色时平均 RGB 不变但平均色差必须大于零。  |
+| P1 媒体与输出 | 实际解码、ICC 控制组、JSON、PNG 和 HTML        | 生成嵌入 sRGB、Display P3、无 ICC、损坏 ICC、缺失矩阵、范围冲突及 HDR 提示的样本。检查声明、假设和转换路径分离。对固定编码器版本、参数与 8 位 BT.709 4:2:0 平坦色块，在距离边界至少 8 像素的内部，与独立参考解码比较，逐通道非线性码值误差不超过 2/255，平均 ΔE00 不超过 1、P95 不超过 2。超限保存实际结果并定位失败，其他编码配置需单独校准。两种规格分别核对面板、掩码、JSON 的帧与区域一致。默认调用快照保持兼容。 |
+| P2 系统参考   | 独立 macOS 适配器与降级契约                    | 同一合成帧在固定系统、后端和 sRGB 目标下重复运行，匹配 PTS，平坦块重复测量平均 ΔE00 不超过 0.1。与直接解码的差异按实记录，不要求两条路径相等。模拟非 macOS、缺组件、解码异常、PTS 偏移和未知转换，主统计与关闭参考时逐项相同，输出可读原因且不生成伪参考图。                                                                                                                                                          |
 
 每阶段先交付可单独验证的证据。P0 无法证明的对应关系不得被 P1 的数值精度掩盖。P2 不阻塞跨平台版本。色彩诊断无需变更依赖清理策略、项目定义格式或 Live Preview 权限。
