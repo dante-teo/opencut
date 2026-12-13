@@ -1,6 +1,7 @@
 import { errorMessage, type VideoMixEdit } from '@opencut/shared';
 import { videoMixEditSchema } from './professional-mix.js';
-import { appendAudioStages } from './audio-processing.js';
+import { appendAudioStages, effectiveMaster } from './audio-processing.js';
+import { resolveVocalRoutes, type VocalPath } from './vocal-routing.js';
 import { createHash } from 'node:crypto';
 import { basename, dirname, resolve } from 'node:path';
 import {
@@ -359,10 +360,14 @@ export async function compileDefinition(
         throw new VideoDefinitionError(`Duplicate audio entity '${stem.id}'.`);
       stemIds.add(stem.id);
       const effects = stages.flatMap<import('./audio.js').AudioEffect>((item, index) => {
-        if (item.type === 'stems' || item.scope.kind !== 'stem' || item.scope.id !== stem.id || item.enabled === false) return [];
+        if (item.type === 'stems' || item.type === 'master' || item.type === 'vocal-mix' || item.scope.kind !== 'stem' || item.scope.id !== stem.id || item.enabled === false) return [];
         if (item.type === 'denoise' && stem.role !== 'voice') throw new VideoDefinitionError(`UNSUPPORTED: Denoise '${item.id}' requires a voice stem.`);
         if (index < position || stages.slice(position + 1, index).some((prior) => prior.enabled !== false && prior.scope.kind === 'clip' && prior.scope.id === clip.clipId))
           throw new VideoDefinitionError('Place stem effects after separation and before clip processing.');
+        if (item.type === 'pitch') {
+          if (stem.role !== 'voice') throw new VideoDefinitionError(`UNSUPPORTED: Pitch '${item.id}' requires a voice stem.`);
+          return [{ ...item.settings, type: 'pitch', id: item.id }];
+        }
         if (item.type === 'tone') return [{ ...item.settings, type: 'tone', id: item.id }];
         if (item.type === 'level') return [{ ...item.settings, type: 'level', id: item.id }];
         if (item.type === 'echo-reduction') return [{ ...item.settings, type: 'echo-reduction', id: item.id }];
@@ -376,6 +381,8 @@ export async function compileDefinition(
     });
     const target: NonNullable<import('@opencut/media').VideoTimelineOptions['audioClips']>[number] = clip;
     target.stemRoute = { manifest, manifestId: asset.manifestId, mode: stage.settings.mode ?? 'both', inputs };
+    // An active vocal mix checks overlap on the aligned sample clock below.
+    if (stages.some(item => item.type === 'vocal-mix' && item.enabled !== false && item.settings.routes.some(route => route.enabled !== false))) continue;
     for (const other of renderPlan.audioClips) {
       if (other === clip || other.muted || clip.muted || other.volume === 0 || clip.volume === 0 || other.timelineStartFrame >= clip.timelineStartFrame + clip.frameCount || clip.timelineStartFrame >= other.timelineStartFrame + other.frameCount) continue;
       if (sourceIdentities.get(other.path) === original || inputs.some((input) => sourceIdentities.get(input.path) === sourceIdentities.get(other.path)))
@@ -385,6 +392,86 @@ export async function compileDefinition(
   for (const stage of stages) {
     if (stage.scope.kind === 'stem' && stage.enabled !== false && !stemIds.has(stage.scope.id))
       throw new VideoDefinitionError(`Unknown stem '${stage.scope.id}'.`);
+  }
+  const mixes = stages.filter(stage => stage.type === 'vocal-mix' && stage.enabled !== false);
+  if (mixes.length > 1) throw new VideoDefinitionError('DUPLICATE_ROUTE: Only one vocal mix can own the timeline.');
+  const mix = mixes[0];
+  if (mix?.type === 'vocal-mix') {
+    type Clip = NonNullable<import('@opencut/media').VideoTimelineOptions['audioClips']>[number];
+    const clips: readonly Clip[] = renderPlan.audioClips;
+    const buses = project.tracks.flatMap(track => track.audioBus ? [track.audioBus] : []);
+    const paths: VocalPath[] = [];
+    const occurrences: Clip[] = [];
+    for (const clip of clips) {
+      const audio = sourceMetadata.get(clip.path)?.audio;
+      if (!audio) continue;
+      const replacement = clip.stemRoute;
+      const selected = replacement ? replacement.inputs.filter(input => replacement.mode === 'both' || input.role === replacement.mode) : [undefined];
+      const clipPitchCount = (clip.effects ?? []).filter(effect => effect.type === 'pitch' && effect.enabled !== false).length;
+      for (const input of selected) {
+        const stemPitchCount = (input?.effects ?? []).filter(effect => effect.type === 'pitch' && effect.enabled !== false).length;
+        if (clipPitchCount + stemPitchCount > 1)
+          throw new VideoDefinitionError(`TARGET_CONFLICT: Multiple active pitch processors on '${input?.id ?? clip.clipId}'. Bypass one before mixing.`);
+        paths.push({ clipId: clip.clipId, trackId: clip.trackId ?? project.clips.find(item => item.id === clip.clipId)!.trackId, channels: audio.channels ?? 0, stemId: input?.id, busId: clip.audioBus?.id, automatic: Boolean(project.professionalMix && project.professionalMix.enabled !== false) });
+        occurrences.push(clip);
+      }
+    }
+    const plan = resolveVocalRoutes(mix.settings.routes, paths, buses, mix.settings.headroomDb);
+    const active = plan.routes.filter(route => route.enabled);
+    if (active.length) {
+      const rate = project.settings.frameRate;
+      const at = (frame: number) => Math.round(frame * 48000 * rate.denominator / rate.numerator);
+      const shifts = new Map(active.flatMap(route => route.inputs.map(input => [input.pathIndex, route.offsetSamples] as const)));
+      const spans = occurrences.map((clip, index) => {
+        const shift = shifts.get(index) ?? 0;
+        const start = at(clip.timelineStartFrame) + shift, end = at(clip.timelineStartFrame + clip.frameCount) + shift;
+        if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) throw new VideoDefinitionError('INVALID_REQUEST: Unsafe aligned sample position.');
+        return { clip, stemId: paths[index]!.stemId, start: Math.max(0, start), end: Math.min(at(renderPlan.frameCount), end) };
+      });
+      // A copied original or stem can have a different file identity. Compare
+      // its verified content only when the aligned intervals actually overlap.
+      const contentDigest = async (file: string) => {
+        const identity = sourceIdentities.get(file);
+        if (!identity) throw new VideoDefinitionError('MISSING_ASSET: Cannot identify vocal mix input.');
+        assertSourceIdentity(file, identity, 'vocal mix ownership');
+        const hash = sourceHashes.get(file) ?? (await fingerprintSourceFile(file, signal)).sha256;
+        assertSourceIdentity(file, identity, 'vocal mix ownership');
+        sourceHashes.set(file, hash);
+        return hash;
+      };
+      for (const span of spans) {
+        const { clip, start, end } = span;
+        if (!clip.stemRoute || clip.muted || !clip.volume || start >= end) continue;
+        const original = await contentDigest(clip.path);
+        const replacement = clip.stemRoute;
+        const components = replacement.inputs.filter(input => input.id === span.stemId);
+        const identities = new Set(components.map(input => input.sha256));
+        for (const other of spans) {
+          if (other.clip === clip || other.clip.muted || !other.clip.volume || other.start >= other.end || other.start >= end || other.end <= start) continue;
+          const otherOriginal = await contentDigest(other.clip.path);
+          const otherReplacement = other.clip.stemRoute;
+          const duplicate = otherReplacement
+            ? otherReplacement.inputs.some(input =>
+                input.id === other.stemId &&
+                (identities.has(input.sha256) || input.sha256 === original ||
+                  (otherOriginal === original && components.some(component => component.role === input.role))))
+            : otherOriginal === original || identities.has(otherOriginal);
+          if (duplicate) throw new VideoDefinitionError(`DUPLICATE_ROUTE: '${other.clip.clipId}' overlaps replacement '${clip.clipId}' after alignment.`);
+        }
+      }
+      for (const clip of clips) {
+        clip.trackId ??= project.clips.find(item => item.id === clip.clipId)!.trackId;
+        clip.vocalMix = { stageId: mix.id, routes: plan.routes, buses, headroomDb: plan.headroomDb, ducking: mix.settings.ducking };
+      }
+    }
+  }
+  const deliveryStage = stages.find(stage => stage.type === 'master' && stage.enabled !== false);
+  if (deliveryStage?.type === 'master') {
+    if (project.professionalMix && project.professionalMix.enabled !== false && project.professionalMix.delivery !== undefined)
+      throw new VideoDefinitionError('DUPLICATE_MASTER: Remove explicit professional mix delivery or bypass the master stage.');
+    if (!renderPlan.audioClips.length) throw new VideoDefinitionError('UNMEASURABLE: Mastering requires an audio timeline.');
+    const deliveryMaster = effectiveMaster(deliveryStage.settings);
+    for (const clip of renderPlan.audioClips) Object.assign(clip, { deliveryMaster });
   }
   const executionPlan = freeze({ ...renderPlan, sourceMetadata });
   const compiled: CompiledVideo = Object.freeze({

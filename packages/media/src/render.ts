@@ -424,7 +424,13 @@ async function protectSourceFiles(
     if ('path' in clip && clip.path) paths.add(clip.path);
   for (const transition of options.visualTransitions ?? [])
     for (const layer of transition.layers) paths.add(layer.path);
-  for (const clip of options.audioClips ?? []) paths.add(clip.path);
+  for (const clip of options.audioClips ?? []) {
+    paths.add(clip.path);
+    if (clip.stemRoute) {
+      paths.add(clip.stemRoute.manifest);
+      for (const input of clip.stemRoute.inputs) paths.add(input.path);
+    }
+  }
   for (const path of paths) {
     checkRenderSignal(options.signal);
     const source = await ifPresent(stat(path));
@@ -1664,7 +1670,9 @@ async function prepareTimeline(
         readSource,
         openInput(clip, path) {
           // A picture input with this clip ID still contains the original mix.
-          const existing = clip.stemRoute || clip.effects?.some((effect) => effect.type === 'declip' && effect.enabled !== false) ? undefined : inputs.get(clip.clipId);
+          const stagedAudio = clip.effects?.some(effect => effect.enabled !== false &&
+            (effect.type === 'declip' || effect.type === 'pitch' || effect.type === 'denoise'));
+          const existing = clip.vocalMix || clip.stemRoute || stagedAudio ? undefined : inputs.get(clip.clipId);
           if (existing !== undefined) return existing;
           args.push('-threads', '1', '-i', path);
           return input++;

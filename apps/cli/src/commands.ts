@@ -277,6 +277,8 @@ const commands = {
   'audio room': command(`${definition} ${params} [--request <request.json>]`),
   'audio clipping': command(`${definition} ${params} [--request <request.json>]`),
   'audio enhance': command(`${definition} ${params} --request <request.json>`),
+  'audio pitch': command(`${definition} ${params} --request <request.json>`),
+  'audio master': command(`${definition} ${params} --request <request.json>`),
   'audio render': command(`${definition} ${params} [--request <request.json>] --output <new.wav>`),
   'audio revise': command(`${definition} ${params} --request <request.json> [--output <new.video.ts>]`),
   'models inspect': command(''),

@@ -1,16 +1,18 @@
 import { z } from 'zod';
-import { lstat, link, mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { renderDeliveryMaster, renderProfessionalPremaster } from '@opencut/media';
+import { lstat, link, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { separateStems, stemModels, type StemManifest, inspectRoom, renderRoomScope, roomVersion, probeMedia, type RoomReport, type DenoiseReport, accountRenderBytes } from '@opencut/media';
-import { detectClipDamage, cropClipping, declipVersion, resolveDeclip, type DeclipReport, measureEnhancement, enhancementLevelKeys } from '@opencut/media';
-import { enhancementRequestSchema, clippingRequestSchema, roomRequestSchema, roomRenderRequestSchema } from './audio-processing.js';
+import { detectClipDamage, cropClipping, declipVersion, resolveDeclip, type DeclipReport, measureEnhancement, enhancementLevelKeys, analyzePitch, pitchVersion } from '@opencut/media';
+import { effectiveMaster, masterRequestSchema, pitchRequestSchema, enhancementRequestSchema, clippingRequestSchema, roomRequestSchema, roomRenderRequestSchema } from './audio-processing.js';
 import { audioSampleAtFrame, discoverAudioBackends, planAudioSamples, withRenderBudget, type AudioCapability } from '@opencut/media';
 import { compileCachedVideo } from './video-files.js';
 import { parseVideoDefinition } from './video-definition.js';
 import { compileRevisionDefinition, prepareRevisionOutput } from './video-revision-output.js';
 import { fingerprintFile, hashJson } from './video-integrity.js';
-import { audioRequestSchema, audioRevisionSchema, defaultAudioLimits, resolveAudioStage, type AudioScope } from './audio-processing.js';
+import { audioRequestSchema, audioRevisionSchema, curveRevisionSchema, revisePitchCurves, defaultAudioLimits, resolveAudioStage, type AudioScope } from './audio-processing.js';
 
 export interface AudioOperationOptions {
   definition?: string | undefined;
@@ -35,6 +37,7 @@ export interface AudioResult {
   diagnostics: AudioDiagnostic[];
   outputs: { path: string }[];
   usage: { elapsedMs: number; hashedBytes: number; outputBytes?: number };
+  pitchReports?: import('@opencut/media').PitchReport[];
   denoise?: DenoiseReport[];
   clipping?: DeclipReport;
   declip?: DeclipReport[];
@@ -58,14 +61,14 @@ function canonical(value: unknown): unknown {
 }
 const identity = (value: unknown) => hashJson(canonical(value));
 const foundationCommit = '446f784d69b3441e00f182c5436fa1bbd24b3b8e';
-const operations = ['capabilities', 'inspect', 'revise', 'room', 'render', 'separate', 'clipping', 'enhance'];
+const operations = ['capabilities', 'inspect', 'revise', 'room', 'render', 'separate', 'clipping', 'enhance', 'pitch', 'master'];
 const separationSchema = audioRequestSchema.extend({
   scope: z.strictObject({ kind: z.literal('clip'), id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/) }),
   domain: z.enum(['speech', 'singing']),
   backend: z.enum(['bandit-v2', 'htdemucs']),
   authorizeDerived: z.literal(true),
 });
-const stageTypes = ['effect', 'echo-reduction', 'dereverb', 'stems', 'denoise', 'declip', 'tone', 'level'];
+const stageTypes = ['effect', 'echo-reduction', 'dereverb', 'stems', 'denoise', 'declip', 'tone', 'level', 'pitch', 'vocal-mix', 'master'];
 
 function floatWave(pcm: Float32Array) {
   const data = Buffer.alloc(56 + pcm.byteLength);
@@ -90,6 +93,8 @@ export async function runAudioOperation(operation: string, options: AudioOperati
     if (!operations.includes(operation)) failure('UNSUPPORTED', 'operation', 'Unsupported audio operation.');
     const revise = operation === 'revise';
     const rawRequest = options.request === undefined ? { version: 1 } : options.request;
+    const master = operation === 'master' ? masterRequestSchema.parse(rawRequest) : undefined;
+    const pitch = operation === 'pitch' ? pitchRequestSchema.parse(rawRequest) : undefined;
     const enhance = operation === 'enhance' ? enhancementRequestSchema.parse(rawRequest) : undefined;
     if (enhance?.isolation) {
       if (enhance.scope.kind !== 'clip') failure('INVALID_REQUEST', 'isolation', 'Isolation requires the original clip.');
@@ -100,7 +105,7 @@ export async function runAudioOperation(operation: string, options: AudioOperati
     const render = operation === 'render' ? roomRenderRequestSchema.parse(rawRequest) : undefined;
     const separate = operation === 'separate' ? separationSchema.parse(rawRequest) : undefined;
     if (separate && (separate.domain === 'speech') !== (separate.backend === 'bandit-v2')) failure('UNSUPPORTED_DOMAIN', 'backend', 'Use bandit-v2 for speech and htdemucs for singing.');
-    const request = revise ? audioRevisionSchema.parse(options.request) : separate ?? enhance ?? clipping ?? room ?? render ?? audioRequestSchema.parse(rawRequest);
+    const request = revise ? (typeof options.request === 'object' && options.request !== null && 'curveEdits' in options.request ? curveRevisionSchema.parse(options.request) : audioRevisionSchema.parse(options.request)) : master ?? separate ?? pitch ?? enhance ?? clipping ?? room ?? render ?? audioRequestSchema.parse(rawRequest);
     const limits = {
       maxTimeMs: request.limits?.maxTimeMs ?? defaultAudioLimits.maxTimeMs,
       maxTempBytes: request.limits?.maxTempBytes ?? defaultAudioLimits.maxTempBytes,
@@ -126,7 +131,7 @@ export async function runAudioOperation(operation: string, options: AudioOperati
       if (operation === 'capabilities') {
         const capabilities = await discoverAudioBackends(signal);
         signal.throwIfAborted();
-        Object.assign(result, { contractVersion: 1, applicationVersion: '1.9.0', foundationCommit, operations, stageTypes, enhancement: { version: 'enhance-48k-v1', scopes: ['clip', 'stem'], defaultStrength: 0.35, strengthRange: [0, 1], blockSamples: 4800, maxSeconds: 600, level: { targetLufs: -23, maxGainDb: 6, targetRangeLufs: [-40, -12], gainRangeDb: [0, 12], interpolation: 'linear-db' }, tone: { effects: ['eq'] } }, declip: { version: declipVersion, scopes: ['clip', 'stem'], layouts: ['mono', 'stereo'], maxSeconds: 600, maxRegions: 65536, defaults: { ...resolveDeclip({}), thresholdDbfs: 'automatic' }, sensitivity: [0, 1], maxRepairMs: [0.1, 10], thresholdDbfs: [-24, 0] }, denoise: { backend: 'deepfilternet', models: ['builtin', 'local'], defaultModel: 'builtin', defaultStrength: 0.35, strengthRange: [0, 1], scopes: ['clip', 'voice-stem'], layouts: ['mono'], sampleRateHz: 48000, maxSeconds: 600 }, separation: { models: stemModels, domains: { speech: 'bandit-v2', singing: 'htdemucs' }, maxSeconds: 600, layouts: ['mono', 'stereo'], gainDb: [-96, 24], modes: ['both', 'voice', 'accompaniment'] }, metrics: [], limits: defaultAudioLimits, capabilities, backends: capabilities, sampleRateHz: 48000, room: { version: roomVersion, layouts: ['mono', 'stereo'], maxSeconds: 600, echo: { strength: 0.4, minDelayMs: 30, maxDelayMs: 500 }, dereverb: { strength: 0.3 }, strengthRange: [0, 1], delayRangeMs: [10, 1000] } });
+        Object.assign(result, { contractVersion: 1, applicationVersion: '1.9.0', foundationCommit, operations, stageTypes, master: { version: 1, scope: 'mix', integratedLufs: [-40, -8], truePeakDbtp: [-8, -0.1], toleranceLu: [0.1, 2], maxGainDb: [0, 24], maxReductionDb: [0, 12], maxLraLossLu: [0, 10], defaults: { toleranceLu: 0.5, maxGainDb: 12, maxReductionDb: 3, maxLraLossLu: 2, audioRate: 48000, audioChannels: 2, audioBitrateKbps: 192 }, measurement: 'BS.1770 / EBU R128', codec: 'aac' }, vocalMix: { version: 1, scope: 'mix', inputs: ['clip', 'track', 'stem'], roles: ['vocal', 'accompaniment'], sampleRateHz: 48000, layouts: ['mono', 'stereo'], offsetUnit: 'samples', gainDb: [-96, 24], pan: [-1, 1], sendGainDb: [-96, 0], headroomDb: [0, 12], defaultHeadroomDb: 3, automation: 'timeline-linear-db', maxEffects: 12, duckingDefaults: { depthDb: 6, attackMs: 80, holdMs: 200, releaseMs: 400 } }, pitch: { version: pitchVersion, scopes: ['clip', 'voice-stem'], layouts: ['mono', 'stereo'], maxSeconds: 600, tuningHz: [400, 480], hopMs: [5, 50], strength: [0, 1], transitionMs: [0, 500], maxShiftCents: [1, 600], defaults: { tuningHz: 440, hopMs: 10, strength: 0.6, transitionMs: 80, preserveFormants: true, maxShiftCents: 200 }, targets: ['notes', 'scale', 'curves'], curves: { version: 1, anchors: ['source', 'timeline'], sampleRateHz: 48000, timeUnits: ['sample', 'seconds'], units: { midi: [0, 127], cents: [-600, 600] }, interpolation: ['hold', 'linear'], rampMs: [0, 250], defaultRampMs: 10, actions: ['add', 'replace', 'remove', 'enable'] }, scales: ['major', 'minor', 'chromatic'] }, enhancement: { version: 'enhance-48k-v1', scopes: ['clip', 'stem'], defaultStrength: 0.35, strengthRange: [0, 1], blockSamples: 4800, maxSeconds: 600, level: { targetLufs: -23, maxGainDb: 6, targetRangeLufs: [-40, -12], gainRangeDb: [0, 12], interpolation: 'linear-db' }, tone: { effects: ['eq'] } }, declip: { version: declipVersion, scopes: ['clip', 'stem'], layouts: ['mono', 'stereo'], maxSeconds: 600, maxRegions: 65536, defaults: { ...resolveDeclip({}), thresholdDbfs: 'automatic' }, sensitivity: [0, 1], maxRepairMs: [0.1, 10], thresholdDbfs: [-24, 0] }, denoise: { backend: 'deepfilternet', models: ['builtin', 'local'], defaultModel: 'builtin', defaultStrength: 0.35, strengthRange: [0, 1], scopes: ['clip', 'voice-stem'], layouts: ['mono'], sampleRateHz: 48000, maxSeconds: 600 }, separation: { models: stemModels, domains: { speech: 'bandit-v2', singing: 'htdemucs' }, maxSeconds: 600, layouts: ['mono', 'stereo'], gainDb: [-96, 24], modes: ['both', 'voice', 'accompaniment'] }, metrics: [], limits: defaultAudioLimits, capabilities, backends: capabilities, sampleRateHz: 48000, room: { version: roomVersion, layouts: ['mono', 'stereo'], maxSeconds: 600, echo: { strength: 0.4, minDelayMs: 30, maxDelayMs: 500 }, dereverb: { strength: 0.3 }, strengthRange: [0, 1], delayRangeMs: [10, 1000] } });
         return;
       }
       const file = options.definition;
@@ -175,8 +180,9 @@ export async function runAudioOperation(operation: string, options: AudioOperati
       };
       const stages = video.definition.audioProcessing?.stages ?? [];
       result.stages = stages.map(resolveAudioStage);
-      if ('stages' in request) {
-        const next = parseVideoDefinition({ ...video.definition, audioProcessing: { version: 1, stages: request.stages } });
+      if ('stages' in request || 'curveEdits' in request) {
+        const revisedStages = 'curveEdits' in request ? revisePitchCurves(stages, curveRevisionSchema.parse(request), failure) : request.stages;
+        const next = parseVideoDefinition({ ...video.definition, audioProcessing: { version: 1, stages: revisedStages } });
         if (Object.values(next.assets ?? {}).some((asset) => asset.kind !== 'graphic' && asset.recipe)) failure('UNSUPPORTED', 'definition.assets', 'Revision compilation cannot materialize recipes in a read-only operation.');
         const size = Buffer.byteLength('export default ' + JSON.stringify(next, null, 2) + ';\n');
         if (!request.dryRun && size > limits.maxTempBytes) failure('BUDGET', 'limits.maxTempBytes', 'Revision exceeds temporary storage budget.');
@@ -187,13 +193,13 @@ export async function runAudioOperation(operation: string, options: AudioOperati
         const publish = options.output ? await prepareRevisionOutput(video.path, options.output) : undefined;
         const candidate = await compileRevisionDefinition(video.path, next, { signal });
         await verifyInputs();
-        if (request.stages.some((stage) => stage.type === 'stems' && stage.enabled !== false))
+        if (revisedStages.some((stage) => (stage.type === 'stems' || stage.type === 'vocal-mix') && stage.enabled !== false))
           await verifyRoutes(candidate, (await candidate.resolveRender()).audioClips);
         const previous = new Map<string, string>(stages.map((stage, index) => [stage.id, identity([index, stage])] as const));
-        const current = new Map<string, string>(request.stages.map((stage, index) => [stage.id, identity([index, stage])] as const));
+        const current = new Map<string, string>(revisedStages.map((stage, index) => [stage.id, identity([index, stage])] as const));
         result.changedStageIds = [...new Set([...previous.keys(), ...current.keys()])].filter((id) => previous.get(id) !== current.get(id));
         result.previousRevisionId = original;
-        result.stages = request.stages.map(resolveAudioStage);
+        result.stages = revisedStages.map(resolveAudioStage);
         result.revisionId = revision(next);
         result.dryRun = Boolean(request.dryRun);
         signal.throwIfAborted();
@@ -248,17 +254,26 @@ export async function runAudioOperation(operation: string, options: AudioOperati
         return { clipId: clip.clipId, assetId: clip.assetId, ...(routeFor(clip) && { stemRoute: routeFor(clip) }), ...window, retiming: clip.retiming ?? null, muted: clip.muted, volume: clip.volume, gainKeys: clip.gainKeys ?? [], fadeIn: clip.fadeIn ?? null, fadeOut: clip.fadeOut ?? null, effects: (clip.effects ?? []).map((effect) => ({ ...effect, enabled: effect.enabled ?? true })), bus: clip.audioBus ?? null, channelMode: clip.channelMode ?? 'source', role: clip.role ?? null };
       });
       result.mapping = mapping;
+      const vocalMix = scope.kind === 'mix' ? (clips[0] as RoutedClip | undefined)?.vocalMix : undefined;
+      if (vocalMix) {
+        Object.assign(result, {
+          routes: vocalMix.routes,
+          headroomDb: vocalMix.headroomDb,
+          compensationSamples: 0,
+          sends: vocalMix.routes.flatMap(route => route.enabled && route.send ? [{ routeId: route.id, ...route.send }] : []),
+        });
+      }
       result.context = { sampleRateHz: 48000, startSample: 0, endSample: total, cropStartSample: startSample, cropEndSample: endSample };
       const activeStemIds = new Set(clips.flatMap((clip) => {
         const route = routeFor(clip);
         if (!route) return [];
         return route.inputs.filter((input) => scope.kind === 'stem' ? input.id === scope.id : route.mode === 'both' || route.mode === input.role).map((input) => input.id);
       }));
-      const inScope = (stage: AudioResult['stages'][number]) => scope.kind === 'mix' || clips.some((clip) =>
+      const inScope = (stage: AudioResult['stages'][number]) => scope.kind === 'mix' || stage.type !== 'vocal-mix' && stage.type !== 'master' && clips.some((clip) =>
         stage.scope.kind === 'clip' ? clip.clipId === stage.scope.id : routeFor(clip)?.inputs.some((input) => input.id === stage.scope.id),
       );
       const effective = (stage: AudioResult['stages'][number]) => stage.enabled &&
-        (stage.type !== 'denoise' && stage.type !== 'echo-reduction' && stage.type !== 'dereverb' || stage.settings.strength > 0) &&
+        (stage.type !== 'pitch' && stage.type !== 'denoise' && stage.type !== 'echo-reduction' && stage.type !== 'dereverb' || stage.settings.strength > 0) &&
         (stage.type !== 'level' || stage.settings.maxGainDb > 0) &&
         (stage.type !== 'tone' || stage.settings.bands.some((band) => band.enabled && band.db !== 0)) &&
         (stage.scope.kind !== 'stem' || activeStemIds.has(stage.scope.id));
@@ -292,6 +307,39 @@ export async function runAudioOperation(operation: string, options: AudioOperati
           for (const code of reasons) if (code) result.warnings.push({ code, stageId: report.stageId, clipId: report.clipId, stemId: report.stemId, message: 'Peak left unresolved. Inspect the reported intervals and compare against the source.' });
         }
       };
+      if (pitch) {
+        if ((scope.kind !== 'clip' && scope.kind !== 'stem') || clips.length !== 1 || !scope.id)
+          failure('INVALID_REQUEST', 'scope', 'Choose one clip or verified voice stem for pitch analysis.');
+        const clip = clips[0]!;
+        const stemId = scope.kind === 'stem' ? scope.id : undefined;
+        if (stemId && !routeFor(clip)?.inputs.some((input) => input.id === stemId && input.role === 'voice'))
+          failure('INVALID_REQUEST', 'scope.id', 'Pitch analysis requires a voice stem.');
+        const window = windows(clip);
+        const from = Math.max(startSample, window.timelineStart);
+        const to = Math.min(endSample, window.timelineEnd);
+        if (from >= to) failure('INVALID_REQUEST', 'scope', 'The requested range misses the selected audio.');
+        if (to - from > 48000 * 600) failure('DURATION_LIMIT', 'scope', 'Pitch analysis is limited to 600 seconds.');
+        const { tuningHz, hopMs } = pitch;
+        const metadata = plan.sourceMetadata.get(clip.path) ?? await probeMedia(clip.path, signal, { localMediaOnly: true });
+        await verifyRoutes(video, [clip]);
+        let analysis: ReturnType<typeof analyzePitch> | undefined;
+        await detectClipDamage(clip, plan.frameRate, metadata, stemId, resolveDeclip({}),
+          { signal, maxMemoryBytes: limits.maxMemoryBytes, declipBudget }, (pcm, origin) => {
+            signal.throwIfAborted();
+            if (from < origin || to > origin + pcm.length / 2)
+              failure('PROCESSING_FAILED', 'scope', 'Incomplete isolated audio for pitch analysis.');
+            analysis = analyzePitch(pcm.subarray((from - origin) * 2, (to - origin) * 2), from, tuningHz, hopMs, signal);
+          });
+        if (!analysis) failure('PROCESSING_FAILED', 'scope', 'Pitch analysis did not complete.');
+        await verifyInputs();
+        signal.throwIfAborted();
+        result.processingOrder = [];
+        result.cacheKey = identity({ operation, pitchVersion, revisionId: original, mapping, scope: result.scope, from, to, tuningHz, hopMs });
+        result.measurements.push(analysis);
+        Object.assign(result, { pitch: analysis, tuningHz: analysis.tuningHz, hopSamples: analysis.hopSamples, frames: analysis.frames, limitations: analysis.limitations });
+        for (const code of analysis.warnings) result.warnings.push({ code, clipId: clip.clipId, stemId, message: code === 'POLYPHONIC_INPUT' ? 'Possible overlapping pitches. Use an isolated monophonic voice.' : 'Pitch tracking was uncertain. Inspect the affected frames.' });
+        return;
+      }
       if (enhance) {
         if ((scope.kind !== 'clip' && scope.kind !== 'stem') || clips.length !== 1 || !scope.id)
           failure('INVALID_REQUEST', 'scope', 'Choose one clip or verified stem for enhancement.');
@@ -425,8 +473,12 @@ export async function runAudioOperation(operation: string, options: AudioOperati
           const provider = stages.findIndex((stage) => stage.type === 'stems' && stage.scope.id === clip.clipId && stage.enabled !== false);
           if (provider < 0) failure('STALE_INPUT', 'scope.id', 'Missing verified stem provider.');
           const downstream = stages.findIndex((stage, index) => index > provider && stage.scope.kind === 'clip' && stage.scope.id === clip.clipId && stage.type !== 'stems');
-          replacement.splice(downstream < 0 ? stages.length : downstream, 0, ...additions);
-        } else replacement.push(...additions);
+          const mixIndex = stages.findIndex(stage => stage.type === 'master' || stage.type === 'vocal-mix' && stage.enabled !== false);
+          replacement.splice(Math.min(downstream < 0 ? stages.length : downstream, mixIndex < 0 ? stages.length : mixIndex), 0, ...additions);
+        } else {
+          const mixIndex = replacement.findIndex(stage => stage.type === 'master' || stage.type === 'vocal-mix' && stage.enabled !== false);
+          replacement.splice(mixIndex < 0 ? replacement.length : mixIndex, 0, ...additions);
+        }
         const proposal = { expectedRevisionId: original, stages: audioRevisionSchema.shape.stages.parse(replacement) };
         const decision = steps.length ? 'propose' : strength && !silent && (uncertain || pendingIsolation || result.warnings.some((warning) => typeof warning === 'object' && warning !== null && 'code' in warning && warning.code === 'UNAVAILABLE')) ? 'abstain' : 'unchanged';
         Object.assign(result, { decision, proposal, steps, skipped, requiredAssets, proposedOrder: replacement.filter((item) => item.enabled !== false).map((item) => item.id) });
@@ -477,9 +529,13 @@ export async function runAudioOperation(operation: string, options: AudioOperati
         result.denoise = plannedDenoise;
         result.measurements.push(...plannedDenoise);
       }
-      result.cacheKey = identity({ version: 1, ...(scopedStages.some((stage) => stage.type === 'level' || stage.type === 'tone') && { enhancementVersion: 'eq-k-weighted-level-48k-v1' }), ...(scopedStages.some((stage) => stage.type === 'declip') && { declipVersion }), ...(plannedDenoise.length && { denoiseVersion: 'df-0.5.6-mono-48k-v1', plannedDenoise }), revisionId: original, scope: result.scope, context: result.context, mapping, stages: result.stages, backends: result.backends, ...((room || render || stages.some((stage) => stage.type !== 'effect')) && { roomVersion, room, render }) });
-      if (room || render) {
-        if (plan.professionalMix && plan.professionalMix.enabled !== false) failure('UNSUPPORTED', 'professionalMix', 'Room PCM operations cannot bypass an active professional master.');
+      result.cacheKey = identity({ version: 1, ...(scopedStages.some((stage) => stage.type === 'pitch') && { pitchVersion }), ...(scopedStages.some((stage) => stage.type === 'level' || stage.type === 'tone') && { enhancementVersion: 'eq-k-weighted-level-48k-v1' }), ...(scopedStages.some((stage) => stage.type === 'declip') && { declipVersion }), ...(plannedDenoise.length && { denoiseVersion: 'df-0.5.6-mono-48k-v1', plannedDenoise }), revisionId: original, scope: result.scope, context: result.context, mapping, stages: result.stages, backends: result.backends, ...((room || render || stages.some((stage) => stage.type !== 'effect')) && { roomVersion, room, render }) });
+      const authoredMaster = scopedStages.find(stage => stage.type === 'master' && stage.enabled);
+      const inspectMix = Boolean(master) || operation === 'inspect' && Boolean(vocalMix || authoredMaster);
+      if (room || render || inspectMix) {
+        const professional = plan.professionalMix?.enabled === false ? undefined : plan.professionalMix;
+        if (professional && master && professional.delivery !== undefined) failure('DUPLICATE_MASTER', 'professionalMix.delivery', 'Remove explicit professional mix delivery before proposing a master.');
+        if (professional && (room || scope.kind !== 'mix')) failure('UNSUPPORTED', 'professionalMix', 'Professional processing requires a full mix operation.');
         if (plan.musicComparison?.matchLoudness) failure('UNSUPPORTED', 'musicComparison', 'Room PCM operations require an explicitly resolved music gain.');
         const requestedBypass = new Set(render?.bypassStageIds ?? []);
         for (const id of requestedBypass) if (!stages.some((stage) => stage.id === id)) failure('INVALID_REQUEST', 'bypassStageIds', `Unknown stage '${id}'.`);
@@ -488,14 +544,21 @@ export async function runAudioOperation(operation: string, options: AudioOperati
           requestedBypass.has(stage.id) || !effective(stage) ||
           (render?.audition === 'dry' && !(scope.kind === 'stem' && stage.type === 'stems')),
         ).map((stage) => stage.id));
+        const delivery = scope.kind !== 'mix' || room ? undefined : master ? effectiveMaster(master.settings) : authoredMaster?.type === 'master' && !bypass.has(authoredMaster.id) ? effectiveMaster(authoredMaster.settings) : undefined;
+        if (professional && !delivery) failure('UNSUPPORTED', 'professionalMix', 'Professional PCM operations require an active delivery master.');
         const selected = clips.map((source) => {
           const clip: RoutedClip = { ...source };
+          delete clip.deliveryMaster;
+          if (delivery && scope.kind === 'mix') clip.deliveryMaster = delivery;
+          if (clip.vocalMix && (scope.kind !== 'mix' || bypass.has(clip.vocalMix.stageId))) delete clip.vocalMix;
           const route = clip.stemRoute;
           if (route) {
             const provider = stages.find((stage) => stage.type === 'stems' && stage.enabled !== false && stage.scope.id === source.clipId);
             if (!provider) failure('STALE_INPUT', 'stages', 'Stem route has no matching provider.');
             if (bypass.has(provider.id)) {
               if (scope.kind === 'stem') failure('INVALID_REQUEST', 'scope', 'A bypassed separator has no solo stem. Use clip scope for the original.');
+              if (clip.vocalMix?.routes.some(item => item.enabled && item.inputs.some(input => input.clipId === clip.clipId && input.stemId !== undefined)))
+                failure('INVALID_REQUEST', 'bypassStageIds', 'Bypass the dependent vocal mix when bypassing its stem provider.');
               delete clip.stemRoute;
             } else {
               const solo = scope.kind === 'stem' ? route.inputs.find((input) => input.id === scope.id) : undefined;
@@ -526,23 +589,87 @@ export async function runAudioOperation(operation: string, options: AudioOperati
         for (const clip of selected) await readSource(clip);
         const appliedEnhancementIds = new Set<string>();
         const denoiseReports: DenoiseReport[] = [];
+        const pitchReports: import('@opencut/media').PitchReport[] = [];
+        const vocalMixReports: Record<string, unknown>[] = [];
         let neuralScratch: string | undefined;
         const scratch = async () => {
-          if (!render || !options.output) failure('UNSUPPORTED', 'operation', 'Use audio render for neural processing with a private output directory.');
-          return neuralScratch ??= await mkdtemp(join(dirname(resolve(options.output)), '.opencut-denoise-'));
+          if (!master && !inspectMix && (!render || !options.output)) failure('UNSUPPORTED', 'operation', 'Use audio render for neural processing with a private output directory.');
+          signal.throwIfAborted();
+          const parent = master || inspectMix ? tmpdir() : dirname(resolve(options.output!));
+          return neuralScratch ??= await mkdtemp(join(parent, '.opencut-audio-'));
         };
-        if (render && (plannedDenoise.some((report) => report.reason === 'PLANNED') || scopedStages.some((stage) => stage.type === 'declip' && !bypass.has(stage.id)))) {
+        if ((delivery || professional) && total * 48 + 8388608 > limits.maxMemoryBytes) failure('BUDGET', 'limits.maxMemoryBytes', 'Full master exceeds the PCM memory budget.');
+        if (render && (delivery || professional || selected.some(clip => clip.vocalMix) || plannedDenoise.some((report) => report.reason === 'PLANNED') || scopedStages.some((stage) => (stage.type === 'declip' || stage.type === 'pitch') && !bypass.has(stage.id)))) {
           const outputBytes = sampleCount * 8 + 56;
           accountRenderBytes(outputBytes);
           declipBudget.remainingBytes -= outputBytes;
         }
         let pcm: Float32Array;
         try {
-          pcm = await renderRoomScope({ frameRate: plan.frameRate, audioClips: selected, signal }, readSource, total, startSample, endSample, { signal, scratch, denoiseReports, declipReports, declipBudget, maxMemoryBytes: limits.maxMemoryBytes, ...(render ? { reports, appliedEnhancementIds } : {}) });
+          const control = { signal, scratch, denoiseReports, declipReports, declipBudget, vocalMixReports, maxMemoryBytes: limits.maxMemoryBytes, ...(render || inspectMix ? { reports, appliedEnhancementIds, pitchReports } : {}) };
+          const graph = { frameRate: plan.frameRate, audioClips: selected, signal };
+          const professionalInput = professional && delivery
+            ? await renderProfessionalPremaster(graph, professional, await scratch(), readSource, total, control, master?.audioRate ?? 48000, master?.audioChannels ?? 2)
+            : undefined;
+          if (professionalInput) {
+            for (const message of professionalInput.warnings) result.warnings.push({ code: 'PROFESSIONAL_MIX', message });
+            // The professional graph already rendered the complete wet mix. Only a
+            // requested WAV needs an in-memory copy of the verified output below.
+            pcm = new Float32Array(0);
+          } else {
+            pcm = await renderRoomScope(graph, readSource, total, delivery ? 0 : startSample, delivery ? total : endSample, control);
+          }
+          const activeMix = selected.find(clip => clip.vocalMix?.routes.some(route => route.enabled))?.vocalMix;
+          if (activeMix && vocalMixReports.length !== 1) failure('PROCESSING_FAILED', 'vocalMix', 'Expected exactly one measured vocal mix.');
+          const measured = vocalMixReports[0];
+          if (measured && activeMix) {
+            result.vocalMix = measured;
+            for (const field of ['routes', 'processingOrder', 'sends', 'activity', 'duckingCurve', 'headroomDb', 'appliedTrimDb', 'beforeTrimDbtp', 'truePeakDbtp', 'stereoCorrelation', 'monoLossDb', 'tailSamples', 'compensationSamples', 'samplePeakDbfs', 'peakMethod', 'tailMethod']) {
+              if (field in measured) result[field] = measured[field];
+            }
+            if (typeof measured.tailSamples === 'number') result.warnings = result.warnings.filter(item => !(item && typeof item === 'object' && 'code' in item && item.code === 'UNVERIFIED_TAIL'));
+            if (Array.isArray(measured.warnings)) for (const warning of measured.warnings) {
+              result.warnings.push(typeof warning === 'string' ? { code: warning, stageId: activeMix.stageId } : warning);
+            }
+          } else if (vocalMix) {
+            result.routes = [];
+            result.sends = [];
+            result.appliedTrimDb = 0;
+            result.vocalMix = { stageId: vocalMix.stageId, applied: false, reason: 'BYPASSED' };
+          }
+          if (delivery) {
+            const rendered = await renderDeliveryMaster(professionalInput?.path ?? pcm, await scratch(), delivery, {
+              audioSampleRate: master?.audioRate ?? 48000, audioChannels: master?.audioChannels ?? 2,
+              audioBitrateKbps: master?.audioBitrateKbps ?? 192, signal,
+            }, total);
+            const report = rendered.report;
+            result.master = report;
+            Object.assign(result, report, { warnings: result.warnings });
+            result.cacheKey = identity({ graph: result.cacheKey, delivery, format: [report.audioRate, report.audioChannels, report.audioBitrateKbps], processor: report.processor, resolved: report.resolved });
+            if (report.outcome !== 'met') {
+              const code = report.outcome === 'unmeasurable' ? 'UNMEASURABLE' : 'INFEASIBLE_TARGET';
+              result.warnings.push({ code, compromises: report.compromises });
+              if (render) failure(code, 'master', 'Master failed delivery verification. Inspect the measurements before revising the target.');
+            }
+            if (master) {
+              const existing = stages.find(stage => stage.type === 'master');
+              const id = existing?.id ?? `master-${original.slice(0, 12)}`;
+              const next = [...stages.filter(stage => stage.type !== 'master'), {
+                id, type: 'master', enabled: true, scope: { kind: 'mix' }, settings: { ...delivery, resolved: report.resolved },
+              }];
+              result.proposal = audioRevisionSchema.parse({ version: 1, expectedRevisionId: original, stages: next });
+              result.proposedOrder = next.filter(stage => stage.enabled !== false).map(stage => stage.id);
+            }
+            if (render) {
+              const bytes = await readFile(rendered.pcmPath, { signal });
+              if (bytes.byteLength !== total * 8) failure('PROCESSING_FAILED', 'master', 'Incomplete master PCM.');
+              pcm = new Float32Array(bytes.buffer, bytes.byteOffset, total * 2).subarray(startSample * 2, endSample * 2);
+            }
+          }
         } finally {
           if (neuralScratch) await rm(neuralScratch, { recursive: true, force: true });
         }
-        if (render && (declipReports.length || scopedStages.some((stage) => stage.type === 'declip'))) reportClipping(declipReports);
+        if ((render || inspectMix || master) && (declipReports.length || scopedStages.some((stage) => stage.type === 'declip'))) reportClipping(declipReports);
         for (const actual of denoiseReports) {
           const expected = plannedDenoise.find((item) => item.stageId === actual.stageId);
           if (expected && (actual.modelSha256 !== expected.modelSha256 || actual.executableSha256 !== expected.executableSha256)) failure('STALE_INPUT', 'stages', 'DeepFilterNet identity changed after discovery.');
@@ -555,17 +682,26 @@ export async function runAudioOperation(operation: string, options: AudioOperati
           reports.push(inspectRoom(pcm, { type: 'echo-reduction', ...room.echo }, startSample, 'analysisEcho', true, signal).report);
           reports.push(inspectRoom(pcm, { type: 'dereverb', ...room.dereverb }, startSample, 'analysisDiffuse', true, signal).report);
         }
-        result.measurements = [...reports, ...(result.denoise ?? []), ...(result.declip ?? [])];
+        if (pitchReports.length) {
+          result.pitchReports = pitchReports;
+          for (const report of pitchReports) for (const code of report.warnings) {
+            result.warnings.push({ code, stageId: report.stageId, clipId: report.clipId, stemId: report.stemId });
+          }
+        }
+        result.measurements = [...reports, ...(result.denoise ?? []), ...(result.declip ?? []), ...pitchReports, ...vocalMixReports, ...(result.master ? [result.master] : [])];
         result.room = reports;
         for (const report of reports) if (report.confidence < 0.45 && report.reason !== 'BYPASSED') result.warnings.push({ code: 'LOW_CONFIDENCE', kind: report.kind, stageId: report.stageId, reason: report.reason, startSample: report.startSample, endSample: report.endSample });
         if (render) {
           const destination = resolve(options.output!);
           const data = floatWave(pcm);
           const sha256 = createHash('sha256').update(data).digest('hex');
-          const relevant = stages.filter((stage) => clips.some((clip) => stage.scope.kind === 'clip' ? clip.clipId === stage.scope.id : routeFor(clip)?.inputs.some((input) => input.id === stage.scope.id)));
+          const relevant = stages.filter((stage) => stage.type === 'master' || stage.type === 'vocal-mix' ? scope.kind === 'mix' : clips.some((clip) => stage.scope.kind === 'clip' ? clip.clipId === stage.scope.id : routeFor(clip)?.inputs.some((input) => input.id === stage.scope.id)));
           const appliedStageIds = relevant.filter((stage) => {
             if (bypass.has(stage.id) || render.audition === 'dry') return false;
             if (stage.scope.kind === 'clip' && !selected.some((clip) => clip.clipId === stage.scope.id && !clip.muted && clip.volume > 0)) return false;
+            if (stage.type === 'master') return Boolean(delivery && result.master);
+            if (stage.type === 'vocal-mix') return vocalMixReports.length === 1 && selected.some(clip => clip.vocalMix?.stageId === stage.id);
+            if (stage.type === 'pitch') return pitchReports.some((report) => report.stageId === stage.id && report.frames.some((frame) => frame.appliedShiftCents !== 0));
             if (stage.type === 'tone' || stage.type === 'level') return appliedEnhancementIds.has(stage.id);
             if (stage.type === 'echo-reduction' || stage.type === 'dereverb') return reports.some((report) => report.stageId === stage.id && report.applied);
             if (stage.type === 'declip') return result.declip?.some((report) => report.stageId === stage.id && report.repairedSamples > 0) ?? false;
@@ -606,10 +742,10 @@ export async function runAudioOperation(operation: string, options: AudioOperati
       result.status = 'incomplete';
       result.diagnostics.push({ code: timer.signal.aborted ? 'BUDGET' : 'CANCELLED', path: timer.signal.aborted ? 'limits.maxTimeMs' : 'signal', message: timer.signal.aborted ? 'Time budget exhausted.' : 'Operation cancelled.' });
     } else if (error instanceof z.ZodError) {
-      result.diagnostics = error.issues.map((issue) => ({ code: 'INVALID_REQUEST', path: issue.path.join('.'), message: issue.message }));
+      result.diagnostics = error.issues.map((issue) => ({ code: /^(DUPLICATE_MASTER|DUPLICATE_ID|DUPLICATE_TIME|OVERLAP|INVALID_ANCHOR|TARGET_CONFLICT|UNKNOWN_ID|DUPLICATE_ROUTE|INVALID_AUTOMATION|ROUTE_CYCLE):/.exec(issue.message)?.[1] ?? (issue.path.at(-1) === 'anchor' ? 'INVALID_ANCHOR' : issue.path.includes('routes') && issue.path.includes('automation') ? 'INVALID_AUTOMATION' : 'INVALID_REQUEST'), path: issue.path.join('.'), message: issue.message }));
     } else if (error instanceof AudioFailure) result.diagnostics.push({ code: error.code, path: error.field, message });
     else {
-      const stemCode = /\b(MODEL_MISSING|MODEL_INVALID|MODEL_INCOMPATIBLE|INFERENCE_FAILED|UNSUPPORTED_LAYOUT|STALE_INPUT|MISSING_ASSET|UNAVAILABLE|DUPLICATE_ROUTE|DURATION_LIMIT|BUDGET|UNSUPPORTED_DOMAIN|UNSUPPORTED|COLLISION|INVALID_REQUEST):/.exec(message)?.[1];
+      const stemCode = /\b(DUPLICATE_MASTER|INFEASIBLE_TARGET|UNMEASURABLE|MODEL_MISSING|MODEL_INVALID|MODEL_INCOMPATIBLE|INFERENCE_FAILED|UNSUPPORTED_LAYOUT|STALE_INPUT|MISSING_ASSET|UNAVAILABLE|DUPLICATE_ROUTE|INVALID_AUTOMATION|ROUTE_CYCLE|UNKNOWN_ID|DURATION_LIMIT|BUDGET|UNSUPPORTED_DOMAIN|UNSUPPORTED|COLLISION|INVALID_REQUEST):/.exec(message)?.[1];
       const code = stemCode ?? (/UNSUPPORTED_LAYOUT/.test(message) ? 'UNSUPPORTED_LAYOUT' : nativeCode === 'ENOENT' ? 'MISSING_ASSET' : nativeCode === 'EEXIST' ? 'COLLISION' : nativeCode === 'SCRATCH_BUDGET_EXCEEDED' || /memory budget/i.test(message) ? 'BUDGET' : /source changed/i.test(message) ? 'STALE_INPUT' : error instanceof Error && error.name === 'VideoDefinitionError' ? 'INVALID_REQUEST' : 'PROCESSING_FAILED');
       const stageId = (error as { stageId?: unknown } | undefined)?.stageId;
       result.diagnostics.push({ code, path: typeof stageId === 'string' ? 'audioProcessing.stages' : code === 'COLLISION' ? 'output' : 'definition', message, ...(typeof stageId === 'string' && { stageId }) });

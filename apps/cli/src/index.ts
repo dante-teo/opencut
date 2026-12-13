@@ -97,6 +97,8 @@ async function executeCommand(
     case 'audio room':
     case 'audio clipping':
     case 'audio enhance':
+    case 'audio pitch':
+    case 'audio master':
     case 'audio render':
     case 'audio revise': {
       const { runAudioCommand } = await import('./audio-command.js');

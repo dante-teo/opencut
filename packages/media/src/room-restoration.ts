@@ -18,6 +18,8 @@ export interface RoomReport {
   limitations: string[];
 }
 export interface RoomControl {
+  vocalMixReports?: Record<string, unknown>[] | undefined;
+  pitchReports?: import('./vocal-pitch.js').PitchReport[] | undefined;
   declipReports?: import('./declip.js').DeclipReport[] | undefined;
   declipBudget?: { remainingBytes: number; remainingRegions: number } | undefined;
   scratch?: (() => Promise<string>) | undefined;

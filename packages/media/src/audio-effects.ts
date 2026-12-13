@@ -47,6 +47,7 @@ export type AudioEffect = { id?: string | undefined; enabled?: boolean | undefin
   | { type: 'dereverb'; strength?: number | undefined }
   | { type: 'tone'; bands: { type: 'eq'; id?: string | undefined; enabled?: boolean | undefined; frequency: number; db: number; q?: number | undefined; shape?: 'bell' | 'low-shelf' | 'high-shelf' | undefined }[] }
   | { type: 'level'; targetLufs?: number | undefined; maxGainDb?: number | undefined; automation?: { sample: number; db: number }[] | undefined }
+  | ({ type: 'pitch' } & import('./vocal-pitch.js').PitchSettings)
   | ({ type: 'declip' } & import('./declip.js').DeclipSettings)
   | { type: 'denoise'; backend: 'deepfilternet'; model?: 'builtin' | 'local' | undefined; strength?: number | undefined }
 );
@@ -94,6 +95,9 @@ export function createEffectChain() {
           break;
         case 'level':
           if (effect.maxGainDb !== 0) throw new Error('UNSUPPORTED: Level requires a measured clip or stem input.');
+          break;
+        case 'pitch':
+          if (effect.strength !== 0) throw new Error('UNSUPPORTED: Pitch requires a measured clip or voice stem input.');
           break;
         case 'declip':
           throw new Error('UNSUPPORTED: Declip requires a measured clip or stem input.');

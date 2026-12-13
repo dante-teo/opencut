@@ -51,6 +51,8 @@ interface Placement {
 }
 
 type SourceReader = (clip: AudioRenderClip) => Promise<MediaMetadata>;
+type PremasterOptions = Pick<VideoTimelineOptions, 'frameRate' | 'audioClips' | 'audioComparison' | 'signal' | 'snapshotSource' | 'boundSourceIdentity' | 'audioMixCache'>;
+type GraphControl = Parameters<typeof buildAudioGraph>[4];
 
 function presetSettings(mix: ProfessionalMix) {
   const preset = dialoguePresetControls[mix.preset];
@@ -72,13 +74,14 @@ function presetSettings(mix: ProfessionalMix) {
 export async function renderAudioGraph(
   path: string,
   script: string,
-  options: VideoTimelineOptions,
+  options: PremasterOptions,
   readSource: SourceReader,
   samples: number,
   mode: NonNullable<Parameters<typeof buildAudioGraph>[3]>,
   sampleRate: number,
   channels: number,
   windows = planAudioSamples(options),
+  control?: Parameters<typeof buildAudioGraph>[4],
 ) {
   const args: string[] = [];
   const filters: string[] = [];
@@ -97,7 +100,7 @@ export async function renderAudioGraph(
     },
     { total: samples, from: 0, to: samples },
     mode,
-    { signal: options.signal, scratch: async () => (await import('node:path')).dirname(script) },
+    { ...control, signal: options.signal, scratch: async () => (await import('node:path')).dirname(script) },
   );
   await writeFile(script, filters.join(';'), {
     flag: 'wx',
@@ -298,12 +301,13 @@ function authoredGain(clip: AudioRenderClip, windows: AudioSampleLookup) {
 }
 
 async function stageDialogue(
-  options: VideoTimelineOptions,
+  options: PremasterOptions,
   mix: ProfessionalMix,
   readSource: SourceReader,
   folder: string,
   baseSamples: number,
   windows: AudioSampleLookup,
+  control?: GraphControl,
 ) {
   const settings = presetSettings(mix);
   const backend = (
@@ -447,6 +451,7 @@ async function stageDialogue(
         48000,
         2,
         windows,
+        control,
       );
     if (run) {
       // Drain the tempo filter once at the end of the contiguous source range.
@@ -606,6 +611,26 @@ async function stageDialogue(
   return { dialogue, music, warnings };
 }
 
+export async function renderProfessionalPremaster(
+  options: PremasterOptions,
+  mix: ProfessionalMix,
+  folder: string,
+  readSource: SourceReader,
+  base: number,
+  control?: GraphControl,
+  rate = 48000,
+  channels = 2,
+) {
+  const windows = planAudioSamples(options);
+  const { dialogue, music, warnings } = await stageDialogue(
+    options, mix, readSource, folder, base, windows, control,
+  );
+  const path = join(folder, 'wet.wav');
+  await renderAudioGraph(path, join(folder, 'wet.ffscript'), options, readSource,
+    base, { dialogue, music }, rate, channels, windows, control);
+  return { path, warnings };
+}
+
 export async function prepareProfessionalMix(
   options: VideoTimelineOptions,
   mix: ProfessionalMix,
@@ -645,6 +670,7 @@ export async function prepareProfessionalMix(
         channels,
         windows,
       ),
+    options.audioClips?.find(clip => clip.deliveryMaster)?.deliveryMaster,
   );
   const automation = {
     dialogue: Object.fromEntries(

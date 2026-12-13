@@ -15,6 +15,65 @@ The foundation supports `capabilities`, `inspect` and `revise`. Discovery reads 
 
 `available` means the reported probe succeeded. `unavailable` means a resource was missing or inaccessible. `incompatible` means the observed identity or version failed a check. `unverified` means more evidence is needed. The `denoise` stage uses the local DeepFilterNet speech model.
 
+### Propose and apply a delivery master
+
+Measure a full mix without changing the definition or publishing audio.
+
+```sh
+opencut audio master lesson.video.ts --request '{"version":1,"settings":{"integratedLufs":-16,"truePeakDbtp":-1}}' --json
+```
+
+Use the same request with SDK operation `master`. Optional `audioRate` accepts 44100 or 48000 Hz (default 48000), `audioChannels` accepts 1 or 2 (default 2), and `audioBitrateKbps` accepts integers 32–320 (default 192). Match the export format when evaluating a proposal.
+
+Append one final stage to the complete `audioProcessing.stages` list in the definition or use `audio revise` with the inspected revision ID.
+
+```ts
+{ id: 'delivery', type: 'master', scope: { kind: 'mix' },
+  settings: { integratedLufs: -16, truePeakDbtp: -1 } }
+```
+
+The top-level `proposal` is a complete revision request for `audio revise`. To edit a definition directly, use `master.proposal` as the final stage’s settings to pin `resolved.gainDb`, `resolved.limiterCeilingDbtp` and `resolved.premasterSha256`. Review the outcome before applying either form. A changed premaster fails with `STALE_INPUT`. Omit `resolved` to solve again. Disable the stage with `enabled: false` to restore implicit delivery. Competing explicit delivery or multiple masters produce `DUPLICATE_MASTER`.
+
+| Setting | Range | Default |
+| --- | --- | --- |
+| integratedLufs | −40 to −8 LUFS | required |
+| truePeakDbtp | −8 to −0.1 dBTP | required |
+| toleranceLu | 0.1–2 LU | 0.5 |
+| maxGainDb | 0–24 dB absolute adjustment | 12 |
+| maxReductionDb | 0–12 dB linked limiting | 3 |
+| maxLraLossLu | 0–10 LU allowable range loss | 2 |
+
+With `professionalMix` enabled and its `delivery` omitted, `audio master`, full-mix inspection of an enabled master and mastered WAV rendering use the same professional dialogue processing and music automation as export. The final master replaces implicit preset delivery. Explicit professional delivery conflicts with an enabled master. Professional PCM operations without an active master remain unsupported. WAV rendering and inspection use 48 kHz stereo and 192 kbps AAC verification. Pin settings for that format when using those operations, since a different rate or layout can change the premaster identity.
+
+The full timeline, up to 600 seconds subject to memory and scratch limits, runs through restoration, correction, routing, automation, buses and trim before mastering. A linked limiter uses 5 ms lookahead and 80 ms release. Up to five trials start from the same float PCM. Pinned settings get one trial. Ranges are cropped after processing. Separately encoded ranges can have different peaks and loudness. For a cropped delivery, `audioMix.masterRange` reports the inclusive start and exclusive end in delivery-rate frames, PCM measurements, decoded AAC measurements and codec differences. Both range signals must pass peak and clipping checks. Integrated loudness remains a full-program target so a quiet excerpt retains its original level.
+
+FFmpeg loudnorm input measurements provide BS.1770 integrated loudness and oversampled true peak and EBU R128 loudness range. Inspect `premaster`, `pcm` and `decoded` separately. `codecDelta` subtracts PCM readings from decoded AAC readings. Crest factor is sample peak above RMS, clipping counts samples at or beyond full scale, and headroom is the negative decoded true peak. Missing readings are null, including integrated loudness below the gate or under 400 ms and range under three seconds. Silence receives no gain. Only `met` passes both PCM and decoded loudness tolerance, peak ceiling, clipping and dynamics checks. Review `compromises` for `INFEASIBLE_TARGET` or `UNMEASURABLE`. A proposal can report these outcomes, but compliant delivery fails. Measurements do not establish listening quality.
+
+### Mix vocals and accompaniment
+
+Add a `vocal-mix` stage to `audioProcessing.stages` in a `.video.ts` definition or include it in the complete `stages` list for `opencut audio revise` with `version: 1` and the `expectedRevisionId` from `audio inspect`. Keep any existing separation, restoration and pitch stages in the list. For example, with a clip named `solo` and a track named `band`, use the following stage.
+
+```ts
+{
+  id: 'balance', type: 'vocal-mix', scope: { kind: 'mix' },
+  settings: {
+    routes: [
+      { id: 'lead', role: 'vocal', input: { kind: 'clip', id: 'solo' },
+        offsetSamples: -240, gainDb: -2, pan: 0,
+        automation: [{ sample: 0, db: 0 }, { sample: 96000, db: 2 }] },
+      { id: 'backing', role: 'accompaniment', input: { kind: 'track', id: 'band' }, gainDb: -4 }
+    ],
+    ducking: {}, headroomDb: 3
+  }
+}
+```
+
+Use `kind: 'stem'` with each verified manifest stem ID to mix a separation independently. Select both stems on the replacement stage. Put pitch correction on the voice stem once. A track or clip route owns all its selected components. Overlapping ownership, simultaneous automatic mixing, duplicate original and replacement paths, and layouts beyond mono or stereo are rejected. Set `enabled: false` on a route to restore its authored path, or bypass the whole mix stage. To hear the original recording, bypass the replacement and dependent processing as well.
+
+Offsets are signed 48 kHz samples, default zero. Positive values delay audio only. The example advances the lead 5 ms. Route gain and up to 4096 strictly increasing absolute timeline automation keys each accept −96 to +24 dB, default zero. Keys interpolate linearly in dB and hold their endpoints. After the authored envelope and route gain, `effects` accepts up to 12 ordered mix effects including EQ, compression and de-essing. `pan` ranges from −1 left to +1 right, default center, with equal-power mono placement and stereo balance. `busId` overrides the authored bus. Optional `send: { busId: 'space', gainDb: -18 }` feeds a distinct post-fader return at −96 to 0 dB. Declare that audio bus with an active delay or reverb first and no direct inputs. Leave timeline space for tails.
+
+Omit `ducking` to disable it. An empty object uses 6 dB depth (0–36), 80 ms attack (20–2000), 200 ms hold (0–5000) and 400 ms release (50–5000). The detector measures aligned vocal energy in 10 ms windows, so leakage can also trigger attenuation. `headroomDb` requests 0–12 dB, default 3, with downward trim only. Review mono cancellation and headroom warnings before delivery. Full-timeline analysis requires additional PCM passes and temporary storage even for short ranges. The pre-limiter peak estimate does not certify encoded delivery peaks.
+
 ### Denoise speech
 
 Inspect `opencut audio capabilities --json` for `deepfilternet` and `deepfilternet-local`. The embedded model is identified by the SHA-256 of the DeepFilterNet 0.5.6 executable at `OPENCUT_DEEPFILTER`. The authorized Python runtime at `OPENCUT_AUDIO_PYTHON` sets a hard output file limit before starting the executable. All paths must be absolute. Selecting `local` explicitly requires a compatible DeepFilterNet model at `OPENCUT_DEEPFILTER_MODEL`. Discovery hashes the file. Only inference can establish whether an unverified model works. Builtin processing ignores that setting. Neither path downloads a model or substitutes a conventional filter.
@@ -33,6 +92,31 @@ Run `opencut audio inspect lesson.video.ts --json` to see planned settings and i
 `MODEL_MISSING`, `MODEL_INVALID` and `MODEL_INCOMPATIBLE` identify model problems. Check the configured path, model format and digest. `UNSUPPORTED_LAYOUT` requires a mono input. `UNAVAILABLE` indicates missing runtime support. `INFERENCE_FAILED` includes invalid or incomplete inference output. Strong suppression may soften consonants or introduce musical noise. Compare pauses, attacks and fricatives against the dry take before deciding on strength. Read-only room analysis cannot allocate neural render scratch. Use a separate render for that combination.
 
 For synthetic qualification, retain separate clean speech-like and noise tracks. Include voiced harmonics with changing pitch, short high-frequency fricatives, isolated attacks, noise-only pauses and digital silence. Render the same mixture at strengths 0, 0.35 and 1 and with the stage disabled. Compare aligned pause RMS in dBFS, voiced energy relative to the clean track, fricative band energy from 4 to 10 kHz, attack lag in samples and silence peak. Check that intermediate strength follows the aligned linear blend and that both bypass paths preserve dry PCM. Repeat with missing, corrupt and incompatible local models, cancellation and changed model identities. Compare decoded preview and export over matching ranges at clip boundaries and report codec differences separately. These checks do not establish listening quality.
+
+### Edit local pitch targets
+
+Use a pitch stage with stable curve and point IDs. Keep the authored times in the definition so a revision can be replayed without accumulating rounding errors.
+
+```ts
+{ id: 'lead-pitch', type: 'pitch', scope: { kind: 'clip', id: 'voice-take' },
+  settings: { target: { mode: 'curves' }, strength: 1, maxShiftCents: 200,
+    curves: [{ id: 'phrase', anchor: 'timeline', start: { seconds: 1 },
+      end: { seconds: 2 }, unit: 'cents', interpolation: 'linear', rampMs: 10,
+      points: [{ id: 'onset', at: { sample: 48000 }, value: -30 },
+        { id: 'release', at: { seconds: 1.8 }, value: 40 }] }] } }
+```
+
+Each time contains exactly one nonnegative safe integer `sample` or finite nonnegative `seconds`. The clock runs at 48 kHz and ties round up. Timeline coordinates start at project zero. Source coordinates start at asset zero and require the clip's source offset when resolving a trimmed window. Intervals include start and exclude end. Points must increase strictly after rounding, including disabled points. Enabled intervals with active points cannot overlap in the rendered window.
+
+Use `midi` for absolute fractional notes from 0 through 127 or `cents` for offsets from −600 through 600 relative to tracked pitch. `hold` uses the preceding enabled point and `linear` interpolates in the selected unit. The nearest enabled endpoint extends to the interval boundary. One enabled point gives a constant target. No enabled points leaves the interval dry. `rampMs` accepts 0 through 250, defaults to 10 and is capped at half the authored duration. A positive ramp brings the correction to zero at the first and last samples. Zero disables the interval fade and can expose a discontinuity. Curve ramps control local transitions independently of note-mode smoothing. Strength, shift limits, voicing confidence and formant protection still apply. Processing uses the pitch tracker's full input and overlap-add synthesis, so short edits can cost as much as processing the full clip.
+
+Inspect the current revision with `opencut audio inspect lesson.video.ts --json`. Supply its digest to `audio revise` with a new output path and a request such as the following, replacing `REVISION_ID` with the digest.
+
+```json
+{"version":1,"expectedRevisionId":"REVISION_ID","stageId":"lead-pitch","curveEdits":[{"action":"replace","curveId":"phrase","pointId":"release","value":{"id":"release","at":{"seconds":1.8},"value":25}},{"action":"enable","curveId":"phrase","pointId":"onset","value":false}]}
+```
+
+Omit `pointId` to edit a whole curve. `add` and `replace` require complete values with matching IDs. `enable` takes a boolean and `remove` takes no value. Point edits are inserted in clock order. The batch operates on a private copy and the resulting stage list is validated before revision. Keep the original revision for dry comparison. Render reports include resolved timeline coordinates, active intersections and the tracked synthesis controls. Verify source offsets on trimmed material before relying on source-anchored output.
 
 ### Separate a recording and remix its stems
 
@@ -93,6 +177,22 @@ Use `opencut audio render lesson.video.ts --request '{"version":1}' --output res
 Room PCM operations accept mono and stereo sources, with the existing stereo timeline mapping. Other layouts return `UNSUPPORTED_LAYOUT`. A registered stem provider is required for stem scopes. Standalone room PCM operations reject active professional mastering and automatic music matching. The ordinary timeline renderer retains its existing mastering path. Processing is bounded to 600 seconds, available PCM memory and a 120000-byte filter graph. Each active stage needs an input decode and render reporting requires an additional decode for applied stages. Analysis uses no persistent PCM cache. Outputs require a new path and are linked only after source revalidation.
 
 Qualification should measure delayed correlation, late-to-early energy, aligned direct-signal error, attack retention, interchannel phase and duration against synthetic known sources. Include bypass, steady noise, dry audio, periodic notes and ranges crossing decays. Compare decoded preview and export for the same revision and range. No listening or release approval follows from these measurements.
+
+### Inspect and tune an isolated vocal
+
+Run `opencut audio pitch lesson.video.ts --request '{"version":1,"scope":{"kind":"clip","id":"voice-take"},"tuningHz":440,"hopMs":10}' --json` or call `runAudioOperation('pitch', { definition: 'lesson.video.ts', request })`. Select a normal-speed mono or stereo clip or a verified voice stem. Analysis decodes the full item before effects, up to 600 seconds within the memory budget. Shorter hops cost more. Frames use half-open timeline sample ranges at 48 kHz. `hopMs` accepts integers 5–50 and defaults to 10. `tuningHz` sets MIDI 69 to 400–480 Hz and defaults to 440. Read `voiced`, `confidence`, `f0Hz`, `midi` and `deviationCents` together. Unvoiced pitch fields are null. Deviation uses the nearest integer MIDI note, with ties going down.
+
+Add this stage to the `audioProcessing` stage list in a definition or include it with the retained stages in `audio revise` using the inspected revision ID and a fresh output path.
+
+```ts
+{ id: 'tune', type: 'pitch', scope: { kind: 'clip', id: 'voice-take' },
+  settings: { target: { mode: 'notes', notes: [60, 62, 64] }, tuningHz: 440,
+    strength: 0.6, transitionMs: 80, preserveFormants: true, maxShiftCents: 200 } }
+```
+
+Use unique integer notes 0–127 or replace the target with `{ mode: 'scale', root: 0, scale: 'major' }`. Roots run from C at 0 through B at 11. Scales are `major`, natural `minor` or `chromatic`. Empty or conflicting targets are invalid. The nearest allowed note wins, with ties going down. The example shows the defaults for all optional controls. Strength runs from 0 to 1. Transition time (0–500 ms) smooths the correction, with zero responding immediately. Use partial strength and slower transitions to retain vibrato. The shift ceiling accepts 1–600 cents. One semitone is 100 cents.
+
+Render the revision with `audio render` and inspect `pitchReports` for confidence, target MIDI, requested and applied shifts in cents and formant protection. Compare with `"bypassStageIds":["tune"]` in a separate render. Disabling the stage or setting strength to zero keeps the dry signal. The local processor overlaps whole vocal cycles on a shared stereo clock. Keeping their original width protects vowel resonances while changing cycle spacing. Turning protection off resamples each cycle. This approach needs no external pitch processor and keeps the same sample count. `LOW_CONFIDENCE` and `POLYPHONIC_INPUT` flag unreliable regions left dry. A single tracker can still mistake a chord for one voice. `SHIFT_LIMIT` indicates a capped correction. `FORMANT_LIMIT` warns of possible vowel changes. Sparse harmonics, rapid glides and large shifts can reduce accuracy. Check consonants and note boundaries before accepting a revision.
 
 ### Propose and audition conservative enhancement
 

@@ -1,4 +1,4 @@
-import { keyframeProgress, timeDifferenceNumerator } from '@opencut/shared';
+import { keyframeProgress, timeDifferenceNumerator, validatePitchCurves } from '@opencut/shared';
 import { z } from 'zod';
 import { compareTimes, compareValidatedTimes, timeSchema } from './time.js';
 import type { RationalTime } from './time.js';
@@ -40,7 +40,45 @@ export const levelSettings = z.strictObject({
     'Level key samples must increase strictly.',
   ).optional(),
 });
+const pitchTimeSchema = z.union([
+  z.strictObject({ sample: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER) }),
+  z.strictObject({ seconds: z.number().finite().nonnegative().refine(value => Number.isSafeInteger(Math.round(value * 48000)), 'Time exceeds the processing clock.') }),
+]);
+export const pitchPointSchema = z.strictObject({
+  id: z.string().min(1).max(128).regex(/\S/), enabled: z.boolean().optional(),
+  at: pitchTimeSchema, value: z.number().finite(),
+});
+export const pitchCurveSchema = z.strictObject({
+  id: z.string().min(1).max(128).regex(/\S/), enabled: z.boolean().optional(),
+  anchor: z.enum(['source', 'timeline']), start: pitchTimeSchema, end: pitchTimeSchema,
+  unit: z.enum(['midi', 'cents']), interpolation: z.enum(['hold', 'linear']),
+  rampMs: z.number().finite().min(0).max(250).optional(),
+  points: z.array(pitchPointSchema).max(4096),
+});
+const pitchFields = z.strictObject({
+  curves: z.array(pitchCurveSchema).max(256).optional(),
+  target: z.discriminatedUnion('mode', [
+    z.strictObject({ mode: z.literal('curves') }),
+    z.strictObject({ mode: z.literal('notes'), notes: z.array(z.number().int().min(0).max(127)).min(1).max(128).refine(notes => new Set(notes).size === notes.length, 'Duplicate MIDI note.') }),
+    z.strictObject({ mode: z.literal('scale'), root: z.number().int().min(0).max(11), scale: z.enum(['major', 'minor', 'chromatic']) }),
+  ]),
+  tuningHz: z.number().finite().min(400).max(480).optional(),
+  strength: unit.optional(),
+  transitionMs: z.number().finite().min(0).max(500).optional(),
+  preserveFormants: z.boolean().optional(),
+  maxShiftCents: z.number().finite().min(1).max(600).optional(),
+});
+function checkPitchSettings(settings: z.infer<typeof pitchFields>, ctx: z.RefinementCtx) {
+  if ((settings.target.mode === 'curves') !== (settings.curves !== undefined)) {
+    ctx.addIssue({ code: 'custom', path: ['curves'], message: 'TARGET_CONFLICT: Supply curves exactly when target.mode is curves.' });
+  }
+  if (settings.curves) validatePitchCurves(settings.curves, (code, path, message) => {
+    ctx.addIssue({ code: 'custom', path, message: `${code}: ${message}` });
+  });
+}
+export const pitchSettings = pitchFields.superRefine(checkPitchSettings);
 export const audioEffectSchema = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('pitch'), id: effectId, enabled, ...pitchFields.shape }).superRefine(checkPitchSettings),
   z.strictObject({ type: z.literal('tone'), id: effectId, enabled, ...toneSettings.shape }),
   z.strictObject({ type: z.literal('level'), id: effectId, enabled, ...levelSettings.shape }),
   z.strictObject({ type: z.literal('declip'), id: effectId, enabled, ...declipSettings.shape }),
