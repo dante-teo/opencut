@@ -74,9 +74,7 @@ interface Attempt<S, R> {
 }
 
 export interface EngineeringDriver<S, R> {
-  preflight(
-    context: EngineeringContext,
-  ): Promise<{
+  preflight(context: EngineeringContext): Promise<{
     historyBytes: number;
     baselineBytes: number;
     candidateBytes: number;
