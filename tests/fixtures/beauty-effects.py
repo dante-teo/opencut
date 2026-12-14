@@ -1017,6 +1017,63 @@ class BeautyEffects(unittest.TestCase):
             self.assertIs(result, self.rgb)
             self.assertEqual(report, {})
 
+    def test_glow_keeps_evenness_measurable_on_a_small_face(self):
+        scale = .6
+        size = (192, 216)
+        image = cv2.resize(self.rgb, size, interpolation=cv2.INTER_AREA)
+        person = cv2.resize(self.person, size, interpolation=cv2.INTER_NEAREST)
+        parts = cv2.resize(self.parts, size, interpolation=cv2.INTER_NEAREST)
+        effect = {"skinScope": "face", "skinOptions": {"texturePreserve": .85, "makeupProtect": .9}}
+        inputs = (image, person, parts, self.face * scale, np.zeros_like(person, bool), effect)
+        glow = {"skinSmooth": .35, "skinBrighten": .2, "skinGlow": .15}
+        without, _ = skin_edit(*inputs, glow)
+        result, report = skin_edit(*inputs, glow | {"skinEvenness": .3})
+        self.assertEqual(report["skinEvenness"], (.3, None))
+        self.assertFalse(np.array_equal(result, without))
+        self.assertTrue(all(reason is None for _, reason in report.values()))
+
+    def test_local_skin_controls_follow_motion_and_protect_features(self):
+        image = self.rgb.copy()
+        image[80:84, 138:149] -= 24
+        image[56:59, 157:160] = [149, 75, 70]
+        self.protected[60:65, 150:159] = True
+        inputs = (image, self.person, self.parts, self.face, self.protected, {"skinScope": "face"})
+        for name in ("skinGlow", "skinEvenness", "darkCircles", "blemishRemoval"):
+            with self.subTest(name=name):
+                weak, _ = skin_edit(*inputs, {name: .25})
+                strong, report = skin_edit(*inputs, {name: 1})
+                self.assertEqual(report[name], (1, None))
+                delta = np.abs(strong.astype(int) - image)
+                self.assertGreater(delta.sum(), np.abs(weak.astype(int) - image).sum())
+                self.assertFalse(delta[self.protected | (self.parts != 3)].any())
+                for feature in FEATURES:
+                    self.assertFalse(delta[polygon(self.person.shape, self.face[list(feature)]) > 0].any())
+                if name == "darkCircles":
+                    self.assertGreater(strong[81, 142].mean(), image[81, 142].mean())
+                    self.assertFalse(delta[:65].any())
+                if name == "blemishRemoval":
+                    self.assertGreater(strong[57, 158, 1], image[57, 158, 1])
+                moved = [np.roll(a, 5, axis=1) for a in inputs[:3]]
+                shifted, _ = skin_edit(*moved, self.face + [5, 0], np.roll(self.protected, 5, axis=1),
+                                       inputs[-1], {name: 1})
+                np.testing.assert_array_equal(shifted, np.roll(strong, 5, axis=1))
+
+    def test_skin_modifiers_and_missing_landmarks(self):
+        image = self.rgb.copy()
+        image[54:59, 156:162] = [208, 68, 90]
+        args = (image, self.person, self.parts, self.face, self.protected)
+        for name, modifier in (("skinSmooth", "texturePreserve"), ("skinBrighten", "makeupProtect")):
+            plain, _ = skin_edit(*args, {"skinScope": "face"}, {name: 1})
+            guarded, _ = skin_edit(*args, {"skinScope": "face", "skinOptions": {modifier: 1}}, {name: 1})
+            self.assertLess(np.abs(guarded.astype(int) - image).sum(), np.abs(plain.astype(int) - image).sum())
+            if modifier == "makeupProtect":
+                np.testing.assert_array_equal(guarded[56, 159], image[56, 159])
+        parts = np.where(self.person, 2, 0)
+        out, report = skin_edit(image, self.person, parts, None, self.protected,
+                                {"skinScope": "visible-target-skin"}, {"darkCircles": .9})
+        np.testing.assert_array_equal(out, image)
+        self.assertEqual(report["darkCircles"][0], 0)
+
     def test_color_change_does_not_hide_bypassed_smoothing(self):
         image = np.full((64, 64, 3), (144, 101, 83), np.uint8)
         person = np.full(image.shape[:2], 255, np.uint8)

@@ -54,6 +54,7 @@ export type {
 } from './video-render.js';
 export * from './video-watch.js';
 
+export { beauty } from './beauty-schema.js';
 export type { VideoRecipe } from './video-recipe-schema.js';
 export type {
   VideoProcessingOptions,

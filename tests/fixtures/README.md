@@ -6,6 +6,19 @@ Generated inputs go in the ignored `generated/` directory.
 
 ## Beauty development fixtures
 
+With the [beauty Python environment](../../docs/BEAUTY.md#set-up-the-cpu-backend)
+configured, run the synthetic checks from the repository root without
+downloading any footage.
+
+```sh
+"$OPENCUT_BEAUTY_PYTHON" -B tests/fixtures/beauty-effects.py
+```
+
+The small-face regression compares the default `glow` settings with the
+same edit minus `skinEvenness` on a subject scaled to 60%. Checking the
+pixel difference isolates the contribution of evenness when brightening
+and smoothing are also active.
+
 `bash tests/fixtures/prepare-beauty.sh` downloads pinned public footage into
 `generated/beauty-dev` and extracts two-second, 640×360 excerpts for testing.
 The script does not run during normal unit tests.

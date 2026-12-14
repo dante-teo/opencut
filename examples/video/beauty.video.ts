@@ -1,4 +1,4 @@
-import { defineVideo, videoParams } from '@opencut/sdk';
+import { beauty, defineVideo, videoParams } from '@opencut/sdk';
 import type { VideoRecipe } from '@opencut/sdk';
 
 const portrait = {
@@ -18,6 +18,27 @@ const body = {
   legSlim: 0.1,
   legLength: 0.06,
 } as const;
+const glowDefaults = {
+  skinSmooth: 35,
+  skinBrighten: 20,
+  skinEvenness: 30,
+  skinGlow: 15,
+  texturePreserve: 85,
+  makeupProtect: 90,
+};
+const percent = videoParams.number().min(0).max(100);
+const glowControls = videoParams
+  .strictObject({
+    skinSmooth: percent,
+    skinBrighten: percent,
+    skinEvenness: percent,
+    skinGlow: percent,
+    blemishRemoval: percent,
+    darkCircles: percent,
+    texturePreserve: percent,
+    makeupProtect: percent,
+  })
+  .partial();
 const levels = {
   skin: { skinSmooth: 0.18, skinBrighten: 0.1 },
   subtle: { faceSlim: 0.12, skinSmooth: 0.18, skinBrighten: 0.1 },
@@ -26,6 +47,23 @@ const levels = {
   full: { ...portrait, ...body },
   neutral: {},
 } as const;
+
+function fadeInKeys(
+  parameters: ReturnType<typeof beauty>['parameters'],
+  start: number,
+  end: number,
+) {
+  const finish = start + Math.min(0.4, (end - start) / 2);
+  const keys: Record<string, { time: number; value: number }[]> = {};
+  for (const [name, value] of Object.entries(parameters)) {
+    if (value !== undefined)
+      keys[name] = [
+        { time: start, value: 0 },
+        { time: finish, value },
+      ];
+  }
+  return keys;
+}
 
 export default defineVideo(
   {
@@ -41,6 +79,7 @@ export default defineVideo(
           start: videoParams.number().nonnegative(),
           end: videoParams.number().positive(),
           look: videoParams.enum([
+            'glow',
             'subtle',
             'skin',
             'portrait',
@@ -48,6 +87,7 @@ export default defineVideo(
             'full',
             'neutral',
           ]),
+          skin: glowControls.optional(),
           fadeIn: videoParams.boolean().default(false),
         }),
       )
@@ -85,30 +125,30 @@ export default defineVideo(
           acceptance ??
           (allowLimitations ? 'allow-limitations' : 'complete-coverage'),
         effects: people.map(
-          ({ shotId, trackId, start, end, look, fadeIn }, index) => ({
-            type: 'beauty',
-            version: 1,
-            id: 'beauty-' + (index + 1),
-            target: { assetId: 'picture', shotId, trackId },
-            timeRange: { start, end },
-            parameters: levels[look],
-            ...(fadeIn &&
-              look !== 'neutral' && {
-                keyframes: Object.fromEntries(
-                  Object.entries(levels[look]).map(([parameter, value]) => [
-                    parameter,
-                    [
-                      { time: start, value: 0 },
-                      { time: start + Math.min(0.4, (end - start) / 2), value },
-                    ],
-                  ]),
-                ),
-              }),
-            protectedRegions: protect,
-            failurePolicy: {
-              trackingUncertain: allowLimitations ? 'bypass' : 'fail',
-            },
-          }),
+          ({ shotId, trackId, start, end, look, skin, fadeIn }, index) => {
+            if (skin && look !== 'glow')
+              throw new Error("Set look to 'glow' to use skin controls.");
+            const settings =
+              look === 'glow'
+                ? beauty({ ...glowDefaults, ...skin })
+                : { parameters: levels[look] };
+            return {
+              type: 'beauty',
+              version: 1,
+              id: 'beauty-' + (index + 1),
+              target: { assetId: 'picture', shotId, trackId },
+              timeRange: { start, end },
+              ...settings,
+              ...(fadeIn &&
+                look !== 'neutral' && {
+                  keyframes: fadeInKeys(settings.parameters, start, end),
+                }),
+              protectedRegions: protect,
+              failurePolicy: {
+                trackingUncertain: allowLimitations ? 'bypass' : 'fail',
+              },
+            };
+          },
         ),
       },
     ];

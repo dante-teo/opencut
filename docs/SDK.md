@@ -359,6 +359,16 @@ network access.
 `maxBufferedFrames`, `maxPixels`, and `timeoutMs`. See the
 [processing limits](CLI.md#media-recipes) for defaults and scope.
 
+### Beauty controls
+
+Import `beauty` from `@opencut/sdk` and spread its result into a tracked
+beauty effect. For example, `beauty({ skinSmooth: 35, texturePreserve: 85 })`
+returns `{ parameters: { skinSmooth: 0.35 }, skinOptions: { texturePreserve: 0.85 } }`.
+Keyframes take normalized parameter values. Skin options stay fixed for
+the effect. See [percentage controls](BEAUTY.md#percentage-controls) for
+the ranges and [target selection](BEAUTY.md#analyze-and-bind-a-target)
+for the required analysis and track IDs.
+
 ## 4K60 delivery variants
 
 Create a delivery definition from an approved 16:9 or 9:16 edit. Save the

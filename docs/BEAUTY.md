@@ -3,6 +3,8 @@
 OpenCut applies beauty as the first recipe on a timed video asset. Its CPU worker
 runs locally without a display server. The recipe keeps the original media and
 makes a lossless RGB MOV for OpenCut's normal preview and export paths.
+For a first skin edit, [analyze the source](#analyze-and-bind-a-target)
+and [preview the glow preset](#preview-the-glow-preset).
 
 ## Set up the CPU backend
 
@@ -131,8 +133,49 @@ Active targets must resolve against the current source bytes and worker version.
 | `legLength`                    | 0 to 1  | Lengthens legs in supported upright stances while anchoring the feet              |
 | `skinSmooth`                   | 0 to 1  | Blends in an edge-aware filtered detail layer inside the skin mask                |
 | `skinBrighten`                 | 0 to 1  | Lifts skin midtone lightness with a rolloff at both ends                          |
+| `skinEvenness`                 | 0 to 1  | Softens local chroma variation while retaining luminance texture                  |
+| `skinGlow`                     | 0 to 1  | Lifts brighter skin with a gradual rolloff near white                             |
+| `blemishRemoval`               | 0 to 1  | Attenuates small red or dark spots based on nearby skin                           |
+| `darkCircles`                  | 0 to 1  | Lifts local shadows below the tracked lower eyelids                               |
 | `warmth`, `tint`, `saturation` | −1 to 1 | Adjust warmth, tint and chroma independently                                      |
 | `facialRedness`                | 0 to 1  | Reduces local red excess in the central face while avoiding outer cheeks and lips |
+
+### Percentage controls
+
+Spread the fields returned by `beauty()` into a tracked effect. Use 0–100
+for strengths and −100 to 100 for `warmth`, `tint`, and `saturation`.
+The helper returns normalized `parameters` and `skinOptions`.
+Direct recipe values and keyframes still use the ranges in the table.
+
+```ts
+import { beauty } from '@opencut/sdk';
+
+const settings = beauty({
+  skinSmooth: 35,
+  skinBrighten: 20,
+  skinEvenness: 30,
+  skinGlow: 15,
+  blemishRemoval: 65,
+  darkCircles: 60,
+  texturePreserve: 85,
+  makeupProtect: 90,
+});
+```
+
+Use `...settings` in place of the example's `parameters` field. Remove
+the `faceSlim` keyframes too if you want skin changes alone. A keyframe
+can activate a control even when it is absent from `parameters`.
+Both optional `skinOptions` strengths default to zero and stay fixed during
+an effect. `texturePreserve` restores fine detail lost to smoothing.
+`makeupProtect` reduces changes near feature boundaries and in areas
+whose color differs from the facial baseline. It can also protect redness.
+Neither option activates the worker alone. These filters use tracked masks
+and local color estimates. They can soften freckles or mistake makeup for
+a blemish. Use protected regions for marks that must remain unchanged.
+Under-eye correction requires visible facial landmarks. Missing shadows or
+spots may produce no measurable change and fail complete coverage.
+
+### Face and body geometry
 
 Head reduction uses facial landmarks and semantic hair where available. In
 wide shots it can use a connected person silhouette around a reliable pose.
@@ -172,7 +215,7 @@ foot geometry. Torso and local adjustments combine with diminishing gain. Eye
 enlargement remains independent of lower-confidence contour reconstruction.
 
 Use `skinScope: 'face'` (default) or `'visible-target-skin'`.
-`facialRedness` always uses the face scope. Masks and feature exclusions
+`facialRedness` and `darkCircles` always use the face scope. Masks and feature exclusions
 protect eyes, eyebrows, lips, nostrils, hair and clothing. Author protected
 rectangles in normalized oriented source coordinates. An optional
 `timeRange` on a rectangle uses the same clock as the effect. Protection for
@@ -278,6 +321,12 @@ coverage individually. For example, smoothing that leaves uniform skin pixels
 unchanged is bypassed even if brightening changes those same pixels. Look for
 `no-measurable-pixel-change` in the interval report.
 
+For small faces, `skinEvenness` uses distinct local averaging sizes even
+when the tracked face is 45 pixels wide or smaller. It still needs color
+variation in editable skin. If coverage fails, inspect the affected frames
+and check feature exclusions and protected regions. A uniform patch or a
+correction too subtle to change an 8-bit pixel can still produce no change.
+
 Geometry intervals with measured cheek, head, arm, or leg response include
 the minimum and maximum percentage change and the sample count. The
 measurements use the accepted sampling field, head matte, and landmarks. A combined edit's cheek
@@ -368,8 +417,10 @@ protection region based on the evidence. Preserve the best valid result.
 Report `not-evaluated` whenever a required measurement or motion review is
 missing.
 
+## Preview the glow preset
+
 The [parameterized definition](../examples/video/beauty.video.ts) supports the
-`skin`, `subtle`, `portrait`, `body`, `full` and `neutral` looks. Give it a relative
+`glow`, `skin`, `subtle`, `portrait`, `body`, `full` and `neutral` looks. Give it a relative
 `source` path, `analysisRef`, project `frameRate` and `frames`, and a
 `people` array of `{ shotId, trackId, start, end, look, fadeIn }`. Add
 multiple people to configure simultaneous targets. Set `fadeIn: true` for
@@ -377,6 +428,41 @@ time-varying strength. Use `allowLimitations: true` with partial visibility,
 or omit it to fail on bypass. Supply normalized rectangles with `protect`
 to reproduce a protection conflict. Use the example with `--params` on
 validate, preview and render.
+
+Only `look: "glow"` accepts a per-person `skin` object. Omit a field to
+keep its preset value. Set it to zero to disable that control.
+
+| Control           | Default | Control         | Default |
+| ----------------- | ------: | --------------- | ------: |
+| `skinSmooth`      |      35 | `skinBrighten`  |      20 |
+| `skinEvenness`    |      30 | `skinGlow`      |      15 |
+| `blemishRemoval`  |       0 | `darkCircles`   |       0 |
+| `texturePreserve` |      85 | `makeupProtect` |      90 |
+
+Copy the example beside `source.mp4`. Run these commands there after
+analysis, using the same cache. This example assumes a 24 fps source with
+`person-1` visible throughout the first second of `shot-1`. Substitute the
+IDs from `beauty inspect` and adjust the range for your clip. The example
+renders a 640 × 360 canvas.
+
+```sh
+jq '{
+  source: "source.mp4", analysisRef: .id, frameRate: 24, frames: 24,
+  people: [{
+    shotId: "shot-1", trackId: "person-1", start: 0, end: 1,
+    look: "glow", skin: {skinSmooth: 25, skinGlow: 10}
+  }]
+}' analysis.json > glow.json
+opencut beauty validate beauty.video.ts --params glow.json --recipe-cache ./cache --json
+opencut preview clip beauty.video.ts --params glow.json --from 0 --to 24 \
+  --quality quality --recipe-cache ./cache --output glow.mp4 --json > glow-preview.json
+jq '.beauty[].intervals[] | {parameter, status, effective, reason}' glow-preview.json
+```
+
+The report lists the four active effects separately. The two protection
+settings modify those effects and have no independent coverage entries.
+For a skin-only edit, use the default `complete-coverage` policy.
+`visible-result` requires at least one measured reshape control.
 
 ## Cache and operating limits
 

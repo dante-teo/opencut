@@ -26,6 +26,7 @@ import {
   beautyAnalysisId,
   beautyParameters,
   beautyParameterSchema,
+  skinOptionsSchema,
   isActiveBeautyEffect,
 } from './beauty-schema.js';
 import type { BeautyRecipeStep } from './beauty-schema.js';
@@ -541,6 +542,7 @@ export function beautyCapabilities() {
     analysisVersion: artifactVersion,
     models: beautyModels,
     parameters: z.toJSONSchema(beautyParameterSchema),
+    skinOptions: z.toJSONSchema(skinOptionsSchema),
     defaults: Object.fromEntries(beautyParameters.map((name) => [name, 0])),
     media: {
       type: 'timed-video',

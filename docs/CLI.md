@@ -2765,4 +2765,8 @@ verified `opencut.bundle.video.ts` entry.
 Use `opencut beauty --help` to see local backend discovery, analysis, target
 inspection, binding validation, evidence generation, and cache removal.
 Use the regular `preview` and `render` commands for effects authored in
-a video recipe. See [beauty setup and workflow](BEAUTY.md).
+a video recipe. Run `opencut beauty capabilities --json` to inspect the
+normalized `parameters` and `skinOptions` schemas. See
+[beauty setup and workflow](BEAUTY.md) and the
+[glow preset example](BEAUTY.md#preview-the-glow-preset) for a parameter
+file that accepts skin strengths from 0 to 100.

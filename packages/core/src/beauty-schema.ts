@@ -19,6 +19,10 @@ export const beautyParameterSchema = z
     armLength: strength,
     skinSmooth: strength,
     skinBrighten: strength,
+    skinEvenness: strength,
+    skinGlow: strength,
+    blemishRemoval: strength,
+    darkCircles: strength,
     warmth: signed,
     tint: signed,
     saturation: signed,
@@ -26,6 +30,30 @@ export const beautyParameterSchema = z
   })
   .partial();
 export const beautyParameters = beautyParameterSchema.keyof().options;
+export const skinOptionsSchema = z.strictObject({
+  texturePreserve: strength.optional(),
+  makeupProtect: strength.optional(),
+});
+
+/** Convert percentage controls into fields for a single tracked effect. */
+export function beauty(
+  controls: z.input<typeof beautyParameterSchema> &
+    z.input<typeof skinOptionsSchema>,
+) {
+  const parameters: Record<string, unknown> = Object.create(null);
+  const skinOptions: Record<string, unknown> = Object.create(null);
+  for (const [name, value] of Object.entries(controls)) {
+    const option = Object.hasOwn(skinOptionsSchema.shape, name);
+    if (option && value === undefined) continue;
+    const target = option ? skinOptions : parameters;
+    target[name] = typeof value === 'number' ? value / 100 : value;
+  }
+  return {
+    parameters: beautyParameterSchema.parse(parameters),
+    skinOptions: skinOptionsSchema.parse(skinOptions),
+  };
+}
+
 const interval = z
   .strictObject({ start: seconds, end: seconds })
   .refine(({ start, end }) => end > start, {
@@ -78,6 +106,7 @@ const beautyEffectSchema = z
     parameters: beautyParameterSchema.default({}),
     keyframes: keyframes.optional(),
     interpolation: z.enum(['linear', 'hold']).default('linear'),
+    skinOptions: skinOptionsSchema.optional(),
     skinScope: z.enum(['face', 'visible-target-skin']).default('face'),
     protectedRegions: z.array(protect).max(128).default([]),
     temporal: z

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { beautyRecipeSchema, isActiveBeautyStep } from './beauty-schema.js';
+import {
+  beauty,
+  beautyRecipeSchema,
+  isActiveBeautyStep,
+} from './beauty-schema.js';
 import { videoRecipeSchema } from './video-recipe-schema.js';
 
 const analysisRef = 'a'.repeat(64);
@@ -19,6 +23,38 @@ const recipe = (effects: unknown[]) => ({
 });
 
 describe('beauty recipe contract', () => {
+  it('normalizes percentage controls and keeps modifiers neutral on their own', () => {
+    const settings = beauty({
+      skinSmooth: 35,
+      skinEvenness: 32,
+      warmth: -8,
+      makeupProtect: 95,
+    });
+    expect(settings).toStrictEqual({
+      parameters: { skinSmooth: 0.35, skinEvenness: 0.32, warmth: -0.08 },
+      skinOptions: { makeupProtect: 0.95 },
+    });
+    expect(
+      isActiveBeautyStep(
+        beautyRecipeSchema.parse(
+          recipe([{ ...effect, ...beauty({ texturePreserve: 100 }) }]),
+        ),
+      ),
+    ).toBe(false);
+    expect(
+      isActiveBeautyStep(
+        beautyRecipeSchema.parse(
+          recipe([
+            { ...effect, keyframes: { skinGlow: [{ time: 0, value: 0.2 }] } },
+          ]),
+        ),
+      ),
+    ).toBe(true);
+    expect(() => beauty({ darkCircles: 101 })).toThrow();
+    expect(() => beauty({ blemishRemoval: -1 })).toThrow();
+    expect(() => beauty({ texturePreserve: Infinity })).toThrow();
+  });
+
   it('keeps exact coverage as the default and accepts an explicit visibility policy', () => {
     const definition = recipe([{ ...effect, parameters: { faceSlim: 0.25 } }]);
     expect(beautyRecipeSchema.parse(definition).acceptance).toBe(
