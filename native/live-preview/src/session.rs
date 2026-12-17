@@ -2267,7 +2267,9 @@ mod tests {
         assert_eq!(session.status()["buildStatus"], "queued");
         assert_eq!(session.status()["sourceRevision"], 1);
 
-        fs::write(&source, "saved during recovery").unwrap();
+        let pending = temp.path().join("pending");
+        fs::write(&pending, "saved during recovery").unwrap();
+        fs::rename(pending, &source).unwrap();
         tokio::time::timeout(Duration::from_secs(3), changes.recv())
             .await
             .unwrap()

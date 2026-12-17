@@ -1,3 +1,6 @@
+import { chromium } from 'playwright-core';
+import { probeCapture } from './capture-probe.js';
+import { observeChild } from './lifecycle.js';
 import { cliEntry as cli } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
@@ -397,7 +400,7 @@ test(
 
 test(
   'cancelling a stalled Chromium graphic never publishes an MP4',
-  { timeout: 25_000 },
+  { timeout: 40_000 },
   async () => {
     await mkdir(fixtureDirectory, { recursive: true });
     const directory = await mkdtemp(join(fixtureDirectory, 'graphics-cancel-'));
@@ -406,7 +409,7 @@ test(
       const output = join(directory, 'cancel.mp4');
       await writeFile(
         join(directory, 'Stall.tsx'),
-        'export default function Stall() { for (;;) {} }',
+        'export default function Stall() { console.log("stall-entered"); for (;;) {} }',
       );
       await writeFile(
         file,
@@ -429,41 +432,82 @@ test(
         }),
       );
       const compiled = await compileVideo(file);
-      const signal = AbortSignal.timeout(1500);
-      await assert.rejects(
-        renderCompiledVideo(compiled, output, { signal }),
-        /cancel|abort|timeout/i,
+      const controller = new AbortController();
+      const signal = AbortSignal.any([
+        controller.signal,
+        AbortSignal.timeout(10_000),
+      ]);
+      let stopped = false;
+      let progress = false;
+      const restore = probeCapture(
+        chromium,
+        () => controller.abort(),
+        () => {
+          stopped = true;
+        },
       );
+      try {
+        await assert.rejects(
+          renderCompiledVideo(compiled, output, {
+            signal,
+            onProgress(event) {
+              if (event.detail === 'browser-capture') progress = true;
+            },
+          }),
+          /cancel|abort/i,
+        );
+        assert.ok(progress, 'Expected browser-capture progress');
+        assert.ok(
+          controller.signal.aborted &&
+            signal.reason === controller.signal.reason,
+          'Stall did not enter capture before the watchdog',
+        );
+        assert.ok(stopped, 'Render returned before Chromium closed');
+      } finally {
+        restore();
+      }
       await assert.rejects(readFile(output), { code: 'ENOENT' });
 
+      const preload = join(directory, 'observe.mjs');
+      const probe = new URL('./capture-probe.ts', import.meta.url);
+      await writeFile(
+        preload,
+        `
+        import { chromium } from 'playwright-core';
+        import { probeCapture } from ${JSON.stringify(probe.href)};
+        probeCapture(chromium, () => process.stderr.write('stall-entered\\n'), () => process.stderr.write('browser-closed\\n'));
+      `,
+      );
       const child = spawn(
         process.execPath,
-        [cli, 'render', file, '--output', output, '--json'],
+        [
+          '--import',
+          preload,
+          cli,
+          'render',
+          file,
+          '--output',
+          output,
+          '--json',
+        ],
         {
           stdio: ['ignore', 'ignore', 'pipe'],
         },
       );
-      const timeout = setTimeout(() => child.kill('SIGKILL'), 10_000);
-      let stderr = '';
-      let cancelled = false;
-      child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
-        stderr += chunk;
-        if (!cancelled && stderr.includes('"detail":"browser-capture"')) {
-          cancelled = true;
-          child.kill('SIGINT');
-        }
-      });
-      try {
-        const status = await new Promise<number | null>((resolve, reject) => {
-          child.once('error', reject);
-          child.once('close', resolve);
-        });
-        assert.equal(status, 130, stderr);
-        assert.match(stderr, /"event":"render-status","status":"cancelled"/);
-        await assert.rejects(readFile(output), { code: 'ENOENT' });
-      } finally {
-        clearTimeout(timeout);
-      }
+      const observer = observeChild(child);
+      const [status] = await observer.interrupt(
+        'stall-entered\n',
+        'SIGINT',
+        10_000,
+      );
+      assert.equal(status, 130, observer.stderr);
+      assert.match(observer.stderr, /"detail":"browser-capture"/);
+      assert.match(observer.stderr, /browser-closed/);
+      assert.match(
+        observer.stderr,
+        /"event":"render-status","status":"cancelled"/,
+      );
+      await assert.rejects(readFile(output), { code: 'ENOENT' });
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

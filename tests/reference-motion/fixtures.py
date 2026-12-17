@@ -1,5 +1,6 @@
 """Prepare the shared source media under the ignored generated fixture root."""
 
+from contextlib import contextmanager
 import hashlib
 import json
 import math
@@ -7,6 +8,7 @@ import shutil
 import struct
 import sys
 import subprocess
+from tempfile import TemporaryDirectory
 import urllib.request
 import wave
 from array import array
@@ -33,31 +35,42 @@ def sha256(file):
         return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
+@contextmanager
+def staged(name):
+    # Publish only complete files. A concurrent producer can win the link,
+    # but cannot overwrite our input or remove another writer's partial file.
+    with TemporaryDirectory(dir=OUT.parent) as scratch:
+        partial = Path(scratch) / name
+        yield partial
+        try:
+            (OUT / name).hardlink_to(partial)
+        except FileExistsError:
+            if not (OUT / name).is_file():
+                raise
+
+
 def download(name, url, digest):
     target = OUT / name
     if not target.exists():
-        partial = target.with_suffix(".download")
         request = urllib.request.Request(
             url, headers={"User-Agent": "OpenCut-Fixtures (local media compatibility test)"}
         )
-        try:
+        with staged(name) as partial:
             with urllib.request.urlopen(request, timeout=120) as response, partial.open("xb") as handle:
                 shutil.copyfileobj(response, handle)
             if sha256(partial) != digest:
                 raise ValueError(f"Unexpected bytes for {name}")
-            partial.rename(target)
-        finally:
-            partial.unlink(missing_ok=True)
     if sha256(target) != digest:
         raise ValueError(f"Unexpected bytes for {target}")
 
 
 def encode(name, *args):
     if not (OUT / name).exists():
-        subprocess.run(
-            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-n", *args, str(OUT / name)],
-            check=True,
-        )
+        with staged(name) as partial:
+            subprocess.run(
+                ["ffmpeg", "-hide_banner", "-loglevel", "error", "-n", *args, str(partial)],
+                check=True,
+            )
 
 
 def audio(name, seconds, signal):
@@ -68,7 +81,7 @@ def audio(name, seconds, signal):
     ))
     if struct.pack("H", 1) != struct.pack("<H", 1):
         samples.byteswap()
-    with (OUT / name).open("xb") as file, wave.open(file, "wb") as target:
+    with staged(name) as partial, partial.open("xb") as file, wave.open(file, "wb") as target:
         target.setparams((1, 2, rate, 0, "NONE", "not compressed"))
         target.writeframes(samples.tobytes())
 
@@ -201,7 +214,8 @@ def prepare_adapters():
     for name, payload in fixtures.items():
         target = OUT / name
         if not target.exists():
-            target.write_bytes(payload)
+            with staged(name) as partial:
+                partial.write_bytes(payload)
         if target.read_bytes() != payload:
             raise ValueError(f"{target} differs from the fixed source fixture")
 
@@ -226,7 +240,8 @@ def main():
            "-pix_fmt", "yuv420p", "-an")
     font = OUT / "font.ttf"
     if not font.exists():
-        shutil.copyfile(REPO / "packages/media/fonts/NotoSansSC.ttf", font)
+        with staged(font.name) as partial:
+            shutil.copyfile(REPO / "packages/media/fonts/NotoSansSC.ttf", partial)
     for pitch in (220, 880):
         name = f"signal-{pitch}.wav"
         if not (OUT / name).exists():

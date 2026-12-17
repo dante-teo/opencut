@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { once } from 'node:events';
+import { Changes, observeChild } from './lifecycle.js';
 import {
   access,
   copyFile,
@@ -14,8 +14,7 @@ import {
 } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
-import { test } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
+import { test, type TestContext } from 'node:test';
 import { promisify } from 'node:util';
 import {
   compileVideo,
@@ -41,6 +40,25 @@ import {
 const cli = resolve('apps/cli/dist/index.js');
 const example = videoExample('review.video.ts');
 
+// Stop observing the source tree before deleting it, even on setup failure.
+async function watchFixture(t: TestContext, prefix: string) {
+  const directory = await mkdtemp(join(fixtureDirectory, prefix));
+  let stop: (() => Promise<void>) | undefined;
+  t.after(async () => {
+    try {
+      await stop?.();
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+  return {
+    directory,
+    onClose(cleanup: () => Promise<void>) {
+      stop = cleanup;
+    },
+  };
+}
+
 function reportsChangedSource(path: string, content?: 'changed' | 'unchanged') {
   return (error: unknown) => {
     const change = findSourceChange(error);
@@ -52,7 +70,7 @@ function reportsChangedSource(path: string, content?: 'changed' | 'unchanged') {
 }
 
 test('watch falls back to authored music when an auditioned candidate is removed', async (t) => {
-  const directory = await mkdtemp(join(fixtureDirectory, 'watch-music-'));
+  const { directory, onClose } = await watchFixture(t, 'watch-music-');
   const file = join(directory, 'music.video.ts');
   const definition = {
     canvas: { width: 64, height: 64, frameRate: 24, durationFrames: 12 },
@@ -74,27 +92,23 @@ test('watch falls back to authored music when an auditioned candidate is removed
   const save = (value: unknown) =>
     writeFile(file, `export default ${JSON.stringify(value)};\n`);
   await save(withComparison);
+  const changes = new Changes();
   let latest: VideoWatchStatus | undefined;
   const watcher = await watchVideo(file, {
     onStatus: (event) => {
       latest = event;
+      changes.notify();
     },
   });
-  t.after(async () => {
-    await watcher.close();
-    await rm(directory, { recursive: true, force: true });
-  });
-  async function ready(after = 0) {
-    for (let attempt = 0; attempt < 240; attempt++) {
-      const state = latest;
-      if (state && state.generation > after) {
-        if (state.status === 'error') assert.fail(state.error);
-        if (state.status === 'ready' && state.current) return state.current;
-      }
-      await delay(50);
-    }
-    assert.fail(
-      `Expected a ready revision after ${after}, got ${latest?.status}`,
+  onClose(() => watcher.close());
+  function ready(after = 0) {
+    return changes.until(
+      () => {
+        if (!latest || latest.generation <= after) return;
+        if (latest.status === 'error') assert.fail(latest.error);
+        if (latest.status === 'ready') return latest.current ?? undefined;
+      },
+      () => `ready revision after ${after}, got ${latest?.status}`,
     );
   }
   const initial = await ready();
@@ -129,7 +143,7 @@ test('watch falls back to authored music when an auditioned candidate is removed
 });
 
 test('TypeScript watch preserves playback through truncation and follows atomic saves', async (t) => {
-  const directory = await testDirectory(t, 't46-atomic-');
+  const { directory, onClose } = await watchFixture(t, 't46-atomic-');
   const file = join(directory, 'blank.video.ts');
   const body = {
     name: 'First revision',
@@ -137,19 +151,20 @@ test('TypeScript watch preserves playback through truncation and follows atomic 
     tracks: [],
   };
   await writeFile(file, `export default ${JSON.stringify(body)};\n`);
+  const changes = new Changes();
   let latest: VideoWatchStatus | undefined;
   const watcher = await watchVideo(file, {
     onStatus: (event) => {
       latest = event;
+      changes.notify();
     },
   });
-  t.after(() => watcher.close());
-  async function waitFor(status: VideoWatchStatus['status']) {
-    for (let attempt = 0; attempt < 180; attempt++) {
-      if (latest?.status === status) return latest;
-      await delay(50);
-    }
-    assert.fail(`Expected ${status}, got ${latest?.status}`);
+  onClose(() => watcher.close());
+  function waitFor(status: VideoWatchStatus['status']) {
+    return changes.until(
+      () => (latest?.status === status ? latest : undefined),
+      () => `${status}, got ${latest?.status}`,
+    );
   }
   const before = (await waitFor('ready')).current!;
   await writeFile(file, '');
@@ -168,7 +183,7 @@ test('TypeScript watch preserves playback through truncation and follows atomic 
 });
 
 test('watch observes imports, missing files and in-place media changes without mixing revisions', async (t) => {
-  const directory = await testDirectory(t, 't46-watch-');
+  const { directory, onClose } = await watchFixture(t, 't46-watch-');
   const file = join(directory, 'live.video.ts');
   const helper = join(directory, 'helper.ts');
   const still = join(directory, 'still.png');
@@ -185,21 +200,20 @@ test('watch observes imports, missing files and in-place media changes without m
   };
   const body = `export default ${JSON.stringify(definition)};`;
   await writeFile(file, body);
+  const changes = new Changes();
   const events: VideoWatchStatus[] = [];
   const watcher = await watchVideo(file, {
-    onStatus: (event) => events.push(event),
+    onStatus: (event) => {
+      events.push(event);
+      changes.notify();
+    },
   });
-  t.after(() => watcher.close());
+  onClose(() => watcher.close());
   async function waitFor(predicate: (status: VideoWatchStatus) => boolean) {
-    for (let attempt = 0; attempt < 240; attempt++) {
-      const found = events.find(predicate);
-      if (found) return found;
-      await new Promise((done) => setTimeout(done, 50));
-    }
-    assert.fail(
-      JSON.stringify(
-        events.map(({ generation, status }) => ({ generation, status })),
-      ),
+    return changes.until(
+      () => events.find(predicate),
+      () =>
+        `watch revision: ${JSON.stringify(events.map(({ generation, status }) => ({ generation, status })))}`,
     );
   }
   const first = (await waitFor(({ status }) => status === 'ready')).current!;
@@ -319,7 +333,7 @@ test('watch observes imports, missing files and in-place media changes without m
 });
 
 test('CLI watch streams JSON revisions, cancels a superseded build and cleans up on SIGINT', async (t) => {
-  const directory = await testDirectory(t, 't46-cli-');
+  const { directory, onClose } = await watchFixture(t, 't46-cli-');
   const file = join(directory, 'blank.video.ts');
   const body = (name: string) =>
     `export default { name: '${name}', canvas: { width: 64, height: 64, frameRate: 24, durationFrames: 4 }, tracks: [] };`;
@@ -329,34 +343,33 @@ test('CLI watch streams JSON revisions, cancels a superseded build and cleans up
     [cli, '--size', '320', 'preview', file, '--watch', '--json'],
     { stdio: ['ignore', 'pipe', 'pipe'] },
   );
-  const closed = once(child, 'close');
-  t.after(async () => {
-    child.kill('SIGKILL');
-    await closed;
-  });
-  let stderr = '';
-  child.stderr!.on('data', (chunk: Buffer) => {
-    stderr += chunk.toString();
+  const observer = observeChild(child);
+  const lines = createInterface({ input: child.stdout! });
+  onClose(async () => {
+    lines.close();
+    await observer.dispose();
   });
   const events: {
     status: string;
     generation: number;
     current: { generation: number; path: string } | null;
   }[] = [];
-  createInterface({ input: child.stdout! }).on('line', (line) =>
-    events.push(JSON.parse(line)),
-  );
-  async function event(status: string, after = 0) {
-    for (let attempt = 0; attempt < 180; attempt++) {
-      const found = events.find(
+  let parseError: unknown;
+  lines.on('line', (line) => {
+    try {
+      events.push(JSON.parse(line));
+    } catch (error) {
+      parseError = error;
+    }
+    observer.notify();
+  });
+  function event(status: string, after = 0) {
+    return observer.ready(() => {
+      if (parseError) throw parseError;
+      return events.find(
         (event) => event.status === status && event.generation > after,
       );
-      if (found) return found;
-      await new Promise((done) => setTimeout(done, 50));
-    }
-    assert.fail(
-      `${status} after ${after}: ${stderr}\n${JSON.stringify(events)}`,
-    );
+    }, `${status} after ${after}`);
   }
   const first = await event('ready');
   await writeFile(
@@ -364,13 +377,11 @@ test('CLI watch streams JSON revisions, cancels a superseded build and cleans up
     `${body('Obsolete')}\nconsole.error('slow-build'); await new Promise(() => setInterval(() => {}, 1000));`,
   );
   const slow = await event('compiling', first.generation);
-  for (
-    let attempt = 0;
-    !stderr.includes('slow-build') && attempt < 100;
-    attempt++
-  )
-    await new Promise((done) => setTimeout(done, 30));
-  assert.match(stderr, /slow-build/);
+  await observer.ready(
+    () => observer.stderr.includes('slow-build') || undefined,
+    'slow-build',
+  );
+  assert.match(observer.stderr, /slow-build/);
   await writeFile(file, body('Latest'));
   const latest = await event('ready', slow.generation);
   assert.ok(
@@ -382,12 +393,13 @@ test('CLI watch streams JSON revisions, cancels a superseded build and cleans up
   assert.equal(latest.current?.generation, latest.generation);
   assert.ok(latest.current?.path);
   child.kill('SIGINT');
-  assert.deepEqual(await closed, [130, null]);
+  assert.deepEqual(await observer.closed(), [130, null]);
+  if (parseError) throw parseError;
   await assert.rejects(access(latest.current.path), { code: 'ENOENT' });
 });
 
 test('watch tracks imports made while an async default export resolves', async (t) => {
-  const directory = await testDirectory(t, 't46-async-');
+  const { directory, onClose } = await watchFixture(t, 't46-async-');
   const file = join(directory, 'async.video.ts');
   const helper = join(directory, 'helper.ts');
   await writeFile(helper, "export const name = 'First';");
@@ -395,31 +407,30 @@ test('watch tracks imports made while an async default export resolves', async (
     file,
     `
     async function build() {
-      await new Promise((done) => setTimeout(done, 20));
+      await new Promise((done) => setImmediate(done));
       const { name } = await import('./helper.ts');
       return { name, canvas: { width: 64, height: 64, frameRate: 24, durationFrames: 4 }, tracks: [] };
     }
     export default build();
   `,
   );
+  const changes = new Changes();
   let latest: VideoWatchStatus | undefined;
   const watcher = await watchVideo(file, {
     onStatus: (event) => {
       latest = event;
+      changes.notify();
     },
   });
-  t.after(() => watcher.close());
+  onClose(() => watcher.close());
   async function waitForName(name: string) {
-    for (let attempt = 0; attempt < 120; attempt++) {
-      if (
+    return changes.until(
+      () =>
         latest?.status === 'ready' &&
         latest.current?.video.project.metadata.name === name
-      )
-        return latest.current;
-      await delay(50);
-    }
-    assert.fail(
-      `Expected ${name}, got ${latest?.current?.video.project.metadata.name}`,
+          ? latest.current
+          : undefined,
+      () => `${name}, got ${latest?.current?.video.project.metadata.name}`,
     );
   }
   const first = await waitForName('First');

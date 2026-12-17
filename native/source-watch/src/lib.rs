@@ -441,14 +441,47 @@ mod tests {
         fs::write(&path, "before").unwrap();
         let initial = [(path.clone(), identity(&path))].into();
         let (changed, events) = mpsc::channel();
-        let mut watch = FileWatch::new(initial, move || {
-            let _ = changed.send(());
+        let (gate, resume) = mpsc::channel();
+        let (finished, completions) = mpsc::channel();
+        let guard = Duration::from_secs(10);
+        let watch = FileWatch::new(initial, move || {
+            if changed.send(()).is_ok() && resume.recv().is_ok() {
+                let _ = finished.send(());
+            }
         })
         .unwrap();
-        fs::write(&path, "after a change").unwrap();
-        events.recv_timeout(Duration::from_secs(3)).unwrap();
+        // On assertion failure disconnect the gate before joining the worker.
+        struct Cleanup(FileWatch);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                self.0.close();
+            }
+        }
+        let mut cleanup = Cleanup(watch);
+        let release = gate;
+        let watch = &mut cleanup.0;
+        // Replace atomically: truncate + write can produce two distinct stamps.
+        let save = |text: &str| {
+            let pending = root.path().join("pending");
+            fs::write(&pending, text).unwrap();
+            fs::rename(pending, &path).unwrap();
+        };
+        save("after a change");
+        events
+            .recv_timeout(guard)
+            .expect("first save not delivered");
+        assert_eq!(watch.take_changes(), [path.clone()].into());
+        save("saved during the first callback");
+        assert!(watch.take_changes().is_empty());
+        release.send(()).unwrap();
+        events
+            .recv_timeout(guard)
+            .expect("queued save not delivered");
         assert_eq!(watch.take_changes(), [path].into());
+        release.send(()).unwrap();
+        drop(release);
         watch.close();
+        assert_eq!(completions.try_iter().count(), 2);
         assert!(matches!(
             events.try_recv(),
             Err(mpsc::TryRecvError::Disconnected)

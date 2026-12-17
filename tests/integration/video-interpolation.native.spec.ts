@@ -12,7 +12,7 @@ import {
 import { arch, platform, release } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
+import { Changes } from './lifecycle.js';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import {
@@ -392,25 +392,24 @@ test('T54 resolves preview and final interpolation separately and reuses equival
     ...lossless,
     replacement,
   );
+  const changes = new Changes();
   let status: import('@opencut/sdk').VideoWatchStatus | undefined;
   const watcher = await watchVideo(file, {
     processing,
     onStatus(event) {
       status = event;
+      changes.notify();
     },
   });
   async function readyAfter(generation: number) {
-    for (let attempt = 0; attempt < 150; attempt++) {
-      if (
+    return changes.until(
+      () =>
         status?.status === 'ready' &&
         status.current &&
         status.current.generation > generation
-      )
-        return status.current;
-      await delay(50);
-    }
-    assert.fail(
-      `Expected a ready revision after ${generation}, got ${status?.status}`,
+          ? status.current
+          : undefined,
+      () => `ready revision after ${generation}, got ${status?.status}`,
     );
   }
   try {

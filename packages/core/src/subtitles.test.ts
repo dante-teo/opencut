@@ -66,17 +66,21 @@ describe('subtitle sidecars', () => {
   it('parses a large interior blank separator without rescanning its suffixes', () => {
     const file =
       'WEBVTT' + '\n'.repeat(80_000) + '00:00.000 --> 00:01.000\n字幕';
-    const started = performance.now();
+    const started = process.threadCpuUsage();
     expect(parseSubtitles(file, 'vtt')[0]?.text).toBe('字幕');
-    expect(performance.now() - started).toBeLessThan(1500);
+    // Bound synchronous parser work, not time descheduled by the OS.
+    const { user, system } = process.threadCpuUsage(started);
+    expect(user + system).toBeLessThan(1_500_000);
   });
 
   it('bounds markup matching when WebVTT cue text contains many unclosed tags', () => {
     const cue = 'WEBVTT\n\n00:00.000 --> 00:01.000\n';
     const malformed = cue + '<b '.repeat(40_000);
-    const started = performance.now();
+    const started = process.threadCpuUsage();
     expect(() => parseSubtitles(malformed, 'vtt')).toThrow('fit within 4096');
-    expect(performance.now() - started).toBeLessThan(1500);
+    // Bound synchronous parser work, not time descheduled by the OS.
+    const { user, system } = process.threadCpuUsage(started);
+    expect(user + system).toBeLessThan(1_500_000);
     expect(
       parseSubtitles(cue + '<b literal <i>visible</i>', 'vtt')[0]?.text,
     ).toBe('<b literal visible');

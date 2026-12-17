@@ -2,7 +2,7 @@ import { cliEntry } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { once } from 'node:events';
+import { cancelAtMarker, holdEncoder, observeChild } from './lifecycle.js';
 import { renameSync } from 'node:fs';
 import {
   copyFile,
@@ -180,11 +180,7 @@ async function killWhileWriting(
     },
     stdio: ['ignore', 'ignore', 'pipe'],
   });
-  const closed = once(child, 'close');
-  let stderr = '';
-  child.stderr.on('data', (chunk: Buffer) => {
-    stderr += chunk.toString();
-  });
+  const observer = observeChild(child);
   let worker: number | undefined;
   try {
     const signal = AbortSignal.timeout(15_000);
@@ -200,16 +196,17 @@ async function killWhileWriting(
         worker = Number(pid);
         assert.equal(await readFile(file!, 'utf8'), 'partial');
         assert.ok(child.kill('SIGKILL'));
-        assert.equal((await closed)[1], 'SIGKILL');
+        assert.equal((await observer.closed())[1], 'SIGKILL');
         return file!;
       }
-      if (child.exitCode !== null) assert.fail(stderr);
+      if (child.exitCode !== null || child.signalCode !== null)
+        assert.fail(`Exited before ${marker}: ${observer.stderr}`);
       await delay(20, undefined, { signal });
     }
   } finally {
     child.kill('SIGKILL');
     if (worker !== undefined) stopWorker(worker);
-    await closed;
+    await observer.dispose();
   }
 }
 
@@ -264,7 +261,7 @@ case "$output" in
   */"$T53_MATCH")
     printf partial > "$output"
     printf '%s\\n%s\\n' "$$" "$output" > "$T53_MARKER"
-    exec /bin/sleep 60
+    ${holdEncoder} "$T53_MARKER"
     ;;
 esac
 PATH="$T53_PATH" exec ffmpeg "$@"
@@ -483,29 +480,16 @@ export default defineVideo({ frames: videoParams.number() }, async ({ frames }) 
     params: { frames: 4 },
     signal: controller.signal,
   });
-  const rejected = assert.rejects(packaging, (error) => error === reason);
-  void rejected.catch(() => {});
-  try {
-    const deadline = AbortSignal.timeout(5_000);
-    while (
-      !(await lstat(started).catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== 'ENOENT') throw error;
-      }))
-    )
-      await delay(10, undefined, { signal: deadline });
-    controller.abort(reason);
-    assert.equal(
-      await Promise.race([
-        rejected.then(() => 'aborted'),
-        delay(3_000, 'pending', { ref: false }),
-      ]),
-      'aborted',
-    );
-    await absent(output);
-  } finally {
-    await writeFile(release, '');
-    await packaging.catch(() => {});
-  }
+  await assert.rejects(
+    cancelAtMarker(
+      started,
+      packaging,
+      () => controller.abort(reason),
+      () => writeFile(release, ''),
+    ),
+    (error) => error === reason,
+  );
+  await absent(output);
 });
 
 async function sample(t: TestContext, ai = false) {
@@ -860,33 +844,24 @@ test('T53 keeps a completed VideoToolbox stage across a killed render of a reloc
       stdio: ['ignore', 'ignore', 'pipe'],
     },
   );
-  const closed = once(child, 'close');
-  let log = '';
-  let killed = false;
-  const timeout = setTimeout(() => child.kill('SIGKILL'), 60_000);
-  try {
-    child.stderr.on('data', (chunk: Buffer) => {
-      log += chunk.toString();
-      if (!killed && /recipe picture step 1: completed/.test(log)) {
-        killed = child.kill('SIGKILL');
-      }
-    });
-    assert.equal((await closed)[1], 'SIGKILL', log);
-    assert.ok(killed, log);
-    await absent(output);
-    const interrupted = await inspectVideoBuild(entry, config);
-    assert.equal(interrupted.state, 'interrupted');
-    assert.equal(interrupted.steps[0]!.reusable, true);
+  const observer = observeChild(child);
+  const [, signal] = await observer.interrupt(
+    'recipe picture step 1: completed',
+    'SIGKILL',
+    60_000,
+  );
+  assert.equal(signal, 'SIGKILL', observer.stderr);
+  assert.match(observer.stderr, /recipe picture step 1: completed/);
+  await absent(output);
+  const interrupted = await inspectVideoBuild(entry, config);
+  assert.equal(interrupted.state, 'interrupted');
+  assert.equal(interrupted.steps[0]!.reusable, true);
 
-    const recovered = await cli(renderArgs(entry, output, cacheDirectory));
-    assert.match(recovered.stderr, /recipe picture step 1: cache-hit/);
-    assert.match(recovered.stderr, /recipe picture step 2: completed/);
-    const status = await inspectVideoBuild(entry, config);
-    assert.equal(status.frameCount, 10);
-    assert.equal(status.renders[0]!.state, 'rendered');
-    assert.equal(status.steps[0]!.sha256, interrupted.steps[0]!.sha256);
-  } finally {
-    clearTimeout(timeout);
-    child.kill('SIGKILL');
-  }
+  const recovered = await cli(renderArgs(entry, output, cacheDirectory));
+  assert.match(recovered.stderr, /recipe picture step 1: cache-hit/);
+  assert.match(recovered.stderr, /recipe picture step 2: completed/);
+  const status = await inspectVideoBuild(entry, config);
+  assert.equal(status.frameCount, 10);
+  assert.equal(status.renders[0]!.state, 'rendered');
+  assert.equal(status.steps[0]!.sha256, interrupted.steps[0]!.sha256);
 });

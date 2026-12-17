@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { once } from 'node:events';
+import { observeChild } from './lifecycle.js';
 import {
   copyFile,
   mkdtemp,
@@ -124,29 +124,17 @@ test(
           stdio: ['ignore', 'ignore', 'pipe'],
         },
       );
-      try {
-        let diagnostics = '';
-        child.stderr.setEncoding('utf8');
-        let cancelled = false;
-        child.stderr.on('data', (chunk: string) => {
-          diagnostics += chunk;
-          if (!cancelled && diagnostics.includes('"stage":"encoding"')) {
-            cancelled = true;
-            child.kill('SIGTERM');
-          }
-        });
-        const [code] = await once(child, 'close', {
-          signal: AbortSignal.timeout(25_000),
-        });
-        assert.equal(code, 143, diagnostics);
-        assert.match(
-          diagnostics,
-          /"event":"render-status","status":"cancelled"/,
-        );
-      } finally {
-        if (child.exitCode === null && child.signalCode === null)
-          child.kill('SIGKILL');
-      }
+      const observer = observeChild(child);
+      const [code] = await observer.interrupt(
+        '"stage":"encoding"',
+        'SIGTERM',
+        25_000,
+      );
+      assert.equal(code, 143, observer.stderr);
+      assert.match(
+        observer.stderr,
+        /"event":"render-status","status":"cancelled"/,
+      );
       assert.deepEqual(await readFile(output), sentinel);
       assert.deepEqual((await readdir(directory)).sort(), [
         'captioned.video.ts',

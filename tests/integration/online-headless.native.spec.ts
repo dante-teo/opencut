@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { once } from 'node:events';
+import { observeChild } from './lifecycle.js';
 import {
   mkdir,
   mkdtemp,
@@ -89,26 +89,30 @@ test('public SDK and CLI download licensed online media without Electron', async
         const headers = { 'content-type': 'image/png' };
         if (!process.env.OPENCUT_TEST_SLOW_DOWNLOAD)
           return new Response(bytes, { headers });
-        let timer;
+        let release;
         let abort;
         return new Response(new ReadableStream({
           start(controller) {
             abort = () => {
-              clearTimeout(timer);
+              process.stdin.off('data', release);
+              process.stdin.pause();
               controller.error(signal.reason);
             };
             signal.addEventListener('abort', abort, { once: true });
             controller.enqueue(bytes.subarray(0, 8));
             process.stderr.write('download started\\n');
-            timer = setTimeout(() => {
+            release = () => {
+              process.stdin.pause();
               signal.removeEventListener('abort', abort);
               process.stderr.write('download finished\\n');
               controller.enqueue(bytes.subarray(8));
               controller.close();
-            }, 1500);
+            };
+            process.stdin.once('data', release);
           },
           cancel() {
-            clearTimeout(timer);
+            process.stdin.off('data', release);
+            process.stdin.pause();
             signal.removeEventListener('abort', abort);
           },
         }), { headers });
@@ -197,35 +201,20 @@ test('public SDK and CLI download licensed online media without Electron', async
         ],
         {
           env: { ...process.env, OPENCUT_TEST_SLOW_DOWNLOAD: '1' },
-          stdio: ['ignore', 'pipe', 'pipe'],
+          stdio: ['pipe', 'pipe', 'pipe'],
         },
       );
       let output = '';
-      let diagnostics = '';
-      let cancelled = false;
+      const observer = observeChild(child);
       child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
         output += chunk;
       });
-      child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
-        diagnostics += chunk;
-        if (!cancelled && diagnostics.includes('download started')) {
-          cancelled = true;
-          child.kill('SIGINT');
-        }
-      });
-      try {
-        const [code] = await once(child, 'close', {
-          signal: AbortSignal.timeout(10_000),
-        });
-        assert.ok(cancelled, diagnostics);
-        assert.equal(code, 130, diagnostics);
-        assert.doesNotMatch(diagnostics, /download finished/);
-        assert.equal(output, '');
-        assert.deepEqual(await readdir(directory), []);
-      } finally {
-        if (child.exitCode === null && child.signalCode === null)
-          child.kill('SIGKILL');
-      }
+      const [code] = await observer.interrupt('download started', 'SIGINT');
+      assert.match(observer.stderr, /download started/);
+      assert.equal(code, 130, observer.stderr);
+      assert.doesNotMatch(observer.stderr, /download finished/);
+      assert.equal(output, '');
+      assert.deepEqual(await readdir(directory), []);
     },
   );
 });

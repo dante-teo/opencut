@@ -2,7 +2,7 @@ import { cliEntry as cli } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { once } from 'node:events';
+import { holdEncoder, observeChild } from './lifecycle.js';
 import {
   access,
   copyFile,
@@ -20,7 +20,6 @@ import { homedir } from 'node:os';
 import { delimiter, dirname, join, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { probeMedia, renderVideo } from '@opencut/sdk';
 import { startPictureCodec } from '../../packages/media/src/media-engine.js';
@@ -5201,7 +5200,7 @@ test(
       `#!/bin/sh
 for arg do last=$arg; done
 case "$last" in
-  */render.mp4) : > "$OPENCUT_TEST_ENCODING"; exec sleep 60 ;;
+  */render.mp4) : > "$OPENCUT_TEST_ENCODING"; ${holdEncoder} "$OPENCUT_TEST_ENCODING" ;;
 esac
 exec "$OPENCUT_TEST_FFMPEG" "$@"
 `,
@@ -5221,35 +5220,25 @@ exec "$OPENCUT_TEST_FFMPEG" "$@"
         stdio: ['ignore', 'ignore', 'pipe'],
       },
     );
-    t.after(() => {
-      if (child.exitCode === null) child.kill('SIGKILL');
-    });
-    const closed = once(child, 'close');
-    let stderr = '';
-    child.stderr.on('data', (bytes: Buffer) => {
-      stderr += bytes.toString();
-    });
-    const deadline = Date.now() + 15_000;
-    while (
-      !(await access(marker).then(
-        () => true,
-        () => false,
-      ))
-    ) {
-      assert.ok(Date.now() < deadline && child.exitCode === null, stderr);
-      await delay(40);
+    const observer = observeChild(child);
+    try {
+      await observer.marker(marker);
+      assert.ok(
+        (await readdir(scratch)).some((name) =>
+          name.startsWith('opencut-build-render-'),
+        ),
+      );
+      assert.ok(
+        (await readdir(directory)).every(
+          (name) => !name.startsWith('.opencut-'),
+        ),
+      );
+      child.kill('SIGINT');
+      assert.deepEqual(await observer.closed(), [130, null], observer.stderr);
+      assert.match(observer.stderr, /"status":"cancelled"/);
+    } finally {
+      await observer.dispose();
     }
-    assert.ok(
-      (await readdir(scratch)).some((name) =>
-        name.startsWith('opencut-build-render-'),
-      ),
-    );
-    assert.ok(
-      (await readdir(directory)).every((name) => !name.startsWith('.opencut-')),
-    );
-    child.kill('SIGINT');
-    assert.deepEqual(await closed, [130, null], stderr);
-    assert.match(stderr, /"status":"cancelled"/);
     assert.deepEqual(await readFile(output), picture);
     assert.deepEqual(await readFile(saved.renderReport), report);
     assert.deepEqual(await readdir(scratch), []);

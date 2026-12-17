@@ -1,7 +1,7 @@
 import { cliEntry as entry } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { once } from 'node:events';
+import { Changes, holdEncoder, observeChild } from './lifecycle.js';
 import {
   copyFile,
   mkdir,
@@ -267,24 +267,14 @@ test('T48 CLI cancellation and worker budget failures clean staging and preserve
       ],
       { stdio: ['ignore', 'ignore', 'pipe'] },
     );
-    let log = '';
-    let interrupted = false;
-    const cancel = setTimeout(() => child.kill('SIGKILL'), 10_000);
-    try {
-      child.stderr.on('data', (chunk: Buffer) => {
-        log += chunk.toString();
-        if (!interrupted && log.includes('recipe picture step 2: processing')) {
-          interrupted = true;
-          child.kill('SIGINT');
-        }
-      });
-      const [code] = await once(child, 'close');
-      assert.equal(code, 130, log);
-      assert.match(log, /picture step 2: processing/);
-      assert.match(log, /abort/i);
-    } finally {
-      clearTimeout(cancel);
-    }
+    const observer = observeChild(child);
+    const [code] = await observer.interrupt(
+      'recipe picture step 2: processing',
+      'SIGINT',
+    );
+    assert.equal(code, 130, observer.stderr);
+    assert.match(observer.stderr, /picture step 2: processing/);
+    assert.match(observer.stderr, /abort/i);
     await assert.rejects(readFile(output), { code: 'ENOENT' });
     const verifyFailure = async (
       limits: Parameters<typeof compileVideo>[1],
@@ -320,26 +310,28 @@ test('T48 CLI cancellation and worker budget failures clean staging and preserve
   }
 });
 
-test('T48 watched definitions use pinned processed files for playback and export', async () => {
+test('T48 watched definitions use pinned processed files for playback and export', async (t) => {
   const directory = await scratch();
+  t.after(() => rm(directory, { recursive: true, force: true }));
   const cacheDirectory = join(directory, 'cache');
-  const signal = AbortSignal.timeout(20_000);
+  const changes = new Changes();
   const statuses: Array<
     Parameters<Parameters<typeof watchVideo>[1]['onStatus']>[0]
   > = [];
   const watcher = await watchVideo(example, {
-    signal,
     processing: { cacheDirectory },
     onStatus(event) {
       statuses.push(event);
+      changes.notify();
     },
   });
   try {
-    while (
-      !statuses.some(({ status }) => status === 'error' || status === 'ready')
-    )
-      await delay(50, undefined, { signal });
-    const event = statuses.at(-1)!;
+    const event = await changes.until(
+      () =>
+        statuses.find(({ status }) => status === 'error' || status === 'ready'),
+      () => `recipe watch ready, got ${statuses.at(-1)?.status}`,
+      20_000,
+    );
     if (event.status === 'error') throw new Error(event.error);
     const revision: VideoWatchRevision = event.current!;
     const { sourceMetadata } = await revision.video.resolveRender();
@@ -353,7 +345,6 @@ test('T48 watched definitions use pinned processed files for playback and export
     await noStaging(cacheDirectory);
   } finally {
     await watcher.close();
-    await rm(directory, { recursive: true, force: true });
   }
 });
 
@@ -527,7 +518,7 @@ test('T48 a retry gets a fresh staging path after a CLI is killed mid-step', asy
   const file = join(directory, 'edit.video.ts');
   const signal = AbortSignal.timeout(15_000);
   const originalPath = process.env.PATH ?? '';
-  let child: ReturnType<typeof spawn> | undefined;
+  let observer: ReturnType<typeof observeChild> | undefined;
   let workerPid: number | undefined;
   try {
     const definition = structuredClone(recipes);
@@ -545,7 +536,7 @@ if [ "$1" = -version ]; then
 fi
 for output do :; done
 printf '%s\\n%s\\n' "$$" "$output" > "$T48_MARKER"
-if [ "$T48_HOLD" = 1 ]; then exec /bin/sleep 60; fi
+if [ "$T48_HOLD" = 1 ]; then ${holdEncoder} "$T48_MARKER"; fi
 PATH="$T48_ORIGINAL_PATH" exec ffmpeg "$@"
 `,
       { mode: 0o700 },
@@ -557,13 +548,17 @@ PATH="$T48_ORIGINAL_PATH" exec ffmpeg "$@"
       T48_ORIGINAL_PATH: originalPath,
     };
     const firstMarker = join(directory, 'first.txt');
-    child = spawn(process.execPath, [entry, ...args], {
+    const child = spawn(process.execPath, [entry, ...args], {
       env: { ...env, T48_MARKER: firstMarker, T48_HOLD: '1' },
       stdio: 'ignore',
     });
-    const closed = once(child, 'close');
+    observer = observeChild(child);
     let first = '';
     while (!first.endsWith('\n') || first.trim().split('\n').length !== 2) {
+      assert.ok(
+        child.exitCode === null && child.signalCode === null,
+        'CLI exited before first recipe marker',
+      );
       await delay(20, undefined, { signal });
       first = await readFile(firstMarker, 'utf8').catch(
         (error: NodeJS.ErrnoException) => {
@@ -576,7 +571,7 @@ PATH="$T48_ORIGINAL_PATH" exec ffmpeg "$@"
     workerPid = Number(pid);
     assert.ok(Number.isSafeInteger(workerPid) && workerPid > 1);
     assert.equal(child.kill('SIGKILL'), true);
-    const [, killedBy] = await closed;
+    const [, killedBy] = await observer.closed();
     assert.equal(killedBy, 'SIGKILL');
 
     const secondMarker = join(directory, 'second.txt');
@@ -612,7 +607,7 @@ PATH="$T48_ORIGINAL_PATH" exec ffmpeg "$@"
     workerPid = undefined;
   } finally {
     try {
-      child?.kill('SIGKILL');
+      await observer?.dispose();
       if (workerPid !== undefined) killRecipeWorker(workerPid);
     } finally {
       await rm(directory, { recursive: true, force: true });

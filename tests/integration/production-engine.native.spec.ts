@@ -14,7 +14,7 @@ import {
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { before, test } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
+import { Changes } from './lifecycle.js';
 import { compileVideo, previewVideo, watchVideo } from '@opencut/sdk';
 import type { VideoDefinition, VideoWatchStatus } from '@opencut/sdk';
 import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
@@ -592,12 +592,12 @@ test('audio-dependent pixels follow the resolved mix and reject stale encoded-pi
   }
 });
 
-test('parameterized TypeScript watch preserves a kinetic preset through an invalid edit', async () => {
+test('parameterized TypeScript watch preserves a kinetic preset through an invalid edit', async (t) => {
   requireTool('ffmpeg');
-  const directory = await mkdtemp(join(fixtureDirectory, 'preset-watch-'));
+  const directory = await testDirectory(t, 'preset-watch-');
   const file = join(directory, 'preset.video.ts');
   const events: VideoWatchStatus[] = [];
-  const signal = AbortSignal.timeout(45_000);
+  const changes = new Changes();
   const make = (backgroundColor: string) => `
     import { defineVideo, videoParams } from '@opencut/sdk';
     export default defineVideo(
@@ -628,18 +628,22 @@ test('parameterized TypeScript watch preserves a kinetic preset through an inval
     );
   `;
   async function until(status: VideoWatchStatus['status'], generation: number) {
-    for (;;) {
-      const event = events.find(
-        (item) => item.status === status && item.generation >= generation,
-      );
-      if (event) return event;
-      await delay(40, undefined, { signal });
-    }
+    return changes.until(
+      () =>
+        events.find(
+          (item) => item.status === status && item.generation >= generation,
+        ),
+      () =>
+        `${status} from generation ${generation}, got ${events.at(-1)?.status}`,
+      45_000,
+    );
   }
   await writeFile(file, make('#102435'));
   const watch = await watchVideo(file, {
-    onStatus: (event) => events.push(event),
-    signal,
+    onStatus: (event) => {
+      events.push(event);
+      changes.notify();
+    },
     params: { title: 'Watch and recover' },
   });
   try {
@@ -654,7 +658,6 @@ test('parameterized TypeScript watch preserves a kinetic preset through an inval
     assert.notEqual(next.current?.sourceRevision, first.current.sourceRevision);
   } finally {
     await watch.close();
-    await rm(directory, { recursive: true, force: true });
   }
 });
 

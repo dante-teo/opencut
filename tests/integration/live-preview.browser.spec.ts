@@ -25,6 +25,47 @@ import { chromium, webkit } from 'playwright-core';
 import type { Page, Response as BrowserResponse, Route } from 'playwright-core';
 import type { Snapshot, Version } from '../../apps/preview-web/src/protocol.js';
 import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
+import { dragUntilScrub } from './scrub-drag.js';
+
+async function beginScrub(page: Page, x: number, y: number) {
+  await page.mouse.move(x, y);
+  const capture = await page.evaluateHandle(() => {
+    // Hold only seek()'s idle settle, not media, animation or network timers.
+    const timers: Window = window;
+    const schedule = timers.setTimeout;
+    timers.setTimeout = (handler, delay, ...args) =>
+      delay === 85 ? 0 : schedule(handler, delay, ...args);
+    let src = '';
+    const observer = new MutationObserver(() => {
+      src ||=
+        document.querySelector<HTMLVideoElement>('video[data-scrub]')?.src ??
+        '';
+    });
+    observer.observe(document, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['data-scrub'],
+    });
+    window.addEventListener(
+      'pointerup',
+      () => {
+        timers.setTimeout = schedule;
+        observer.disconnect();
+      },
+      { once: true, capture: true },
+    );
+    return () => src;
+  });
+  try {
+    await page.mouse.down();
+    return await dragUntilScrub(
+      (offset) => page.mouse.move(x + offset, y),
+      () => capture.evaluate((read) => read()),
+    );
+  } finally {
+    await capture.dispose();
+  }
+}
 
 const run = promisify(execFile);
 const cli = resolve(process.env.OPENCUT_LIVE_CLI ?? 'apps/cli/dist/index.js');
@@ -768,7 +809,7 @@ test(
       [30, false, 1.2],
     ] as const) {
       if (duration !== 0) {
-        await delay(250);
+        // The preceding recorded mark acknowledges the previous revision.
         if (duration === null)
           await appendFile(file, '\n// Keep the same picture.\n');
         else await write(duration, card);
@@ -2870,6 +2911,19 @@ exec "$OPENCUT_TEST_FFMPEG" "$@"
     assert.equal(full.candidate?.full?.start, 0);
 
     const reduced = await browser.newPage({ reducedMotion: 'reduce' });
+    // Buffer each real thumbnail independently of the animation's lifetime.
+    // A redraw may abort the browser request, but must not cancel the shared
+    // server decode while a direct sample probe can still join it.
+    for (const viewer of [one, second, reduced]) {
+      await viewer.route('**/thumbnail/*/*/*', async (route) => {
+        const response = await route.fetch({ maxRedirects: 0 });
+        try {
+          await route.fulfill({ response });
+        } finally {
+          await response.dispose();
+        }
+      });
+    }
     await reduced.goto(base);
     await presented(reduced, noop.generation);
     const motion = await traceTimelineMotion(one);
@@ -3145,14 +3199,21 @@ exec "$OPENCUT_TEST_FFMPEG" "$@"
         'clip:still-thumbnail',
       ].map((id) => [0, 1, 2].map((slot) => thumbnail(id, slot))),
     );
+    const stillTile = reduced.locator(
+      '[data-item="clip:still-thumbnail"] .clip-thumbnail',
+    );
+    await stillTile.waitFor();
+    assert.equal(await stillTile.count(), 1);
+    await reduced.waitForFunction(() =>
+      getComputedStyle(
+        document.querySelector(
+          '[data-item="clip:still-thumbnail"] .clip-thumbnail',
+        )!,
+      ).backgroundImage.startsWith('url("blob:'),
+    );
     async function fetchThumbnail(id: string, slot: number) {
       const path = thumbnail(id, slot);
-      let response = await fetch(base + path);
-      for (let retry = 0; response.status === 503 && retry < 2; retry++) {
-        await response.arrayBuffer();
-        await delay(250);
-        response = await fetch(base + path);
-      }
+      const response = await fetch(base + path);
       assert.equal(response.status, 200, path + '\n' + diagnostics);
       assert.equal(response.headers.get('content-type'), 'image/jpeg', path);
       return response;
@@ -3166,18 +3227,6 @@ exec "$OPENCUT_TEST_FFMPEG" "$@"
     assert.equal(
       (await fetch(base + thumbnail('clip:missing', 0))).status,
       404,
-    );
-    const stillTile = reduced.locator(
-      '[data-item="clip:still-thumbnail"] .clip-thumbnail',
-    );
-    await stillTile.waitFor();
-    assert.equal(await stillTile.count(), 1);
-    await reduced.waitForFunction(() =>
-      getComputedStyle(
-        document.querySelector(
-          '[data-item="clip:still-thumbnail"] .clip-thumbnail',
-        )!,
-      ).backgroundImage.startsWith('url("blob:'),
     );
     for (const [clip, channel] of [
       ['clip:tail-thumbnail', 2],
@@ -3274,13 +3323,7 @@ export default {
     const x = box.x + 50;
     const y = box.y + 10;
     const begin = performance.now();
-    await page.mouse.move(x, y);
-    await page.mouse.down();
-    for (let i = 0; i < 25; i++) {
-      await page.mouse.move(x + 2 * i, y);
-      if (await page.locator('video[data-scrub]').count()) break;
-      await delay(12);
-    }
+    await beginScrub(page, x, y);
     const preview = page.locator('video[data-scrub]');
     assert.equal(await preview.count(), 1);
     const first = performance.now();
@@ -3439,19 +3482,7 @@ test(
       .boundingBox())!;
     const drag = async (name: string, offset: number) => {
       const before = performance.now();
-      await page.mouse.move(box.x + offset, box.y + 10);
-      await page.mouse.down();
-      let src = '';
-      for (let i = 0; i < 45; i++) {
-        await page.mouse.move(box.x + offset + i, box.y + 10);
-        src = await page.evaluate(
-          () =>
-            document.querySelector<HTMLVideoElement>('video[data-scrub]')
-              ?.src ?? '',
-        );
-        if (src) break;
-        await delay(10);
-      }
+      const src = await beginScrub(page, box.x + offset, box.y + 10);
       const first = performance.now();
       await page.mouse.move(box.x + offset + 2, box.y + 10);
       await page.mouse.up();
