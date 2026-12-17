@@ -243,7 +243,11 @@ pixel comparison was performed in the isolated worker.
 
 ## Reproduction and results
 
-Run the build and suites sequentially from the repository root with
+The commands below record the original audit. The current
+[test suites](INSTALL.md#running-tests) separate end-to-end tests from
+`pnpm test` and avoid repeating native specs in daily CI.
+
+To reproduce the audit, run the build and suites sequentially from the repository root with
 [the synthetic fixtures](README.md) available. The media and conformance
 commands rebuild packages, so let each finish before starting the next.
 

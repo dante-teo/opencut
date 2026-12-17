@@ -4,7 +4,7 @@ import {
   macSdk,
 } from '../../../scripts/native-build.mjs';
 import { warn } from 'node:console';
-import { cpSync, existsSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import process from 'node:process';
 
 const library =
@@ -12,13 +12,16 @@ const library =
     darwin: 'libopencut_kernels.dylib',
     win32: 'opencut_kernels.dll',
   }[process.platform] ?? 'libopencut_kernels.so';
+const kernelsOnly = process.argv.includes('--kernels-only');
+mkdirSync('dist', { recursive: true });
 buildRustTools(
-  ['opencut-media-engine', 'opencut-kernels'],
+  ['opencut-kernels', ...(kernelsOnly ? [] : ['opencut-media-engine'])],
   [
-    ['opencut-media-engine', 'opencut-media-engine'],
     [library, 'opencut-kernels.node'],
+    ...(kernelsOnly ? [] : [['opencut-media-engine', 'opencut-media-engine']]),
   ],
 );
+if (kernelsOnly) process.exit(0);
 
 cpSync('native/swiftvr.py', 'dist/swiftvr.py');
 cpSync('native/beauty', 'dist/beauty', {

@@ -95,8 +95,9 @@ jobs:
           pnpm fixtures:validate
           pnpm test:fixtures
           pnpm exec vitest run
-          # Includes video-definition, video-watch and the macOS-only cases.
-          node --import tsx --test tests/integration/*.native.spec.ts
+          pnpm exec vitest run --mode e2e
+          # Conformance runs its specs separately with isolated fixtures and measurements.
+          node --import tsx scripts/test-media-remainder.ts
           node --import tsx scripts/conformance.ts
       - name: Package once
         run: pnpm release:pack

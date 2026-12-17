@@ -42,15 +42,17 @@ The [evaluation](../scripts/evaluate-editing.mjs) creates a private temporary di
 After `pnpm build`, run these focused checks from the checkout root.
 
 ```sh
-pnpm exec vitest run packages/core/src/speech-edit.test.ts packages/core/src/semantic-timing.test.ts tests/integration/semantic-authoring.test.ts tests/integration/cli.test.ts
+pnpm exec vitest run packages/core/src/speech-edit.test.ts packages/core/src/semantic-timing.test.ts tests/integration/semantic-authoring.test.ts
+pnpm exec vitest run --mode e2e tests/integration/cli.e2e.test.ts
 node --import tsx --test tests/integration/transcript.native.spec.ts
 ```
 
 The first command checks selection rules, including blank review flags and
-overlapping phrases, and compares bundled guides with the checkout. It
+overlapping phrases. It
 also compiles both [coffee demo revisions](SDK.md#semantic-timing) and
 checks that the insert moves from frame 18 to 42 while its source in point
-stays at frame 12. The native test uses synthetic media to verify that
+stays at frame 12. The CLI test compares bundled guides with the checkout.
+The native test uses synthetic media to verify that
 2.02–32.02 seconds is accepted and one extra microsecond is rejected.
 
 For an end-to-end check, follow the [worked selection](EDITING.md#assemble-selected-speech-when-applicable) with a matching synthetic clip and sidecar. The example keeps 1.6 seconds of footage. At 25 fps the render should contain 40 frames. The exported SRT should have one cue at `00:00:00,100 --> 00:00:01,400` with the text `we ship Friday.`. If the cue starts at 0.8 seconds, check whether you exported the original transcript instead of the edited timeline.

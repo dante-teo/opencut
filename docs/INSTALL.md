@@ -192,6 +192,59 @@ environment and Qwen model directories. Check `ai.transcription` in
 `opencut doctor --json` for readiness.
 [Local transcription setup](CLI.md#local-transcription-and-corrected-timing)
 
+## Running tests
+
+After `pnpm install`, run `pnpm test` from the repository root. It checks
+the TypeScript sources and builds only the Rust kernel addon. The first run
+can take longer while Cargo compiles dependencies. No full CLI build,
+Docker, FFmpeg, browser or generated media is required.
+
+| What you changed                             | Focused check                                   |
+| -------------------------------------------- | ----------------------------------------------- |
+| Timing or other TypeScript logic             | `pnpm test packages/core/src/time.test.ts`      |
+| Rust kernels                                 | `cargo test --locked -p opencut-kernels`        |
+| Types across packages, CLI, preview or tools | `pnpm typecheck`                                |
+| Built CLI or SDK workflows                   | `pnpm test:e2e`                                 |
+| Media encoding or decoding                   | `pnpm fixtures:generate` then `pnpm test:media` |
+| Browser playback                             | `pnpm build` then `pnpm test:live-preview`      |
+
+The last three suites run daily on macOS. Run them locally when investigating
+a specific failure. The end-to-end suite uses Git, FFmpeg and ffprobe.
+Live Preview uses Playwright's Chromium by default. Set
+`OPENCUT_LIVE_BROWSER_PATH` to use an existing browser executable.
+
+### Run one integration test
+
+For built CLI or media tests, run `pnpm build` after changing the source.
+`pnpm typecheck` emits declarations but does not refresh the executable.
+With a current build, choose the command for the file you want to check.
+
+```sh
+# Built CLI, using Vitest
+pnpm exec vitest run --mode e2e tests/integration/cli.e2e.test.ts
+
+# Real media, using Node's test runner and synthetic fixtures
+pnpm fixtures:generate
+node --import tsx --test tests/integration/media-engine.native.spec.ts
+```
+
+### Choose where to add a test
+
+- Use `*.test.ts` for unit and internal integration tests. Test workers
+  have an empty `PATH`. Mock external tools and network calls. For example,
+  check subtitle timing here and verify encoded frames in a media test.
+- Use `*.e2e.test.ts` for Vitest cases that launch the built CLI, exercise
+  SDK workers or call external software. Keep pure assertions in the fast
+  suite when they can run independently.
+- Use `tests/integration/*.native.spec.ts` for Node media tests. Use
+  synthetic inputs. The daily workflow runs each file once. Files listed
+  in `scripts/conformance-files.ts` run with isolated fixtures and produce
+  a conformance report. The remaining files run in the regular media step.
+
+`pnpm test:media` includes all native integration files. Running
+`pnpm test:conformance` or `pnpm test:consistency` afterward repeats a subset.
+Use those commands separately when you need the report or a focused rerun.
+
 ## Release builds
 
 Build on Apple Silicon with the Node and pnpm versions pinned in the
@@ -232,23 +285,17 @@ for the shared library bundled with sharp.
 
 ### CI and release checks
 
-Pull requests and pushes to `main` run two Linux jobs in parallel.
+Pull requests and pushes to `main` run two jobs directly on Ubuntu without Docker.
 `checks` runs Rust formatting, Clippy, Rust tests, ESLint and Prettier.
-`core` builds and type-checks the CLI and packages, runs Vitest, validates
-synthetic fixtures, tests still and MP4 delivery, and verifies a 48-frame
-software render. A new push to a PR cancels its previous run.
+`core` checks TypeScript declarations, CLI, preview and tools and runs the fast Vitest
+suite. A new push to a PR cancels its previous run.
 
-Both platforms run extended checks nightly. To run them on a branch
-before merging, choose the branch in GitHub Actions and dispatch the
-workflow that covers your change.
-
-- [Linux development](https://github.com/dante-teo/opencut/actions/workflows/linux.yml)
-  adds optimized native workers, extended media tests and Chromium playback.
-- [OpenCut release](https://github.com/dante-teo/opencut/actions/workflows/release.yml)
-  with `full` on and `publish` off runs the macOS native and conformance
-  suites, Live Preview from the unpacked archive, Homebrew upgrade and
-  uninstall, SDK linking and installed runtime tests. Leave both options
-  off for a test package with just the release smoke checks.
+The daily [OpenCut release](https://github.com/dante-teo/opencut/actions/workflows/release.yml)
+workflow runs on Apple Silicon macOS. It checks synthetic media, end-to-end
+workflows, native rendering, conformance, Live Preview from the unpacked
+archive, Homebrew upgrade and uninstall, SDK linking and installed runtime
+behavior. To run it on a branch, select `full` and leave `publish` off.
+Leave both options off for a test package with just the release smoke checks.
 
 Scheduled runs never publish. Manual macOS runs save the tested package,
 formula and checksums in the `distribution` artifact.

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   fixtures,
   requireTool,
@@ -6,6 +6,9 @@ import {
   validateProbe,
 } from '../../scripts/fixture-lib.js';
 import type { Probe } from '../../scripts/fixture-lib.js';
+
+const spawn = vi.hoisted(() => vi.fn());
+vi.mock('node:child_process', () => ({ spawnSync: spawn }));
 
 const medium = fixtures.find((fixture) => fixture.file === 'video-medium.mp4');
 if (!medium) throw new Error('Missing medium fixture.');
@@ -87,14 +90,11 @@ describe('fixture metadata contract (no native tools required)', () => {
     expect(() => validateProbe(medium, probe)).toThrow('sample rate');
   });
   it('rejects decoder errors even when the tool exits successfully', () => {
-    expect(() =>
-      runTool(process.execPath, [
-        '-e',
-        "process.stderr.write('decode failed')",
-      ]),
-    ).toThrow('decode failed');
+    spawn.mockReturnValueOnce({ status: 0, stderr: 'decode failed' });
+    expect(() => runTool('ffprobe', [])).toThrow('decode failed');
   });
   it('explains missing optional prerequisites without downloading anything', () => {
+    spawn.mockReturnValueOnce({ error: new Error('ENOENT') });
     expect(() => requireTool('opencut-nonexistent-fixture-tool')).toThrow(
       'Install it manually',
     );

@@ -1,3 +1,4 @@
+import { conformanceFiles } from './conformance-files.js';
 import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { arch, platform, release } from 'node:os';
@@ -82,19 +83,7 @@ try {
     );
   }
 
-  const files = [
-    'video-definition',
-    'graphics-qualification',
-    'video-graphics',
-    'definition-runtime',
-    'video-watch',
-    'video-recipes',
-    'video-interpolation',
-    'video-enhancement',
-    'video-conformance',
-    'ai-conformance',
-  ].map((name) => resolve('tests/integration', name + '.native.spec.ts'));
-  for await (const event of run({ files, concurrency: 1 })) {
+  for await (const event of run({ files: conformanceFiles, concurrency: 1 })) {
     if (
       event.type === 'test:diagnostic' &&
       event.data.message.startsWith('measurement ')

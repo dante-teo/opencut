@@ -22,7 +22,8 @@ Pass a **new run directory** to `compare.py`. The script creates missing parent 
 ```sh
 python3 tests/creative-motion/compare.py conformance-results/motion-run
 node apps/cli/dist/index.js render examples/motion/studies/garden.video.ts --encoder software -o conformance-results/motion-run/bloom.mp4
-pnpm exec vitest run packages/graphics/src/recipes.test.ts tests/integration/cli.test.ts
+pnpm exec vitest run packages/graphics/src/recipes.test.ts
+pnpm exec vitest run --mode e2e tests/integration/cli.e2e.test.ts
 node --import tsx --test tests/integration/anime-graphics.native.spec.ts
 ```
 

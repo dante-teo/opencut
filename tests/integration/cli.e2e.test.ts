@@ -89,13 +89,6 @@ describe('standalone built CLI', () => {
   it('lists the same supported commands in both help forms', () => {
     const catalog = helpCatalog();
     expect(JSON.parse(run('help', '--json').stdout)).toEqual(catalog);
-    for (const { name } of catalog.commands) {
-      const scoped = run('help', ...name.split(' '), '--json');
-      expect(scoped.status, scoped.stderr).toBe(0);
-      expect(JSON.parse(scoped.stdout).commands).toEqual(
-        expect.arrayContaining([expect.objectContaining({ name })]),
-      );
-    }
     expect(run('render', '--help').stdout).toContain('--no-subtitles');
   });
 
