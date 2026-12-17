@@ -213,6 +213,14 @@ a specific failure. The end-to-end suite uses Git, FFmpeg and ffprobe.
 Live Preview uses Playwright's Chromium by default. Set
 `OPENCUT_LIVE_BROWSER_PATH` to use an existing browser executable.
 
+### Testing conventions
+
+- Use Node from `.node-version`, pnpm from `packageManager` and `pnpm install --frozen-lockfile`. Run from the checkout root. `pnpm test` uses source aliases and an empty worker PATH. Put unit and internal integration cases in `*.test.ts` under packages or tests. Substitute external boundaries and assert arguments, results and failure paths.
+- Await a specific event, revision or completed write. Register listeners before triggering work. For cancellation and races, hold work behind explicit gates and test delayed completion. Advance fake clocks for timer logic. Poll only observable state with a finite deadline and report the last state and child diagnostics on timeout. No sleep-based readiness, retries or blanket timeout increases.
+- Use private temporary roots, cache locations and OS-assigned ports. Create parents, respect no-overwrite contracts and remove only owned files. In teardown release gates, close servers, await child closure, restore environment, mocks and clocks, and clean up even after failures. Do not rely on file order or another test’s artifacts.
+- Vitest caps source workers at six and built workflows at two, without exceeding the run-mode default of available CPUs minus one (minimum one). Compare `pnpm test --maxWorkers=1` with `pnpm test` to diagnose contention. Keep concurrency inside race tests intact. Measure benchmarks separately from functional checks; retain explicit latency, memory and throughput contracts.
+- Leave external compatibility (`*.e2e.test.ts`), real media, browser and exhaustive runs to scheduled CI. Standalone `test:media` covers every integration native spec with at most two file workers. Daily CI instead runs the remainder with the same CPU-aware cap, then serial conformance in a private fixture root. Register measurement specs once in `scripts/conformance-files.ts`; do not also add a daily standalone run.
+
 ### Run one integration test
 
 For built CLI or media tests, run `pnpm build` after changing the source.

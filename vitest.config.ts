@@ -1,3 +1,4 @@
+import { fileWorkers } from './scripts/test-workers.js';
 import { fileURLToPath } from 'node:url';
 import { configDefaults, defineConfig } from 'vitest/config';
 
@@ -24,6 +25,8 @@ export default defineConfig(({ mode }) => {
     },
     test: {
       environment: 'node',
+      // Built workflows also spawn CLI and codec processes.
+      maxWorkers: fileWorkers(e2e ? 'built' : 'source'),
       // Local tests must work without installed media tools.
       env: e2e ? {} : { PATH: '' },
       exclude: [

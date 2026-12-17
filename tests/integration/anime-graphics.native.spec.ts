@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { setTimeout } from 'node:timers/promises';
 import {
   compileVideo,
   packageVideo,
@@ -141,10 +140,13 @@ test(
     const source = join(dir, 'edit.video.ts');
     const write = (path: string, value: VideoDefinition) =>
       writeFile(path, 'export default ' + JSON.stringify(value));
+    let onFontRequest: (() => void) | undefined;
     const makeRenderer = () =>
       openReactGraphics(
         async () => {
-          throw new Error('Unexpected font request');
+          if (!onFontRequest) throw new Error('Unexpected font request');
+          onFontRequest();
+          return Buffer.alloc(0);
         },
         () => () => {},
       );
@@ -197,7 +199,6 @@ test(
       assert.notDeepEqual(expected.get(0), expected.get(10));
       for (const frame of [23, 0, 10, 1, 19, 4, 14, 9, 20, 11, 15, 5])
         assert.deepEqual(await sample(renderer, frame), expected.get(frame));
-      await setTimeout(250);
       assert.deepEqual(await sample(clean, 19), expected.get(19));
       assert.notDeepEqual(
         await sample(renderer, 9, '#50d7a3'),
@@ -373,10 +374,13 @@ test(
       );
 
       const controller = new AbortController();
+      // Only the active composition requests this routed, in-memory font.
+      onFontRequest = () =>
+        controller.abort(new Error('Cancelled stuck composition'));
       const stuck = {
         ...bundle,
         key: 'stuck',
-        js: 'window.setOpenCutGraphicResources=()=>{};window.renderOpenCutGraphic=()=>{while(true){}};',
+        js: 'window.setOpenCutGraphicResources=()=>{};window.renderOpenCutGraphic=()=>{document.fonts.load(\'16px "OpenCut CJK"\', "中");while(true){}};',
       };
       const running = renderer.frame(
         stuck,
@@ -393,19 +397,19 @@ test(
         },
         controller.signal,
       );
-      const timer = setTimeout(600).then(() =>
-        controller.abort(new Error('Cancelled stuck composition')),
-      );
       await assert.rejects(running, /Cancelled stuck composition/);
-      await timer;
     } finally {
-      await Promise.all([renderer.close(), clean.close()]);
-      await rm(dir, { recursive: true, force: true });
+      try {
+        await Promise.all([renderer.close(), clean.close()]);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
     }
   },
 );
 
 test('motion trim and split preserve clamped spring samples and whole transitions', async () => {
+  await mkdir(fixtureDirectory, { recursive: true });
   const dir = await mkdtemp(join(fixtureDirectory, 'anime-edit-boundaries-'));
   const rate = { numerator: 30, denominator: 1 };
   const time = (frame: number) => frameTime(frame, rate);

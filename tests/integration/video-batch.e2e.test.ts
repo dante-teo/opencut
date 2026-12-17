@@ -1,3 +1,4 @@
+import { cancelAtMarker } from './lifecycle.js';
 import { cliEntry as cli } from './cli-entry.js';
 import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
@@ -21,6 +22,7 @@ beforeEach(async () => {
     file,
     `
     import { defineVideo, videoParams as z, videoId } from '@opencut/sdk';
+    import { existsSync, writeFileSync } from 'node:fs';
     import { next } from './counter.ts';
     const card = (scope: string, at: number, content: string) =>
       ({ id: videoId(scope, 'card'), at, duration: 12, text: { content } });
@@ -29,7 +31,14 @@ beforeEach(async () => {
       size: z.strictObject({ width: z.number().int().min(32) }).default({ width: 160 }),
       hang: z.boolean().default(false),
     }, async ({title, size, hang}) => {
-      while (hang) { /* Test cancellation during synchronous authoring. */ }
+      if (hang) {
+        const marker = new URL('./entered', import.meta.url);
+        writeFileSync(marker, '');
+        // Stay CPU-bound; fixture removal releases the worker on test failure.
+        for (let i = 0; ; i++) {
+          if (i % 65536 === 0 && !existsSync(marker)) throw new Error('Fixture removed');
+        }
+      }
       return {
         name: title,
         canvas: { width: size.width, height: 90, frameRate: 24 },
@@ -205,7 +214,8 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
     it('terminates synchronous authoring when the caller aborts', async () => {
       const abort = new AbortController();
       const outputDirectory = join(directory, 'output');
-      const result = await batchRenderVideo(
+      const compiling: string[] = [];
+      const work = batchRenderVideo(
         file,
         [
           { id: 'hung', params: { title: 'Spin', hang: true } },
@@ -215,11 +225,18 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
           outputDirectory,
           signal: abort.signal,
           onProgress(event) {
-            if (event.status === 'compiling')
-              setTimeout(() => abort.abort(), 300);
+            if (event.status === 'compiling') compiling.push(event.id);
           },
         },
       );
+      const marker = join(directory, 'entered');
+      const result = await cancelAtMarker(
+        marker,
+        work,
+        () => abort.abort(),
+        () => rm(marker, { force: true }),
+      );
+      expect(compiling).toEqual(['hung']);
       expect(result).toMatchObject({
         ok: false,
         variants: [

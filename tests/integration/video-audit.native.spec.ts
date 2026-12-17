@@ -1,3 +1,4 @@
+import { observeChild } from './lifecycle.js';
 import assert from 'node:assert/strict';
 import { spawnSync, spawn } from 'node:child_process';
 import { mkdir, writeFile, readFile, copyFile } from 'node:fs/promises';
@@ -433,7 +434,8 @@ test('audit actual deliveries, reference timing, revision evidence and progress'
   );
   let stdout = '';
   child.stdout.on('data', (chunk) => (stdout += chunk));
-  child.stderr.once('data', () => child.kill('SIGINT'));
-  assert.equal(await new Promise((resolve) => child.on('close', resolve)), 130);
+  const observer = observeChild(child);
+  const [code] = await observer.interrupt('"event":"audit-progress"', 'SIGINT');
+  assert.equal(code, 130, observer.stderr);
   assert.equal(stdout, '');
 });

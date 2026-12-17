@@ -1,7 +1,7 @@
 import { cliEntry as entry } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { once } from 'node:events';
+import { observeChild } from './lifecycle.js';
 import {
   copyFile,
   mkdtemp,
@@ -96,11 +96,15 @@ test(
     const directory = await mkdtemp(join(generated, 'cancel-frame-'));
     t.after(() => rm(directory, { recursive: true, force: true }));
     const decoder = `
-    setTimeout(() => {
-      const fs = require('node:fs');
+    const fs = require('node:fs');
+    const hold = setInterval(() => {
+      if (!fs.existsSync('mock-decoder.mjs')) return clearInterval(hold);
+      if (!fs.existsSync('release')) return;
+      clearInterval(hold);
       fs.writeFileSync('decoder-finished', '');
       process.stdout.write(fs.readFileSync(${JSON.stringify(join(generated, 'still.png'))}));
-    }, 1500);
+    }, 50);
+    process.stderr.write('decoder started');
   `;
     const preload = `
     import { createRequire, syncBuiltinESMExports } from 'node:module';
@@ -109,7 +113,8 @@ test(
     subprocess.execFile = (command, args, ...rest) => {
       if (command !== 'ffmpeg') return execFile(command, args, ...rest);
       const child = execFile(process.execPath, ['-e', ${JSON.stringify(decoder)}], ...rest);
-      process.stderr.write('decoder started\\n');
+      child.stderr.pipe(process.stderr, { end: false });
+      child.once('close', () => process.stderr.write('decoder closed'));
       return child;
     };
     syncBuiltinESMExports();
@@ -132,30 +137,15 @@ test(
       { cwd: directory, stdio: ['ignore', 'pipe', 'pipe'] },
     );
     let output = '';
-    let diagnostics = '';
-    let cancelled = false;
+    const observer = observeChild(child);
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
       output += chunk;
     });
-    child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
-      diagnostics += chunk;
-      if (!cancelled && diagnostics.includes('decoder started')) {
-        cancelled = true;
-        child.kill('SIGTERM');
-      }
-    });
-    try {
-      const [code] = await once(child, 'close', {
-        signal: AbortSignal.timeout(10_000),
-      });
-      assert.ok(cancelled, diagnostics);
-      assert.equal(code, 143, diagnostics);
-      assert.equal(output, '');
-      assert.deepEqual(await readdir(directory), ['mock-decoder.mjs']);
-    } finally {
-      if (child.exitCode === null && child.signalCode === null)
-        child.kill('SIGKILL');
-    }
+    const [code] = await observer.interrupt('decoder started', 'SIGTERM');
+    assert.match(observer.stderr, /decoder started[\s\S]*decoder closed/);
+    assert.equal(code, 143, observer.stderr);
+    assert.equal(output, '');
+    assert.deepEqual(await readdir(directory), ['mock-decoder.mjs']);
   },
 );
 

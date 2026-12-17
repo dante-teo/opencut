@@ -10,7 +10,7 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises';
-import { once } from 'node:events';
+import { observeChild } from './lifecycle.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -45,6 +45,8 @@ function runCli(...args: string[]) {
   return spawnSync(process.execPath, [entry, ...args], {
     encoding: 'utf8',
     cwd: directory,
+    timeout: 20_000,
+    killSignal: 'SIGKILL',
     env: { ...process.env, PATH: '' },
   });
 }
@@ -395,9 +397,9 @@ export default ${JSON.stringify(definition())};`,
       const path = join(directory, 'cancel.video.ts');
       await writeFile(
         path,
-        `import { setImmediate } from 'node:timers/promises';
+        `setInterval(() => {}, 1000);
        process.kill(process.pid, 'SIGTERM');
-       await setImmediate();
+       await new Promise(() => {});
        export default ${JSON.stringify(definition())};\n`,
       );
       const result = run(
@@ -433,27 +435,11 @@ export default ${JSON.stringify(definition())};`,
         cwd: directory,
         stdio: ['ignore', 'ignore', 'pipe'],
       });
-      const closed = once(child, 'close');
-      const watchdog = setTimeout(() => child.kill('SIGKILL'), 5000);
-      let stderr = '';
-      let cancelled = false;
-      child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
-        stderr += chunk;
-        if (!cancelled && stderr.includes(waitForSignal)) {
-          cancelled = true;
-          child.kill('SIGTERM');
-        }
-      });
-      try {
-        const [code, signal] = await closed;
-        expect(signal, stderr).toBeNull();
-        expect(code, stderr).toBe(143);
-        expect(cancelled).toBe(true);
-      } finally {
-        clearTimeout(watchdog);
-        if (child.exitCode === null && child.signalCode === null)
-          child.kill('SIGKILL');
-      }
+      const observer = observeChild(child);
+      const [code, signal] = await observer.interrupt(waitForSignal, 'SIGTERM');
+      expect(signal, observer.stderr).toBeNull();
+      expect(code, observer.stderr).toBe(143);
+      expect(observer.stderr).toContain(waitForSignal);
     },
   );
 

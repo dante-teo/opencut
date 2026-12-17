@@ -10,7 +10,7 @@ import {
   probeMedia,
   randomAccessFrames,
 } from '../../packages/media/dist/index.js';
-import { once } from 'node:events';
+import { observeChild } from './lifecycle.js';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -166,12 +166,7 @@ test('picture render consumes one plan while its owner pipe stays open', async (
     detached: true,
     stdio: ['pipe', 'ignore', 'pipe'],
   });
-  const signal = AbortSignal.timeout(10_000);
-  const finished = once(child, 'close', { signal });
-  let diagnostic = '';
-  child.stderr
-    .setEncoding('utf8')
-    .on('data', (line: string) => (diagnostic += line));
+  const observer = observeChild(child);
   try {
     const plan = Buffer.from(
       JSON.stringify({
@@ -197,13 +192,12 @@ test('picture render consumes one plan while its owner pipe stays open', async (
     child.stdin.write(header.subarray(0, 2));
     child.stdin.write(header.subarray(2));
     child.stdin.write(plan);
-    const [code] = await finished;
-    assert.equal(code, 0, diagnostic);
+    const [code] = await observer.closed(10_000);
+    assert.equal(code, 0, observer.stderr);
     assert.equal((await probeMedia(path)).video?.frameCount, 3);
   } finally {
-    if (child.pid && child.exitCode === null && child.signalCode === null)
-      child.kill('SIGKILL');
     child.stdin.destroy();
+    await observer.dispose();
   }
 });
 
@@ -305,19 +299,19 @@ function hasExited(pid: number) {
   }
 }
 
-async function awaitCondition<T>(check: () => T | Promise<T>) {
-  const deadline = Date.now() + 10_000;
+async function awaitCondition<T>(label: string, check: () => T | Promise<T>) {
+  const deadline = performance.now() + 10_000;
   do {
     const result = await check();
     if (result) return result;
     await delay(25);
-  } while (Date.now() < deadline);
-  assert.fail('Timed out waiting for the native media job to change state.');
+  } while (performance.now() < deadline);
+  assert.fail(`Timed out waiting for ${label}`);
 }
 
 test(
   'raw picture codecs flush on data EOF and stop when their owner pipe closes',
-  { timeout: 15_000 },
+  { timeout: 40_000 }, // Three bounded conditions plus owner/group shutdown.
   async (t) => {
     await mkdir(fixtureDirectory, { recursive: true });
     const directory = await testDirectory(t, 'picture-codec-');
@@ -357,28 +351,34 @@ setInterval(() => {}, 1000);
         },
       },
     );
-    const closed = once(child, 'close');
+    const observer = observeChild(child);
     let output = '';
     child.stdout!.setEncoding('utf8').on('data', (chunk: string) => {
       output += chunk;
+      observer.notify();
     });
     child.stdin!.end('frame bytes');
-    try {
-      const codec = await awaitCondition(async () => {
+    await observer.withOwnerPipe(async () => {
+      const codec = await awaitCondition('raw codec flush marker', async () => {
         const pid = await readFile(marker, 'utf8').catch(() => '');
         if (child.exitCode !== null || child.signalCode !== null)
           assert.fail('The picture codec stopped when raw stdin ended.');
         return Number(pid) || undefined;
       });
-      await awaitCondition(() => output.length > 0);
+      await observer.ready(
+        () => output.length >= 'frame bytes'.length || undefined,
+        'complete codec echo',
+        10_000,
+      );
       assert.equal(output, 'frame bytes');
       child.stdio[3]!.destroy();
-      assert.deepEqual(await closed, [1, null]);
-      await awaitCondition(() => hasExited(codec));
-    } finally {
-      child.stdio[3]!.destroy();
-      await closed;
-    }
+      assert.deepEqual(
+        await observer.closed(10_000),
+        [1, null],
+        observer.stderr,
+      );
+      await awaitCondition(`codec ${codec} to exit`, () => hasExited(codec));
+    });
   },
 );
 
@@ -434,20 +434,21 @@ if (args.includes('-count_frames')) {
           },
         },
       );
-      let diagnostic = '';
-      cliProcess.stderr.setEncoding('utf8').on('data', (data: string) => {
-        diagnostic = (diagnostic + data).slice(-4096);
-      });
-      const closed = once(cliProcess, 'close');
+      const observer = observeChild(cliProcess);
       let probePid: number | undefined;
       try {
-        const pids = await awaitCondition(async () => {
-          const ids = await readFile(marker, 'utf8').catch(() => '');
-          if (cliProcess.exitCode !== null)
-            assert.fail(`OpenCut exited before verification: ${diagnostic}`);
-          const [codec, worker] = ids.split(' ').map(Number);
-          if (codec && worker) return { codec, worker };
-        });
+        const pids = await awaitCondition(
+          `verification probe for ${termination}`,
+          async () => {
+            const ids = await readFile(marker, 'utf8').catch(() => '');
+            if (cliProcess.exitCode !== null || cliProcess.signalCode !== null)
+              assert.fail(
+                `OpenCut exited before verification: ${observer.stderr}`,
+              );
+            const [codec, worker] = ids.split(' ').map(Number);
+            if (codec && worker) return { codec, worker };
+          },
+        );
         probePid = pids.codec;
         if (termination === 'kill-worker') {
           assert.ok(process.kill(pids.worker, 'SIGKILL'));
@@ -457,7 +458,8 @@ if (args.includes('-count_frames')) {
             true,
           );
         }
-        const [code, signal] = await closed;
+        const [code, signal] = await observer.closed();
+        const diagnostic = observer.stderr;
         if (termination === 'interrupt') {
           assert.equal(code, 130, diagnostic);
           assert.match(diagnostic, /cancelled/i);
@@ -467,14 +469,16 @@ if (args.includes('-count_frames')) {
           assert.equal(code, 1, diagnostic);
           assert.match(diagnostic, /media engine failed.*SIGKILL/i);
         }
-        await awaitCondition(() => hasExited(probePid!));
+        await awaitCondition(`probe ${probePid} to exit`, () =>
+          hasExited(probePid!),
+        );
         assert.equal((await stat(output)).size, original.length);
         assert.deepEqual(await readFile(output), original);
       } finally {
         cliProcess.kill('SIGKILL');
         if (probePid !== undefined && !hasExited(probePid))
           process.kill(probePid, 'SIGKILL');
-        await closed;
+        await observer.dispose();
       }
     }
   },
@@ -540,19 +544,12 @@ if (mode === 'write') {
         },
       },
     );
-    let diagnostics = '';
-    child.stderr!.setEncoding('utf8').on('data', (chunk: string) => {
-      diagnostics += chunk;
-    });
-    const closed = once(child, 'close');
-    try {
-      assert.deepEqual(await closed, [code, null], diagnostics);
+    const observer = observeChild(child);
+    await observer.withOwnerPipe(async () => {
+      assert.deepEqual(await observer.closed(), [code, null], observer.stderr);
       const pid = Number(await readFile(marker, 'utf8'));
       assert.ok(pid > 0 && hasExited(pid), `unreaped codec in ${mode}`);
-    } finally {
-      child.stdio[3]!.destroy();
-      await closed;
-    }
+    });
   }
   assert.equal((await stat(output)).size, 48 * 1024);
 });
@@ -662,36 +659,35 @@ else {
         },
       },
     );
-    let diagnostics = '';
-    child.stderr!.setEncoding('utf8').on('data', (chunk: string) => {
-      diagnostics += chunk;
-    });
-    const closed = once(child, 'close');
+    const observer = observeChild(child);
     const pids = async () =>
       (await readFile(starts, 'utf8'))
         .trim()
         .split(/\s+/)
         .map(Number)
         .filter(Boolean);
-    try {
+    await observer.withOwnerPipe(async () => {
       if (mode === 'hold') {
-        await awaitCondition(async () => (await pids()).length === 3);
+        await awaitCondition('all three recipe stages to start', async () => {
+          if (child.exitCode !== null || child.signalCode !== null)
+            assert.fail(
+              `Exited before three stages started: ${observer.stderr}`,
+            );
+          return (await pids()).length === 3;
+        });
         child.stdio[3]!.destroy();
       }
       assert.deepEqual(
-        await closed,
+        await observer.closed(30_000),
         [mode === 'pass' ? 0 : 1, null],
-        diagnostics,
+        observer.stderr,
       );
       const stages = await pids();
       if (mode !== 'fail') assert.equal(stages.length, 3);
-      else assert.match(diagnostics, /status: 42/);
+      else assert.match(observer.stderr, /status: 42/);
       for (const pid of stages)
         assert.ok(hasExited(pid), `unreaped stage ${pid} in ${mode}`);
-    } finally {
-      child.stdio[3]!.destroy();
-      await closed;
-    }
+    });
   }
   const records = (await readFile(timing, 'utf8')).trim().split('\n');
   assert.equal(records.length, 24);
