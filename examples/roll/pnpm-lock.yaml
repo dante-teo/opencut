@@ -1,0 +1,22 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      asdtoon:
+        specifier: 0.3.2
+        version: 0.3.2
+
+packages:
+
+  asdtoon@0.3.2:
+    resolution: {integrity: sha512-fac+aSbJ9ucaax5zFMpKUD70+LVOLAWTdByG2ZbjJEgTJA5psucm4WIcrzYcwwRtl47ssIEkumZ+Pty5b3VJ4w==}
+
+snapshots:
+
+  asdtoon@0.3.2: {}

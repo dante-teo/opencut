@@ -1,0 +1,8 @@
+{
+  "name": "roll",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "asdtoon": "0.3.2"
+  }
+}
