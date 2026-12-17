@@ -27,6 +27,14 @@ export const videoGraphicsCapabilities = {
   },
   templates: graphicTemplates,
   backends: {
+    provider: {
+      version: 1,
+      trustedCode: true,
+      sampling: 'exact',
+      format: 'rgba8',
+      alpha: 'straight',
+      requirements: ['pinned Chromium Headless Shell'],
+    },
     svg: { version: 1, requirements: ['Sharp'] },
     react: {
       version: 2,

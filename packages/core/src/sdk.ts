@@ -149,7 +149,11 @@ export {
   saveMotionDefinition,
 } from './video-motion-edit.js';
 export type { MotionEdit, MotionGraphics } from './video-motion-edit.js';
-export { transcriptCues, transcriptNarrationSegments } from './transcript.js';
+export {
+  transcriptTake,
+  transcriptCues,
+  transcriptNarrationSegments,
+} from './transcript.js';
 export type { Transcript } from './transcript.js';
 export { placeSequence, type VideoSequence } from './video-sequence.js';
 export {
@@ -166,4 +170,10 @@ export {
   type PhrasePick,
 } from './speech-edit.js';
 export type { SpeechPhrase } from './speech-phrase.js';
-export { createTiming } from './semantic-timing.js';
+export { resolveTiming, type TimingGraph } from './named-timing.js';
+export {
+  createTiming,
+  retargetSpeech,
+  type SpeechBinding,
+} from './semantic-timing.js';
+export type { FrameProvider, FramePixels, FrameRequest } from '@opencut/shared';

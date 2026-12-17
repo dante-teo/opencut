@@ -157,6 +157,30 @@ export function transcriptCues(input: Transcript, at?: RationalTime) {
   return cues;
 }
 
+/** Strict replacement import: rebase both cues and duration on the subtitle clock. */
+export function transcriptTake(input: Transcript) {
+  const transcript = transcriptSchema.parse(input);
+  validateTranscriptWindows(transcript);
+  const origin = exact(transcript.interval.start);
+  const duration = subtractTimes(exact(transcript.interval.end), origin);
+  const cues: NonNullable<VideoDefinition['subtitles']>['cues'] = [];
+  for (const segment of transcript.segments) {
+    let previous = segment.start;
+    for (const { start, end } of segment.words) {
+      if (start < previous || end <= start || end > segment.end)
+        throw new VideoDefinitionError(
+          `Transcript segment '${segment.id}' has invalid word timing. Keep words in order and inside the segment.`,
+        );
+      previous = end;
+    }
+    if (segment.text.trim())
+      cues.push(
+        transcriptCue(segment, origin, { numerator: 0, denominator: 1 }),
+      );
+  }
+  return { duration, cues };
+}
+
 /** Place an already validated segment relative to the selected source origin. */
 export function transcriptCue(
   segment: Segment,

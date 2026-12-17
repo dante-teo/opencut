@@ -70,6 +70,25 @@ export function create4K60Delivery(
   }
   const pending = new Set(interpolateShots);
   const frameNumber = (value: number) => value * multiplier;
+  if (definition.timing) {
+    const graph = definition.timing;
+    if (compareTimes(authoredFrameRate(graph.deliveryRate), rate) !== 0)
+      throw new VideoDefinitionError('Timing delivery rate must match canvas.');
+    graph.markerRate ??= graph.deliveryRate;
+    graph.deliveryRate = 60;
+    for (const entry of graph.entries) {
+      const points =
+        'marker' in entry ? [entry.marker] : [entry.start, entry.end];
+      for (const point of points) {
+        if (point?.clock !== 'delivery') continue;
+        if ('fixed' in point) point.fixed = frameNumber(point.fixed);
+        else if (point.offset !== undefined)
+          point.offset = frameNumber(point.offset);
+      }
+      if ('duration' in entry && entry.duration?.clock === 'delivery')
+        entry.duration.frames = frameNumber(entry.duration.frames);
+    }
+  }
   const position = <T extends number | RationalTime | undefined>(value: T) =>
     typeof value === 'number' ? frameNumber(value) : value;
   const time = (value: number | RationalTime) =>

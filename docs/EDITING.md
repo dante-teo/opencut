@@ -78,3 +78,68 @@ const broll = {
 Check the source fingerprint again after replacing footage. Refresh alignment, resolve ambiguous matches explicitly, then inspect the moved insert and its neighbors. See [semantic timing](SDK.md#semantic-timing) for repeated phrases and source events.
 
 Set levels around the main sound. Listen across joins for clipped consonants, clicks and ambience jumps. Use short fades in clear air, gain keys or room tone as needed. Move music away from speech and leave space for a natural payoff. Grade adjacent shots against each other. Check skin and highlights. For rendered review load `opencut skills show --reference references/review.md`.
+
+### Replace a recording without repicking speech events
+
+Keep `bindings` in the definition. Replace only the recording duration and
+alignment. This example moves the second “go” from second 2 to second 4:
+
+```ts
+import {
+  retargetSpeech,
+  resolveTiming,
+  type SpeechBinding,
+} from '@opencut/sdk';
+
+const secondGo = {
+  cue: 'line',
+  selection: { phrase: 'go', repeat: { occurrence: 2, count: 2 } },
+};
+const bindings: SpeechBinding[] = [
+  { ...secondGo, id: 'react', edge: 'start', offset: -2 },
+  { ...secondGo, id: 'ding', edge: 'end' },
+  { ...secondGo, id: 'caption', edge: 'start', lockedFrame: 120 },
+  { id: 'next', edge: 'end' },
+];
+const sec = (numerator: number) => ({ numerator, denominator: 1 });
+function revise(second: number) {
+  const { entries, warnings } = retargetSpeech({
+    frameRate: 60,
+    duration: sec(second + 2),
+    bindings,
+    cues: [
+      {
+        id: 'line',
+        text: 'go go',
+        start: sec(0),
+        end: sec(second + 1),
+        words: [
+          { from: 0, to: 2, start: sec(1), end: sec(2) },
+          { from: 3, to: 5, start: sec(second), end: sec(second + 1) },
+        ],
+      },
+    ],
+  });
+  const plan = resolveTiming({
+    authorRate: 30,
+    deliveryRate: 60,
+    entries: [
+      ...entries,
+      {
+        id: 'title',
+        start: { anchor: 'caption', boundary: 'marker', clock: 'delivery' },
+        duration: { frames: 30, clock: 'delivery' },
+      },
+    ],
+  });
+  return { warnings, markers: plan.markers, title: plan.clip('title') };
+}
+const original = revise(2);
+const replacement = revise(4);
+```
+
+`react` moves from frame 118 to 238, `ding` from 180 to 300. The title
+stays at [120, 150); `locked-conflict` reports requested frame 240 and
+retained frame 120. Inspect warnings before using dependent entries.
+`unresolved-event` includes the binding and reason. Only an explicit lock
+keeps a marker when alignment disappears; no other occurrence is substituted.

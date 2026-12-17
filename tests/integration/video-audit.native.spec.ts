@@ -171,6 +171,27 @@ test('audit actual deliveries, reference timing, revision evidence and progress'
     'export default ' + JSON.stringify(excerpt),
   );
   ff('-i', 'shot.mp4', '-t', '1', '-an', '-c:v', 'copy', 'silent.mp4');
+  await writeFile(
+    path('intent.json'),
+    JSON.stringify({
+      layout: {},
+      audioReview: {
+        expectedSpeech: [{ id: 'line', startFrame: 0, endFrame: 30 }],
+      },
+    }),
+  );
+  const flattened = audit('silent.mp4', 0, '--audit-options', 'intent.json');
+  for (const check of ['layout', 'expected-speech']) {
+    const finding = flattened.findings.find(
+      (f: { check: string }) => f.check === check,
+    );
+    assert.equal(finding.classification, 'unavailable');
+    assert.equal(finding.status, 'inconclusive');
+  }
+  run(
+    flattened.findings.find((f: { check: string }) => f.check === 'layout')
+      .previewArgs,
+  );
   for (const [projectStartFrame, exit] of [
     [75, 0],
     [60, 1],

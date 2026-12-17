@@ -98,7 +98,7 @@ Omit `width` or `height` to use the corresponding project canvas dimension.
 The component always lays out at its logical size. The existing preview size
 and output resolution controls scale the complete composition. Explicit
 version 1 definitions accept the original media kinds. A definition with
-graphics uses version 2 when `version` is omitted.
+only React or SVG graphics defaults to version 2; providers require version 3.
 
 Animated graphics require `durationFrames` and an exclusive `sourceOut`.
 At the placement above, timeline frame 24 samples source frame 6. Trimming
@@ -697,3 +697,28 @@ Prefer JSX paths. For trusted self-contained SVG strings use the encoded `<img>`
 复制[图表](https://github.com/dante-teo/opencut/tree/main/examples/chart)或[翻滚示例](https://github.com/dante-teo/opencut/tree/main/examples/roll)，不要复制 `node_modules`。按上方命令在示例目录独立安装锁定依赖，按[浏览器说明](#install-the-optional-react-browser)安装 Chromium Headless Shell。使用 `edit.video.ts` 编排轨道，修改 TSX 或其导入的图形文件，在只读预览中检查。`preview clip` 的结束帧不包含在范围内。打包后只需将 `chart-bundle` 或 `roll-bundle` 复制到有相同运行环境的新位置，验证后渲染，无需原项目依赖。
 
 `useGraphicTiming()` 已处理位置、裁剪和变速。连续运动用 `exactSourceTime` 分子除以分母得到秒数；`seconds` 对应整数源帧。每次请求都会重新挂载，不要依靠上一帧。固定设计坐标 `viewBox`，按请求尺寸绘制；用 `create4K60Delivery` 派生交付版本。优先用 JSX；可信的完整 SVG 可编码为独立图片，保留内部渐变、蒙版和裁剪引用。编码不是清洗，切勿注入外部 XML。通过 `resources` 声明本地文件，不依赖网络。导入失败时检查示例目录的安装；空白图片请检查 XML、引用 ID 和资源名。
+
+## TypeScript frame providers
+
+Copy [overlay.video.ts](../examples/provider/overlay.video.ts) and
+[stripe.ts](../examples/provider/stripe.ts) beside a two-second or longer
+`footage.mp4`. With the graphics runtime and pinned Chromium installed, run:
+
+```sh
+opencut preview frame overlay.video.ts --frame 15 --output stripe.png
+opencut render overlay.video.ts --output overlay.mp4
+```
+
+The second video track paints a moving translucent stripe above the footage.
+Version 3 assets use `kind: 'graphic', renderer: 'provider', path: 'stripe.ts', durationFrames: 60`.
+Only load trusted code. The default function executes in the same offline
+graphics worker as other adapters, not in Live Preview. Use static local
+imports for helpers and `resources: {palette: 'colors.json'}` for external
+inputs. These are captured and hashed with the module. Read
+`request.resources.palette` as a data URL. Don't fetch undeclared inputs.
+See the [SDK contract](SDK.md#frame-providers) for pixel and timing rules.
+
+Scheduled CI evidence outstanding: the actual Chromium overlay, decoded preview
+and delivery pixels, and failed replacement in `video-graphics.native.spec.ts`
+are not verified by the synthetic local suite. Task 3 covers incremental
+picture regeneration and clean-render comparisons separately.

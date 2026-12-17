@@ -58,6 +58,7 @@ interface Surface {
   context: BrowserContext;
   page: Page;
   fixedTemplateProps: boolean;
+  provider: boolean;
   error?: string;
 }
 
@@ -80,7 +81,7 @@ export function openReactGraphics(
       const running = await worker?.catch(() => undefined);
       if (!running) return;
       try {
-        if (!active && view) await disposeSurface(view);
+        if (view && (!active || view.provider)) await disposeSurface(view);
       } finally {
         await running.server.kill();
       }
@@ -150,7 +151,7 @@ export function openReactGraphics(
 
   async function surface(
     bundle: ReactGraphicBundle,
-    { timing: { width, height }, props }: GraphicFrame,
+    { timing: { width, height }, raster, props }: GraphicFrame,
     key: string,
     density: number,
   ) {
@@ -170,7 +171,7 @@ export function openReactGraphics(
     const context = await (
       await browser(bundle.adapter === 'three')
     ).newContext({
-      viewport: { width, height },
+      viewport: raster ?? { width, height },
       deviceScaleFactor: density,
       acceptDownloads: false,
       serviceWorkers: 'block',
@@ -180,7 +181,13 @@ export function openReactGraphics(
       reducedMotion: 'no-preference',
     });
     const page = await context.newPage();
-    const next: Surface = { key, context, page, fixedTemplateProps: false };
+    const next: Surface = {
+      key,
+      context,
+      page,
+      fixedTemplateProps: false,
+      provider: bundle.adapter === 'provider',
+    };
     const diagnostic = graphicsDiagnostics(bundle.sourceMap);
     view = next;
     await context.routeWebSocket('**/*', (socket) => socket.close());
@@ -263,6 +270,7 @@ export function openReactGraphics(
       // Distinct prop values must not share a page's module state.
       const key = JSON.stringify([
         bundle.key,
+        request.raster,
         density,
         width,
         height,
@@ -334,6 +342,7 @@ export function openReactGraphics(
           );
         return png;
       } catch (cause) {
+        if (bundle.adapter === 'provider') await close().catch(() => {});
         if (budgetError) throw budgetError;
         signal?.throwIfAborted();
         if (limit.aborted)

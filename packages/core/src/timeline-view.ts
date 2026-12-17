@@ -40,6 +40,7 @@ export function listValidatedTimeline(validated: Project) {
     tracks,
     ...(validated.subtitles ? { subtitles: validated.subtitles } : {}),
     ...(validated.transitions ? { transitions: validated.transitions } : {}),
+    ...(validated.timing && { timing: validated.timing }),
     ...(validated.markers ? { markers: validated.markers } : {}),
   };
 }

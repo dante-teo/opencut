@@ -4,6 +4,10 @@ import { lstatSync } from 'node:fs';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
+  readRevisionSnapshot,
+  compareSemanticRevisions,
+  restoreRevision,
+  semanticReviewMarks,
   compileCachedVideo,
   deliveryReportPath,
   DeliveryPublicationError,
@@ -73,6 +77,54 @@ function progress(values: CommandOptions) {
 }
 
 export async function runReview(file: string, values: CommandOptions) {
+  if (values.semantic || values.restore) {
+    const { against, restore, output } = values;
+    if (
+      !values.semantic ||
+      !against ||
+      !isVideoDefinitionPath(file) ||
+      !isVideoDefinitionPath(against) ||
+      !!restore !== !!output ||
+      Object.keys(values).some(
+        (key) =>
+          ![
+            'semantic',
+            'against',
+            'params',
+            'against-params',
+            'restore',
+            'output',
+            'json',
+          ].includes(key),
+      )
+    )
+      throw new UsageError(commandUsage('review'));
+    return withCommandCancellation(async (signal) => {
+      const before = await readRevisionSnapshot(against, {
+        signal,
+        params: await readParams(values['against-params'], signal),
+      });
+      const after = await readRevisionSnapshot(file, {
+        signal,
+        params: await readParams(values.params, signal),
+      });
+      if (restore && output) {
+        const path = await restoreRevision(
+          before,
+          after,
+          await readJsonArgument('restore', restore, signal),
+          output,
+          signal,
+        );
+        console.log(formatJson({ path }));
+        return;
+      }
+      const report = compareSemanticRevisions(before, after);
+      console.log(
+        formatJson({ ...report, marks: semanticReviewMarks(report) }),
+      );
+    });
+  }
   if (values['source-comparison']) return runSourceComparison(file, values);
   if (
     [

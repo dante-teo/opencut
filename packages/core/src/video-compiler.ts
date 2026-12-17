@@ -32,6 +32,7 @@ import {
   evaluateTimeline,
   resolveValidatedTimeline,
 } from './evaluation.js';
+import { resolveTiming } from './named-timing.js';
 import { clipTimelineEnd, exceedsSourceDuration } from './clip-timing.js';
 import { authoredFrameRate, frameTime, rationalTime } from './time.js';
 import type { FrameRate, RationalTime } from './time.js';
@@ -157,6 +158,7 @@ export interface CompiledVideo {
     assetId: string,
   ): { path: string; identity: string } | undefined;
   readonly graphicInputs: readonly VideoInput[];
+  graphicInputsFor(assetId: string): readonly VideoInput[];
   graphicSource(key: string): GraphicBundle | undefined;
   graphicScene(key: string): import('@opencut/shared').GraphicScene | undefined;
   resolveRender(): Promise<ExecutionPlan>;
@@ -719,6 +721,7 @@ export async function compileDefinition(
   const executionPlan = freeze({ ...renderPlan, sourceMetadata });
   const compiled: CompiledVideo = Object.freeze({
     graphicScene: (key: string) => scenes.get(key),
+    graphicInputsFor: (id: string) => graphics.get(id)?.inputs.slice() ?? [],
     graphicInputs: freeze(
       [...graphics.values()].flatMap(({ inputs }) => inputs),
     ),
@@ -968,10 +971,10 @@ async function buildAuthoredTimeline(
         'props' in clip &&
         clip.props !== undefined &&
         (asset?.kind !== 'graphic' ||
-          !['react', 'template'].includes(asset.renderer))
+          !['react', 'template', 'provider'].includes(asset.renderer))
       )
         throw new VideoDefinitionError(
-          `${location}.props: Only React graphics and templates accept placement props.`,
+          `${location}.props: Only React graphics, providers and templates accept placement props.`,
         );
       if (
         asset?.kind === 'graphic' &&
@@ -1028,6 +1031,8 @@ async function buildAuthoredTimeline(
   for (const id of Object.keys(audioMixEdit?.roles ?? {}))
     if (!project.tracks.some((track) => track.id === id))
       throw new VideoDefinitionError(`Unknown audio track '${id}'.`);
+  if (definition.timing)
+    project.timing = resolveTiming(definition.timing).timing;
   return { project, clipLocations };
 }
 

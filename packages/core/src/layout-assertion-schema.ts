@@ -71,3 +71,49 @@ export const layoutAssertionsSchema = z
 
 export type LayoutAssertion = z.input<typeof assertion>;
 export type ParsedLayoutAssertion = z.output<typeof assertion>;
+
+const span = {
+  startFrame: z.int().nonnegative(),
+  endFrame: z.int().positive(),
+};
+const ordered = (r: { startFrame: number; endFrame: number }) =>
+  r.startFrame < r.endFrame;
+const exception = { ...span, clipId: entityIdSchema };
+export const layoutReviewSchema = z
+  .strictObject({
+    insets: insets.optional(),
+    clipIds: z.array(entityIdSchema).max(256).default([]),
+    protectedRegions: z
+      .array(
+        z
+          .strictObject({
+            ...span,
+            id: entityIdSchema,
+            left: pixels,
+            top: pixels,
+            right: pixels,
+            bottom: pixels,
+          })
+          .refine((r) => ordered(r) && r.left < r.right && r.top < r.bottom),
+      )
+      .max(256)
+      .default([]),
+    permittedOverlaps: z
+      .array(
+        z
+          .strictObject({ ...exception, regionId: entityIdSchema })
+          .refine(ordered),
+      )
+      .max(256)
+      .default([]),
+    offscreen: z
+      .array(z.strictObject(exception).refine(ordered))
+      .max(256)
+      .default([]),
+  })
+  .refine(
+    (r) =>
+      new Set(r.protectedRegions.map((p) => p.id)).size ===
+      r.protectedRegions.length,
+  );
+export type LayoutReview = z.output<typeof layoutReviewSchema>;

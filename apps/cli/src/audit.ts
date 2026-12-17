@@ -76,7 +76,17 @@ export function runAudit(file: string, values: CommandOptions) {
     });
     const { status } = result;
     if (json) console.log(JSON.stringify(result));
-    else for (const line of auditLines(result)) console.log(line);
+    else {
+      for (const line of auditLines(result)) console.log(line);
+      if (checks?.layout || checks?.audioReview) {
+        for (const finding of result.findings
+          .filter((f) => f.classification && f.previewArgs)
+          .slice(0, 16))
+          console.log(
+            `${finding.id} · ${finding.classification} · opencut argv: ${JSON.stringify(finding.previewArgs)}`,
+          );
+      }
+    }
     if (status === 'fail' || (values.strict && status !== 'pass'))
       process.exitCode = 1;
   });

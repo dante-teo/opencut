@@ -26,6 +26,9 @@ const span = z.object({
 const dependency = span.extend({
   id: z.string(),
   key: sha,
+  // Optional joins to render-plan layers; older evidence has only the layer key.
+  assetId: z.string().optional(),
+  graphicKey: sha.optional(),
   alignmentKey: sha.optional(),
   rasterKey: sha.optional(),
   audioDriven: z.literal(true).optional(),
@@ -185,6 +188,8 @@ export async function describeRevisionPlan(
       endFrame: timelineStartFrame + frameCount,
       id,
       kind,
+      ...(visual.assetId && { assetId: visual.assetId }),
+      ...(graphic && { graphicKey: graphic.key }),
       ...(rasterKey && { rasterKey }),
       ...(transition && graphic?.audioAnalysis && { audioDriven: true }),
       ...(kind === 'picture' &&
@@ -496,3 +501,5 @@ export async function preflightPictureReuse(
       }),
   };
 }
+
+export { compareSemanticRevisions } from './semantic-revision.js';

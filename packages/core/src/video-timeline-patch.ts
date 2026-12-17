@@ -1,3 +1,11 @@
+import { dirname } from 'node:path';
+import { compileVideoAssets } from './video-assets.js';
+import { authoredAssetClipIds } from './video-compiler.js';
+import { projectTiming, resolveTiming } from './named-timing.js';
+import {
+  timelineFindings,
+  type TimelineItem as Item,
+} from './timeline-impact.js';
 import { indexById } from '@opencut/shared';
 import { z } from 'zod';
 import { audioSourceDuration, videoSourceDuration } from '@opencut/media';
@@ -5,9 +13,10 @@ import type { MediaMetadata } from '@opencut/media';
 import { nativeKernels } from '@opencut/media/native-kernels';
 import { audioEffectsSchema } from './audio.js';
 import { clipTimelineEnd, exceedsSourceDuration } from './clip-timing.js';
-import { entityIdSchema, type Project } from './project.js';
+import { ProjectFormatError, entityIdSchema, type Project } from './project.js';
 import { subtitleCueInputSchema } from './subtitles.js';
 import {
+  authoredFrameRate,
   addTimes,
   compareTimes,
   frameTime,
@@ -26,6 +35,8 @@ import {
   compileRevisionDefinition,
   prepareRevisionOutput,
 } from './video-revision-output.js';
+
+export { timingChange, timelineFindings } from './timeline-impact.js';
 
 const frame = z.int().nonnegative();
 const dialogueSource = z.strictObject({
@@ -92,12 +103,6 @@ type Patch = z.infer<typeof timelinePatchSchema>;
 type Definition = ReturnType<typeof parseVideoDefinition>;
 type RenderPlan = Awaited<ReturnType<CompiledVideo['resolveRender']>>;
 type Range = { startFrame: number; endFrame: number };
-type Item = Range & {
-  id: string;
-  kind: 'clip' | 'caption' | 'transition' | 'audio';
-  trackId?: string;
-};
-
 function projectFrame(
   time: RationalTime,
   rate: FrameRate,
@@ -132,6 +137,8 @@ function describe(project: Project, plan: RenderPlan) {
     trackId: clip.trackId,
     ...frameRange(clip.timelineStart, clipTimelineEnd(clip), frameRate),
   }));
+  for (const { id, frame } of project.markers ?? [])
+    items.push({ kind: 'marker', id, startFrame: frame, endFrame: frame });
   for (const { id, start, end } of project.subtitles?.cues ?? [])
     items.push({ id, kind: 'caption', ...frameRange(start, end, frameRate) });
   for (const transition of project.transitions ?? []) {
@@ -151,14 +158,16 @@ function describe(project: Project, plan: RenderPlan) {
     muted,
     volume,
   } of plan.audioClips)
-    if (!muted && volume && plan.sourceMetadata.get(path)?.audio)
+    if (!muted && volume && plan.sourceMetadata.get(path)?.audio) {
+      const lane = trackId ?? clips.get(clipId)?.trackId;
       items.push({
         id: clipId,
         kind: 'audio',
-        ...(trackId && { trackId }),
+        ...(lane && { trackId: lane }),
         startFrame: timelineStartFrame,
         endFrame: timelineStartFrame + frameCount,
       });
+    }
   return items;
 }
 
@@ -245,6 +254,8 @@ function patchReport(
   rate: FrameRate,
   beforeFrames: number,
   afterFrames: number,
+  fixed: ReadonlySet<string>,
+  dependencies: ReadonlyMap<string, string[]>,
 ) {
   const itemKey = ({ kind, id }: Pick<Item, 'kind' | 'id'>) => `${kind}:${id}`;
   const originalByKey = new Map(original.map((item) => [itemKey(item), item]));
@@ -302,16 +313,72 @@ function patchReport(
   });
   const removed = original
     .filter(
-      (before) => touched.has(before.id) && !changedByKey.has(itemKey(before)),
+      (before) =>
+        (touched.has(before.id) || before.kind === 'transition') &&
+        !changedByKey.has(itemKey(before)),
     )
     .map((before) => ({
       id: before.id,
       kind: before.kind,
       before,
       after: null,
+      ...(before.kind === 'transition' && { invalid: true }),
       movementFrames: null,
     }));
-  const affected = [...updated, ...removed];
+  const moves = steps.map((step) => new Set(step.moved));
+  const operationsById = new Map<string, Set<number>>();
+  for (const [index, step] of steps.entries()) {
+    const ids = [
+      step.id,
+      ...(step.moved ?? []),
+      ...(step.replacement?.transitionIds ?? []),
+    ];
+    if (step.operation === 'insert-dialogue')
+      ids.push(step.audio.id, step.caption.id);
+    if (step.operation === 'bus-effects')
+      ids.push(...(dependencies.get(step.id) ?? []));
+    for (const id of ids) {
+      const indexes = operationsById.get(id) ?? new Set<number>();
+      indexes.add(index);
+      operationsById.set(id, indexes);
+    }
+  }
+  const affected = [...updated, ...removed].map((change) => {
+    const direct = touched.has(change.id) && change.kind !== 'transition';
+    const anchors = dependencies.get(change.id) ?? [];
+    const indexes = new Set(operationsById.get(change.id));
+    if (change.kind === 'transition')
+      for (const anchor of anchors)
+        for (const index of operationsById.get(anchor) ?? [])
+          indexes.add(index);
+    const causes = [...indexes]
+      .sort((a, b) => a - b)
+      .map((index) => {
+        const step = steps[index]!;
+        const reason =
+          change.kind === 'transition'
+            ? 'transition'
+            : moves[index]!.has(change.id)
+              ? anchors.length
+                ? 'anchor'
+                : 'ripple'
+              : 'edit';
+        return { index, operation: step.operation, id: step.id, reason };
+      });
+    return {
+      ...change,
+      changeType: direct ? 'direct' : 'propagated',
+      anchors,
+      causes,
+    };
+  });
+  const findings = timelineFindings(
+    original,
+    changed,
+    beforeFrames,
+    afterFrames,
+    fixed,
+  );
   const affectedKeys = new Set(affected.map(itemKey));
   // Show adjacent boundaries and anything playing through either side of an edit.
   const neighbors = original.filter(
@@ -335,6 +402,12 @@ function patchReport(
         .filter((range) => range !== null);
   return {
     ok: true,
+    findings,
+    affectedTracks: [
+      ...new Set(
+        affected.map((c) => c.after?.trackId ?? c.before?.trackId ?? c.kind),
+      ),
+    ].sort(),
     frameRate: rate,
     operations: steps,
     affected,
@@ -394,12 +467,102 @@ export async function patchVideoTimeline(
   }
   bindNewMedia(plan);
   const touched = new Set<string>();
+  const fixed = new Set<string>();
+  const timed = new Set<string>();
+  const dependencies = new Map<string, string[]>();
+  for (const track of definition.tracks)
+    if ('audioBus' in track && track.audioBus)
+      dependencies.set(track.audioBus.id, [
+        ...(dependencies.get(track.audioBus.id) ?? []),
+        ...track.clips.map((c) => c.id!),
+      ]);
+  const graph = definition.timing;
+  // Fixed marker chains and duration-derived boundaries cannot absorb a splice.
+  const pinned = new Set<string>();
+  if (graph)
+    projectTiming(graph, (name, point) => {
+      if (
+        'fixed' in point ||
+        ((point.boundary === 'marker' ||
+          name === `${point.anchor}.start` ||
+          name === `${point.anchor}.end`) &&
+          pinned.has(`${point.anchor}.${point.boundary}`))
+      )
+        pinned.add(name);
+    });
+  const savedMarkers = indexById(definition.markers ?? []);
+  for (const entry of graph?.entries ?? []) {
+    const points =
+      'marker' in entry ? [entry.marker] : [entry.start, entry.end];
+    const ids =
+      'marker' in entry ? [entry.id] : [entry.id, ...(entry.fragments ?? [])];
+    for (const id of ids) {
+      timed.add(id);
+      if (pinned.has(`${entry.id}.start`) || pinned.has(`${entry.id}.end`))
+        fixed.add(id);
+      dependencies.set(
+        id,
+        points.flatMap((p) => (p && 'anchor' in p ? [p.anchor] : [])),
+      );
+    }
+  }
+  for (const transition of project.transitions ?? [])
+    dependencies.set(
+      transition.id,
+      transition.kind === 'cross-dissolve'
+        ? [transition.from, transition.to]
+        : [transition.clipId],
+    );
+
+  function syncTiming(moved: string[]) {
+    if (!graph) return;
+    let projection: ReturnType<typeof projectTiming>;
+    try {
+      projection = projectTiming(graph);
+    } catch (error) {
+      // A negative dependent time has no projectable range. Keep its last
+      // placement and let strict final resolution report the offending ID.
+      if (!(error instanceof VideoDefinitionError)) throw error;
+      return;
+    }
+    const { timing, markers } = projection;
+    const positions = indexById(timing.positions);
+    for (const entry of graph.entries) {
+      if ('marker' in entry) continue;
+      const clip = current.get(entry.id)!;
+      const position = positions.get(entry.id)!;
+      const diff = compareTimes(position.start, clip.timelineStart);
+      if (!diff) continue;
+      const shift =
+        diff > 0
+          ? subtractTimes(position.start, clip.timelineStart)
+          : subtractTimes(clip.timelineStart, position.start);
+      for (const id of [entry.id, ...(entry.fragments ?? [])]) {
+        const target = current.get(id)!;
+        target.timelineStart =
+          diff > 0
+            ? addTimes(target.timelineStart, shift)
+            : subtractTimes(target.timelineStart, shift);
+        authored.get(id)!.at = target.timelineStart;
+        moved.push(id);
+      }
+    }
+    for (const marker of markers) {
+      const saved = savedMarkers.get(marker.id)!;
+      if (saved.frame !== marker.frame) moved.push(marker.id);
+      saved.frame = marker.frame;
+    }
+  }
   function ripple(at: RationalTime, delta: number, except?: string) {
     if (definition.canvas.durationFrames !== undefined)
       definition.canvas.durationFrames += delta;
     const moved: string[] = [];
     for (const clip of current.values()) {
-      if (clip.id === except || compareTimes(clip.timelineStart, at) < 0)
+      if (
+        timed.has(clip.id) ||
+        clip.id === except ||
+        compareTimes(clip.timelineStart, at) < 0
+      )
         continue;
       clip.timelineStart = relocate(clip.timelineStart, delta, rate);
       authored.get(clip.id)!.at = clip.timelineStart;
@@ -411,9 +574,46 @@ export async function patchVideoTimeline(
       cue.end = relocate(cue.end, delta, rate);
       moved.push(cue.id);
     }
+    // Splice an insertion into the edge crossing the cut, not every
+    // descendant. A trim already changes the upstream duration.
+    if (graph && !except) {
+      const carried = new Set<string>();
+      const author = authoredFrameRate(graph.authorRate);
+      const shift = frameTime(delta, rate);
+      const projected = projectTiming(graph, (name, point) => {
+        const id = name.slice(0, name.lastIndexOf('.'));
+        const marker = name.endsWith('.marker');
+        if ('fixed' in point) return;
+        const parent = `${point.anchor}.${point.boundary}`;
+        if (carried.has(parent)) {
+          carried.add(name);
+          return;
+        }
+        // Preserve marker links and implicit duration edges. Only splice
+        // explicit clip edges not already moved by their predecessor.
+        if (
+          marker ||
+          point.boundary === 'marker' ||
+          point.anchor === id ||
+          compareTimes(current.get(point.anchor)!.timelineStart, at) >= 0 ||
+          compareTimes(current.get(id)!.timelineStart, at) < 0
+        )
+          return;
+        if (point.clock === 'delivery')
+          point.offset = (point.offset ?? 0) + delta;
+        else if (
+          projectFrame(shift, author, 'floor') === projectFrame(shift, author)
+        )
+          point.offset = (point.offset ?? 0) + projectFrame(shift, author);
+        else point.deliveryOffset = (point.deliveryOffset ?? 0) + delta;
+        carried.add(name);
+      });
+      graph.entries = projected.graph.entries;
+    }
+    syncTiming(moved);
     return moved;
   }
-  let assets = indexById(project.assets);
+  const assets = indexById(project.assets);
   const insertedAssets = new Set<string>();
   async function compileRevision() {
     const revision = parseVideoDefinition(definition);
@@ -471,6 +671,7 @@ export async function patchVideoTimeline(
         newIds.some(
           (id) =>
             current.has(id) ||
+            savedMarkers.has(id) ||
             captions.some((cue) => cue.id === id) ||
             (project.transitions ?? []).some(
               (transition) => transition.id === id,
@@ -600,9 +801,32 @@ export async function patchVideoTimeline(
       needsNewAsset ||
       (clip.assetId && insertedAssets.has(clip.assetId) && !media.has(id))
     ) {
-      const { compiled } = await compileRevision();
-      assets = indexById(compiled.project.assets);
-      bindNewMedia(await compiled.resolveRender());
+      // Probe just the requested sources, not the intermediate timeline.
+      for (const assetId of [
+        clip.assetId,
+        operation.operation === 'replace-source' ? operation.asset : undefined,
+      ]) {
+        if (!assetId || !insertedAssets.has(assetId)) continue;
+        const source = definition.assets?.[assetId];
+        if (!source || source.kind === 'graphic') continue;
+        const result = await compileVideoAssets(
+          dirname(video.path),
+          { [assetId]: source },
+          new Set([assetId]),
+          authoredAssetClipIds(definition),
+          { signal },
+        );
+        const bound = result.assets.get(assetId)!;
+        assets.set(assetId, bound.asset);
+        if (assetId === clip.assetId && !media.has(id))
+          media.set(id, {
+            assetId,
+            audio: project.tracks.some(
+              (t) => t.id === clip.trackId && t.type === 'audio',
+            ),
+            metadata: bound.media?.metadata,
+          });
+      }
     }
     const asset =
       clip.assetId === undefined ? undefined : assets.get(clip.assetId);
@@ -682,8 +906,7 @@ export async function patchVideoTimeline(
         );
       const transitionIds = (project.transitions ?? [])
         .filter((transition) => {
-          const resolved = resolveTransition(transition, current, rate);
-          return resolved.layers.some(({ clip }) => clip.id === id);
+          return dependencies.get(transition.id)?.includes(id);
         })
         .map(({ id }) => id);
       for (const transition of transitionIds) touched.add(transition);
@@ -773,22 +996,42 @@ export async function patchVideoTimeline(
     item.sourceIn = operation.sourceIn ?? item.sourceIn;
     item.sourceOut = operation.sourceOut ?? item.sourceOut;
     const nextEnd = clipTimelineEnd(clip);
-    const after = frameRange(clip.timelineStart, nextEnd, rate);
+
+    // Only a duration-driven boundary can be rewritten. Retain explicit
+    // boundaries for the compiler to diagnose against the proposed clip.
+    const entry = graph?.entries.find((entry) => entry.id === id);
+    const constraint = entry && !('marker' in entry) ? entry : undefined;
+    if (
+      constraint?.duration &&
+      !constraint.fragments?.length &&
+      !(constraint.start && constraint.end) &&
+      compareTimes(oldEnd, nextEnd) !== 0
+    ) {
+      constraint.duration = {
+        clock: 'delivery',
+        frames: projectFrame(
+          subtractTimes(nextEnd, clip.timelineStart),
+          rate,
+          'exact',
+        ),
+      };
+    }
     let rippleFrames = 0;
     let moved: string[] = [];
     if (
       operation.placement === 'ripple' &&
+      !(constraint?.end && !constraint.start) &&
       compareTimes(oldEnd, nextEnd) !== 0
     ) {
       rippleFrames =
         projectFrame(nextEnd, rate, 'exact') -
         projectFrame(oldEnd, rate, 'exact');
       moved = ripple(oldEnd, rippleFrames, id);
-    }
+    } else syncTiming(moved);
     steps.push({
       ...operation,
       before,
-      after,
+      after: frameRange(clip.timelineStart, clipTimelineEnd(clip), rate),
       source: {
         before: originalSource,
         after: frameRange(clip.sourceIn, clip.sourceOut, rate),
@@ -798,7 +1041,107 @@ export async function patchVideoTimeline(
       moved,
     });
   }
-  const { revision, compiled } = await compileRevision();
+  let result: Awaited<ReturnType<typeof compileRevision>>;
+  try {
+    if (graph) {
+      try {
+        resolveTiming(graph);
+      } catch (error) {
+        if (!(error instanceof VideoDefinitionError)) throw error;
+        throw new VideoDefinitionError(error.message, {
+          cause: new ProjectFormatError([
+            { path: '/timing', code: 'invalid_timing', message: error.message },
+          ]),
+        });
+      }
+    }
+    result = await compileRevision();
+  } catch (error) {
+    // Keep the compiler authoritative, including its exact rational overlap
+    // checks. Only timing validation failures have a projectable proposal.
+    if (!(
+      error instanceof VideoDefinitionError &&
+      error.cause instanceof ProjectFormatError &&
+      error.cause.issues.some((issue) =>
+        [
+          'clip_overlap',
+          'timeline_bounds',
+          'invalid_transition',
+          'invalid_timing',
+        ].includes(issue.code),
+      )
+    ))
+      throw error;
+    const projected: Item[] = [...current.values()].map((clip) => ({
+      id: clip.id,
+      kind: 'clip',
+      trackId: clip.trackId,
+      ...frameRange(clip.timelineStart, clipTimelineEnd(clip), rate),
+    }));
+    for (const cue of captions)
+      projected.push({
+        id: cue.id,
+        kind: 'caption',
+        ...frameRange(cue.start, cue.end, rate),
+      });
+    const duration =
+      definition.canvas.durationFrames ??
+      Math.max(0, ...projected.map((i) => i.endFrame));
+    const audible = new Set(
+      original.filter((i) => i.kind === 'audio').map((i) => i.id),
+    );
+    for (const step of steps)
+      if (step.operation === 'insert-dialogue') audible.add(step.audio.id);
+    projected.push(
+      ...projected
+        .filter(
+          (i) =>
+            i.kind === 'clip' && audible.has(i.id) && !current.get(i.id)?.muted,
+        )
+        .map((i) => ({ ...i, kind: 'audio' as const })),
+    );
+    for (const { id, frame } of definition.markers ?? [])
+      projected.push({
+        id,
+        kind: 'marker',
+        startFrame: frame,
+        endFrame: frame,
+      });
+    for (const transition of project.transitions ?? []) {
+      try {
+        const { id, trackId, startFrame, endFrame } = resolveTransition(
+          transition,
+          current,
+          rate,
+        );
+        projected.push({
+          kind: 'transition',
+          id,
+          trackId,
+          startFrame,
+          endFrame,
+        });
+      } catch (cause) {
+        if (!(cause instanceof RangeError)) throw cause;
+      }
+    }
+    return {
+      ...patchReport(
+        original,
+        projected,
+        touched,
+        steps,
+        rate,
+        video.frameCount,
+        duration,
+        fixed,
+        dependencies,
+      ),
+      ok: false,
+      error: { message: error.message, issues: error.cause.issues },
+    };
+  }
+  const { revision, compiled } = result;
   if (compiled.layoutAssertions?.length) {
     const layout = await inspectVideoLayout(compiled, { signal });
     if (!layout.ok) throw new VideoLayoutError(layout);
@@ -812,6 +1155,8 @@ export async function patchVideoTimeline(
     rate,
     video.frameCount,
     compiled.frameCount,
+    fixed,
+    dependencies,
   );
   if (!options.output) return report;
   const publish = await prepareRevisionOutput(video.path, options.output);

@@ -349,6 +349,8 @@ test('CLI picture cache reuses shifted 60 fps picture and preserves caption and 
       fade = 4,
       exposure = 0,
       sourceIn = 12,
+      dialogue = false,
+      prop = false,
     } = {},
   ) =>
     writeFile(
@@ -364,6 +366,13 @@ test('CLI picture cache reuses shifted 60 fps picture and preserves caption and 
                 recipe: [{ type: 'frameRate', numerator: 60 }],
               },
               next: { path: 'next.mp4', kind: 'video' },
+              ...(prop && {
+                prop: {
+                  kind: 'graphic' as const,
+                  renderer: 'svg' as const,
+                  path: 'prop.svg',
+                },
+              }),
               voice: { path: '../audio-tone.wav', kind: 'audio' },
             },
             tracks: [
@@ -409,9 +418,27 @@ test('CLI picture cache reuses shifted 60 fps picture and preserves caption and 
                   },
                 ],
               },
+              ...(prop
+                ? [
+                    {
+                      type: 'video' as const,
+                      clips: [
+                        {
+                          id: 'prop',
+                          asset: 'prop',
+                          at: 28 + shift,
+                          sourceOut: 20,
+                        },
+                      ],
+                    },
+                  ]
+                : []),
               {
                 type: 'audio',
                 clips: [
+                  ...(dialogue
+                    ? [{ at: 12, asset: 'voice', sourceOut: 60 }]
+                    : []),
                   { at: 18 + shift, asset: 'voice', sourceOut: 60, volume },
                 ],
               },
@@ -516,11 +543,40 @@ test('CLI picture cache reuses shifted 60 fps picture and preserves caption and 
     await writeEdit(70, { fade: 6 });
     assert.deepEqual(misses(cached('transition').pictureRanges), [[82, 88]]);
 
+    // Compare decoded samples, not container bytes or cache metadata.
+    const compareClean = (name: string) => {
+      const incremental = cached(name);
+      const clean = render(`${name}-clean`, []);
+      assert.ok(
+        picture(incremental.output).equals(picture(clean.output)),
+        name,
+      );
+      assert.deepEqual(
+        decodeAudio(incremental.output).samples,
+        decodeAudio(clean.output).samples,
+      );
+      return misses(incremental.pictureRanges);
+    };
+    await writeEdit(80, { dialogue: true });
+    assert.deepEqual(compareClean('dialogue-insertion'), [[0, 92]]);
+    const drawProp = (length: number) =>
+      writeFile(
+        join(directory, 'prop.svg'),
+        `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect x="40" y="30" width="${length}" height="8" fill="#ffaa33"/></svg>`,
+      );
+    await drawProp(70);
+    await writeEdit(70, { prop: true });
+    const longProp = cached('long-prop');
+    await drawProp(30);
+    assert.deepEqual(compareClean('short-prop'), [[98, 118]]);
+    assert.ok(
+      !picture(longProp.output).equals(
+        picture(join(directory, 'short-prop.mp4')),
+      ),
+    );
     await writeEdit(70);
     await copyFile(join(fixtureDirectory, 'video-medium.mp4'), secondSource);
-    assert.deepEqual(misses(cached('changed-file').pictureRanges), [
-      [118, 150],
-    ]);
+    assert.deepEqual(compareClean('changed-file'), [[118, 150]]);
     await writeFile(
       join(cache, 'picture-v1', newEntries[0]!, 'media.mkv'),
       'truncated',

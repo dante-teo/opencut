@@ -34,6 +34,8 @@ const optionTypes = {
   preflight: { type: 'boolean' },
   fallback: { type: 'boolean' },
   'metadata-only': { type: 'boolean' },
+  semantic: { type: 'boolean' },
+  restore: { type: 'string' },
   'source-comparison': { type: 'boolean' },
   ...stringOptions(['source-clip', 'source-mapping']),
   ...stringOptions(['start', 'end', 'language', 'transcript']),
@@ -145,7 +147,7 @@ const commands = {
     '<export.mp4> --notes <notes.json> [--against <new.mp4> [--candidate-report <report.json>]]',
   ),
   review: command(
-    `<definition.video.ts|export.mp4> (--source-comparison --definition <definition.video.ts> (--timestamp <time> | --from <frame> --to <frame>) [--source-clip <id>] [--source-mapping <mapping.json>] [--size <64..3840>] | --against <definition.video.ts|export.mp4> [--size <64..1920>]) --output <new-directory> [--marks <marks.json>] [--notes <notes.json>] [--candidate <definition.video.ts|export.mp4> ...] [--music-option <track-id> ...] [--against-music <track-id>] [--render-report <report.json>] [--candidate-report <report.json>] ${mixUsage} ${params}`,
+    `<definition.video.ts> --semantic --against <baseline.video.ts> [--restore <patch.json> --output <new.video.ts>] | <definition.video.ts|export.mp4> (--source-comparison --definition <definition.video.ts> (--timestamp <time> | --from <frame> --to <frame>) [--source-clip <id>] [--source-mapping <mapping.json>] [--size <64..3840>] | --against <definition.video.ts|export.mp4> [--size <64..1920>]) --output <new-directory> [--marks <marks.json>] [--notes <notes.json>] [--candidate <definition.video.ts|export.mp4> ...] [--music-option <track-id> ...] [--against-music <track-id>] [--render-report <report.json>] [--candidate-report <report.json>] ${mixUsage} ${params}`,
     ['against-params', 'quality', ...processingOptions],
   ),
   remix: command(

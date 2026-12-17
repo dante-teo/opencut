@@ -52,6 +52,8 @@ export async function inspectGraphicsRuntime() {
 }
 
 export interface GraphicLayer {
+  provider?: boolean;
+  raster?: { width: number; height: number };
   previewDensity?: number;
   key: string;
   bundleKey: string;
@@ -115,7 +117,11 @@ export function openGraphicsRenderer() {
         bundle.renderer === 'react' && bundle.adapter !== 'three'
           ? (graphic.previewDensity ?? 1)
           : 1;
-      const cacheKey = `${density}:${graphic.key}:${sourceId}:${audio?.key ?? ''}`;
+      const raster = graphic.raster ?? {
+        width: Math.round(graphic.width * density),
+        height: Math.round(graphic.height * density),
+      };
+      const cacheKey = `${raster.width}x${raster.height}:${density}:${graphic.key}:${sourceId}:${audio?.key ?? ''}`;
       const cached = frames.get(cacheKey);
       if (cached) return cached;
       const { durationFrames, width, height, props } = graphic;
@@ -139,6 +145,9 @@ export function openGraphicsRenderer() {
         png = await worker.frame(
           bundle,
           {
+            ...(graphic.provider && {
+              raster,
+            }),
             timing: {
               width,
               height,
@@ -160,12 +169,13 @@ export function openGraphicsRenderer() {
       }
       if (
         png.length < 24 ||
-        png.readUInt32BE(16) !== Math.round(width * density) ||
-        png.readUInt32BE(20) !== Math.round(height * density)
+        png.readUInt32BE(16) !== raster.width ||
+        png.readUInt32BE(20) !== raster.height
       )
         throw new MediaError(
           'Graphics renderer returned unexpected frame dimensions.',
         );
+      signal?.throwIfAborted();
       frames.set(cacheKey, png);
       return png;
     },
@@ -173,5 +183,43 @@ export function openGraphicsRenderer() {
       const worker = await react?.catch(() => undefined);
       await worker?.close();
     },
+  };
+}
+
+/** Keep the authored surface and transforms independent of the backing raster. */
+export function providerSurface(
+  graphic: GraphicLayer,
+  projectWidth: number,
+  projectHeight: number,
+  outputWidth: number,
+  outputHeight: number,
+): GraphicLayer {
+  const fullCanvas =
+    graphic.width === projectWidth && graphic.height === projectHeight;
+  const density = Math.min(
+    outputWidth / projectWidth,
+    outputHeight / projectHeight,
+  );
+  const targetWidth = fullCanvas ? outputWidth : graphic.width * density;
+  const targetHeight = fullCanvas ? outputHeight : graphic.height * density;
+  const scale = Math.min(
+    1,
+    3840 / targetWidth,
+    3840 / targetHeight,
+    Math.sqrt((3840 * 2160) / (targetWidth * targetHeight)),
+  );
+  const width = Math.max(1, Math.round(targetWidth * scale));
+  const height = Math.max(
+    1,
+    Math.min(
+      Math.floor((3840 * 2160) / width),
+      Math.round(targetHeight * scale),
+    ),
+  );
+  if (width === graphic.width && height === graphic.height) return graphic;
+  return {
+    ...graphic,
+    raster: { width, height },
+    key: `${graphic.key}:provider:${width}x${height}`,
   };
 }

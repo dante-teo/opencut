@@ -164,6 +164,8 @@ export function graphicLayer(
     );
   return {
     ...surface,
+    ...(bundle.renderer === 'react' &&
+      bundle.adapter === 'provider' && { provider: true }),
     key: hashJson([
       bundle.key,
       surface.width,
@@ -348,6 +350,9 @@ export async function compileGraphic(
     let builtin: BuiltinGraphic | undefined;
     const declared = definition.resources ?? {};
     switch (definition.renderer) {
+      case 'provider':
+        builtin = { kind: 'provider', path };
+        break;
       case 'scene': {
         if (!scene) throw new Error('Missing normalized graphic scene.');
         validateSceneResources(scene, declared, definition.mediaFrames);
@@ -430,6 +435,7 @@ export async function compileGraphic(
         'Anime.js compositions sample whole source frames. Exact sampling and motion blur are unavailable.',
       );
     const exact =
+      definition.renderer === 'provider' ||
       definition.renderer === 'scene' ||
       definition.renderer === 'three' ||
       definition.renderer === 'lottie' ||

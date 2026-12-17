@@ -104,6 +104,7 @@ async function createCliArchive() {
     'EXPORT',
     'CLI',
     'SDK',
+    'NAMED_TIMING',
     'AUDIO_MIX',
     'EDITING',
     'REVIEW',

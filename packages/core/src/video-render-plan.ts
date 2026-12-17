@@ -17,8 +17,8 @@ import {
 import { compileVideoInput } from './video-files.js';
 import { compiledExecutionPlan } from './video-compiler.js';
 import { findMediaEntry, mediaCacheMissReason } from './video-media-cache.js';
-import { inspectPictureRanges } from './render-range-plan.js';
-import { ifPresent, missing } from './video-integrity.js';
+import { deliveryWork, inspectPictureRanges } from './render-range-plan.js';
+import { hashJson, ifPresent, missing } from './video-integrity.js';
 import { videoInputIdentity } from './video-input.js';
 import { processingSettings, type RecipePlanStep } from './video-processing.js';
 import { clipSpeed } from './clip-timing.js';
@@ -237,13 +237,23 @@ export async function planVideoRender(
       signal,
     );
   observedPictureBytes += observedBytes;
-  const deliveryBlocked = audioBlocked || savedPicture?.status === 'blocked';
+  const deliveryBlocked =
+    audioBlocked ||
+    savedPicture?.status === 'blocked' ||
+    sourceCoverage?.ok === false ||
+    timeline.color.sources.some((source) => !!source.issue);
+  const work = deliveryWork(
+    pictureRanges,
+    deliveryBlocked,
+    savedPicture?.status === 'reuse',
+    !!audioReuse,
+  );
   const checkEncoders = !deliveryBlocked && !skipEncoderProbe;
   if (checkEncoders)
     await checkRenderEncoders(
       [
-        ...(savedPicture?.status === 'reuse' ? [] : [timeline.encoder.name]),
-        ...(audioReuse ? [] : ['aac']),
+        ...(work.videoEncoding === 'encode' ? [timeline.encoder.name] : []),
+        ...(work.audio === 'mix-and-encode' ? ['aac'] : []),
         ...((cache ? pictureFramesToBuild > 0 : timeline.requiresFfv1)
           ? ['ffv1']
           : []),
@@ -578,10 +588,7 @@ export async function planVideoRender(
         withoutVideoLayer: [...untraced],
       },
     }),
-    ok:
-      !deliveryBlocked &&
-      (sourceCoverage?.ok ?? true) &&
-      timeline.color.sources.every((source) => !source.issue),
+    ok: !deliveryBlocked,
     definitionPath: video.path,
     output: resolve(output),
     width: outputWidth,
@@ -602,6 +609,8 @@ export async function planVideoRender(
       (a, b) => a.assetId.localeCompare(b.assetId) || a.step - b.step,
     ),
     pictureRanges,
+    pictureInputs: pictureInputs(video, pictureRanges),
+    deliveryWork: work,
     pictureScheduling: {
       processTimeoutSeconds: 600,
       recommendedMaxRangeFrames: timeline.pictureRangeLimit,
@@ -645,4 +654,69 @@ export async function planVideoRender(
     },
     warnings: timeline.warnings,
   };
+}
+
+/** Index captured files once per consuming asset, not once per partition. */
+export function pictureInputs(
+  video: Pick<
+    import('./video-compiler.js').CompiledVideo,
+    'graphicInputsFor' | 'definition' | 'path'
+  >,
+  ranges: Awaited<ReturnType<typeof inspectPictureRanges>>['pictureRanges'],
+) {
+  const ids = new Set(
+    ranges.flatMap(
+      (range) =>
+        range.dependencies?.layers.flatMap((layer) => layer.assetId ?? []) ??
+        [],
+    ),
+  );
+  return [...ids].flatMap((assetId) => {
+    const asset = video.definition.assets?.[assetId];
+    if (asset?.kind !== 'graphic') return [];
+    const root = dirname(video.path);
+    const resources = new Set(
+      Object.values(
+        asset.renderer === 'svg'
+          ? (asset.fonts ?? {})
+          : (asset.resources ?? {}),
+      ).map((file) => resolve(root, file)),
+    );
+    const runtime: string[] = [];
+    const inputs = video
+      .graphicInputsFor(assetId)
+      .flatMap(({ path, fingerprint, kind }) => {
+        if (!fingerprint) return [];
+        if (kind === 'graphic-runtime') {
+          runtime.push(fingerprint.sha256);
+          return [];
+        }
+        const role = /\.(ttf|otf|woff2?)$/i.test(path)
+          ? 'font'
+          : resources.has(path)
+            ? 'resource'
+            : asset.path && resolve(root, asset.path) === path
+              ? 'entry'
+              : 'import';
+        return [{ path, role, sha256: fingerprint.sha256 }];
+      })
+      .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    const sampledAssets =
+      'mediaFrames' in asset && asset.mediaFrames
+        ? Object.entries(asset.mediaFrames).map(([alias, frame]) => ({
+            alias,
+            assetId: frame.asset,
+            offset: frame.offset,
+          }))
+        : [];
+    return [
+      {
+        assetId,
+        renderer: asset.renderer,
+        inputs,
+        ...(runtime.length && { runtimeKey: hashJson(runtime.sort()) }),
+        ...(sampledAssets.length && { sampledAssets }),
+      },
+    ];
+  });
 }

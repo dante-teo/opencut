@@ -1,3 +1,6 @@
+import { z } from 'zod';
+import { entityIdSchema } from './entity-id.js';
+import type { TimingGraph } from './named-timing.js';
 import { nativeKernels } from '@opencut/media/native-kernels';
 import { clipSpeedSchema } from './clip-timing.js';
 import {
@@ -168,4 +171,109 @@ export function createTiming({
     offset,
     during,
   };
+}
+
+const bindingSchema = z
+  .strictObject({
+    id: entityIdSchema,
+    cue: z.string().min(1).optional(),
+    selection: phraseSchema.optional(),
+    edge: z.enum(['start', 'end']),
+    offset: z.int().optional(),
+    lockedFrame: z.int().nonnegative().optional(),
+  })
+  .refine(
+    (b) => !b.selection || b.cue !== undefined,
+    'A selection requires a cue ID.',
+  );
+export type SpeechBinding = z.input<typeof bindingSchema>;
+
+type SpeechWarning =
+  | { kind: 'unresolved-event'; binding: SpeechBinding; reason: string }
+  | {
+      kind: 'locked-conflict';
+      binding: SpeechBinding;
+      requestedFrame: number;
+      retainedFrame: number;
+    };
+
+/** Re-evaluate persistent bindings against one recording, producing named delivery markers. */
+export function retargetSpeech({
+  frameRate,
+  at = 0,
+  duration,
+  cues = [],
+  bindings,
+}: {
+  frameRate: VideoDefinition['canvas']['frameRate'];
+  at?: Position;
+  duration: Position;
+  cues?: readonly Cue[];
+  bindings: readonly SpeechBinding[];
+}) {
+  const rate = frameRateSchema.parse(authoredFrameRate(frameRate));
+  const time = (p: Position) =>
+    typeof p === 'number' ? frameTime(p, rate) : timeSchema.parse(p);
+  const origin = time(at);
+  const recording = { start: time(0), end: time(duration) };
+  if (!recording.end.numerator)
+    throw new VideoDefinitionError('Expected positive recording duration.');
+  const clock = createTiming({ frameRate, cues });
+  let previous = recording.start;
+  for (const { id } of cues) {
+    const cue = clock.speech(id);
+    if (
+      compareTimes(cue.start, previous) < 0 ||
+      compareTimes(cue.end, recording.end) > 0
+    )
+      throw new VideoDefinitionError(
+        `Cue '${id}' must be in order and within recording duration.`,
+      );
+    previous = cue.end;
+  }
+  const events = bindingSchema.array().parse(bindings);
+  lookup('speech event', events);
+  const entries: TimingGraph['entries'] = [];
+  const warnings: SpeechWarning[] = [];
+  for (const binding of events) {
+    const { id, cue, selection, edge, lockedFrame } = binding;
+    let target: number | undefined;
+    try {
+      const span = cue === undefined ? recording : clock.speech(cue, selection);
+      const requested =
+        clock.frame(addTimes(origin, span[edge])) + (binding.offset ?? 0);
+      if (!Number.isSafeInteger(requested) || requested < 0)
+        throw new VideoDefinitionError(
+          `Event '${id}' falls outside the timeline frame range.`,
+        );
+      target = requested;
+    } catch (error) {
+      if (!(error instanceof VideoDefinitionError)) throw error;
+      warnings.push({
+        kind: 'unresolved-event',
+        binding,
+        reason: error.message,
+      });
+    }
+    if (
+      lockedFrame !== undefined &&
+      target !== undefined &&
+      lockedFrame !== target
+    )
+      warnings.push({
+        kind: 'locked-conflict',
+        binding,
+        requestedFrame: target,
+        retainedFrame: lockedFrame,
+      });
+    const fixed = lockedFrame ?? target;
+    if (fixed !== undefined)
+      entries.push({
+        id,
+        name: id,
+        deliveryGrid: true,
+        marker: { fixed, clock: 'delivery' },
+      });
+  }
+  return { entries, warnings };
 }

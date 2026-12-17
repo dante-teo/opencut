@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Measure playable reviews and exports for a subtitle, four-frame cue move and music swap."""
+"""Measure playable reviews, incremental picture work and full exports for independent revisions."""
 
 import argparse
 import base64
+from copy import deepcopy
 import hashlib
 import json
 import runpy
@@ -96,7 +97,7 @@ export default function Graphic({ card }) {
         }
 
     def track(id, type, *clips, **extra):
-        return {"id": id, "type": type, "clips": clips, **extra}
+        return {"id": id, "type": type, "clips": list(clips), **extra}
 
     def clip(id, asset, at, source_out, **extra):
         return {"id": id, "asset": asset, "at": at, "sourceOut": source_out, **extra}
@@ -123,6 +124,29 @@ export default function Graphic({ card }) {
     }
     baseline = directory / "baseline.video.ts"
     baseline.write_text("export default " + json.dumps(definition) + ";\n", encoding="utf-8")
+    # Independent revisions of the same seed, never cumulative edits.
+    revisions = {}
+    for name in ("insertDialogue", "shortenProp", "replaceOutro"):
+        revised = deepcopy(definition)
+        shots, overlays, narration = revised["tracks"][:3]
+        if name == "insertDialogue":
+            revised["canvas"]["durationFrames"] += 12
+            shots["clips"][1]["at"] += 12
+            shots["clips"].insert(1, clip("reaction", "plate", 48, 12))
+            overlays["clips"][1]["at"] += 12
+            narration["clips"] = [clip("read", "voice", 0, 48), clip("line", "voice", 48, 12),
+                                  clip("rest", "voice", 60, 96, sourceIn=48)]
+        elif name == "shortenProp":
+            prop = revised["assets"]["glitter"]
+            original = directory / prop["path"]
+            prop["path"] = "short" + original.suffix
+            (directory / prop["path"]).write_text(
+                original.read_text(encoding="utf-8").replace('height="60"', 'height="30"'), encoding="utf-8")
+        else:
+            revised["assets"]["outro"] = {"kind": "video", "path": "replacement.mp4"}
+            overlays["clips"][1] = clip("end-card", "outro", 96, 48, muted=True)
+        revisions[name] = directory / f"{name}.video.ts"
+        revisions[name].write_text("export default " + json.dumps(revised) + ";\n", encoding="utf-8")
     replacement = directory / "replacement.video.ts"
     definition["assets"]["plate"]["path"] = "replacement.mp4"
     replacement.write_text("export default " + json.dumps(definition) + ";\n", encoding="utf-8")
@@ -138,7 +162,7 @@ export default function Graphic({ card }) {
         paths.append(output)
     marks = directory / "marks.json"
     write_json(marks, [{"name": "opening", "start": 0, "end": 1.75}, {"name": "reveal", "start": 2.5, "end": 4}])
-    return baseline, *paths, baseline, marks, ["--music-candidate", "bed-b"], replacement
+    return baseline, *paths, baseline, marks, ["--music-candidate", "bed-b"], replacement, revisions
 
 
 def measure(args, cache_state, output_kind):
@@ -168,6 +192,10 @@ def measure(args, cache_state, output_kind):
             key=lambda item: item["seconds"], reverse=True,
         )[:5],
         "pictureRanges": data.get("pictureRanges", []),
+        **({"pictureFrames": {
+            status: sum(r["endFrame"] - r["startFrame"] for r in data["pictureRanges"] if r["status"] == status)
+            for status in ("rendered", "reused")
+        }} if "pictureRanges" in data else {}),
         **{key: data[key] for key in ("width", "height", "frameRate", "frameCount", "encoder", "graphicSampling", "pictureReuse", "storage")
            if key in data},
     }
@@ -175,7 +203,7 @@ def measure(args, cache_state, output_kind):
 
 
 def benchmark(directory, args, project):
-    baseline, caption, glitter, music, marks, selection, replacement = project
+    baseline, caption, glitter, music, marks, selection, replacement, revisions = project
 
     def processing(cache):
         return ["--recipe-workers", "1", "--recipe-cache", cache / "recipe", "--json"]
@@ -197,15 +225,24 @@ def benchmark(directory, args, project):
     baseline_ranges = {(row["startFrame"], row["endFrame"]) for row in report.get("pictureRanges", [])}
     cases = {}
     for name, source, selection in [("subtitle", caption, []), ("glitterMinusFourFrames", glitter, []),
-                                    ("musicOnly", music, selection)]:
+                                    ("musicOnly", music, selection),
+                                    *((key, value, []) for key, value in revisions.items())]:
         if args.case and name not in args.case:
             continue
+        review_marks = marks if name == "musicOnly" else None
+        if name in revisions:
+            # Duration changes may not have automatic same-grid review ranges.
+            start, end = {"insertDialogue": (1.5, 3), "shortenProp": (1.5, 3.25),
+                          "replaceOutro": (4, 6)}[name]
+            review_marks = directory / f"{name}-marks.json"
+            write_json(review_marks, [{"name": name, "start": start, "end": end,
+                                       "candidate": {"start": start, "end": end}}])
         rows = {"cold": [], "warm": [], "review": [], "remix": []}
         for i in range(args.runs):
             label = f"{name}-{i + 1}"
             review, review_data = measure([
                 *CLI, "review", source, "--against", mp4, "--render-report", report_path, "--output", directory / f"{label}-review",
-                *processing(seed), *selection, *(["--marks", marks] if name == "musicOnly" else []),
+                *processing(seed), *selection, *(["--marks", review_marks] if review_marks else []),
             ], "baseline export available", "bounded review")
             candidate = review_data["candidates"][0]
             review["renderedReviewRanges"] = [mark["after"] for mark in candidate["marks"]]
@@ -231,6 +268,9 @@ def benchmark(directory, args, project):
                         elif not interval["changedDependencies"] and (interval["startFrame"], interval["endFrame"]) not in baseline_ranges:
                             interval["changedDependencies"].append("changed picture cache range boundaries")
                 row["rangePlan"] = plan["pictureRanges"]
+                if "deliveryWork" in plan:
+                    row["deliveryWork"] = plan["deliveryWork"]
+                    row["pictureInputs"] = plan["pictureInputs"]
                 rows[state].append(row)
                 shutil.rmtree(cache)
             if name == "musicOnly":
@@ -375,6 +415,7 @@ def main():
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--case", action="append", choices=(
         "subtitle", "glitterMinusFourFrames", "musicOnly", "unchanged", "replacementSource",
+        "insertDialogue", "shortenProp", "replaceOutro",
     ))
     workload = parser.add_mutually_exclusive_group()
     workload.add_argument("--graphics-only", action="store_true")
@@ -398,8 +439,8 @@ def main():
         parser.error(str(error))
     if args.graphics_only and args.case:
         parser.error("--case applies to the revision workload.")
-    if args.baseline and args.case and "replacementSource" in args.case:
-        parser.error("replacementSource requires the generated fixtures.")
+    if args.baseline and set(args.case or []) & {"replacementSource", "insertDialogue", "shortenProp", "replaceOutro"}:
+        parser.error("Selected case requires the generated fixtures.")
     if args.video_bitrate is not None and not 100 <= args.video_bitrate <= 100000:
         parser.error("--video-bitrate must be 100–100000 kb/s")
     if args.runs < 1:
@@ -420,7 +461,7 @@ def main():
         else:
             if args.baseline:
                 selection = ["--music-candidate", args.music_candidate] if args.music_candidate else []
-                project = (*[path.resolve() for path in custom], selection, None)
+                project = (*[path.resolve() for path in custom], selection, None, {})
             else:
                 project = generated_project(directory, args.static_svg)
                 fixture_sha256 = {

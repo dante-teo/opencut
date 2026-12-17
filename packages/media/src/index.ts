@@ -84,7 +84,11 @@ export type {
 export * from './render-options.js';
 
 export { renderQualityProfiles } from '@opencut/shared';
-export type { PictureCache, PictureRange } from './picture-cache.js';
+export type {
+  PictureCache,
+  PictureRange,
+  RangeDependencies,
+} from './picture-cache.js';
 export * from './graphics.js';
 
 export type { RenderEncoderReport } from './render-encoder.js';
