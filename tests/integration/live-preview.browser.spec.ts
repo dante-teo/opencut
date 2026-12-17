@@ -22,6 +22,7 @@ import { test, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { chromium, webkit } from 'playwright-core';
+import { consumer } from './svg-consumer.js';
 import type { Page, Response as BrowserResponse, Route } from 'playwright-core';
 import type { Snapshot, Version } from '../../apps/preview-web/src/protocol.js';
 import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
@@ -1077,6 +1078,7 @@ async function startFpsPreview(
   edit: string,
   fps: string,
   review = false,
+  size = '64',
 ) {
   const child = spawn(process.execPath, [
     cli,
@@ -1086,7 +1088,7 @@ async function startFpsPreview(
     '--ui',
     '--no-open',
     '--size',
-    '64',
+    size,
     '--fps',
     fps,
     ...(review ? ['--review'] : []),
@@ -1120,6 +1122,109 @@ async function startFpsPreview(
   };
   return { url, waitForFull };
 }
+
+test(
+  'roll: late seek cannot replace contact; nested shield recovers on the same page',
+  { timeout: 360000 },
+  async (t) => {
+    const { root, src, source } = await consumer(t, 'roll');
+    const cut = join(src, 'cut.ts');
+    await writeFile(
+      cut,
+      (await readFile(cut, 'utf8')).replace(
+        "asset: 'plate'",
+        "id:'plate-track',asset: 'plate'",
+      ),
+    );
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage();
+    page.setDefaultTimeout(90000);
+    const cold = performance.now();
+    const { url } = await startFpsPreview(t, root, source, '30', false, '1280');
+    await page.goto(url);
+    const still = page.locator(liveFrame);
+    await still.waitFor();
+    const liveColdMs = performance.now() - cold;
+    const card = page.locator('[data-item="clip:plate-track"].clip');
+    const box = await card.boundingBox();
+    assert.ok(box);
+    const seek = (frame: number) =>
+      page.mouse.click(
+        box.x + (box.width * (frame + 0.5)) / 90,
+        box.y + box.height / 2,
+      );
+    const at = (frame: number) =>
+      page.locator(`${liveFrame}[data-frame="${frame}"]`);
+    const start = performance.now();
+    await seek(40);
+    await at(40).waitFor();
+    t.diagnostic(
+      JSON.stringify({
+        liveColdMs,
+        warmSeekMs: performance.now() - start,
+        size: 1280,
+      }),
+    );
+    // Pause one staged still after native decoding but before commit.
+    await page.evaluate(() => {
+      const decode = HTMLImageElement.prototype.decode;
+      HTMLImageElement.prototype.decode = async function () {
+        if (!this.matches('#picture img[data-staged]'))
+          return decode.call(this);
+        HTMLImageElement.prototype.decode = decode;
+        await decode.call(this);
+        await new Promise<void>((resolve) => {
+          this.addEventListener('resume-decode', () => resolve(), {
+            once: true,
+          });
+          this.dataset.held = '';
+        });
+      };
+    });
+    await seek(41);
+    const held = page.locator('#picture img[data-held]');
+    await held.waitFor({ state: 'attached' });
+    await seek(42);
+    const contact = at(42);
+    await contact.waitFor();
+    const generation = await contact.getAttribute('data-generation');
+    assert.ok(generation);
+    await held.dispatchEvent('resume-decode');
+    await held.waitFor({ state: 'detached' });
+    assert.equal(await still.getAttribute('data-frame'), '42');
+    const pixel = () =>
+      contact.evaluate((image: HTMLImageElement) => {
+        const context = document.createElement('canvas').getContext('2d')!;
+        context.drawImage(
+          image,
+          -Math.floor((image.naturalWidth * 386) / 720),
+          -Math.floor((image.naturalHeight * 740) / 1280),
+        );
+        return Array.from(context.getImageData(0, 0, 1, 1).data);
+      });
+    assert.ok((await pixel())[0]! > 200);
+    const shield = join(src, 'shield.ts');
+    const original = await readFile(shield, 'utf8');
+    await writeFile(shield + '.new', 'export const shield = ;');
+    await rename(shield + '.new', shield);
+    await page.locator('#error').waitFor();
+    assert.equal(await contact.getAttribute('data-generation'), generation);
+    const edited = performance.now();
+    await writeFile(shield + '.new', original.replace('#ffb000', '#00ff00'));
+    await rename(shield + '.new', shield);
+    await page
+      .locator(
+        `${liveFrame}[data-frame="42"]:not([data-generation="${generation}"])`,
+      )
+      .waitFor();
+    await page.locator('#error').waitFor({ state: 'hidden' });
+    const [red, green] = await pixel();
+    assert.ok(red! < 110 && green! > 200, 'corrected green shield');
+    t.diagnostic(
+      JSON.stringify({ editToVisibleMs: performance.now() - edited }),
+    );
+  },
+);
 
 test('review prepares a full video before playback and reuses it across seeks and reloads', async (t) => {
   await mkdir(fixtureDirectory, { recursive: true });

@@ -641,3 +641,59 @@ the same `vec4 effect(vec2 uv)` function and reads the preceding pass from
 `texture2D(uSource, uv)`. Passes share the animated parameters and clock.
 Intermediate colors use straight RGBA in at most two reusable render targets.
 Only the final pass premultiplies alpha. Each body has the same length limit.
+
+## Frame-driven SVG projects
+
+Start with [the chart](https://github.com/dante-teo/opencut/tree/main/examples/chart) (`edit.video.ts`, `Chart.tsx`, manifest and lock) or [the roll](https://github.com/dante-teo/opencut/tree/main/examples/roll) (also `cut.ts`, nested artwork, JSON palette, synthetic footage and sound). Copy either directory **without node_modules** to work independently. Use Node 24.12.0, pnpm 11.20.0 and an installed OpenCut CLI. Follow [optional Chromium setup](#install-the-optional-react-browser) for both. From the checkout root:
+
+```sh
+cd examples/chart
+pnpm --ignore-workspace install --frozen-lockfile --ignore-scripts
+opencut doctor --json
+opencut preview edit.video.ts --watch --ui
+# In another terminal in the same project directory:
+opencut preview frame edit.video.ts --frame 42 --quality quality -o frame.png
+opencut preview clip edit.video.ts --from 36 --to 48 --size 720 --quality quality --picture-cache ./cache -o range.mp4
+opencut render edit.video.ts --picture-cache ./cache -o final.mp4
+# Use a fresh destination; stop if packaging fails.
+opencut package edit.video.ts --output ../chart-bundle && opencut package verify ../chart-bundle
+# Transfer only chart-bundle to a clean runtime host. From its parent:
+opencut package verify ./chart-bundle && opencut render ./chart-bundle/opencut.bundle.video.ts -o chart-relocated.mp4
+```
+
+For example, keep `Chart.tsx` and replace `edit.video.ts` with this trimmed placement:
+
+```ts
+import { defineVideo } from '@opencut/sdk';
+
+export default defineVideo({
+  version: 2,
+  canvas: { width: 720, height: 1280, frameRate: 30 },
+  assets: {
+    plot: {
+      kind: 'graphic',
+      renderer: 'react',
+      sampling: 'exact',
+      path: 'Chart.tsx',
+      durationFrames: 90,
+      props: { amplitude: 120 },
+    },
+  },
+  tracks: [
+    {
+      type: 'video',
+      clips: [{ asset: 'plot', at: 12, sourceIn: 6, sourceOut: 90 }],
+    },
+  ],
+});
+```
+
+Replace the path generator, not the timeline. `useGraphicTiming()` already accounts for placement and trim. Divide `exactSourceTime.numerator` by its denominator for continuous seconds; `seconds` follows the integer source frame even at fractional speed. React remounts per request. Share only immutable inputs, never an advancing player. Keep a fixed design viewBox, use timing width/height for the surface and leave fit/crop to the clip. For 4K60 derive the definition with `create4K60Delivery`, as in `roll/delivery.video.ts`; changing encoder fps alone does not create new poses.
+
+Prefer JSX paths. For trusted self-contained SVG strings use the encoded `<img>` in `roll/Roll.tsx`: local gradients, masks and clips stay in one image document. Encoding is not sanitization. Never inject arbitrary XML into the DOM. Declare files in `resources`; don't depend on external URLs, scripts or fonts inside an image. The host waits for image decoding and document fonts; register additional promises with `useGraphicReadiness()`. For missing imports install from the consumer directory, not the workspace. For blank images check XML, fragment IDs and resource names. Edit files on disk, not in the read-only review UI.
+
+### 逐帧 SVG 项目
+
+复制[图表](https://github.com/dante-teo/opencut/tree/main/examples/chart)或[翻滚示例](https://github.com/dante-teo/opencut/tree/main/examples/roll)，不要复制 `node_modules`。按上方命令在示例目录独立安装锁定依赖，按[浏览器说明](#install-the-optional-react-browser)安装 Chromium Headless Shell。使用 `edit.video.ts` 编排轨道，修改 TSX 或其导入的图形文件，在只读预览中检查。`preview clip` 的结束帧不包含在范围内。打包后只需将 `chart-bundle` 或 `roll-bundle` 复制到有相同运行环境的新位置，验证后渲染，无需原项目依赖。
+
+`useGraphicTiming()` 已处理位置、裁剪和变速。连续运动用 `exactSourceTime` 分子除以分母得到秒数；`seconds` 对应整数源帧。每次请求都会重新挂载，不要依靠上一帧。固定设计坐标 `viewBox`，按请求尺寸绘制；用 `create4K60Delivery` 派生交付版本。优先用 JSX；可信的完整 SVG 可编码为独立图片，保留内部渐变、蒙版和裁剪引用。编码不是清洗，切勿注入外部 XML。通过 `resources` 声明本地文件，不依赖网络。导入失败时检查示例目录的安装；空白图片请检查 XML、引用 ID 和资源名。

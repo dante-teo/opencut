@@ -106,7 +106,7 @@ export default defineVideo({
 - **看清每次改动。** 在浏览器时间线上拖动查看画面，浏览逐段缩略图和音频波形。保存后，切分、修剪和切点后的片段移动都会以动画呈现。
   [实时预览](CLI.md#live-preview) · [录制剪辑过程](CLI.md#record-a-live-preview-walkthrough)
 - **把动态图形做进剪辑。** 在素材上叠加 React 或 SVG 图层，用关键帧或 Anime.js 驱动动画。
-  [图形指南](GRAPHICS.md#animejs-motion-graphics)
+  [图形指南](GRAPHICS.md#animejs-motion-graphics) · [逐帧 SVG 项目](GRAPHICS.md#逐帧-svg-项目)
 - **保留原始录音，随时调整混音。** 给单个片段或一组音轨调整效果顺序，用 `opencut mix inspect edit.video.ts --json` 检查响度、峰值和频谱。
   [音频效果](AUDIO_MIX.md#effect-chains) · [对比混音版本](AUDIO_MIX.md#measure-and-revise)
 - **一次剪辑，批量交付。** 给视频定义加上参数，从同一份源码批量渲染横版、竖版和方形视频。
