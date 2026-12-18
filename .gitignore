@@ -10,3 +10,6 @@ tests/fixtures/generated/
 conformance-results/
 
 /target/
+
+# Local installation pinned in skills-lock.json
+/.agents/skills/modern-web-guidance/

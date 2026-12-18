@@ -331,6 +331,41 @@ test(
         displayed(state)?.frame === 0,
     );
     const generation = displayed(initial).generation;
+    const surface = () =>
+      page
+        .locator('.top')
+        .evaluate((node) => getComputedStyle(node).backgroundColor);
+    await page.emulateMedia({ colorScheme: 'dark' });
+    const dark = await surface();
+    await page.emulateMedia({ colorScheme: 'light' });
+    assert.notEqual(await surface(), dark);
+    const handle = page.locator('.head-handle');
+    const bounds = (await handle.boundingBox())!;
+    const x = bounds.x + bounds.width / 2;
+    const y = bounds.y + 10;
+    await page.mouse.move(x, y);
+    assert.equal(
+      await page.evaluate(
+        ({ x, y }) => {
+          const hit = document.elementFromPoint(x, y);
+          return hit?.matches('.head-handle') && getComputedStyle(hit).cursor;
+        },
+        { x, y },
+      ),
+      'grab',
+    );
+    await page.mouse.down();
+    assert.equal(
+      await page
+        .locator('#sheet')
+        .evaluate((node) => getComputedStyle(node).cursor),
+      'grabbing',
+    );
+    await page.mouse.up();
+    assert.equal(
+      await page.locator('#sheet').getAttribute('data-scrubbing'),
+      null,
+    );
     // Keep the test off the system clipboard.
     await page.evaluate(() => {
       Object.defineProperty(navigator, 'clipboard', {
@@ -656,36 +691,69 @@ test(
     assert.ok(value, stderr);
     const { url } = JSON.parse(value);
     const browser = await launchBrowser(t);
-    const page = await browser.newPage({ reducedMotion: 'no-preference' });
+    const page = await browser.newPage({
+      reducedMotion: 'no-preference',
+      viewport: { width: 600, height: 800 },
+    });
     await page.goto(url);
     await page.getByText('The timeline is empty.').waitFor();
-    await page.evaluate(() => {
+    const motionLog = await page.evaluateHandle(() => {
       const updateRate = Animation.prototype.updatePlaybackRate;
       Animation.prototype.updatePlaybackRate = function (rate) {
         updateRate.call(this, rate * 5);
       };
       const wrapper = document.getElementById('timeline-motion')!;
-      const log = { edits: [] as string[][], maxActive: 0 };
+      const log = {
+        edits: [] as string[][],
+        maxActive: 0,
+        maxFlights: 0,
+        trails: 0,
+        impacts: 0,
+      };
       new MutationObserver((records) => {
+        log.maxFlights = Math.max(
+          log.maxFlights,
+          wrapper.querySelectorAll('.motion-chip').length,
+        );
         log.maxActive = Math.max(
           log.maxActive,
           wrapper.querySelectorAll('.motion-stage').length,
         );
         for (const record of records)
           for (const node of record.addedNodes)
-            if (node instanceof HTMLElement && node.matches('.motion-stage'))
+            if (node instanceof HTMLElement && node.matches('.flight-impact'))
+              log.impacts++;
+            else if (
+              node instanceof HTMLElement &&
+              node.matches('.motion-stage')
+            ) {
+              if (node.querySelector('canvas.flight-trails')) log.trails++;
               log.edits.push([
                 node.dataset.action!,
                 node.dataset.editId!,
                 node.querySelector('.motion-caption')!.textContent!,
               ]);
+            }
       }).observe(wrapper, { childList: true });
-      Object.assign(window, { motionLog: log });
+      return log;
     });
     await write(clips);
-    await page
-      .locator('#timeline-motion[data-queued-generation]')
-      .waitFor({ state: 'attached' });
+    await page.locator('.motion-queue').waitFor();
+    assert.equal(
+      await page.locator('.motion-queue').evaluate((queue) => {
+        const a = queue.getBoundingClientRect();
+        const b = document
+          .querySelector('#copy-context')!
+          .getBoundingClientRect();
+        return (
+          a.left < b.right &&
+          a.right > b.left &&
+          a.top < b.bottom &&
+          a.bottom > b.top
+        );
+      }),
+      false,
+    );
     await write(
       clips.flatMap((clip, index) =>
         index === 72
@@ -707,15 +775,13 @@ test(
     await page
       .locator('#timeline-motion[data-remaining="0"]')
       .waitFor({ state: 'attached' });
-    const log = await page.evaluate(
-      () =>
-        (
-          window as unknown as {
-            motionLog: { edits: string[][]; maxActive: number };
-          }
-        ).motionLog,
-    );
+    const log = await motionLog.jsonValue();
+    await motionLog.dispose();
     assert.equal(log.maxActive, 1);
+    assert.equal(log.maxFlights, 6);
+    // Single edits and track changes now draw their own paths too.
+    assert.equal(log.trails, log.edits.length);
+    assert.equal(log.impacts, 100);
     const itemEdits = log.edits.filter(([, id]) => id?.startsWith('clip:'));
     assert.deepEqual(
       itemEdits.slice(0, 100),
@@ -2286,6 +2352,7 @@ async function measureWarmPreview(
 }
 
 type TimelineEffect = {
+  action: string;
   id: string;
   kind: string;
   frames: Keyframe[];
@@ -2298,8 +2365,10 @@ async function traceTimelineMotion(page: Page) {
     const effects: TimelineEffect[] = [];
     const animate = HTMLElement.prototype.animate;
     HTMLElement.prototype.animate = function (frames, options) {
-      if (Array.isArray(frames) && this.closest('.motion-stage'))
+      const stage = this.closest<HTMLElement>('.motion-stage');
+      if (Array.isArray(frames) && stage)
         effects.push({
+          action: stage.dataset.action ?? '',
           id: this.dataset.motionItem ?? '',
           kind: this.dataset.editMotion ?? this.className,
           frames,
@@ -3121,6 +3190,17 @@ exec "$OPENCUT_TEST_FFMPEG" "$@"
       .waitFor({ state: 'attached' });
     const effects = await motion();
     assert.ok(effects.some(({ kind }) => kind === 'motion-cut'));
+    const trailActions = (animations: TimelineEffect[]) =>
+      new Set(
+        animations
+          .filter(
+            ({ kind, frames }) => kind === 'edit-glyph' && frames.length === 37,
+          )
+          .map(({ action }) => action),
+      );
+    const firstTrails = trailActions(effects);
+    for (const action of ['split', 'removed'])
+      assert.ok(firstTrails.has(action), `Missing ${action} trail`);
     assert.deepEqual(
       effects.filter(({ kind }) => kind === 'split').map(({ id }) => id),
       ['clip:picture', 'clip:right'],
@@ -3246,6 +3326,15 @@ exec "$OPENCUT_TEST_FFMPEG" "$@"
       )
       .waitFor({ state: 'attached' });
     const nextEffects = (await motion()).slice(effects.length);
+    const nextTrails = trailActions(nextEffects);
+    for (const action of [
+      'joined',
+      'ripple',
+      'replaced',
+      'slipped',
+      'transition-added',
+    ])
+      assert.ok(nextTrails.has(action), `Missing ${action} trail`);
     assert.ok(
       nextEffects.some(
         ({ id, kind }) => id === 'clip:picture' && kind === 'joined',
@@ -3460,6 +3549,13 @@ export default {
           v.displayedFrame?.selection === 'clip:card',
       ),
     );
+    // The vertical line crosses the card, but only the ruler handle owns clicks.
+    await page.locator('#timeline').focus();
+    await page.keyboard.press('Escape');
+    assert.equal(await card.getAttribute('data-selected'), null);
+    const line = (await page.locator('.head:not(.target)').boundingBox())!;
+    await page.mouse.click(line.x + 1, y);
+    assert.equal(await card.getAttribute('data-selected'), '');
     await page.keyboard.down('Alt');
     await page.mouse.move(x, y);
     await page.mouse.down();

@@ -1,6 +1,7 @@
 import { seconds, type Item, type Timeline, type Version } from './protocol.js';
 import {
   cut,
+  type Snapshot,
   enter,
   highlight,
   join,
@@ -11,7 +12,7 @@ import {
   slip,
   trim,
 } from './timeline-effects.js';
-import type { Snapshot } from './timeline-effects.js';
+import { editTrails, flightDepth, flyIn } from './timeline-trails.js';
 
 export const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -28,11 +29,12 @@ type Placement = {
 type Edit = {
   id: string;
   generation: number;
-  action: string;
+  action: keyof typeof titles;
   label: string;
   before: Placement[];
   after: Placement[];
   entering: string[];
+  flight?: number;
   direction?: -1 | 1;
 };
 
@@ -150,10 +152,25 @@ function editsFor(before: Timeline, { timeline, diff, generation }: Version) {
       if (!next.markers.has(id)) add(id, 'removed', [marker], []);
   }
   if (diff.settings) add('project', 'settings', [], []);
+  // Only consecutive clip additions from a single save travel together.
+  if (
+    diff.items.some(({ kind }) => kind !== 'added') ||
+    diff.splits.length ||
+    diff.joins.length
+  )
+    return edits;
+  for (let first = 0; first < edits.length;) {
+    let end = first;
+    while (edits[end]?.action === 'added' && edits[end]!.entering.length) end++;
+    if (end - first >= 3)
+      for (let i = first; i < end; i++) edits[i]!.flight = i - first;
+    first = Math.max(first + 1, end);
+  }
   return edits;
 }
 
-const titles: Record<string, string> = {
+const titles = {
+  resized: 'TRIM',
   added: 'ADD',
   removed: 'REMOVE',
   changed: 'UPDATE',
@@ -167,6 +184,10 @@ const titles: Record<string, string> = {
   'transition-added': 'TRANSITION',
   settings: 'PROJECT',
 };
+
+function limit(value: number, min: number, max: number) {
+  return Math.max(min, Math.min(max, value));
+}
 
 type Size = {
   label: number;
@@ -186,16 +207,15 @@ export function element(className: string, text?: string) {
 
 function playEffect(
   stage: HTMLElement,
+  bounds: DOMRect,
   edit: Edit,
   before: Snapshot[],
   after: Snapshot[],
   thumbnails: () => HTMLImageElement[],
 ) {
-  const bounds = stage.getBoundingClientRect();
   const old = before[0];
   const next = after[0];
-  if (edit.action === 'removed' && old)
-    remove(stage, bounds, old, bounds.left, bounds.right);
+  if (edit.action === 'removed' && old) remove(stage, bounds, old);
   if (!next) return;
   const { node, rect } = next;
   switch (edit.action) {
@@ -218,7 +238,7 @@ function playEffect(
       slip(node, rect.width, edit.direction ?? 1, thumbnails());
       break;
     case 'trimmed':
-      if (old) trim(node, old.rect, rect);
+      if (old) trim(old, next);
       break;
     case 'moved':
     case 'ripple':
@@ -233,7 +253,7 @@ export class TimelineMotion {
   private readonly jobs: Edit[] = [];
   private readonly entering = new Map<string, number>();
   private readonly status = element('motion-queue');
-  private active: HTMLElement | undefined;
+  private active = false;
 
   constructor(
     private layer: HTMLElement,
@@ -247,8 +267,7 @@ export class TimelineMotion {
     this.report();
     reducedMotion.addEventListener('change', () => {
       if (reducedMotion.matches)
-        for (const animation of this.active?.getAnimations({ subtree: true }) ??
-          [])
+        for (const animation of this.layer.getAnimations({ subtree: true }))
           animation.cancel();
     });
   }
@@ -271,7 +290,7 @@ export class TimelineMotion {
   }
 
   private report() {
-    const remaining = this.jobs.length + Number(Boolean(this.active));
+    const remaining = this.jobs.length + Number(this.active);
     this.layer.dataset.remaining = String(remaining);
     this.status.hidden = !remaining;
     this.status.textContent =
@@ -282,18 +301,25 @@ export class TimelineMotion {
     while (this.jobs.length) {
       const edit = this.jobs.shift()!;
       if (!reducedMotion.matches) {
-        const stage = this.stage(edit);
-        this.active = stage;
+        const { stage, land } = this.stage(edit);
+        this.active = true;
         this.report();
         const animations = stage.getAnimations({ subtree: true });
         // A backlog speeds up playback without merging or cutting any effect.
         const rate =
-          this.jobs.length > 30 ? 2.65 : this.jobs.length > 10 ? 1.8 : 1.25;
+          edit.flight !== undefined
+            ? 1
+            : this.jobs.length > 30
+              ? 2.65
+              : this.jobs.length > 10
+                ? 1.8
+                : 1.25;
         for (const animation of animations) animation.updatePlaybackRate(rate);
         await Promise.allSettled(
           animations.map((animation) => animation.finished),
         );
         stage.remove();
+        if (!reducedMotion.matches) land?.(this.layer);
       }
       for (const id of edit.entering) {
         const remaining = (this.entering.get(id) ?? 1) - 1;
@@ -303,7 +329,7 @@ export class TimelineMotion {
           this.reveal(id);
         }
       }
-      this.active = undefined;
+      this.active = false;
     }
     this.report();
   }
@@ -317,29 +343,48 @@ export class TimelineMotion {
     const bounds = stage.getBoundingClientRect();
     const viewport = this.viewport.getBoundingClientRect();
     const { label, row, ruler, clipTop, clipHeight, pxPerSecond } = this.size();
-    const limit = (value: number, min: number, max: number) =>
-      Math.max(min, Math.min(max, value));
     const left = Math.min(label + 4, bounds.width * 0.32);
+    const right = bounds.width - 8;
     const top = Math.max(0, viewport.top - bounds.top + ruler);
     const bottom = viewport.bottom - bounds.top - clipHeight - 4;
-    const geometry = (placement: Placement) => {
-      const { kind, start, end } = placement;
-      const timeX = label + start * pxPerSecond - this.viewport.scrollLeft;
+    const origin = label - this.viewport.scrollLeft;
+    const firstRow = top + clipTop - this.viewport.scrollTop;
+    const edges = ['trimmed', 'split', 'joined'].includes(edit.action);
+    const geometry = ({ kind, start, end, row: index }: Placement) => {
+      const y = limit(firstRow + index * row, top, bottom);
+      if (kind === 'track') return { x: left, y, width: 116 };
+      const startX = origin + start * pxPerSecond;
+      if (edges) {
+        const x = limit(startX, left, right - 1);
+        const endX = limit(origin + end * pxPerSecond, x + 1, right);
+        return { x, y, width: endX - x };
+      }
       const width = limit(
         (end - start) * pxPerSecond,
         25,
         Math.min(280, bounds.width * 0.46),
       );
-      const x =
-        kind === 'track' ? left : limit(timeX, left, bounds.width - width - 8);
-      const y = limit(
-        top + placement.row * row + clipTop - this.viewport.scrollTop,
-        top,
-        bottom,
-      );
-      return { x, y, width: kind === 'track' ? 116 : width };
+      return { x: limit(startX, left, right - width), y, width };
     };
-    const proxy = (placement: Placement, visible: boolean): Snapshot => {
+    if (edit.flight !== undefined) {
+      stage.append(element('motion-caption visually-hidden', edit.label));
+      const arrivals = [];
+      for (let i = 0; i < flightDepth; i++) {
+        const next = i === 0 ? edit : this.jobs[i - 1];
+        if (
+          next?.generation !== edit.generation ||
+          next.flight !== edit.flight + i
+        )
+          break;
+        const item = next.after[0]!;
+        arrivals.push({ ...item, ...geometry(item) });
+      }
+      return {
+        stage,
+        land: flyIn(stage, bounds, clipHeight, edit.flight, arrivals),
+      };
+    }
+    const proxy = (placement: Placement): Snapshot => {
       const { x, y, width } = geometry(placement);
       const node = element('clip motion-proxy');
       const caption = element('clip-label', placement.label);
@@ -356,177 +401,28 @@ export class TimelineMotion {
         top: y + 'px',
         width: width + 'px',
       });
-      if (visible) stage.append(node);
       const rect = new DOMRect(
         bounds.left + x,
         bounds.top + y,
         width,
         placement.kind === 'transition' ? 9 : clipHeight,
       );
-      return { node, rect };
+      return { node, rect, start: placement.start, end: placement.end };
     };
-    const before = edit.before.map((placement) => proxy(placement, false));
-    const after = edit.after.map((placement) => proxy(placement, true));
-    const focus =
-      edit.action === 'split'
-        ? edit.after[1]
-        : (edit.after[0] ?? edit.before[0]);
-    const target = focus
-      ? geometry(focus)
-      : { x: bounds.width / 2 - 32, y: top, width: 64 };
-    const impactX = target.x + target.width / 2;
-    const impactY = target.y + clipHeight / 2;
-    const originX =
-      impactX < bounds.width * 0.46 && bounds.width > 650
-        ? Math.min(bounds.width * 0.69, bounds.width - 302)
-        : 30;
-    const originY = Math.max(25, top - 135);
-    const word = element('motion-word', titles[edit.action]);
-    const card = element('motion-card');
-    const echo = element('motion-echo', titles[edit.action]);
-    card.append(word, element('motion-caption', edit.label));
-    const sweep = element('motion-sweep');
-    const flare = element('motion-flare');
-    Object.assign(card.style, {
-      left: originX + 'px',
-      top: originY - 20 + 'px',
-    });
-    const beam = element('motion-beam');
-    const dx = impactX - originX;
-    const dy = impactY - originY;
-    Object.assign(beam.style, {
-      left: originX + 'px',
-      top: originY + 'px',
-      width: Math.hypot(dx, dy) + 'px',
-      rotate: Math.atan2(dy, dx) + 'rad',
-    });
-    const impact = element('motion-impact');
-    Object.assign(impact.style, { left: impactX + 'px', top: impactY + 'px' });
-    Object.assign(echo.style, {
-      left: originX - 45 + 'px',
-      top: originY - 84 + 'px',
-    });
-    Object.assign(flare.style, { left: impactX + 'px', top: impactY + 'px' });
-    stage.append(echo, sweep, beam, flare, impact, card);
-    echo.animate(
-      [
-        {
-          transform: 'translateX(-110px) scale(.36) skewX(-32deg)',
-          opacity: 0,
-        },
-        {
-          transform: 'translateX(18px) scale(1.12) skewX(-12deg)',
-          opacity: 0.66,
-          offset: 0.4,
-        },
-        { transform: 'translateX(55px) scale(1.32) skewX(-22deg)', opacity: 0 },
-      ],
-      { duration: 570, easing: 'ease-out' },
-    );
-    sweep.animate(
-      [
-        { transform: 'translateX(-125%) skewX(-24deg)', opacity: 0 },
-        {
-          transform: 'translateX(-20%) skewX(-24deg)',
-          opacity: 0.44,
-          offset: 0.46,
-        },
-        { transform: 'translateX(145%) skewX(-24deg)', opacity: 0 },
-      ],
-      { duration: 670, easing: 'ease-out' },
-    );
-    flare.animate(
-      [
-        { transform: 'translate(-50%, -50%) scale(.05, .12)', opacity: 0 },
-        {
-          transform: 'translate(-50%, -50%) scale(1.07, .7)',
-          opacity: 0.86,
-          offset: 0.22,
-        },
-        { transform: 'translate(-50%, -50%) scale(1.8, 1.2)', opacity: 0 },
-      ],
-      { duration: 600, delay: 112, fill: 'backwards', easing: 'ease-out' },
-    );
-    playEffect(stage, edit, before, after, () =>
+    // Outgoing proxies stay detached until a join or removal needs them.
+    const before = edit.before.map(proxy);
+    const after = edit.after.map(proxy);
+    for (const { node } of after) stage.append(node);
+    playEffect(stage, bounds, edit, before, after, () =>
       this.thumbnails(edit.generation, edit.id),
     );
-    card.animate(
-      [
-        {
-          transform: 'translate(-178px, 108px) scale(.12) skewX(29deg)',
-          opacity: 0,
-        },
-        {
-          transform: 'translate(16px, -12px) scale(1.25) skewX(-8deg)',
-          opacity: 1,
-          offset: 0.25,
-        },
-        { transform: 'translate(0) scale(1)', opacity: 1, offset: 0.43 },
-        { transform: 'translate(0) scale(1)', opacity: 1, offset: 0.77 },
-        {
-          transform: 'translate(28px, -34px) scale(.87) skewX(-11deg)',
-          opacity: 0,
-        },
-      ],
-      { duration: 800, easing: 'cubic-bezier(.16,.78,.3,1)' },
+    const card = element('motion-card');
+    card.append(
+      element('motion-word', titles[edit.action]),
+      element('motion-caption', edit.label),
     );
-    beam.animate(
-      [
-        { transform: 'scaleX(0) scaleY(.4)', opacity: 0 },
-        { transform: 'scaleX(1) scaleY(1.8)', opacity: 0.92, offset: 0.28 },
-        { transform: 'scaleX(1) scaleY(.1)', opacity: 0 },
-      ],
-      { duration: 520, delay: 70, fill: 'backwards' },
-    );
-    impact.animate(
-      [
-        { transform: 'translate(-50%, -50%) scale(.12)', opacity: 0 },
-        {
-          transform: 'translate(-50%, -50%) scale(.55)',
-          opacity: 0.85,
-          offset: 0.17,
-        },
-        { transform: 'translate(-50%, -50%) scale(1.8)', opacity: 0 },
-      ],
-      { duration: 620, delay: 155, fill: 'backwards', easing: 'ease-out' },
-    );
-    for (let i = 0; i < 12; i++) {
-      const angle = (i * Math.PI) / 6;
-      const distance = 52 + (i % 4) * 20;
-      const ray = element('motion-ray');
-      Object.assign(ray.style, { left: impactX + 'px', top: impactY + 'px' });
-      stage.append(ray);
-      ray.animate(
-        [
-          { transform: 'rotate(' + angle + 'rad) scaleX(.15)', opacity: 0 },
-          {
-            transform:
-              'rotate(' +
-              angle +
-              'rad) translateX(' +
-              distance * 0.46 +
-              'px) scaleX(1.6)',
-            opacity: 1,
-            offset: 0.22,
-          },
-          {
-            transform:
-              'rotate(' +
-              angle +
-              'rad) translateX(' +
-              distance +
-              'px) scaleX(.12)',
-            opacity: 0,
-          },
-        ],
-        {
-          duration: 490,
-          delay: 160 + (i % 3) * 19,
-          fill: 'backwards',
-          easing: 'ease-out',
-        },
-      );
-    }
-    return stage;
+    stage.append(card);
+    editTrails(stage, bounds, edit.action, before, after, card);
+    return { stage };
   }
 }

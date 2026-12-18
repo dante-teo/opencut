@@ -74,6 +74,7 @@ export class TimelineView {
   }
   private readonly ruler = element('ruler');
   private readonly head = element('head');
+  private readonly handle = element('head-handle');
   private readonly goal = element('head target');
   private active = new Set<string>();
   private measurement:
@@ -110,7 +111,7 @@ export class TimelineView {
       );
     const label = element('label', 'Time');
     label.append(this.progress);
-    this.ruler.append(label, this.coverage);
+    this.ruler.append(label, this.coverage, this.handle);
     sheet.append(this.ruler, this.head, this.goal);
     const redraw = () => {
       if (this.queued) return;
@@ -134,6 +135,7 @@ export class TimelineView {
       if (!this.seekAt(event, false)) return;
       this.pointer = event.pointerId;
       sheet.setPointerCapture(event.pointerId);
+      sheet.dataset.scrubbing = '';
     });
     sheet.addEventListener('pointermove', (event) => {
       if (this.pointer === event.pointerId) this.seekAt(event, false);
@@ -141,6 +143,7 @@ export class TimelineView {
     const end = (event: PointerEvent) => {
       if (this.pointer !== event.pointerId) return;
       this.pointer = null;
+      delete sheet.dataset.scrubbing;
       this.seekAt(event, true);
     };
     sheet.addEventListener('pointerup', end);
@@ -266,6 +269,7 @@ export class TimelineView {
     this.target = target;
     const model = this.layout?.model;
     this.head.hidden = !position || !model?.frameCount;
+    this.handle.hidden = this.head.hidden;
     this.goal.hidden = !target || !model?.frameCount;
     if (!model) return;
     const frame = clamp(position, model);
@@ -274,7 +278,7 @@ export class TimelineView {
       label + seconds(frame, model.frameRate) * this.pxPerSecond;
     if (!this.head.hidden) {
       const head = x(frame);
-      this.head.style.left = head + 'px';
+      this.head.style.left = this.handle.style.left = head + 'px';
       if (follow && this.pointer === null) {
         // draw() refreshes these on scroll and resize. Reading geometry
         // after moving the playhead forces layout on every video frame.

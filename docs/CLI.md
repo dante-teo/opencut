@@ -1832,16 +1832,30 @@ player and timeline. Use `--no-open` to print the session URL without opening a
 browser. Keep that URL private. Closing a tab leaves the session running.
 Press Ctrl+C in the terminal to stop it.
 
-Click the timeline to seek, press Space to play or pause, and use the arrow
-keys to step one project frame. Play resumes from the paused audio time,
-even when the preview holds a picture across several project frames.
-Turn on **Loop** to repeat the entire
-edit until you pause or turn it off. The timeline follows the authored track
-order and includes subtitles, transitions, and markers.
+The browser follows your system’s light or dark theme. The timeline shows
+tracks in project order, including subtitles, transitions and markers.
 
-With the timeline focused, press **Shift + Left** or **Shift + Right** to
-jump to the previous or next item edge, transition cut, marker or project
-endpoint. An item ends on its first excluded frame. The final jump stops
+Focus the timeline to use these shortcuts. When a slider or button has focus,
+it handles its own keys.
+
+| To                                      | Action                                                    |
+| --------------------------------------- | --------------------------------------------------------- |
+| Play or pause                           | **Space**                                                 |
+| Repeat the entire cut                   | Toggle **Loop**                                           |
+| Seek                                    | Click the timeline or drag the orange handle on the ruler |
+| Step one project frame                  | **Left** or **Right**                                     |
+| Jump to the first or last frame         | **Home** or **End**                                       |
+| Jump to the previous or next edit point | **Shift + Left** or **Shift + Right**                     |
+| Select a clip with a stable ID          | Click the clip, even under the vertical playhead line     |
+| Cycle through active items              | **Up** or **Down**                                        |
+| Clear the selection                     | Click empty timeline space or press **Escape**            |
+
+The pointer changes from an open hand to a closed hand as you drag the
+handle. Playback resumes from the paused audio time, even when several
+project frames share one preview image.
+
+Edit points include item edges, transition cuts, markers and project
+endpoints. An item ends on its first excluded frame. The final jump stops
 at the last playable frame.
 
 Pause and choose **Copy context** to put a JSON review note on the clipboard.
@@ -1856,10 +1870,11 @@ The button requires browser clipboard permission and sends nothing to an agent.
 
 Select a clip with a stable ID to keep it selected across compatible
 rebuilds. Copy context and the viewer's `displayedFrame.selection` report
-that ID, even if the playhead has moved away. Click empty timeline space to
-clear it. While dragging, **Scrubbing** marks a muted sample from a ready
-playback file. That sample can be approximate, especially with an FPS cap.
-In streaming mode, pause and release for an exact native preview. In review
+that ID, even if the playhead has moved away.
+
+While dragging, **Scrubbing** marks a muted sample from a ready playback
+file. That sample can be approximate, especially with an FPS cap. In
+streaming mode, pause and release for an exact native preview. In review
 mode, releasing the pointer seeks the prepared video. Step with the arrow
 keys for exact project frames. Viewer evidence identifies the media used.
 
@@ -1870,26 +1885,38 @@ Play the edit to check the mix. The browser retries temporary thumbnail and
 waveform failures while their clips are visible. Missing sources stay blank
 until the timeline changes.
 
-Saves preserve the current project time, playback intent, volume, zoom, and
-scroll position. Outlines show pending edits while each tab keeps its current
-picture and timeline usable. You can scroll to reveal thumbnails and
-waveforms from the current revision until the tab is ready to switch.
+### Reading timeline changes
 
-When the new picture is ready, a split flashes at the cut and its two pieces
-recoil. New clips fly in and spring to length, deleted clips collapse into
-sparks, and a join pulls the pieces together and flashes at the old seam. Splits and
-joins match adjacent pieces that cover the same timeline and source ranges.
-Ripple edits animate the clips and captions that shift together in a wave.
-Replacing a clip's source wipes across its placement, and trimming moves
-the affected edge. Newly added transitions grow from their cut or fade edge
-to the full transition range. Keep explicit track and clip IDs across saves
-so Live Preview can follow the same placement.
+Saves preserve project time, playback intent, volume, zoom and scroll
+position. Dashed green outlines show pending placements while the current
+picture and timeline remain usable.
 
-A slip shifts `sourceIn` and `sourceOut` by the same amount within the
-existing clip placement. Replacement and slip effects show source thumbnails
-when available. Use the player or an exact-frame preview to check the rendered
-picture. With the browser's reduced-motion preference enabled, you can browse
-thumbnails and waveforms with timeline animations disabled.
+**EDITS QUEUED** counts timeline animations, including the one in progress.
+The viewer plays edits in the order it receives them. A later save can
+update the picture while earlier edits are still animating.
+For example, you may see a clip arrive and then move to its corrected
+position. Use **Copy context** to identify the revision and frame on screen.
+For playback readiness, check [session status](#session-status).
+
+Keep track and clip IDs stable across saves so the viewer can follow each
+placement.
+
+- **Add or remove.** Consecutive additions can fly in together and land in
+  order. A removed clip collapses into sparks.
+- **Split or join.** The flash marks the seam. OpenCut matches adjacent
+  pieces that cover the same timeline and source ranges.
+- **Move or trim.** Arrows show where a clip moves, including between
+  tracks. A trim highlights the edge that changed. Ripple edits show the
+  following clips and captions shifting in sequence.
+- **Replace or slip.** A replacement changes the source. A slip shifts
+  `sourceIn` and `sourceOut` equally while keeping the placement fixed.
+  Both effects show source thumbnails when available.
+- **Add a transition.** The transition grows from the cut or fade edge to
+  its full range.
+
+These effects appear in the viewer and in [walkthrough recordings](#record-a-live-preview-walkthrough).
+They do not change the exported video. Enable reduced motion in your system
+or browser to stop the animations and keep thumbnails and waveforms visible.
 
 Preview errors expand at the player and a subsequent valid save retries
 automatically.
@@ -2124,17 +2151,19 @@ definition.
 
 After `preview-recording-started`, send a JSON line such as
 `{"holdSeconds":1.5}` on stdin. Add an optional zero-based `frame` to
-point the viewer at a specific part of that revision. Timeline edits play through a
-first-in, first-out animation queue. The newest picture can arrive while
-earlier edits are still playing. The first mark captures the current saved
-definition. For each later mark, save the next revision and send the mark.
-Wait for `preview-revision-recorded` before saving again. The event includes
-`sourceRevision`, the `generation` acknowledged by the recording tab, and
-the number of `frames` captured. A hold lasts 0.1–30 seconds, including
-timeline animations. Time spent waiting for a build or for the viewer to
-display the revision stays out of the MP4. Close stdin to finish. The
-`preview-recording-completed` event reports `output`, `marks`, `frames`, and
-`fps`.
+point the viewer at a specific part of that revision. The first mark captures
+the current saved definition. For each later mark, save the next revision
+and send the mark. Wait for `preview-revision-recorded` before saving again.
+The event includes `sourceRevision`, the `generation` acknowledged by the
+recording tab, and the number of `frames` captured.
+
+Each hold lasts 0.1–30 seconds and includes [timeline animations](#reading-timeline-changes).
+The recorder excludes time spent waiting for a build or for the viewer to
+display the revision. A short hold can end while edits are still animating.
+Give a large batch a longer hold, or split it across saves if you want each
+change to finish before the next picture appears. Allow time for the last
+effect to settle before closing stdin. The `preview-recording-completed`
+event reports `output`, `marks`, `frames` and `fps`.
 
 This script records an empty timeline, a one-minute cut with an end card,
 and a 30-second cut. It creates a temporary project with synthetic title

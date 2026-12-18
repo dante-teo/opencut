@@ -8,5 +8,6 @@
   "timeline-layout.js": "text/javascript; charset=utf-8",
   "timeline-media.js": "text/javascript; charset=utf-8",
   "timeline-motion.js": "text/javascript; charset=utf-8",
+  "timeline-trails.js": "text/javascript; charset=utf-8",
   "timeline-effects.js": "text/javascript; charset=utf-8"
 }

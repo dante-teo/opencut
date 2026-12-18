@@ -48,9 +48,13 @@ playback file. Check `buildError` and `previewError` if preparation fails.
 [Confirm the tab's displayed generation](CLI.md#session-status) before
 acting on feedback about a new save.
 
-For frame-specific feedback, pause, select the clip, step to the exact
-frame with the arrow keys and choose **Copy context**. The preview can have a lower frame rate
-and resolution than the export. Verify the delivered MP4 separately.
+The [edit queue](CLI.md#reading-timeline-changes) can still be showing an
+earlier change after the picture updates. For frame-specific feedback, pause,
+click the clip, step with **Left** or **Right** and choose **Copy context**.
+Use the displayed revision and frame in that note to identify the shot.
+
+The preview can have a lower frame rate and resolution than the export.
+Verify the delivered MP4 separately.
 
 ## Trace a flagged span
 

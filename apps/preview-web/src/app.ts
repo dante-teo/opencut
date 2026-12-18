@@ -26,6 +26,10 @@ import { TimelineView } from './timeline.js';
 const byId = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
 const picture = byId('picture');
+const spill = byId<HTMLCanvasElement>('spill');
+const light = spill.getContext('2d');
+const format = byId('format');
+const trackCount = byId('track-count');
 const placeholder = byId('placeholder');
 const status = byId('status');
 const error = byId<HTMLDetailsElement>('error');
@@ -229,6 +233,7 @@ async function sendPresence() {
       )
         return;
       display = null;
+      light?.clearRect(0, 0, spill.width, spill.height);
       clearLookahead();
       dispose(current);
       target ??= actual;
@@ -280,6 +285,15 @@ function renderState() {
   const { model, pending, diagnostics, canPlay } = view;
   timeline.show(shown, pending);
   byId('project').textContent = model?.name ?? 'Live Preview';
+  if (model) {
+    const { width, height, frameRate } = model;
+    const fps = Number(
+      (frameRate.numerator / frameRate.denominator).toFixed(3),
+    );
+    format.textContent = `${width} × ${height}  ·  ${fps} fps`;
+  } else format.textContent = '';
+  const tracks = model?.tracks.length ?? 0;
+  trackCount.textContent = `${tracks} ${tracks === 1 ? 'track' : 'tracks'}`;
   picture.dataset.pending = String(view.updating);
   play.disabled = !canPlay;
   loop.disabled = !canPlay;
@@ -569,6 +583,11 @@ function commit(version: Version, frame: number, next: Display | null) {
     next.node.dataset.end = String(next.media.end);
     delete next.node.dataset.staged;
   }
+  // Sample only committed stills. Never read pixels back or draw per playback frame.
+  if (next?.node instanceof HTMLImageElement && next.node.naturalWidth)
+    light?.drawImage(next.node, 0, 0, spill.width, spill.height);
+  else if (!next || previous?.media.revision !== version.revision)
+    light?.clearRect(0, 0, spill.width, spill.height);
   retireDisplay(previous, next, version);
   renderState();
   acknowledgeDisplay(version);

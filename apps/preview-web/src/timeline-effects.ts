@@ -1,4 +1,10 @@
-export type Snapshot = { node: HTMLElement; rect: DOMRect };
+import { samplePath, moveDuration, moveOffset } from './timeline-trails.js';
+export type Snapshot = {
+  node: HTMLElement;
+  rect: DOMRect;
+  start: number;
+  end: number;
+};
 type Timing = KeyframeAnimationOptions;
 
 function animate(
@@ -12,7 +18,6 @@ function animate(
   const clear = () => delete node.dataset.editMotion;
   effect.onfinish = clear;
   effect.oncancel = clear;
-  return effect;
 }
 
 const glow = '0 0 18px 2px var(--edit-accent)';
@@ -59,13 +64,27 @@ export function shift(
   before: DOMRect,
   after: DOMRect,
   kind: 'moved' | 'ripple',
-  delay = 0,
 ) {
   const x = before.left - after.left;
   const y = before.top - after.top;
   const scale = before.width / Math.max(1, after.width);
   if (!x && !y && scale === 1) {
     highlight(node);
+    return;
+  }
+  if (kind === 'moved') {
+    const frames = samplePath((t) => {
+      const offset = moveOffset(x, y, t);
+      const lift = Math.sin(t * Math.PI);
+      return {
+        transform: `translate(${offset.x}px,${offset.y}px) rotate(${-Math.sign(x) * 12 * Math.sin(2 * Math.PI * t)}deg) scale(${1 + (scale - 1) * (1 - t) + 0.34 * lift},${1 + 0.34 * lift})`,
+        boxShadow: t === 1 ? noGlow : glow,
+      };
+    });
+    animate(node, kind, frames, {
+      duration: moveDuration,
+      fill: 'backwards',
+    });
     return;
   }
   const rebound = Math.min(0.11, 13 / Math.max(1, after.width));
@@ -90,11 +109,13 @@ export function shift(
       },
       { transform: 'none', boxShadow: noGlow },
     ],
-    { duration: 520, delay, fill: 'backwards' },
+    { duration: 520, fill: 'backwards' },
   );
 }
 
-export function trim(node: HTMLElement, before: DOMRect, after: DOMRect) {
+export function trim(previous: Snapshot, next: Snapshot) {
+  const { rect: before } = previous;
+  const { node, rect: after } = next;
   const left = before.left - after.left;
   const right = before.right - after.right;
   const width = Math.max(1, after.width);
@@ -117,10 +138,10 @@ export function trim(node: HTMLElement, before: DOMRect, after: DOMRect) {
     { duration: 570 },
   );
   for (const [side, distance] of [
-    ['left', left],
-    ['right', right],
+    ['left', previous.start - next.start],
+    ['right', previous.end - next.end],
   ] as const) {
-    if (Math.abs(distance) < 0.5) continue;
+    if (!distance) continue;
     const edge = decoration(
       node,
       'motion-trim-edge',
@@ -240,7 +261,17 @@ export function replace(
     'replaced',
     [
       { transform: oldBox, boxShadow: dimGlow },
-      { transform: oldBox, boxShadow: glow, offset: 0.48, easing: launch },
+      {
+        transform: oldBox + ' translateY(-30px) rotateX(80deg)',
+        boxShadow: glow,
+        offset: 0.35,
+      },
+      {
+        transform: oldBox + ' translateY(-12px) rotateX(-45deg)',
+        boxShadow: glow,
+        offset: 0.55,
+        easing: launch,
+      },
       { transform: 'none', boxShadow: glow, offset: 0.81 },
       { transform: 'none', boxShadow: noGlow },
     ],
@@ -351,7 +382,7 @@ export function cut(
         { transform: 'none', boxShadow: noGlow, offset: 0 },
         { transform: 'none', boxShadow: noGlow, offset: 0.12 },
         {
-          transform: `translate(${side * 9}px, ${side * 1.5}px) rotate(${side * 0.65}deg)`,
+          transform: `translate(${side * 48}px, -18px) rotate(${side * 9}deg)`,
           boxShadow: glow,
           offset: 0.34,
           easing: launch,
@@ -418,13 +449,15 @@ export function join(
     [left, -1],
     [right, 1],
   ] as const) {
-    const copy = placeClipCopy(sheet, bounds, piece, 'motion-join-piece');
+    piece.node.classList.add('motion-join-piece');
+    piece.node.style.height = piece.rect.height + 'px';
+    sheet.append(piece.node);
     transient(
-      copy,
+      piece.node,
       [
         { transform: 'none', opacity: 1 },
         {
-          transform: `translateX(${side * 13}px)`,
+          transform: `translate(${side * 54}px,-35px) rotate(${side * 8}deg)`,
           opacity: 1,
           offset: 0.24,
           easing: 'cubic-bezier(.58,.03,.75,.52)',
@@ -487,55 +520,25 @@ export function revealTransition(
   );
 }
 
-function placeClipCopy(
-  sheet: HTMLElement,
-  bounds: DOMRect,
-  { node, rect }: Snapshot,
-  className: string,
-  left = rect.left,
-  width = rect.width,
-) {
-  const copy = node.cloneNode(true) as HTMLElement;
-  for (const decoration of copy.querySelectorAll('[aria-hidden="true"]'))
-    decoration.remove();
-  copy.classList.remove('removing');
-  copy.classList.add(className);
-  copy.removeAttribute('data-item');
-  copy.removeAttribute('data-edit-motion');
-  copy.setAttribute('aria-hidden', 'true');
-  Object.assign(copy.style, {
-    left: left - bounds.left + 'px',
-    top: rect.top - bounds.top + 'px',
-    width: width + 'px',
-    height: rect.height + 'px',
-  });
-  sheet.append(copy);
-  return copy;
-}
-
 export function remove(
   sheet: HTMLElement,
   bounds: DOMRect,
-  snapshot: Snapshot,
-  visibleLeft: number,
-  visibleRight: number,
+  { node, rect }: Snapshot,
 ) {
-  const { rect } = snapshot;
-  if (rect.right <= visibleLeft || rect.left >= visibleRight) return;
-  const left = Math.max(rect.left, visibleLeft);
-  const right = Math.min(rect.right, visibleRight);
+  if (rect.right <= bounds.left || rect.left >= bounds.right) return;
+  const left = Math.max(rect.left, bounds.left);
+  const right = Math.min(rect.right, bounds.right);
   const x = (left + right) / 2 - bounds.left;
   const y = rect.top - bounds.top;
-  const copy = placeClipCopy(
-    sheet,
-    bounds,
-    snapshot,
-    'exit',
-    left,
-    right - left,
-  );
+  node.classList.add('exit');
+  Object.assign(node.style, {
+    left: left - bounds.left + 'px',
+    width: right - left + 'px',
+    height: rect.height + 'px',
+  });
+  sheet.append(node);
   transient(
-    copy,
+    node,
     [
       {
         transform: 'none',

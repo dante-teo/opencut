@@ -15,9 +15,11 @@ audio, add captions, and build motion graphics in a `.video.ts` file you can
 review in Git. Edit it yourself or work with a coding agent, then preview the
 timeline in your browser and export an MP4 from the terminal.
 
-![OpenCut Live Preview builds the Astra timeline from scratch, then plays a 3D tennis animation.](docs/media/live-preview-demo.webp)
+![Color-coded clips fly into the Programmer Evolution timeline in OpenCut Live Preview.](docs/media/programmer-evolution.webp)
 
-_Watch 108 clips come together across 11 tracks, including motion graphics, 3D models, dialogue, sound effects, and music. The recording speeds up the edits and shows playback at normal speed._
+_Follow **Programmer Evolution** from a 60-clip rough cut to 128 clips across 16 tracks. Watch the music change length, a voice line split and rejoin, and an impact land on a new beat as the scene takes shape. Group additions are sped up. Individual edits play at normal speed._
+
+[Watch the earlier Astra demo with 3D tennis](docs/media/live-preview-demo.webp)
 
 ## Foundry · 3D animation
 
@@ -161,10 +163,14 @@ of picture and sound without transcribing anything.
 
 [First-cut guide](docs/EDITING.md) · [Review the export](docs/REVIEW.md) · [Reproduce the editing evaluation](docs/AGENT_EDITING_EVALUATION.md#reproduce)
 
-Live Preview is read-only. Pause, select the clip, use the arrow keys to
-reach the exact frame and click **Copy context**. Paste the result into your agent chat with a
-request such as “Keep this title on screen for another half second.”
-The agent edits the `.video.ts` file and the browser updates on save.
+[Live Preview](docs/CLI.md#live-preview) is read-only and follows your system’s
+light or dark theme. Drag the orange handle on the ruler to seek. Click a clip
+with a stable ID to select it, even where the playhead crosses it. With the
+timeline focused, use **Left** or **Right** to step one frame at a time.
+
+Click **Copy context** and paste the result into your agent chat with a request
+such as “Keep this title on screen for another half second.” The agent edits
+the `.video.ts` file and the browser updates on save.
 
 [Agent skill installation guide](docs/INSTALL.md#install-the-agent-skill-in-a-project)
 
