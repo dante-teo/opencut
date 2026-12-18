@@ -254,7 +254,9 @@ async function executeVideoCommand(
         : undefined;
       const executableGraphics = video.project.assets.flatMap(
         ({ id, file, metadata }) =>
-          metadata?.kind === 'graphic' && metadata.formatName === 'react'
+          metadata?.kind === 'graphic' &&
+          (metadata.formatName === 'react' ||
+            metadata.formatName === 'provider')
             ? [{ id, path: file.path }]
             : [],
       );

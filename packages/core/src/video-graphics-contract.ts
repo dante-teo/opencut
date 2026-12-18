@@ -149,6 +149,11 @@ export const graphicAssetSchema = z.discriminatedUnion('renderer', [
   }),
   reactGraphic,
   animatedGraphic.extend({
+    renderer: z.literal('provider'),
+    path: graphicPath(/\.ts$/i, 'Expected a TypeScript frame provider.'),
+    props: graphicPropsSchema.optional(),
+  }),
+  animatedGraphic.extend({
     renderer: z.literal('scene'),
     scene: z.union([graphicSceneSchema, presetSceneSchema]),
     mediaFrames,

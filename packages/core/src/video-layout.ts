@@ -1,6 +1,8 @@
 import { createRenderVisualSampler } from '@opencut/media/native-kernels';
 import {
   orientedSource,
+  findSourceChange,
+  RenderCancelledError,
   rasterizeTextLayer,
   resolveSourceWindow,
 } from '@opencut/media';
@@ -12,7 +14,10 @@ import {
   visualGeometry,
 } from '@opencut/shared';
 import type { TransitionRamp, VisualGroup } from '@opencut/shared';
-import type { ParsedLayoutAssertion } from './layout-assertion-schema.js';
+import type {
+  LayoutReview,
+  ParsedLayoutAssertion,
+} from './layout-assertion-schema.js';
 import { compiledExecutionPlan, type CompiledVideo } from './video-compiler.js';
 import { frameTime } from './time.js';
 import {
@@ -31,9 +36,11 @@ interface Layout {
   bounds: Bounds | null;
   panel?: Bounds;
   glyphs?: Bounds;
+  clippedInk?: { actualBounds: Bounds; expectedBounds: Bounds };
   outline?: Point[];
   reason?: string;
   hiddenByAnimation?: boolean;
+  offscreenBounds?: Bounds;
 }
 
 function place(x: number, y: number, scale: number, angle: number) {
@@ -67,6 +74,7 @@ async function resolveLayout(
   evaluateVisual: ReturnType<typeof createRenderVisualSampler>,
   signal?: AbortSignal,
   ramp?: TransitionRamp,
+  advisory = false,
 ): Promise<Layout> {
   const { width, height, frameRate } = plan;
   const visual = evaluateVisual(
@@ -97,7 +105,23 @@ async function resolveLayout(
     };
   if (group && (group.matte || group.blur))
     return { bounds: null, reason: 'unsupported-group-geometry' };
-  function position(points: Point[], applyRamp = true) {
+  let clippedInk: Layout['clippedInk'];
+  function position(points: Point[], applyRamp = true, ink = false) {
+    function cropPoints(vertices: Point[], box: Bounds) {
+      if (
+        ink &&
+        !clippedInk &&
+        vertices.some(
+          ({ x, y }) =>
+            x < box.left - 1e-9 ||
+            x > box.right + 1e-9 ||
+            y < box.top - 1e-9 ||
+            y > box.bottom + 1e-9,
+        )
+      )
+        clippedInk = { actualBounds: bounds(vertices), expectedBounds: box };
+      return clipPolygon(vertices, box);
+    }
     if (applyRamp && rampGeometry) {
       const { x, y, scale, clip } = rampGeometry;
       const transform = place(
@@ -106,11 +130,11 @@ async function resolveLayout(
         scale,
         0,
       );
-      points = clipPolygon(points.map(transform), clip);
+      points = cropPoints(points.map(transform), clip);
     }
     if (!group) return points;
     const crop = group.clip;
-    points = clipPolygon(
+    points = cropPoints(
       points,
       crop
         ? {
@@ -134,7 +158,7 @@ async function resolveLayout(
     const rotated = points.map(({ x, y }) =>
       transform({ x: (x * w) / width - w / 2, y: (y * h) / height - h / 2 }),
     );
-    return clipPolygon(rotated, { left: 0, top: 0, right: w, bottom: h }).map(
+    return cropPoints(rotated, { left: 0, top: 0, right: w, bottom: h }).map(
       ({ x, y }) => ({ x: x + offsetX, y: y + offsetY }),
     );
   }
@@ -145,8 +169,21 @@ async function resolveLayout(
       clip.text,
       {},
       signal,
-      true,
-    );
+      advisory ? 'measure' : true,
+    ).catch((error: unknown) => {
+      signal?.throwIfAborted();
+      if (
+        !advisory ||
+        findSourceChange(error) ||
+        error instanceof RenderCancelledError ||
+        (error instanceof Error && error.name === 'AbortError')
+      )
+        throw error;
+      return null;
+    });
+    signal?.throwIfAborted();
+    if (!raster)
+      return { bounds: null, reason: 'text-measurement-unavailable' };
     const anchorX = width / 2 + (visual.x ?? 0);
     const anchorY = height / 2 + (visual.y ?? 0);
     const scale = visual.scale ?? 1;
@@ -158,17 +195,21 @@ async function resolveLayout(
       scale,
       (visual.rotation ?? 0) * rotation,
     );
-    const box = (rectangles: readonly Bounds[]) => {
+    const box = (rectangles: readonly Bounds[], ink = false) => {
       const points = rectangles.flatMap((rectangle) =>
-        position(corners(rectangle).map((point) => layer(text(point)))),
+        position(
+          corners(rectangle).map((point) => layer(text(point))),
+          true,
+          ink,
+        ),
       );
       return points.length ? bounds(points) : undefined;
     };
     const panel = raster.panel && box([raster.panel]);
-    const glyphs = raster.ink && box(raster.ink);
+    const glyphs = raster.ink && box(raster.ink, advisory);
     const canvasPoints =
       clip.text.canvasFill &&
-      raster.png &&
+      (advisory || raster.png) &&
       !/^transparent$|^#[\da-f]{6}00$/i.test(clip.text.canvasFill)
         ? position(
             corners(canvas).map((point) =>
@@ -185,6 +226,7 @@ async function resolveLayout(
       bounds: visible(rect, width, height) ? rect : null,
       ...(panel && { panel }),
       ...(glyphs && { glyphs }),
+      ...(clippedInk && { clippedInk }),
     };
   }
   const source = plan.sourceMetadata.get(clip.path)?.video;
@@ -210,7 +252,7 @@ async function resolveLayout(
     if (authored.length >= 3 && visible(bounds(authored), width, height))
       return { bounds: null, hiddenByAnimation: true };
   }
-  return { bounds: null };
+  return rect ? { bounds: null, offscreenBounds: rect } : { bounds: null };
 }
 
 const centerX = ({ left, right }: Bounds) => (left + right) / 2;
@@ -355,7 +397,6 @@ export async function inspectVideoLayout(
   video: CompiledVideo,
   options: { burnSubtitles?: boolean; signal?: AbortSignal | undefined } = {},
 ) {
-  const sampleVisual = createRenderVisualSampler();
   const { signal, burnSubtitles = true } = options;
   const checks: LayoutCheck[] = [];
   const assertions = video.layoutAssertions;
@@ -370,48 +411,8 @@ export async function inspectVideoLayout(
   const tracks = new Map(
     video.project.clips.map(({ id, trackId }) => [id, trackId] as const),
   );
-  const groups = new Map(
-    plan.visualGroups?.flatMap((group) =>
-      group.tracks.map((track) => [track, group] as const),
-    ),
-  );
-  const transitionRanges = new Map<string, TransitionLayer[]>();
-  for (const transition of plan.visualTransitions ?? []) {
-    for (const layer of transition.layers) {
-      const ranges = transitionRanges.get(layer.clipId) ?? [];
-      ranges.push(layer);
-      transitionRanges.set(layer.clipId, ranges);
-    }
-  }
-  const active = (clip: VisualTimelineClip, frame: number) =>
-    frame >= clip.timelineStartFrame &&
-    frame < clip.timelineStartFrame + clip.frameCount;
-  const objectId = (clip: VisualTimelineClip) =>
-    clip.subtitleCueId ?? clip.clipId;
-  const staticLayouts = new Map<VisualTimelineClip, Promise<Layout>>();
-  const transitionAt = (clip: VisualTimelineClip, frame: number) =>
-    transitionRanges.get(clip.clipId)?.find((layer) => active(layer, frame));
-  function resolve(clip: VisualTimelineClip, frame: number): Promise<Layout> {
-    const transition = transitionAt(clip, frame);
-    if (transition)
-      return resolveLayout(
-        plan,
-        transition,
-        frame,
-        groups,
-        sampleVisual,
-        signal,
-        transition.ramp,
-      );
-    if (clip.animation)
-      return resolveLayout(plan, clip, frame, groups, sampleVisual, signal);
-    let layout = staticLayouts.get(clip);
-    if (!layout) {
-      layout = resolveLayout(plan, clip, frame, groups, sampleVisual, signal);
-      staticLayouts.set(clip, layout);
-    }
-    return layout;
-  }
+  const { active, objectId, transitionRanges, transitionAt, resolve } =
+    layoutSampler(plan, signal);
   for (const assertion of assertions) {
     signal?.throwIfAborted();
     const { target, required, tolerance, id } = assertion;
@@ -526,4 +527,261 @@ export class VideoLayoutError extends Error {
   constructor(readonly layout: Awaited<ReturnType<typeof inspectVideoLayout>>) {
     super('Required video layout assertions failed.');
   }
+}
+
+function layoutSampler(plan: Plan, signal?: AbortSignal, advisory = false) {
+  const sampleVisual = createRenderVisualSampler();
+  const groups = new Map(
+    plan.visualGroups?.flatMap((group) =>
+      group.tracks.map((track) => [track, group] as const),
+    ),
+  );
+  const transitionRanges = new Map<string, TransitionLayer[]>();
+  for (const transition of plan.visualTransitions ?? []) {
+    for (const layer of transition.layers) {
+      const ranges = transitionRanges.get(layer.clipId) ?? [];
+      ranges.push(layer);
+      transitionRanges.set(layer.clipId, ranges);
+    }
+  }
+  const active = (clip: VisualTimelineClip, frame: number) =>
+    frame >= clip.timelineStartFrame &&
+    frame < clip.timelineStartFrame + clip.frameCount;
+  const objectId = (clip: VisualTimelineClip) =>
+    clip.subtitleCueId ?? clip.clipId;
+  const staticLayouts = new Map<VisualTimelineClip, Promise<Layout>>();
+  const transitionAt = (clip: VisualTimelineClip, frame: number) =>
+    transitionRanges.get(clip.clipId)?.find((layer) => active(layer, frame));
+  function resolve(clip: VisualTimelineClip, frame: number): Promise<Layout> {
+    const transition = transitionAt(clip, frame);
+    if (transition)
+      return resolveLayout(
+        plan,
+        transition,
+        frame,
+        groups,
+        sampleVisual,
+        signal,
+        transition.ramp,
+        advisory,
+      );
+    if (clip.animation)
+      return resolveLayout(
+        plan,
+        clip,
+        frame,
+        groups,
+        sampleVisual,
+        signal,
+        undefined,
+        advisory,
+      );
+    let layout = staticLayouts.get(clip);
+    if (!layout) {
+      layout = resolveLayout(
+        plan,
+        clip,
+        frame,
+        groups,
+        sampleVisual,
+        signal,
+        undefined,
+        advisory,
+      );
+      staticLayouts.set(clip, layout);
+    }
+    return layout;
+  }
+  return { active, objectId, transitionRanges, transitionAt, resolve };
+}
+
+interface LayoutIssue {
+  clipId: string;
+  reason: string;
+  classification: 'confirmed' | 'heuristic' | 'unavailable';
+  startFrame: number;
+  endFrame: number;
+  evidence: Record<string, unknown>;
+}
+
+/** Sample the project at actual delivery timestamps, not at nominal output FPS. */
+export async function reviewLayout(
+  plan: Plan | undefined,
+  intent: LayoutReview,
+  n: number,
+  projectFrame: (i: number) => number,
+  signal: AbortSignal,
+  burn = true,
+) {
+  const issues: LayoutIssue[] = [];
+  const missing = (clipId: string) =>
+    issues.push({
+      clipId,
+      reason: 'object-metadata-unavailable',
+      classification: 'unavailable',
+      startFrame: 0,
+      endFrame: n,
+      evidence: {},
+    });
+  if (!plan) {
+    for (const id of intent.clipIds.length ? intent.clipIds : ['*'])
+      missing(id);
+    return issues;
+  }
+  const { active, objectId, resolve, transitionAt, transitionRanges } =
+    layoutSampler(plan, signal, true);
+  const targets = plan.visualClips.filter(
+    (c) =>
+      (burn || !c.subtitle) &&
+      ((c.text && !c.text.canvasFill) ||
+        c.graphic ||
+        intent.clipIds.includes(objectId(c))),
+  );
+  for (const id of intent.clipIds)
+    if (!targets.some((c) => objectId(c) === id)) missing(id);
+  if (
+    !targets.length &&
+    !issues.length &&
+    (!plan.visualClips.length ||
+      plan.visualClips.some((c) => !c.text?.canvasFill))
+  )
+    missing('*');
+  const canvas = {
+    bounds: { left: 0, top: 0, right: plan.width, bottom: plan.height },
+  };
+  function deliveryFrame(start: number) {
+    let low = 0,
+      high = n;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (projectFrame(mid) < start) low = mid + 1;
+      else high = mid;
+    }
+    return low;
+  }
+  for (const clip of targets) {
+    const clipId = objectId(clip);
+    const last = new Map<string, LayoutIssue>();
+    const layers = [clip, ...(transitionRanges.get(clip.clipId) ?? [])];
+    const from = deliveryFrame(
+      Math.min(...layers.map((c) => c.timelineStartFrame)),
+    );
+    const to = deliveryFrame(
+      Math.max(...layers.map((c) => c.timelineStartFrame + c.frameCount)),
+    );
+    for (let i = from; i < to; i++) {
+      signal.throwIfAborted();
+      const frame = projectFrame(i);
+      if (!active(clip, frame) && !transitionAt(clip, frame)) continue;
+      const within = (r: { startFrame: number; endFrame: number }) =>
+        r.startFrame <= i && i < r.endFrame;
+      function emit(
+        reason: string,
+        classification: LayoutIssue['classification'],
+        evidence: Record<string, unknown>,
+        key = reason,
+      ) {
+        const previous = last.get(key);
+        if (previous?.endFrame === i) {
+          previous.endFrame++;
+          return;
+        }
+        const issue = {
+          clipId,
+          reason,
+          classification,
+          startFrame: i,
+          endFrame: i + 1,
+          evidence,
+        };
+        if (issues.length >= 4096)
+          throw new RangeError(
+            'Too many layout findings. Review fewer objects or a shorter excerpt.',
+          );
+        issues.push(issue);
+        last.set(key, issue);
+      }
+      const layout = await resolve(clip, frame);
+      if (layout.hiddenByAnimation || layout.reason === 'invisible') continue;
+      const offscreen = intent.offscreen.some(
+        (r) => r.clipId === clipId && within(r),
+      );
+      if (layout.clippedInk && !offscreen)
+        emit('clipped-text', 'confirmed', layout.clippedInk);
+      const rect =
+        layout.panel ??
+        layout.glyphs ??
+        layout.bounds ??
+        layout.offscreenBounds;
+      if (!rect) {
+        if (layout.clippedInk) continue;
+        emit('object-metadata-unavailable', 'unavailable', {
+          reason: layout.reason,
+        });
+        continue;
+      }
+      if (
+        clip.text &&
+        !clip.text.canvasFill &&
+        !layout.glyphs &&
+        !layout.clippedInk
+      )
+        emit('glyph-bounds-unavailable', 'unavailable', { actualBounds: rect });
+      const inside = (bounds: Bounds, insets?: LayoutReview['insets']) =>
+        measure(
+          {
+            id: 'review',
+            kind: 'inside',
+            target: { clip: clipId },
+            required: false,
+            tolerance: 0,
+            insets,
+          },
+          { bounds },
+          canvas,
+        );
+      const boxes =
+        layout.panel && layout.glyphs ? [layout.panel, layout.glyphs] : [rect];
+      if (!offscreen) {
+        const safe = boxes
+          .map((box) => inside(box, intent.insets))
+          .reduce((a, b) =>
+            (b.deviationPixels ?? 0) > (a.deviationPixels ?? 0) ? b : a,
+          );
+        if (safe.deviationPixels === null)
+          emit('invalid-safe-area', 'unavailable', { ...safe });
+        else if (safe.deviationPixels > 1e-9)
+          emit('outside-safe-area', 'confirmed', { ...safe });
+        if (layout.glyphs && !layout.clippedInk) {
+          const ink = inside(layout.glyphs);
+          if ((ink.deviationPixels ?? 0) > 1e-9)
+            emit('clipped-text', 'confirmed', { ...ink });
+        }
+      }
+      for (const region of intent.protectedRegions) {
+        if (
+          !within(region) ||
+          intent.permittedOverlaps.some(
+            (r) => r.clipId === clipId && r.regionId === region.id && within(r),
+          )
+        )
+          continue;
+        const hit = boxes.find(
+          (rect) =>
+            rect.left < region.right &&
+            rect.right > region.left &&
+            rect.top < region.bottom &&
+            rect.bottom > region.top,
+        );
+        if (hit)
+          emit(
+            'possible-obstruction',
+            'heuristic',
+            { actualBounds: hit, region },
+            'region:' + region.id,
+          );
+      }
+    }
+  }
+  return issues;
 }

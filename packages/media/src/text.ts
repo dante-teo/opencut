@@ -155,7 +155,7 @@ export async function rasterizeTextLayer(
   text: TextLayer,
   visual: VisualTransform,
   signal?: AbortSignal,
-  neutral = false,
+  neutral: boolean | 'measure' = false,
 ): Promise<TextRaster> {
   checkRenderSignal(signal);
   if (
@@ -183,6 +183,8 @@ export async function rasterizeTextLayer(
   ]);
   const cached = rasters.get(key);
   if (cached) return cached;
+  if (neutral === 'measure' && text.canvasFill)
+    return { x: 0, y: 0, width, height, png: null, warning: null };
   const { createCanvas, GlobalFonts } = await loadEngine();
   checkRenderSignal(signal);
   if (text.canvasFill) {
@@ -272,6 +274,25 @@ export async function rasterizeTextLayer(
       });
     return { x, y };
   });
+  const geometry = {
+    ink,
+    ...(text.background &&
+      text.background.color.toLowerCase() !== 'transparent' &&
+      !/^#[\da-f]{6}00$/i.test(text.background.color) && {
+        panel: {
+          left: -blockWidth / 2 - padding,
+          right: blockWidth / 2 + padding,
+          top: -blockHeight / 2 - padding,
+          bottom: blockHeight / 2 + padding,
+        },
+      }),
+  };
+  // Advisory measurements need native ink extents, not an unbounded PNG.
+  if (neutral === 'measure') {
+    const result = { ...empty, ...geometry };
+    rasters.set(key, result);
+    return result;
+  }
   const radians = ((text.rotation ?? 0) * Math.PI) / 180;
   const cos = Math.cos(radians) * scale;
   const sin = Math.sin(radians) * scale;
@@ -437,17 +458,7 @@ export async function rasterizeTextLayer(
     height: canvas.height,
     png,
     warning,
-    ink,
-    ...(text.background &&
-      text.background.color.toLowerCase() !== 'transparent' &&
-      !/^#[\da-f]{6}00$/i.test(text.background.color) && {
-        panel: {
-          left: -blockWidth / 2 - padding,
-          right: blockWidth / 2 + padding,
-          top: -blockHeight / 2 - padding,
-          bottom: blockHeight / 2 + padding,
-        },
-      }),
+    ...geometry,
   };
   rasters.set(key, raster);
   return raster;

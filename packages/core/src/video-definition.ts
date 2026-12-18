@@ -1,3 +1,4 @@
+import { timingGraphSchema } from './named-timing.js';
 import { z } from 'zod';
 import { VideoDefinitionError } from './video-authoring-result.js';
 import { nativeKernels } from '@opencut/media/native-kernels';
@@ -168,6 +169,7 @@ export const videoDefinitionSchema = z.strictObject({
   layoutAssertions: layoutAssertionsSchema.optional(),
   transitions: z.array(transitionSchema).optional(),
   visualGroups: snapshotSchema.shape.visualGroups,
+  timing: timingGraphSchema.optional(),
   markers: z.array(markerSchema).optional(),
   professionalMix: snapshotSchema.shape.professionalMix,
   musicComparison: snapshotSchema.shape.musicComparison,
@@ -327,7 +329,7 @@ function expandGraphicPropSpans(
             throw new VideoDefinitionError(
               `${location}: Each span must be nonempty and within the placement.`,
             );
-          return nativeKernels()
+          const parts = nativeKernels()
             .picturePartitions(propSpans, 0, frames)
             .map(({ startFrame, endFrame, active }) => {
               if (active.length > 1)
@@ -348,6 +350,12 @@ function expandGraphicPropSpans(
                   : placement.props,
               };
             });
+          const timed = definition.timing?.entries.find(
+            (entry) => entry.id === id,
+          );
+          if (timed && !('marker' in timed))
+            timed.fragments = parts.slice(1).map((part) => part.id!);
+          return parts;
         }),
       };
     }),

@@ -1,3 +1,10 @@
+import { layoutReviewSchema } from './layout-assertion-schema.js';
+import { reviewLayout } from './video-layout.js';
+import {
+  audioReviewSchema,
+  reviewSpeech,
+  audibleParts,
+} from './audio-review.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -36,6 +43,8 @@ const frame = z.int().nonnegative();
 const level = z.number().min(0).max(255);
 export const auditOptionsSchema = z
   .strictObject({
+    layout: layoutReviewSchema.optional(),
+    audioReview: audioReviewSchema.optional(),
     black: level.optional(),
     white: level.optional(),
     deviation: level.optional(),
@@ -227,8 +236,34 @@ function presentationClock(index: Mp4FrameIndex | undefined) {
   return { n, at, duration, nearest };
 }
 
+export function contactSheetArgs(
+  path: string,
+  n: number,
+  a: number,
+  start: number,
+  end: number,
+  b: number,
+  index: number,
+) {
+  const frames = [
+    ...new Set(
+      [a, start, end - 1, b - 1].map((i) => Math.max(0, Math.min(n - 1, i))),
+    ),
+  ].sort((x, y) => x - y);
+  return [
+    'preview',
+    'contact-sheet',
+    path,
+    '--frames',
+    frames.join(','),
+    '--output',
+    `audit-${index}.png`,
+  ];
+}
+
 function collectFindings(
   clock: ReturnType<typeof presentationClock>,
+  path: string,
   active: (frame: number) => { id: string }[],
 ) {
   const { n, at, nearest } = clock;
@@ -268,6 +303,20 @@ function collectFindings(
       startFrame: start,
       endFrame: end,
       timestamp: at(start),
+      endTimestamp: at(end),
+      ...(n && status !== 'pass'
+        ? {
+            previewArgs: contactSheetArgs(
+              path,
+              n,
+              a,
+              start,
+              end,
+              b,
+              findings.length + 1,
+            ),
+          }
+        : {}),
       reviewWindow: { startFrame: a, endFrame: b, start: at(a), end: at(b) },
     });
   }
@@ -307,6 +356,8 @@ export async function auditDelivery(file: string, options: AuditOptions) {
     maxSamplePeakDbfs,
     visualEvents,
     intentional,
+    layout,
+    audioReview,
     ...overrides
   } = options.checks ?? auditOptionsSchema.parse({});
   const limits = Object.assign({}, pictureDefaults, overrides);
@@ -382,7 +433,73 @@ export async function auditDelivery(file: string, options: AuditOptions) {
     [];
   const active = (i: number) =>
     visuals.filter((c) => c.start <= at(i) + 1e-7 && c.end > at(i) + 1e-7);
-  const { findings, summary, add } = collectFindings(clock, active);
+  const { findings, summary, add } = collectFindings(clock, path, active);
+  for (const range of [
+    ...(layout?.protectedRegions ?? []),
+    ...(layout?.permittedOverlaps ?? []),
+    ...(layout?.offscreen ?? []),
+    ...(audioReview?.expectedSpeech ?? []),
+    ...(audioReview?.intentionalPauses ?? []),
+  ]) {
+    if (range.endFrame > n)
+      throw new RangeError(
+        'Audit review interval exceeds delivery frame count.',
+      );
+  }
+  if (layout) {
+    const issues = await reviewLayout(
+      evidence.definition === 'mismatched' ? undefined : plan,
+      layout,
+      n,
+      (i) => Math.floor((at(i) + offset) * seconds(rate) + 1e-7),
+      signal,
+      revision?.settings.burnSubtitles,
+    );
+    for (const issue of issues) {
+      const { classification, reason, startFrame, endFrame, clipId } = issue;
+      add(
+        'layout',
+        classification === 'unavailable' ? 'inconclusive' : 'warning',
+        reason,
+        startFrame,
+        endFrame,
+        {
+          classification,
+          clipId,
+          affectedClips: [clipId],
+          evidence: issue.evidence,
+          provenance: 'definition-geometry',
+          confidence:
+            classification === 'confirmed'
+              ? 'high'
+              : classification === 'heuristic'
+                ? 'medium'
+                : 'unknown',
+        },
+      );
+    }
+  }
+  async function speechChecks(decoded?: Parameters<typeof reviewSpeech>[3]) {
+    if (!audioReview) return;
+    for (const issue of await reviewSpeech(audioReview, at, signal, decoded)) {
+      const { classification, start, end, id } = issue;
+      const unavailable = classification === 'unavailable';
+      // Include every frame touched by a sub-frame dip.
+      const a = nearest(start),
+        b = nearest(end);
+      const first = Math.max(0, Math.min(n - 1, at(a) > start ? a - 1 : a));
+      const last = at(b) < end ? b + 1 : b;
+      add(
+        'expected-speech',
+        unavailable ? 'inconclusive' : 'warning',
+        unavailable ? 'audio-evidence-unavailable' : 'sustained-low-level',
+        first,
+        Math.max(first + 1, last),
+        { classification, clipId: id, evidence: issue },
+      );
+    }
+  }
+  if (!audio) await speechChecks();
   if (evidence.renderReport === 'mismatched' || (options.report && !report))
     add(
       'render-report',
@@ -610,6 +727,7 @@ export async function auditDelivery(file: string, options: AuditOptions) {
       toleranceMs,
       signal,
       progress,
+      speechChecks,
     );
     const { count, samplePeakDbfs, integratedLufs, silences, cues } = result;
     decodedSamples = count;
@@ -650,7 +768,14 @@ export async function auditDelivery(file: string, options: AuditOptions) {
           toleranceSeconds: tolerance,
         },
       );
-    for (const { start, end } of silences) {
+    const exclusions = [
+      ...(audioReview?.intentionalPauses ?? []),
+      ...(audioReview?.expectedSpeech ?? []),
+    ].map((r) => ({ start: at(r.startFrame), end: at(r.endFrame) }));
+    for (const { start, end } of silences.flatMap((s) =>
+      audibleParts(s, exclusions),
+    )) {
+      if (exclusions.length && end - start < 0.3 - 1e-9) continue;
       const affected = clips.filter((c) => overlaps(c, start, end));
       if (
         affected.length ||

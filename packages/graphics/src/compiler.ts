@@ -80,7 +80,7 @@ const loaders: Record<string, Loader> = {
 export interface ReactGraphicBundle {
   version: 1 | 2;
   template?: GraphicTemplate | undefined;
-  adapter?: 'scene' | 'lottie' | 'three' | undefined;
+  adapter?: 'provider' | 'scene' | 'lottie' | 'three' | undefined;
   backend: string;
   key: string;
   js: string;
@@ -91,12 +91,18 @@ export interface ReactGraphicBundle {
 }
 
 export type BuiltinGraphic =
+  | { kind: 'provider'; path: string }
   | { kind: 'template'; name: GraphicTemplate }
   | { kind: 'scene'; scene: GraphicScene }
   | { kind: 'lottie'; clock: LottieClock; range: IntrinsicRange }
   | { kind: 'three'; scene: ThreeScene };
 
 function builtinEntry(graphic: BuiltinGraphic) {
+  if (graphic.kind === 'provider')
+    return `import { installFrameAdapter } from ${runtimeFile('./frame-adapter.js')};
+      import { providerAdapter } from ${runtimeFile('./provider.js')};
+      import provider from ${JSON.stringify(graphic.path)};
+      installFrameAdapter(providerAdapter(provider));`;
   if (graphic.kind === 'template')
     return `import { ${graphic.name} as Component } from ${JSON.stringify(templates)};
       installGraphic(Component, false, undefined, { fixedTemplateProps: true });`;

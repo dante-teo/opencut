@@ -734,6 +734,74 @@ optional. For example,
   `--output` publishes a new directory with `index.json` and up to 100
   review marks, prioritizing failures. No media copies are created by audit.
 
+### Focused review intent
+
+Add either section to `--audit-options checks.json`. These are advisory checks,
+not replacements for required layout assertions or export `--audio-checks`.
+All ranges use delivery frames, start inclusive and end exclusive.
+
+```json
+{
+  "layout": {
+    "insets": { "left": 80, "right": 80, "bottom": 160 },
+    "clipIds": ["logo"],
+    "protectedRegions": [
+      {
+        "id": "face",
+        "left": 300,
+        "top": 120,
+        "right": 680,
+        "bottom": 600,
+        "startFrame": 0,
+        "endFrame": 180
+      }
+    ],
+    "permittedOverlaps": [
+      { "clipId": "logo", "regionId": "face", "startFrame": 60, "endFrame": 70 }
+    ],
+    "offscreen": [{ "clipId": "logo", "startFrame": 0, "endFrame": 10 }]
+  },
+  "audioReview": {
+    "expectedSpeech": [
+      {
+        "id": "line",
+        "startFrame": 0,
+        "endFrame": 180,
+        "thresholdDbfs": -45,
+        "minimumSeconds": 0.4
+      }
+    ],
+    "intentionalPauses": [{ "id": "beat", "startFrame": 90, "endFrame": 120 }]
+  }
+}
+```
+
+`layout: {}` checks authored text, burned captions and graphics; `clipIds`
+adds media layers and solid `text.canvasFill` backgrounds. Supply `--definition` for geometry. Use cue IDs for
+subtitles. Rectangles and insets (default zero) are in project canvas pixels.
+`offscreen` excuses containment and clipping only. A permitted overlap excuses
+only that object/region pair. `confirmed` means transformed bounds exceed the
+safe area or text ink exceeds a clip boundary or the canvas in the supplied definition, not pixel
+verification. Check `evidence.definition` for revision confidence. Obstruction
+is `heuristic`: bounding boxes don't establish opacity or visibility. Missing
+or mismatched object metadata gives `unavailable`, not a clean result.
+
+Speech checks use the presentation-aligned decoded mono mix. Each uninterrupted
+run strictly below the threshold (default −60 dBFS) for at least the minimum
+(default 0.3 s) warns; `peakDbfs: null` means measured zero. Music can mask
+missing speech. Pauses split runs and exempt silence, not other audio checks.
+These declarations replace generic silence warnings only in their intervals.
+Missing samples give `unavailable` rather than measured silence.
+
+Findings include `classification`, `startFrame`, `endFrame`, `timestamp`,
+`endTimestamp` and first-frame bounds or audio evidence. Confirmed and heuristic
+findings are warnings; unavailable checks are inconclusive. Pass `previewArgs`
+as separate arguments to `opencut` to generate a bounded delivery contact sheet
+(use a fresh output name). For listening, use the `reviewWindow` or audit marks.
+
+**Pending scheduled evidence:** real MP4 decoding and contact-sheet generation in
+`video-audit.native.spec.ts`, and existing export checks in `cli-render-qa.native.spec.ts`.
+
 ### Audit automation
 
 Read `auditVersion: 1`, `status`, `summary`, `coverage`, `evidence` and
@@ -981,6 +1049,39 @@ enabled, mixed-source graphics also depend on `--audio-channels`,
 current timeline and encodes an MP4 at the requested output frame rate.
 The [recipe cache](#media-recipes) stores upstream processing such as frame
 interpolation.
+
+To inspect a revision without populating the cache, run
+`opencut render plan edit.video.ts -o revised.mp4 --picture-cache ./render-cache --json`.
+Compare the JSON with a plan captured before editing:
+
+- `pictureRanges` uses half-open project frames, not resampled delivery frames.
+  `reason` distinguishes a verified hit, work already scheduled earlier, a
+  missing or invalid entry and an unresolved recipe. A miss alone is not
+  evidence that a particular file changed. Compare `dependencies.settingsKey`
+  (backend, canvas, composition clock, output geometry, background and groups),
+  `compositionKey` and the ordered `layers` with the previous plan. A layer's
+  `sourceKey` identifies its bound input; `layerKey` also reflects transforms
+  and local sample positions. IDs are labels, not cache keys. With
+  `--revision-evidence`, `revisionEvidence.timeline.picture` also records
+  `assetId` and the bound `graphicKey` (the graphic layer's `sourceKey`).
+- Join `assetId` to `pictureInputs` for captured graphic entry files, imports,
+  fonts and declared resources with SHA-256 digests. `runtimeKey` hashes the sorted
+  file digests of bundled runtime and installed package inputs. Embedded text fonts have
+  a `fontKey`; saved picture versions remain reusable for identical rasters. Installed font fallback is covered by rasterized pixels.
+  `sampledAssets` links media-frame aliases to source IDs. Join media IDs to
+  `recipes` for generated artifacts and step keys. `recipeAssets` on a range
+  lists outputs still needed before its final key can be known.
+- Every overlapping layer and both transition handles contribute, including
+  handles outside the ordinary placement. `shutter` samples are clipped at
+  placement boundaries. Without safe per-sample bounds, `conservativeReason`
+  identifies whole-provider, sampled-media or audio-analysis dependencies:
+  changing such an input invalidates **all consuming partitions**, not just
+  the frame at the edit. A declared hold is not a dependency exemption.
+- `deliveryWork.picture` counts planned `generatedFrames` and `reusedFrames`
+  (including earlier scheduled work). Pending recipes are conservative. Check
+  `videoEncoding`, `audio` and `mux` separately: zero generated frames still
+  normally requires encoding and muxing. A verified saved picture or approved
+  audio can instead be copied. Blocked deliveries schedule no work.
 
 Add `--picture-workers 2` to build independent cached ranges in parallel.
 OpenCut accepts one to four workers and limits the active count using the
@@ -1283,6 +1384,56 @@ Viewing notes marked `needs-review` cover changed, re-encoded, or unverified
 picture. Listening notes need another check if audio differs or the revised
 export ends before the note's range does.
 
+## Compare saved definitions and restore selected clips
+
+```sh
+opencut review edit.video.ts --semantic --against approved.video.ts --json > comparison.json
+```
+
+This evaluates both definitions (including optional `--params` and
+`--against-params`) and checks the declared timelines without opening media or
+rendering. It compares declarations and resolves asset paths relative to each
+snapshot, without comparing file contents at unchanged paths. Graphics sampling
+changed assets through `mediaFrames` are included in the affected intervals.
+`changes` lists grouped before/after values and half-open frame ranges on each
+version's own grid. `shift-only` means movement without a trim or content edit;
+`downstreamOf` identifies changed named anchors for propagated shifts. Without
+named constraints, `possibleDownstreamOf` lists earlier additions, removals or duration edits
+consistent with the displacement, not proof of causality. Anonymous clips are
+paired by timeline order and marked `uncertain`. Project-wide settings use the full
+range. `reviewBefore` and `reviewAfter` include participating dissolve windows.
+If a version exceeds the renderer’s 600-second or frame-rate limits, `marks`
+is empty and `marksUnavailableReason` explains why. Otherwise paired `marks` use exact seconds, split at 30 seconds; a missing
+side uses nearby context, not a claimed match. Save the nonempty `marks` array
+as `marks.json` for the review command below. These marks never authorize
+encoded-picture reuse.
+
+To restore the outro, copy only its complete object from `patch` into a JSON
+array in `restore.json`. Inspect the expected placement, previous placement
+and asset definitions before applying:
+
+```sh
+opencut review edit.video.ts --semantic --against approved.video.ts --restore restore.json --output restored.video.ts
+```
+
+Use sibling definitions and a new sibling output. Restore writes an evaluated
+snapshot, not a rewrite of TypeScript logic. Only matched clips with explicit
+IDs on the same track and grid and compatible timing constraints are eligible.
+The operation restores the whole clip, including placement. Changes that would
+replace a shared asset for another clip are not offered. The command recomputes
+selected operations against both inputs and rejects stale, ambiguous or edited
+operations before publishing anything. Other clips retain their current edits.
+Media availability and rendered output still need separate verification.
+
+### Outro evaluation
+
+The local synthetic 2160 × 3840, 60 fps fixture has 3,710 frames (61.83 s
+rounded). Replacing the `ending` source yielded one `outro` change and paired
+review ranges `[3540, 3710)` (59 to 371/6 seconds), with zero unchanged clips
+flagged. Final-export verification time was not measured. Actual comparison
+previews, clean versus revised exports, external compatibility, end-to-end and
+exhaustive checks remain outstanding scheduled-CI evidence.
+
 ## Review a revision
 
 ```zsh
@@ -1542,6 +1693,62 @@ in `insertChecks`.
   ]
 }
 ```
+
+### Read the timing impact
+
+Both commands above use the same planner. `affectedTracks` lists track IDs
+and logical lanes (`caption`, `marker`). Each `affected` entry keeps the
+original `before`, `after` and `movementFrames` and adds `changeType`
+(`direct` or `propagated`), immediate `anchors`, and `causes` with zero-based
+operation index, operation name, target ID and reason. A later direct edit
+can have both ripple and edit causes. `duration.deltaFrames` describes the
+whole timeline, not the sum of the movements.
+
+Absolute placements still ripple by start time. Named fixed positions stay
+put. Inserting at a cut adds the insert length to the relative clip link
+across that cut; descendants resolve from the new boundary only once.
+Author-clock links keep their clock; a displacement that cannot be expressed
+in whole author frames is stored separately as `deliveryOffset`. Marker-relative
+offsets are preserved, including locks inherited from fixed markers. A broken
+dissolve retains its `before` range with `after: null`, `invalid: true` and both
+participants in `anchors`. Trimming a duration-driven clip
+recomputes its dependents even with `placement: "keep"`; `ripple` also
+moves independent absolute placements. A trim cannot override two constrained
+boundaries. Review `findings` for new gaps, new or enlarged overlaps, lost
+clip tails (`truncation`) and `fixed-conflict` intervals. Translated gaps and
+overlaps between the same neighbors are not new. The combined `audio` lane
+can overlap intentionally, unlike two clips on the same track.
+
+For example, inserting 30 frames before `scene` at frame 60 extends its
+exclusive end from 120 to 150. With an outro fixed at 120 the report includes:
+
+```json
+{
+  "kind": "fixed-conflict",
+  "lane": "track:picture",
+  "ids": ["outro", "scene"],
+  "startFrame": 120,
+  "endFrame": 150
+}
+```
+
+Timing validation failures return `ok: false` with compiler issues, projected
+ranges and a nonzero exit status. No output is published. Projected audio on
+an invalid timeline uses existing audible placements and inserted dialogue,
+not a rendered mix. Source, schema and layout validation still apply.
+
+**Dialogue revision check (synthetic, 30/60 fps).** One `insert-dialogue`
+operation added 90 author frames at delivery frame 60. Scene and caption
+moved from `[60,120)` to `[240,300)`, the effect from `[118,128)` to
+`[298,308)` and the outro from `[120,180)` to `[300,360)`. Manual downstream
+timing edits: zero. Unintended shifts: zero; the playing music bed stayed at
+`[0,150)`. This checks recompiled definitions, not playback or export.
+
+**Verification handoff.** Task 7 can use `timingChange` on matched ranges
+normalized to one delivery grid and `timelineFindings` from
+`@opencut/core/video`. Combined lightweight verification belongs to task 7.
+Real-media revision, comparison and final-export evidence remains outstanding
+for scheduled CI.
 
 ## Review a short timeline clip
 
@@ -2678,17 +2885,21 @@ OPENCUT_GRAPHICS_BENCHMARK=1 python3 scripts/revision-benchmark.py \
   --graphics-template --quality fast --runs 3
 ```
 
-It measures a burned-in caption edit, a four-frame graphic move and a
-music-only swap on a generated vertical project. The JSON on stdout records
+The generated vertical project includes independent `--case insertDialogue`,
+`--case shortenProp` and `--case replaceOutro` revisions of a common baseline,
+plus a burned-in caption edit, a four-frame graphic move and a music-only swap.
+Compare `pictureFrames.rendered` and `pictureFrames.reused` for cold and warm
+exports independently of `review` rows' `secondsToPlayable`. Missing frame
+counts mean that no range report was available, not zero work. The JSON on stdout records
 times to playable review and full export, the host and encoder settings,
 cold and baseline-seeded cache runs, per-range cache decisions and changed
 dependencies, and the costliest graphics tasks. Stage clocks can overlap.
 The generated workload records its input hashes and Node version. Use
-`--static-svg` to measure the same three edit operations with static overlays
+`--static-svg` to measure the same generated edit operations with static overlays
 on a host without the pinned Chromium renderer. Compare runs with the same
 graphics backend.
 Use `--baseline`, `--caption`, `--glitter`, `--music` and `--marks` to
-run the same cases with prepared project definitions. Use
+run the caption, cue and music cases with prepared project definitions. Use
 `--music-candidate` if the music revision is a different track selection
 from the same definition. Supply `--video-bitrate` to pin a delivery
 bitrate for the revision cases. Graphics-only runs measure a transparent React/SVG

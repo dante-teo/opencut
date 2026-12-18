@@ -576,3 +576,57 @@ export async function reviewVideoRevisions(
     return { manifest: result, html: reviewPlayer(result) };
   });
 }
+
+/** Use exact seconds so non-integer frame boundaries round-trip through --marks. */
+export function semanticReviewMarks(
+  report: ReturnType<
+    typeof import('./semantic-revision.js').compareSemanticRevisions
+  >,
+) {
+  if (report.marksUnavailableReason) return [];
+  const marks: Mark[] = [];
+  for (const change of report.changes) {
+    function parts(
+      range: Selection | null,
+      version: typeof report.before,
+      other: Selection | null,
+      from: FrameRate,
+    ) {
+      const { frameRate: rate, frameCount } = version;
+      const span = range ?? resolveFrames(other!, from, rate);
+      const first = Math.min(frameCount - 1, span.startFrame);
+      const last = Math.min(frameCount, Math.max(first + 1, span.endFrame));
+      const step = Math.max(
+        1,
+        Math.floor((30 * rate.numerator) / rate.denominator),
+      );
+      const time = (frame: number) => {
+        const t = frameTime(frame, rate);
+        return `${t.numerator}/${t.denominator}`;
+      };
+      const chunks = [];
+      for (let f = first; f < last; f += step)
+        chunks.push({ start: time(f), end: time(Math.min(f + step, last)) });
+      return chunks;
+    }
+    const left = parts(
+      change.reviewBefore,
+      report.before,
+      change.reviewAfter,
+      report.after.frameRate,
+    );
+    const right = parts(
+      change.reviewAfter,
+      report.after,
+      change.reviewBefore,
+      report.before.frameRate,
+    );
+    for (let i = 0; i < Math.max(left.length, right.length); i++)
+      marks.push({
+        name: `${marks.length + 1}: ${change.key}`.slice(0, 100),
+        ...left[Math.min(i, left.length - 1)]!,
+        candidate: right[Math.min(i, right.length - 1)]!,
+      });
+  }
+  return marks;
+}

@@ -53,6 +53,7 @@ export async function inspectPictureRanges(
       startFrame,
       endFrame,
       ...decision,
+      ...(range.dependencies && { dependencies: range.dependencies }),
       ...(key && !pending && { key }),
       ...(pending && { recipeAssets: pending }),
       ...(framesToBuild > timeline.pictureRangeLimit && {
@@ -61,4 +62,27 @@ export async function inspectPictureRanges(
     });
   }
   return { pictureRanges, pictureFramesToBuild, observedBytes };
+}
+
+export function deliveryWork(
+  ranges: Awaited<ReturnType<typeof inspectPictureRanges>>['pictureRanges'],
+  blocked: boolean,
+  savedPicture: boolean,
+  approvedAudio: boolean,
+) {
+  let generatedFrames = 0;
+  let reusedFrames = 0;
+  for (const { startFrame, endFrame, status } of ranges) {
+    if (status === 'rebuild') generatedFrames += endFrame - startFrame;
+    else reusedFrames += endFrame - startFrame;
+  }
+  return {
+    picture: {
+      generatedFrames: blocked ? 0 : generatedFrames,
+      reusedFrames: blocked ? 0 : reusedFrames,
+    },
+    videoEncoding: blocked ? 'blocked' : savedPicture ? 'copy' : 'encode',
+    audio: blocked ? 'blocked' : approvedAudio ? 'copy' : 'mix-and-encode',
+    mux: blocked ? 'blocked' : 'run',
+  };
 }

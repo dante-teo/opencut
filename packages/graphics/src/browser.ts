@@ -7,6 +7,7 @@ import type { GraphicAudioSample } from '@opencut/shared';
 const nextPaint = window.requestAnimationFrame.bind(window);
 
 export interface GraphicFrame {
+  raster?: { width: number; height: number };
   timing: GraphicTiming;
   props: Record<string, unknown>;
   audio?: GraphicAudioSample;

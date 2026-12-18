@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { retargetSpeech } from './semantic-timing.js';
 import { buildNarration } from './narration.js';
 import {
   applyTranscriptTimings,
   transcriptCues,
+  transcriptTake,
   transcriptNarrationSegments,
 } from './transcript.js';
 import type { Transcript } from './transcript.js';
@@ -90,4 +92,63 @@ describe('transcript timing', () => {
       },
     ]);
   });
+});
+
+it('rejects external word timestamps outside their segment before rebasing', () => {
+  const data = input({
+    ...segment,
+    words: [{ from: 0, to: 1, start: 10, end: 13 }],
+  });
+  data.backend = 'external';
+  expect(() => transcriptTake(data)).toThrow(/speech-1.*word timing/);
+});
+
+it('uses the same clock for a replacement cue and its selected recording end', () => {
+  const interval = { start: 2 / 44100, end: 44101 / 44100 };
+  const take = transcriptTake({
+    ...input({ ...segment, ...interval }),
+    backend: 'external',
+    interval,
+  });
+  const result = retargetSpeech({
+    ...take,
+    frameRate: 60,
+    bindings: [
+      { id: 'cut', edge: 'end' },
+      { id: 'last', cue: segment.id, edge: 'end' },
+    ],
+  });
+  expect(result.warnings).toEqual([]);
+  expect(result.entries).toMatchObject([
+    { marker: { fixed: 60 } },
+    { marker: { fixed: 60 } },
+  ]);
+  expect(take.cues[0]?.end).toEqual(take.duration);
+  expect(take.duration).toEqual({ numerator: 499989, denominator: 500000 });
+});
+
+it('checks blank and reviewed words strictly only for replacement takes', () => {
+  const data = input({
+    ...segment,
+    review: ['bad alignment'],
+    words: [{ from: 0, to: 1, start: 10, end: 13 }],
+  });
+  data.backend = 'external';
+  expect(transcriptCues(data)[0]).toEqual({
+    id: segment.id,
+    text: segment.text,
+    start: { numerator: 9, denominator: 1 },
+    end: { numerator: 12, denominator: 1 },
+  });
+  expect(
+    transcriptNarrationSegments(data, 'voice.wav', {
+      numerator: 0,
+      denominator: 1,
+    })[0],
+  ).toMatchObject({ duration: { numerator: 3, denominator: 1 } });
+  expect(() => transcriptTake(data)).toThrow(/word timing/);
+  data.segments[0]!.text = '  ';
+  expect(() => transcriptTake(data)).toThrow(/word timing/);
+  data.segments[0]!.words = [];
+  expect(transcriptTake(data).cues).toEqual([]);
 });

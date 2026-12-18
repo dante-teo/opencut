@@ -208,7 +208,12 @@ export async function inspectVideoDependencies(
               false,
             );
         }
-      if (asset.renderer !== 'react' || verified || !asset.path) continue;
+      if (
+        (asset.renderer !== 'react' && asset.renderer !== 'provider') ||
+        verified ||
+        !asset.path
+      )
+        continue;
       try {
         // Use the graphics compiler's own local TSX, CSS and asset resolution.
         await compileGraphic(

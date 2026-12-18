@@ -931,3 +931,58 @@ Inspect `compileVideo(...)`'s resolved `project.clips`, `subtitles`, `markers`
 and `transitions`. The timeline stores ordinary decisions. The TypeScript
 definition retains the relationships. Use functions, `defineVideo` parameters
 and `placeSequence` scopes to reuse them across variants.
+
+See [named timing](NAMED_TIMING.md) for relative clip boundaries and markers across two clocks.
+
+### Replacement take input
+
+See [the replacement example](EDITING.md#replace-a-recording-without-repicking-speech-events).
+`retargetSpeech({ frameRate: 60, duration: 360, bindings: [{ id: 'cut', edge: 'end' }] })`
+returns a named delivery marker at 360 without requiring text. `duration`
+(positive) and optional timeline `at` (default zero) accept delivery frames or
+exact rational seconds. Use the recording duration including trailing silence.
+
+Optional `cues` are ordered, non-overlapping `{ id, text, start, end, words? }`
+objects with recording-relative rational seconds. Use one stable cue ID per
+phrase for phrase-only timing. Word `{ from, to, start, end }` spans use
+half-open UTF-16 text indices and **cue-relative** rational seconds. Times
+must increase and fit inside their parent. For external transcripts use
+`retargetSpeech({ frameRate: 60, ...transcriptTake(transcript), bindings })`.
+This strict import checks raw word timestamps even on blank or reviewed segments.
+It returns zero-based cues and selected duration from the same microsecond-rounded
+source endpoints; do not substitute a separately computed sample duration.
+Alternatively, pass `buildSpeechEdit` output `cues` and `end` as
+`duration` for an edit assembled at zero.
+
+A binding targets `start` or `end` of the recording, a `cue`, or a cue's
+literal `selection` using `createTiming().speech` matching rules. The edge
+rounds up to the delivery frame before adding signed `offset`. `lockedFrame`
+is absolute, already adjusted. Merge returned `entries` with ordinary fixed
+or relative entries in `resolveTiming` at the same delivery rate. Keep the
+bindings, not the resolved markers, as the input for the next take.
+
+## Frame providers
+
+Use `import type { FrameProvider, FrameRequest, FramePixels } from '@opencut/sdk'`.
+Default-export a `FrameProvider` from a trusted `.ts` file, as in the
+[transparent stripe example](../examples/provider/stripe.ts). Return synchronously
+or asynchronously `{format: 'rgba8', alpha: 'straight', data}` with exactly
+`width * height * 4` unsigned bytes (Uint8Array or Uint8ClampedArray), row-major
+sRGB, top left first. Alpha 0 leaves footage visible. Use `props` for JSON
+parameters and `resources` for [declared dependencies](GRAPHICS.md#typescript-frame-providers).
+
+`sourceTime` is rational seconds: source in plus elapsed project time times
+speed. `frame` floors that time on the rational `frameRate` grid; the asset
+ends before frame `durationFrames`. A 30 fps project exported at 60 fps samples
+project frames before delivery conversion, not 60 distinct provider seeks per
+second. Don't depend on request order, wall time or prior frames. One request
+runs at a time per renderer. Honor `signal` and release temporary state in
+`finally`; failures abort delivery.
+
+`logicalWidth` and `logicalHeight` describe the authored surface. Use `width`
+and `height` for the backing pixels. For the full-canvas [example](../examples/provider/overlay.video.ts),
+`await previewVideo(video).frame(15, 'preview.png', {maxDimension: 1280})`
+requests 720×1280; `await renderCompiledVideo(video, 'delivery.mp4')` requests
+2160×3840 at the same half-second timestamp. A preview explicitly reusing
+delivery pictures uses delivery-sized samples. Smaller authored layers scale
+proportionally within graphics surface limits.

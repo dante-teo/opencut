@@ -231,7 +231,7 @@ export async function withRenderSources<T>(
   });
 }
 
-function bindGraphicFrames(
+export function bindGraphicFrames(
   video: CompiledVideo,
   frameRate: BoundPlan['frameRate'],
   pictureCacheDirectory: string | undefined,
@@ -342,7 +342,7 @@ function bindGraphicFrames(
     } catch (cause) {
       signal?.throwIfAborted();
       throw new MediaError(
-        `Clip '${clipId}' graphic '${path}', timeline frame ${timelineFrame}, ${sampleContext}: ${errorMessage(cause)}`,
+        `Clip '${clipId}' ${graphic.provider ? 'provider' : 'graphic'} '${path}', timeline frame ${timelineFrame}, ${sampleContext}: ${errorMessage(cause)}`,
         { cause },
       );
     }

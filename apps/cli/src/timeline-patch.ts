@@ -84,6 +84,7 @@ export async function runTimelineEdit(
         output,
         signal,
       });
+      if (!result.ok) process.exitCode = 1;
       console.log(formatJson({ ...result, dryRun: !!dryRun }));
     }
   });

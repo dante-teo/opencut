@@ -112,7 +112,7 @@ import {
   stageTransformLayer,
   transformedMediaReadback,
 } from './transform-layer.js';
-import type { GraphicLayer } from './graphics.js';
+import { providerSurface, type GraphicLayer } from './graphics.js';
 import {
   inspectPicturePackets,
   verifyMuxedPictureTiming,
@@ -139,6 +139,7 @@ import {
 } from './bounded-picture.js';
 
 interface VisualTimelineProperties {
+  assetId?: string;
   trackId?: string;
   sourceWindow?: import('@opencut/shared').SourceWindow;
   crop?: NonNullable<import('@opencut/shared').VisualTransform['crop']>;
@@ -456,6 +457,7 @@ export interface TimelinePlan {
     endFrame: number;
     key?: string;
     pending?: string[];
+    dependencies?: import('./picture-cache.js').RangeDependencies;
   }[];
   savedKey: string | undefined;
   textRasterKeys: ReadonlyMap<string, string>;
@@ -874,7 +876,10 @@ async function prepareTimeline(
       warnings,
       ...(textRasterKeys && { textRasterKeys }),
       rasterize,
-      ...(inspect && { pendingSources: inspect.pendingSources }),
+      ...(inspect && {
+        pendingSources: inspect.pendingSources,
+        explain: !!textRasterKeys && !inspect.unboundedIdentity,
+      }),
     });
   const pictureVersionKey = (
     planned: Awaited<ReturnType<typeof planPictureRanges>>,
@@ -1116,7 +1121,17 @@ async function prepareTimeline(
         Number.isInteger(height * density);
       const sourceClip = {
         ...clip,
-        graphic: scaled ? { ...graphic, previewDensity: density } : graphic,
+        graphic: graphic.provider
+          ? providerSurface(
+              graphic,
+              projectWidth,
+              projectHeight,
+              outputWidth,
+              outputHeight,
+            )
+          : scaled
+            ? { ...graphic, previewDensity: density }
+            : graphic,
       };
       return transform({
         kind: 'graphic',

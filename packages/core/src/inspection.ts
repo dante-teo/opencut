@@ -73,6 +73,7 @@ export const projectInspectionSchema = snapshotSchema.extend(
 export const timelineInspectionSchema = z.strictObject({
   inspectionVersion: version,
   path: z.string(),
+  timing: snapshotSchema.shape.timing,
   projectId: z.string(),
   frame: natural,
   frameRate: frameRateSchema,
@@ -173,6 +174,7 @@ function timelineInspection(
   return timelineInspectionSchema.parse({
     inspectionVersion: 1,
     path,
+    ...(project.timing && { timing: project.timing }),
     projectId: project.metadata.id,
     frame,
     frameRate: project.settings.frameRate,

@@ -1,3 +1,5 @@
+import { entityIdSchema } from './entity-id.js';
+import { resolveTiming, timingReportSchema } from './named-timing.js';
 import { indexById, canvasColorPattern } from '@opencut/shared';
 import { visualGroupsSchema } from './visual-groups.js';
 import { z } from 'zod';
@@ -5,7 +7,11 @@ import { transitionSchema, validateTransitions } from './transitions.js';
 import { textLayerSchema } from './text-style.js';
 import { subtitleTrackSchema, validSubtitleWords } from './subtitles.js';
 import { visualKeyframesSchema, visualValueSchema } from './keyframes.js';
-import { clipDuration, clipSpeedSchema } from './clip-timing.js';
+import {
+  clipTimelineEnd,
+  clipDuration,
+  clipSpeedSchema,
+} from './clip-timing.js';
 import { audioRoleSchema, professionalMixSchema } from './professional-mix.js';
 import { musicComparisonSchema } from './music-comparison.js';
 import {
@@ -15,6 +21,7 @@ import {
   trackAudioShape,
 } from './audio.js';
 import {
+  authoredFrameRate,
   addTimes,
   compareValidatedTimes as compareTimes,
   frameRateSchema,
@@ -24,12 +31,7 @@ import {
 } from './time.js';
 import type { RationalTime } from './time.js';
 
-export const entityIdSchema = z
-  .string()
-  .regex(
-    /^[A-Za-z0-9][A-Za-z0-9_-]*$/,
-    'Use a nonempty stable ID containing letters, digits, underscores or hyphens.',
-  );
+export { entityIdSchema };
 export const entityNameSchema = z
   .string()
   .refine((value) => value.trim().length > 0, 'Name must not be blank.');
@@ -224,6 +226,7 @@ export const snapshotSchema = z.strictObject({
   clips: z.array(snapshotClipSchema),
   subtitles: subtitleTrackSchema.optional(),
   transitions: z.array(transitionSchema).optional(),
+  timing: timingReportSchema.optional(),
   markers: z.array(markerSchema).optional(),
   professionalMix: professionalMixSchema.optional(),
 });
@@ -269,6 +272,60 @@ function pointer(parts: readonly PropertyKey[]): string {
     : '';
 }
 
+function checkNamedTiming(
+  project: Project,
+  report: NonNullable<Project['timing']>,
+) {
+  const { positions, ...graph } = report;
+  if (
+    compareTimes(
+      authoredFrameRate(graph.deliveryRate),
+      project.settings.frameRate,
+    ) !== 0
+  )
+    throw new Error('Timing delivery rate must match canvas.');
+  const { timing } = resolveTiming(graph);
+  if (positions.length !== timing.positions.length)
+    throw new Error('Incorrect timing position count.');
+  const clips = new Map(project.clips.map((c) => [c.id, c]));
+  const markers = new Map(project.markers?.map((m) => [m.id, m]));
+  for (const [i, p] of timing.positions.entries()) {
+    const entry = timing.entries[i]!;
+    const saved = positions[i]!;
+    const mismatch = () => new Error(`Incompatible timing for '${p.id}'.`);
+    if (
+      saved.id !== p.id ||
+      saved.startFrame !== p.startFrame ||
+      saved.endFrame !== p.endFrame ||
+      compareTimes(saved.start, p.start) !== 0 ||
+      compareTimes(saved.end, p.end) !== 0
+    )
+      throw mismatch();
+    if ('marker' in entry) {
+      const marker = markers.get(p.id);
+      if (marker?.frame !== p.startFrame || marker.name !== entry.name)
+        throw mismatch();
+      continue;
+    }
+    let clip = clips.get(p.id);
+    if (!clip || compareTimes(clip.timelineStart, p.start) !== 0)
+      throw mismatch();
+    for (const id of entry.fragments ?? []) {
+      const next = clips.get(id);
+      if (
+        !id.startsWith('graphic-span-') ||
+        !next ||
+        next.trackId !== clip.trackId ||
+        next.assetId !== clip.assetId ||
+        compareTimes(clipTimelineEnd(clip), next.timelineStart) !== 0
+      )
+        throw mismatch();
+      clip = next;
+    }
+    if (compareTimes(clipTimelineEnd(clip), p.end) !== 0) throw mismatch();
+  }
+}
+
 function collectSemanticIssues(
   project: Project,
   deferUnknownTransitionDuration: boolean,
@@ -276,6 +333,13 @@ function collectSemanticIssues(
   const issues: ProjectIssue[] = [];
   const add = (path: string, code: string, message: string) =>
     issues.push({ path, code, message });
+  if (project.timing) {
+    try {
+      checkNamedTiming(project, project.timing);
+    } catch (error) {
+      add('/timing', 'invalid_timing', String(error));
+    }
+  }
   let declaredEnd: RationalTime | undefined;
   if (project.settings.durationFrames !== undefined) {
     try {
@@ -484,12 +548,14 @@ function collectSemanticIssues(
     if (
       clip.graphicProps &&
       (asset?.metadata?.kind !== 'graphic' ||
-        !['react', 'template'].includes(asset.metadata.formatName ?? ''))
+        !['react', 'template', 'provider'].includes(
+          asset.metadata.formatName ?? '',
+        ))
     )
       add(
         location + '/graphicProps',
         'incompatible_visual',
-        'Only React graphics and templates accept clip props.',
+        'Only React graphics, providers and templates accept clip props.',
       );
     if (clip.keyframes && track?.type !== 'video')
       add(

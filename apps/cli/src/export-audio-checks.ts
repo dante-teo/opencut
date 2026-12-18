@@ -78,6 +78,17 @@ export async function readAudioChecks(path: string, signal: AbortSignal) {
 }
 
 function parseAudioChecks(raw: unknown, directory: string) {
+  if (
+    raw &&
+    typeof raw === 'object' &&
+    ('audioReview' in raw ||
+      'expectedSpeech' in raw ||
+      'intentionalPauses' in raw)
+  )
+    invalid(
+      'manifest',
+      'Use review audit --audit-options with audioReview for speech warnings and intentional pauses. Export verification requires silence, level or match checks.',
+    );
   const manifest = object(raw, 'manifest', checkTypes);
   const checks: DecodedAudioCheck[] = [];
   for (const type of checkTypes) {

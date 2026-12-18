@@ -44,9 +44,29 @@ type Transition = NonNullable<
 >[number];
 type Time = NonNullable<VisualTimelineClip['animation']>['start'];
 
+export interface RangeDependencies {
+  settingsKey: string;
+  compositionKey: string;
+  layers: {
+    clipId: string;
+    assetId?: string;
+    layerKey: string;
+    kind: 'provider' | 'graphic' | 'text' | 'media';
+    sourceKey: string;
+    fontKey?: string;
+    transition?: Transition['layers'][number]['ramp'];
+    shutter?: NonNullable<VisualTimelineClip['graphic']>['motionBlur'];
+    audioSource?: NonNullable<
+      NonNullable<VisualTimelineClip['graphic']>['audioAnalysis']
+    >['source'];
+    conservativeReason?: string;
+  }[];
+}
+
 interface CachePlan {
   options: VideoTimelineOptions;
   cache: Pick<PictureCache, 'backend' | 'sourceIdentity'>;
+  explain?: boolean;
   pendingSources?: ReadonlyMap<string, string>;
   visualClips: VisualTimelineClip[];
   byOwner: ReadonlyMap<string, Transition[]>;
@@ -101,6 +121,7 @@ export async function planPictureRanges({
   options,
   cache,
   pendingSources,
+  explain,
   visualClips,
   byOwner,
   startFrame,
@@ -115,12 +136,16 @@ export async function planPictureRanges({
   const { width, height, frameRate, signal } = options;
   const sources = new Map(options.sourceMetadata);
   const identities = new Map<string, string>();
-  const layers = new Map<VisualTimelineClip, { key: string; still: boolean }>();
+  const layers = new Map<
+    VisualTimelineClip,
+    { key: string; still: boolean; fontKey?: string; sourceKey?: string }
+  >();
   const layerKey = async (clip: VisualTimelineClip, start: number) => {
     let layer = layers.get(clip);
     const { retiming, text, animation } = clip;
     if (!layer) {
       let sourceKey: unknown;
+      let mediaKey: string | undefined;
       let still = !!text;
       if (text) {
         // Include the raster so font installation and fallback affect cache hits.
@@ -156,6 +181,7 @@ export async function planPictureRanges({
                 options.previewAtSize ? outputWidth : width,
                 options.previewAtSize ? outputHeight : height,
               );
+        if (explain) mediaKey = digest(JSON.stringify([clip.path, identity]));
         sourceKey = [
           clip.path,
           identity,
@@ -163,8 +189,24 @@ export async function planPictureRanges({
           ...(region ? ['visible-source-region-v1', region] : []),
         ];
       }
+      // Font changes affect every placement, even if these glyphs happen to
+      // rasterize identically. Include the actual provider sampling surface.
+      const fontKey = text?.embeddedFont && digest(text.embeddedFont);
+      if (clip.graphic?.raster || clip.graphic?.previewDensity)
+        sourceKey = [
+          sourceKey,
+          clip.graphic.raster,
+          clip.graphic.previewDensity,
+        ];
       layer = {
         still,
+        ...(fontKey && { fontKey }),
+        ...(explain && {
+          sourceKey:
+            mediaKey ??
+            clip.graphic?.key ??
+            digest(JSON.stringify(sourceKey ?? null)),
+        }),
         key: digest(
           JSON.stringify([
             sourceKey,
@@ -239,9 +281,11 @@ export async function planPictureRanges({
   );
   const ranges: {
     key: string;
+    packetKey?: string;
     startFrame: number;
     endFrame: number;
     pending?: string[];
+    dependencies?: RangeDependencies;
   }[] = [];
   const settings = [
     'ffv1-matroska-limited-bt709-center-v2',
@@ -254,12 +298,17 @@ export async function planPictureRanges({
     opaqueCanvasColor(options.backgroundColor ?? '#000000'),
     ...(options.visualGroups?.length ? [options.visualGroups] : []),
   ];
+  const settingsKey = explain && digest(JSON.stringify(settings));
   for (const { startFrame: start, endFrame: end, active } of partitions) {
     checkRenderSignal(signal);
     const count = end - start;
     const composition = [];
     const pending = new Set<string>();
-    const activeKey = (clip: VisualTimelineClip) => {
+    const dependencies: RangeDependencies['layers'] = [];
+    const activeKey = async (
+      clip: VisualTimelineClip,
+      ramp?: Transition['layers'][number]['ramp'],
+    ) => {
       const paths = [
         clip.path,
         ...Object.values(clip.graphic?.mediaFrames ?? {}).map(
@@ -269,31 +318,93 @@ export async function planPictureRanges({
       for (const path of paths)
         if (path && pendingSources?.has(path))
           pending.add(pendingSources.get(path)!);
-      return layerKey(clip, start);
+      const samples = await layerKey(clip, start);
+      if (explain) {
+        const { clipId, assetId, graphic, text } = clip;
+        const { fontKey, sourceKey } = layers.get(clip)!;
+        return {
+          samples,
+          dependency: {
+            clipId,
+            ...(assetId && { assetId }),
+            layerKey: digest(JSON.stringify(samples)),
+            sourceKey: sourceKey!,
+            kind: graphic?.provider
+              ? 'provider'
+              : graphic
+                ? 'graphic'
+                : text
+                  ? 'text'
+                  : 'media',
+            ...(fontKey && { fontKey }),
+            ...(ramp && { transition: ramp }),
+            ...(graphic?.motionBlur && { shutter: graphic.motionBlur }),
+            ...(graphic?.audioAnalysis && {
+              audioSource: graphic.audioAnalysis.source,
+            }),
+            ...(graphic &&
+              (graphic.audioAnalysis ||
+                graphic.mediaFrames ||
+                graphic.provider) && {
+                conservativeReason: graphic.audioAnalysis
+                  ? 'whole-analysis-input'
+                  : graphic.mediaFrames
+                    ? 'unknown-media-sample-footprint'
+                    : 'whole-provider-input',
+              }),
+          } satisfies RangeDependencies['layers'][number],
+        };
+      }
+      return { samples };
     };
     for (const layerIndex of active) {
       const { clip, transition, startFrame, endFrame } =
         layersInOrder[layerIndex]!;
-      if (!transition) composition.push(['layer', await activeKey(clip)]);
-      else
+      if (!transition) {
+        const { samples, dependency } = await activeKey(clip);
+        if (dependency) dependencies.push(dependency);
+        composition.push(['layer', samples]);
+      } else {
+        const handles = await Promise.all(
+          transition.map((layer) => activeKey(layer, layer.ramp)),
+        );
+        for (const { dependency } of handles)
+          if (dependency) dependencies.push(dependency);
         composition.push([
           'transition',
           start - startFrame,
           endFrame - startFrame,
-          await Promise.all(
-            transition.map(async (layer) => [
-              layer.ramp.direction,
-              ...(layer.ramp.style ? [layer.ramp.style] : []),
-              await activeKey(layer),
-            ]),
-          ),
+          transition.map((layer, i) => [
+            layer.ramp.direction,
+            ...(layer.ramp.style ? [layer.ramp.style] : []),
+            handles[i]!.samples,
+          ]),
         ]);
+      }
     }
-    const key = digest(JSON.stringify([settings, count, composition]));
+    // Saved packets depend on raster bytes as in picture-v1. Intermediate
+    // ranges additionally track font inputs even for unchanged glyphs.
+    const packetKey = digest(JSON.stringify([settings, count, composition]));
+    const fonts = active.flatMap((index) => {
+      const { clip, transition } = layersInOrder[index]!;
+      return (transition ?? [clip]).flatMap(
+        (layer) => layers.get(layer)?.fontKey ?? [],
+      );
+    });
     ranges.push({
-      key,
+      key: fonts.length
+        ? digest(JSON.stringify([packetKey, fonts]))
+        : packetKey,
+      ...(fonts.length && { packetKey }),
       startFrame: start,
       endFrame: end,
+      ...(settingsKey && {
+        dependencies: {
+          settingsKey,
+          compositionKey: digest(JSON.stringify(composition)),
+          layers: dependencies,
+        },
+      }),
       ...(pending.size && { pending: [...pending].sort() }),
     });
   }
@@ -304,7 +415,16 @@ export function encodedPictureKey(
   ranges: Awaited<ReturnType<typeof planPictureRanges>>,
   settings: readonly unknown[],
 ) {
-  return digest(JSON.stringify(['opencut-picture-v1', ranges, settings]));
+  // Explanation metadata (notably clip IDs) never participates in packet identity.
+  const pictures = ranges.map(
+    ({ key, packetKey, startFrame, endFrame, pending }) => ({
+      key: packetKey ?? key,
+      startFrame,
+      endFrame,
+      pending,
+    }),
+  );
+  return digest(JSON.stringify(['opencut-picture-v1', pictures, settings]));
 }
 
 /** Retain only the already verified picture packets, with a content-specific ID. */

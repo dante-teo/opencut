@@ -330,3 +330,4 @@ export function errorMessage(error: unknown) {
 export function indexById<T extends { id: string }>(items: readonly T[]) {
   return new Map(items.map((item) => [item.id, item]));
 }
+export type * from './frame-provider.js';

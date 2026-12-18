@@ -85,6 +85,85 @@ const pixel = (pixels: Buffer, x: number, y: number) =>
 const stamp = () => performance.now();
 
 test(
+  'provider overlays footage in preview and export; failed replacement preserves delivery',
+  { timeout: 180_000 },
+  async () => {
+    await mkdir(fixtureDirectory, { recursive: true });
+    const directory = await mkdtemp(join(fixtureDirectory, 'provider-'));
+    const at = (name: string) => join(directory, name);
+    try {
+      const source = at('overlay.video.ts');
+      const output = at('overlay.mp4');
+      const report = output + '.render.json';
+      await copyFile(
+        new URL('../../examples/provider/stripe.ts', import.meta.url),
+        at('stripe.ts'),
+      );
+      ffmpeg([
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=blue:s=384x216:r=24:d=1',
+        at('plate.mp4'),
+      ]);
+      await writeFile(
+        source,
+        code({
+          version: 3,
+          canvas: { ...canvas, durationFrames: 12 },
+          assets: {
+            plate: { kind: 'video', path: 'plate.mp4' },
+            stripe: {
+              kind: 'graphic',
+              renderer: 'provider',
+              path: 'stripe.ts',
+              durationFrames: 12,
+            },
+          },
+          tracks: [
+            {
+              type: 'video',
+              clips: [{ asset: 'plate', at: 0, sourceOut: 12 }],
+            },
+            {
+              type: 'video',
+              clips: [{ id: 'sweep', asset: 'stripe', at: 0, sourceOut: 12 }],
+            },
+          ],
+        }),
+      );
+      await previewVideo(await compileVideo(source)).frame(
+        6,
+        at('preview.png'),
+      );
+      await run('render', source, '--output', output);
+      for (const image of [
+        decodeFrames(at('preview.png'), [0], width, height).get(0)!,
+        decodeFrames(output, [6], width, height).get(6)!,
+      ]) {
+        assert.ok(pixel(image, 20, 100)[2]! > 220);
+        const stripe = pixel(image, 112, 100);
+        assert.ok(stripe[0]! > 120 && stripe[2]! > 60 && stripe[2]! < 160);
+      }
+      const original = await readFile(output),
+        originalReport = await readFile(report);
+      await writeFile(
+        at('stripe.ts'),
+        `export default () => {throw new Error('broken stripe')}`,
+      );
+      await assert.rejects(
+        run('render', source, '--output', output, '--overwrite'),
+        /sweep.*stripe.ts.*timeline frame.*broken stripe/s,
+      );
+      assert.deepEqual(await readFile(output), original);
+      assert.deepEqual(await readFile(report), originalReport);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
   'G12 produces a ten-second graphic export with alpha, source timing, preview parity and a portable revision',
   { timeout: 180_000 },
   async (t) => {

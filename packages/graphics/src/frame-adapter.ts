@@ -18,6 +18,7 @@ export function installFrameAdapter(prepare: GraphicFrameAdapter) {
   let resources: Record<string, string> = {};
   let session: Promise<GraphicFrameSession> | undefined;
   const lifetime = new AbortController();
+  const pending = new Set<Promise<void>>();
   let generation = 0;
 
   window.setOpenCutGraphicResources = (captured) => {
@@ -35,7 +36,13 @@ export function installFrameAdapter(prepare: GraphicFrameAdapter) {
       prepare({ host, frame, resources, signal }),
     ));
     signal.throwIfAborted();
-    await current.seek(frame, signal);
+    const seek = Promise.resolve(current.seek(frame, signal));
+    pending.add(seek);
+    try {
+      await seek;
+    } finally {
+      pending.delete(seek);
+    }
     signal.throwIfAborted();
     if (generation !== requestId)
       throw new Error('Stale graphics frame completion.');
@@ -44,6 +51,7 @@ export function installFrameAdapter(prepare: GraphicFrameAdapter) {
   window.disposeOpenCutGraphic = async () => {
     lifetime.abort();
     const current = await session?.catch(() => undefined);
+    await Promise.allSettled(pending);
     await current?.dispose();
     host.replaceChildren();
   };

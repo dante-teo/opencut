@@ -79,6 +79,11 @@ export async function auditAudio(
   toleranceMs: number,
   signal: AbortSignal,
   progress: (stage: string, count: number) => void,
+  inspectSamples?: (pcm: {
+    rate: number;
+    count: number;
+    read: (start: number, length: number) => Promise<Float32Array>;
+  }) => Promise<void>,
 ) {
   const audio = media.audio!;
   const rate = audio.sampleRate!;
@@ -130,6 +135,7 @@ export async function auditAudio(
         }
         return data.subarray(0, done / 4);
       };
+      await inspectSamples?.({ rate, count, read: samples });
       const silences = Array.from(
         log.matchAll(/silence_start: ([-.\d]+)[\s\S]*?silence_end: ([-.\d]+)/g),
         (m) => ({ start: Number(m[1]), end: Number(m[2]) }),

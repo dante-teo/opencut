@@ -30,6 +30,7 @@ export { musicSelectionSchema } from './music-comparison.js';
 export { motionEditSchema, validateMotionSplit } from './video-motion-edit.js';
 export {
   compareRevisionTimelines,
+  compareSemanticRevisions,
   inspectVideoRevision,
   preflightPictureReuse,
   revisionEvidenceSchema,
@@ -71,3 +72,5 @@ export {
 } from './beauty-render.js';
 export { beautyReports } from './video-recipe.js';
 export * from './video-audit.js';
+export { restoreRevision } from './video-revision-output.js';
+export { readRevisionSnapshot } from './semantic-revision.js';
