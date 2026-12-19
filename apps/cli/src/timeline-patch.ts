@@ -1,16 +1,19 @@
 import {
   motionEditSchema,
-  audioPatchSchema,
+  validateTimelinePatch,
   runAudioOperation,
   patchVideoTimeline,
   saveMotionDefinition,
-  timelinePatchSchema,
 } from '@opencut/core/video';
 import { withCommandCancellation } from './cancellation.js';
-import { commandUsage, type CommandOptions } from './commands.js';
+import {
+  patchDestination,
+  commandUsage,
+  type CommandOptions,
+} from './commands.js';
 import { formatJson } from './format-json.js';
 import { readJsonArgument, readParams } from './json-argument.js';
-import { UsageError } from './usage.js';
+import { InlineEditSyntaxError, EditError, UsageError } from './usage.js';
 import { loadVideo } from './video.js';
 
 export async function runTimelineEdit(
@@ -22,43 +25,56 @@ export async function runTimelineEdit(
   const graphic = command === 'timeline edit-graphic';
   if (graphic && (!edit?.trim() || !output?.trim()))
     throw new UsageError(`Usage: ${commandUsage(command)}`);
-  if (!edit || (!graphic && Boolean(output) === Boolean(dryRun)))
+  if (
+    !edit ||
+    (!graphic &&
+      patchDestination.filter((key) => Boolean(values[key])).length !== 1)
+  )
     throw new UsageError(commandUsage(command));
   await withCommandCancellation(async (signal) => {
-    const input =
-      !graphic && edit.trimStart().startsWith('{')
-        ? (JSON.parse(edit) as unknown)
-        : await readJsonArgument('edit', edit, signal);
-    if (!graphic) {
-      const audio = audioPatchSchema.safeParse(input);
-      if (audio.success) {
-        const { expectedRevisionId, stages } = audio.data.operations[0];
-        const result = await runAudioOperation('revise', {
-          definition: file,
-          params: await readParams(values.params, signal),
-          request: {
-            version: 1,
-            expectedRevisionId,
-            stages,
-            dryRun: Boolean(dryRun),
-          },
-          output,
-          signal,
-        });
-        if (result.status !== 'complete') process.exitCode = 1;
-        console.log(JSON.stringify(result));
-        return;
-      }
+    let input: unknown;
+    try {
+      input =
+        !graphic && edit.trimStart().startsWith('{')
+          ? (JSON.parse(edit) as unknown)
+          : await readJsonArgument('edit', edit, signal);
+    } catch (error) {
+      if (error instanceof SyntaxError)
+        throw new InlineEditSyntaxError(error.message);
+      if (error instanceof Error && error.cause instanceof SyntaxError)
+        throw new EditError(error.message, [
+          { code: 'invalid_json', path: [], message: error.message },
+        ]);
+      throw error;
     }
-    const parsed = graphic
-      ? motionEditSchema.safeParse(input)
-      : timelinePatchSchema.safeParse(input);
-    if (!parsed.success)
-      throw new UsageError(
-        parsed.error.issues
-          .map(({ path, message }) => `--edit ${path.join('.')}: ${message}`)
+    const parsed = validateEdit(input, graphic);
+    if (!parsed.ok)
+      throw new EditError(
+        parsed.issues
+          .map(
+            ({ path, message }) => '--edit ' + path.join('.') + ': ' + message,
+          )
           .join('\n'),
+        parsed.issues,
       );
+    if (parsed.kind === 'audio') {
+      const { expectedRevisionId, stages } = parsed.data.operations[0];
+      const result = await runAudioOperation('revise', {
+        definition: file,
+        params: await readParams(values.params, signal),
+        request: {
+          version: 1,
+          expectedRevisionId,
+          stages,
+          dryRun: Boolean(dryRun),
+        },
+        output,
+        signal,
+      });
+      if (result.status !== 'complete') process.exitCode = 1;
+      console.log(JSON.stringify(result));
+      return;
+    }
     const change = parsed.data;
     const load = async () =>
       loadVideo(file, {
@@ -88,4 +104,12 @@ export async function runTimelineEdit(
       console.log(formatJson({ ...result, dryRun: !!dryRun }));
     }
   });
+}
+
+function validateEdit(input: unknown, graphic: boolean) {
+  if (!graphic) return validateTimelinePatch(input);
+  const parsed = motionEditSchema.safeParse(input);
+  return parsed.success
+    ? { ok: true as const, kind: 'graphic' as const, data: parsed.data }
+    : { ok: false as const, issues: parsed.error.issues };
 }

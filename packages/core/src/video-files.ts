@@ -29,7 +29,7 @@ import {
   type VideoParameters,
 } from './video-definition.js';
 import type { CompilationOptions, CompiledVideo } from './video-compiler.js';
-import { inspectTimeline, previewFrameIndex } from './inspection.js';
+import { createTimelineInspector, previewFrameIndex } from './inspection.js';
 import type { PreviewPosition } from './video-preview.js';
 import { identifyVideoInput, videoInputIdentity } from './video-input.js';
 import type { VideoInput } from './video-input.js';
@@ -230,50 +230,61 @@ export async function inspectDeclaredTimeline(
   position: PreviewPosition,
   options: Pick<VideoCompileOptions, 'params' | 'signal'> = {},
 ) {
+  return (await inspectDeclaredPositions(file, [position], options))[0]!;
+}
+
+export async function inspectDeclaredPositions(
+  file: string,
+  positions: readonly PreviewPosition[],
+  options: Pick<VideoCompileOptions, 'params' | 'signal'> = {},
+) {
   const { path, value } = await readVideoInput(file, options);
   const definition = parseVideoDefinition(value);
   checkGraphicAudio(definition);
   const project = await compileDeclaredTimeline({ path, definition }, options);
-  const report = inspectTimeline(
-    project,
-    path,
-    previewFrameIndex(position, project.settings.frameRate),
-  );
   const clips = indexById(project.clips);
-  const annotate = (clip: (typeof report.activeClips)[number]) => {
-    const asset = clip.assetId ? definition.assets?.[clip.assetId] : undefined;
-    return {
-      ...clip,
-      declared: {
-        sourceTime: clip.sourceTime,
-        visual: clips.get(clip.id)?.visual ?? null,
-        ...(asset &&
-          asset.kind !== 'graphic' && {
-            sourcePath: resolve(dirname(path), asset.path),
-            ...(asset.recipe && { recipe: asset.recipe }),
-          }),
-      },
-      resolved: null,
+  const inspect = createTimelineInspector(project, path);
+  return positions.map((position) => {
+    const report = inspect(
+      previewFrameIndex(position, project.settings.frameRate),
+    );
+    const annotate = (clip: (typeof report.activeClips)[number]) => {
+      const asset = clip.assetId
+        ? definition.assets?.[clip.assetId]
+        : undefined;
+      return {
+        ...clip,
+        declared: {
+          sourceTime: clip.sourceTime,
+          visual: clips.get(clip.id)?.visual ?? null,
+          ...(asset &&
+            asset.kind !== 'graphic' && {
+              sourcePath: resolve(dirname(path), asset.path),
+              ...(asset.recipe && { recipe: asset.recipe }),
+            }),
+        },
+        resolved: null,
+      };
     };
-  };
-  return {
-    ...report,
-    mode: 'metadata-only',
-    evidence: {
-      timeline: 'declared',
-      media: 'unavailable',
-      graphics: 'unavailable',
-    },
-    declaredTimeline: {
-      tracks: project.tracks,
-      clips: project.clips,
-      transitions: project.transitions,
-    },
-    activeClips: report.activeClips.map(annotate),
-    visualClips: report.visualClips.map(annotate),
-    audioClips: report.audioClips.map(annotate),
-    mixingSources: report.mixingSources.map(annotate),
-  };
+    return {
+      ...report,
+      mode: 'metadata-only',
+      evidence: {
+        timeline: 'declared',
+        media: 'unavailable',
+        graphics: 'unavailable',
+      },
+      declaredTimeline: {
+        tracks: project.tracks,
+        clips: project.clips,
+        transitions: project.transitions,
+      },
+      activeClips: report.activeClips.map(annotate),
+      visualClips: report.visualClips.map(annotate),
+      audioClips: report.audioClips.map(annotate),
+      mixingSources: report.mixingSources.map(annotate),
+    };
+  });
 }
 
 export async function compileCachedVideo(

@@ -8,7 +8,7 @@ import {
   videoSourceDuration,
 } from './probe.js';
 import { MediaError, quietFfmpeg, runMediaTool } from './process.js';
-import { sourceIdentity } from './source-integrity.js';
+import { assertSourceIdentity, sourceIdentity } from './source-integrity.js';
 import { withOutputScratch } from './output-scratch.js';
 
 const width = 192,
@@ -56,6 +56,7 @@ export async function inspectMediaWindow(
   count: number,
   output: string | undefined,
   signal: AbortSignal,
+  expectedIdentity?: string,
 ) {
   const length = end - start;
   const tolerance = 1e-9;
@@ -70,7 +71,8 @@ export async function inspectMediaWindow(
   ))
     throw new MediaError('Choose a 0.1–30 second window and 1–12 samples.');
   const path = resolve(file);
-  const identity = sourceIdentity(path);
+  const identity = expectedIdentity ?? sourceIdentity(path);
+  if (expectedIdentity) assertSourceIdentity(path, identity, 'window sampling');
   const media = await probeMedia(path, signal, { localMediaOnly: true });
   const duration = videoSourceDuration(media) ?? audioSourceDuration(media);
   if (
@@ -194,6 +196,7 @@ export async function inspectMediaWindow(
           { signal },
         );
         signal.throwIfAborted();
+        assertSourceIdentity(path, identity, 'window publication');
         await link(staged, resolve(output));
       },
     );

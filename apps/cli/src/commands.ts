@@ -59,6 +59,7 @@ const optionTypes = {
   'fail-fast': { type: 'boolean' },
   ...stringOptions(['temp-bytes', 'scratch-budget-bytes', 'memory-bytes']),
   ...stringOptions([
+    'view',
     'timestamp',
     'frames',
     'timestamps',
@@ -109,6 +110,8 @@ const optionTypes = {
 
 const definition = '<definition.video.ts>';
 const params = '[--params <params.json>]';
+export const windowCount = 8;
+export const patchDestination = ['dry-run', 'output'] as const;
 const position = '(--frame <n> | --timestamp <time>)';
 
 const mixUsage =
@@ -199,7 +202,7 @@ const commands = {
     `${definition} --edit <edit.json> --output <new.video.ts> [--component <component.tsx>] ${params}`,
   ),
   'timeline inspect': command(
-    `${definition} ${position} [--metadata-only] [--recipe-cache <directory>] ${qualityOption} ${params}`,
+    `${definition} (--frame <n> | --timestamp <time> | --frames <n,n> | --timestamps <00:00:01.500,2>) [--view <sources|boundary|layers>] [--metadata-only] [--recipe-cache <directory>] ${qualityOption} ${params}`,
   ),
   render: command(
     `${definition} --output <new.mp4> [--scratch-budget-bytes <bytes>] [--picture-cache <directory> [--picture-version <save|id>] [--picture-workers <1..4>]] [--retry-source-change] [--revision-evidence] [--audio-from <approved.mp4> | --picture-from <baseline.mp4> [--render-report <report.json> | --render-report-dir <directory> ...] [--preflight | --fallback]] ${qualityOption} ${mixUsage} ${params}`,
@@ -274,7 +277,7 @@ const commands = {
     '<transcript.json> [--candidate <other.json> ...] [--start <time>] [--end <time>] [--gap <seconds>] [--words]',
   ),
   'media window': command(
-    '<media> --start <time> --end <time> [--count <1..12>] [--min-mean-rgb <0..255>] [--min-rms-dbfs=<-180..0>] [--compact] [--output <new.png>]',
+    '<media> --start <time> --end <time> [--count <1..12>] [--transcript <file.json> [--words]] [--min-mean-rgb <0..255>] [--min-rms-dbfs=<-180..0>] [--compact] [--output <new.png>]',
   ),
   'transcript export': command('<transcript.json> --output <new.srt|new.vtt>'),
   'skills install': command(''),
@@ -444,5 +447,59 @@ export function printHelp(positionals: string[], json: boolean | undefined) {
       `  Guides in references/: ${Object.keys(skillReferences).join(', ')}.`,
     ),
   ].join('\n');
-  console.log(json ? formatJson({ commands: selected, help }) : help);
+  if (!json) return console.log(help);
+  const details =
+    scope && isCommand(scope)
+      ? {
+          options: Object.fromEntries(
+            [...commands[scope].options].map((key) => {
+              const spec = optionTypes[key as keyof typeof optionTypes];
+              return [
+                key,
+                {
+                  type: spec.type,
+                  multiple: 'multiple' in spec && spec.multiple,
+                  ...(scope === 'media window' &&
+                    key === 'count' && { default: windowCount }),
+                },
+              ];
+            }),
+          ),
+          ...(scope === 'timeline patch' && {
+            required: ['edit'],
+            exactlyOne: patchDestination,
+            edit: [
+              {
+                schema: 'timelinePatchSchema',
+                exampleOperationRequired: ['operation', 'id'],
+                required: ['operations'],
+                example: {
+                  operations: [
+                    { operation: 'caption', id: 'caption1', text: 'Hello' },
+                  ],
+                },
+              },
+              {
+                schema: 'audioPatchSchema',
+                exampleOperationRequired: [
+                  'operation',
+                  'expectedRevisionId',
+                  'stages',
+                ],
+                required: ['operations'],
+                example: {
+                  operations: [
+                    {
+                      operation: 'audio-processing',
+                      expectedRevisionId: '0'.repeat(64),
+                      stages: [],
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+        }
+      : undefined;
+  console.log(formatJson({ commands: selected, help, details }));
 }

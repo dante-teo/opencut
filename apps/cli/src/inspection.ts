@@ -128,20 +128,120 @@ export async function runInspectionCommand(
       values[key],
       `--${key} requires a nonnegative safe integer project-frame index or count.`,
     );
-  if (values.timestamp !== undefined && values.frame !== undefined)
-    failUsage('Choose either --timestamp or --frame.');
-  let selectedFrame:
-    ReturnType<typeof Video.parseSubtitleTime> | number | undefined;
-  if (values.timestamp !== undefined) {
-    try {
-      selectedFrame = Video.parseSubtitleTime(values.timestamp);
-    } catch {
-      failUsage(
-        '--timestamp requires nonnegative timeline seconds (decimal, clock time or fraction).',
-      );
-    }
-  } else if (command === 'timeline inspect' || command === 'preview frame') {
-    selectedFrame = integer('frame');
+  const batch = values.frames !== undefined || values.timestamps !== undefined;
+  const requests = (values.frames ?? values.timestamps)?.split(',');
+  const view = values.view;
+  if (view !== undefined && !['layers', 'sources', 'boundary'].includes(view))
+    failUsage('Choose --view layers, sources or boundary.');
+  if (
+    [values.frame, values.timestamp, values.frames, values.timestamps].filter(
+      (v) => v !== undefined,
+    ).length > 1
+  )
+    failUsage(
+      'Choose either --timestamp or --frame, or one of --frames and --timestamps.',
+    );
+  const positions = (requests ?? [values.frame ?? values.timestamp]).map(
+    (raw) => {
+      if (values.timestamp !== undefined || values.timestamps !== undefined) {
+        try {
+          return Video.parseSubtitleTime(raw!);
+        } catch {
+          failUsage(
+            batch
+              ? '--timestamps uses commas between values and decimal points in clocks, e.g. 00:00:01.500,2.'
+              : '--timestamp' +
+                  ' requires nonnegative timeline seconds (decimal, clock time or fraction).',
+          );
+        }
+      }
+      return command === 'preview clip'
+        ? 0
+        : parseFrameIndex(batch ? 'frames' : 'frame', raw);
+    },
+  );
+  const selectedFrame = positions[0]!;
+  type Report = ReturnType<typeof Video.inspectTimeline>;
+  function present(
+    reports: ({ mode?: string; evidence?: unknown } & Pick<
+      Report,
+      | 'frame'
+      | 'time'
+      | 'boundary'
+      | 'mixingSources'
+      | 'visualClips'
+      | 'audioClips'
+      | 'gap'
+      | 'visualGap'
+    >)[],
+  ) {
+    const points = reports.map((report, index) => {
+      const {
+        frame,
+        time,
+        boundary,
+        gap,
+        visualGap,
+        mixingSources,
+        visualClips,
+        audioClips,
+      } = report;
+      const base = {
+        frame,
+        time,
+        boundary,
+        gap,
+        visualGap,
+        mode: report.mode ?? 'resolved',
+        evidence: report.evidence ?? {
+          timeline: 'resolved',
+          media: 'resolved',
+          graphics: 'unavailable',
+        },
+      };
+      const result =
+        view === 'boundary'
+          ? base
+          : view === 'layers'
+            ? { ...base, visualClips, audioClips }
+            : view === 'sources'
+              ? {
+                  ...base,
+                  sources: [...visualClips, ...mixingSources].map(
+                    (
+                      {
+                        id,
+                        assetId,
+                        sourceTime,
+                        trackId,
+                        transitionId,
+                        audioPresence,
+                      },
+                      i,
+                    ) => ({
+                      kind: i < visualClips.length ? 'picture' : 'audio',
+                      ...(i >= visualClips.length && { audioPresence }),
+                      trackId,
+                      transitionId,
+                      id,
+                      assetId,
+                      sourceTime,
+                    }),
+                  ),
+                }
+              : report;
+      return batch ? { requested: requests![index], ...result } : result;
+    });
+    console.log(
+      formatJson(
+        batch
+          ? {
+              unit: values.frames !== undefined ? 'projectFrame' : 'time',
+              points,
+            }
+          : points[0],
+      ),
+    );
   }
   const preview = command !== 'timeline inspect';
   if (
@@ -163,9 +263,9 @@ export async function runInspectionCommand(
     const params = await readParams(values.params, signal);
     if (command === 'timeline inspect' && values['metadata-only']) {
       const report = await withDefinitionConsole(() =>
-        Video.inspectDeclaredTimeline(file, selectedFrame!, { params, signal }),
+        Video.inspectDeclaredPositions(file, positions, { params, signal }),
       );
-      console.log(formatJson(report));
+      present(report);
       return;
     }
     const { audioMixEdit, musicSelection, ...mixControls } =
@@ -201,13 +301,21 @@ export async function runInspectionCommand(
     });
     const tools = Video.previewVideo(video);
     if (command === 'timeline inspect') {
-      const report = await tools.inspectFraming(
-        tools.inspectFrame(selectedFrame!),
-        signal,
-      );
-      const graphics = await Video.inspectGraphicFrames(video, report.frame);
-      console.log(
-        formatJson({
+      const reports = [];
+      const inspectFraming = tools.createFramingInspector();
+      for (const position of positions) {
+        const frame = tools.inspectFrame(position);
+        if (view === 'boundary' || view === 'sources') {
+          reports.push(frame);
+          continue;
+        }
+        const report = await inspectFraming(frame, signal);
+        if (view === 'layers') {
+          reports.push(report);
+          continue;
+        }
+        const graphics = await Video.inspectGraphicFrames(video, report.frame);
+        reports.push({
           ...report,
           mode: 'resolved',
           evidence: {
@@ -216,8 +324,9 @@ export async function runInspectionCommand(
             graphics: graphics.length ? 'resolved' : 'unavailable',
           },
           ...(graphics.length && { graphics }),
-        }),
-      );
+        });
+      }
+      present(reports);
       return;
     }
     const options = { signal, maxDimension: size, quality };

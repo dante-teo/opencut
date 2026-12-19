@@ -1,5 +1,18 @@
 export class UsageError extends Error {}
 
+export class InlineEditSyntaxError extends SyntaxError {
+  readonly issues = [{ code: 'invalid_json', path: [], message: this.message }];
+}
+
+export class EditError extends UsageError {
+  constructor(
+    message: string,
+    readonly issues: readonly unknown[],
+  ) {
+    super(message);
+  }
+}
+
 export function failUsage(message: string, options?: ErrorOptions): never {
   throw new UsageError(message, options);
 }
