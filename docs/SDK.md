@@ -613,126 +613,25 @@ JSON source to preserve relative asset paths. OpenCut reserves
 
 ## Place a reusable sequence
 
-Give each track and clip an explicit local ID. Use a unique scope per
-placement and the host canvas frame rate. This example uses only text.
-
-```ts
-import { defineVideo, placeSequence, type VideoSequence } from '@opencut/sdk';
-
-const canvas = { width: 1280, height: 720, frameRate: 24, durationFrames: 120 };
-const card: VideoSequence = {
-  tracks: [
-    {
-      id: 'titles',
-      type: 'text',
-      clips: [{ id: 'line', at: 0, duration: 48, text: { content: 'Hello' } }],
-    },
-  ],
-  markers: [{ id: 'read', name: 'Title visible', frame: 8 }],
-};
-const intro = placeSequence(card, {
-  scope: 'intro',
-  at: 0,
-  frameRate: canvas.frameRate,
-});
-const outro = placeSequence(card, {
-  scope: 'outro',
-  at: 72,
-  frameRate: canvas.frameRate,
-});
-export default defineVideo({
-  canvas,
-  tracks: [...intro.tracks, ...outro.tracks],
-  markers: [...intro.markers, ...outro.markers],
-});
-```
-
-Each call returns independent arrays of tracks, transitions, visual groups,
-markers and cues. Merge the arrays you use in host layer and time order.
-Place cues in `subtitles.cues` with a host style. Declare assets, fonts,
-layout assertions, mix and canvas on the host. To target the second title
-use `videoId('outro', 'line')`. A placed result can itself be placed again.
-
-The offset is a nonnegative integer frame. Rational clip positions and cue
-times shift by the exact time of that frame. At the default speed and frame
-rate, source ranges, durations, local animation, word timing and asset
-names stay unchanged. Transitions and mattes must reference local content.
-The compiler checks the final host
-definition, including collisions, track order, limits and transition handles.
-There is no automatic trimming, resampling or separate render pass.
+The [placed cards definition](../examples/video/placed-cards.video.ts) uses one
+title and logo twice. Each placement has its own scope. To address the second
+title, use `videoId('outro', 'title')`.
 
 ### Local clocks and sequence audio
 
-```ts
-const fast = placeSequence(card, {
-  scope: 'fast',
-  at: 72,
-  frameRate: 30,
-  localFrameRate: 24,
-  speed: { numerator: 2, denominator: 1 },
-  volume: 0.5,
-});
-```
-
-Here 48 local frames take one second on the 30 fps host. The marker at
-local frame 8 lands at host frame 77. The offset always uses host frames.
-The local rate defaults to the host rate. Numeric source trims are converted
-to exact seconds using the local rate. Speed multiplies timed clip speeds and
-scales the timeline, still durations, fades, gain and visual key times,
-transitions, cues and individual words. The compiler still enforces asset
-and project limits. Each placement rate and resulting clip rate must be
-between 1/4 and 4. Frame-only fields must map exactly to the host grid.
-React prop spans and Anime.js placements require normal speed.
-
-Use `volume` from 0 to 1 and `muted: true` to control an instance's audible
-tracks together. Nested gains multiply and a muted parent silences its
-children. This compiles into existing track controls. Use an [audio bus](AUDIO_MIX.md#shared-track-effects)
-to process the sum of tracks within one placement.
+Supply the host frame rate and the sequence’s local rate. The example plays 24 fps
+material at double speed on a 30 fps host. A TypeScript wrapper can forward
+`undefined` for `speed` or `volume` to preserve the authored speed or gain.
+`volume: 0` and `muted: true` both silence the instance. Use an [audio bus](AUDIO_MIX.md#shared-track-effects)
+to process the sum of its tracks.
 
 ### Retiming stills on a video track
 
-For a title or still, prefer `duration` when you only need a display length.
-If you use `sourceIn` and `sourceOut`, placement preserves the in point and
-scales the span between them. Text and dedicated image tracks are recognized
-directly. A video track can mix footage, images and static SVGs. Pass the
-host `assets` map to each retimed placement so the helper can identify
-stills with source ranges. Without the map it treats those asset IDs as
-timed media, and the compiler rejects playback speed on a still.
-
-Save this definition next to `still.png`. The range from frame 12 up to
-frame 60 spans two seconds at 24 fps. At 2× it occupies exactly 30 frames
-on the 30 fps host. The title and image meet at host frame 30.
-
-```ts
-import { defineVideo, placeSequence, type VideoSequence } from '@opencut/sdk';
-
-const assets = { photo: { kind: 'image' as const, path: 'still.png' } };
-const card: VideoSequence = {
-  tracks: [
-    {
-      id: 'cards',
-      type: 'video',
-      clips: [
-        { id: 'title', at: 0, duration: 48, text: { content: 'Day one' } },
-        { id: 'still', at: 48, asset: 'photo', sourceIn: 12, sourceOut: 60 },
-      ],
-    },
-  ],
-};
-const placed = placeSequence(card, {
-  scope: 'intro',
-  assets,
-  at: 0,
-  localFrameRate: 24,
-  frameRate: 30,
-  speed: { numerator: 2, denominator: 1 },
-});
-export default defineVideo({
-  canvas: { width: 640, height: 360, frameRate: 30, durationFrames: 60 },
-  assets,
-  tracks: placed.tracks,
-});
-```
+Pass the host assets so placement can distinguish a still’s display span from
+a footage trim. The logo’s source range, `[12, 60)`, gives it 48 local frames
+of display time. At double speed that lasts one second. In the intro the logo
+follows the title and occupies host frames 30 through 59. Inspect the join with
+`opencut timeline inspect examples/video/placed-cards.video.ts --metadata-only --frame 30 --json`.
 
 ## Source time maps and ramps
 

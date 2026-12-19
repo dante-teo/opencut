@@ -1,0 +1,28 @@
+{
+  "baseline": "bb3da01a98b56369c1558e2c65d10269882964af",
+  "task": "Implement examples/video/insert.ts. Export insert(sequence, assets, { scope, at, hostRate, localRate, speed, volume }) using public SDK types and APIs. A producer reuses a locally timed mixed footage/still sequence in several cuts. Return ordinary placed tracks, markers, transitions, visualGroups and subtitle cues, ready for merging into the host. at is an integer host frame. Rates can be integer or rational. speed is rational. volume scales the instance. Keep shared asset IDs, qualify local IDs and preserve exact media trims, cue/word timing, marker grid and still display spans under retiming. Preserve inputs across repeated and nested use. Only change the requested file. No media, dependency installation or network is needed.",
+  "sampling": "Nine fresh independent worker contexts, three per arm, shuffled order, disjoint parentless snapshots with identical non-guidance blobs. Same worker model, task and tools. Source lookup allowed, including examples and tests. Only use the assigned checkout. No prior conversations, external lookup or git history.",
+  "conditions": {
+    "A": "Full baseline tracked Markdown and local pinned skill Markdown, including original root instructions.",
+    "B": "Minimal root plus OpenCut product direction, full shipped video-editor skill and its eleven bundled references. No other markdown.",
+    "C": "Minimal root consent instructions only. No other Markdown or skills."
+  },
+  "minimalRoot": "Ask before installing optional media tools or modifying user media. Use synthetic fixture inputs.",
+  "domainRootAddition": "Keep editing, rendering and verification available through the CLI and .video.ts definitions. Live Preview is for read-only review.",
+  "automaticPoints": [
+    "Strict TypeScript public API consumer builds for integer and rational frame rates.",
+    "Mixed timed footage retains media in/out and has the requested speed.",
+    "Image and static SVG on video tracks retain source in, scale display span, and have no playback speed.",
+    "Marker offset on a rational host clock is exact and an off-grid marker is rejected.",
+    "Transitions and group/matte references point to qualified placed items.",
+    "Cue times shift and scale; word times remain relative and scale.",
+    "Instance audio gain and nested gains multiply while asset IDs remain shared.",
+    "Repeated placement has independent outputs and does not mutate its input."
+  ],
+  "judgePoints": [
+    "One point for using the existing public placement abstraction without reproducing timing or ID logic.",
+    "One point for a readable typed caller contract without any, unsafe assertions, private imports or task-specific branches."
+  ],
+  "blind": "Assign random opaque IDs. Judge sees only task, rubric, anonymous added-file diffs without index/commit/branch/notes and built JS/declarations. Grade before decoding. Keep automated probes separate. Audit explicit tool reads, searches returning snippets, injected root and advertised skill metadata separately. Invalidate a run on cross-arm text/history exposure. Infrastructure failures get no score; no rerolls of task failures.",
+  "decision": "Start at C. Compare B then A against the currently selected smaller arm. Retain an increment of repository-agent context only if its median total is at least 2/10 higher AND its median automated score is higher. Three valid runs per condition required. If incomplete, make no score-dependent deletions. Remove failed increments from the default agent context. Remove duplicated contract text when executable coverage exists. Keep any minimal public reading/install interface required by shipping CLI and measured historical evidence outside default context. A one-task result cannot identify an individual file effect or establish value for other work."
+}

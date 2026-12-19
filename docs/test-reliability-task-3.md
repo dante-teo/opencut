@@ -2,11 +2,9 @@
 
 ## Inventory and decisions
 
-Compared `git ls-tree -r --name-only 85541e8` with tracked paths and new tests. No test file removed or moved. The 56 source files became 59: [task 1](TASK-1-TEST-LIFECYCLES.md) added 12 lifecycle cases, [task 2](test-reliability-task-2.md) added four scrub cases, and this task added nine runner cases. The prerequisite records describe marker and closure races, delayed callbacks, partial fixture publication, cleanup and the retained behavioral assertions. Task 2 also added two independent Python fixture tests outside Vitest and exercised the Rust watcher gate.
-
-The ten built e2e files remain separate. All 37 integration native files remain in standalone media: 27 daily remainder plus ten serial conformance, with fixture validation and packaged browser specs separate. The runner tests evaluate both discovery modes and compare the sorted daily concatenation (including duplicates) against the standalone glob. A substituted child verifies arguments, success, nonzero exit, signal and spawn error. Release workflow order and triggers are unchanged. Conformance already creates private fixture, example, cache, temp and report paths, cleans scratch in finally and fails on execution issues, empty results, failures or todos.
-
-CPU-derived unconstrained file counts can multiply source transformations, child processes and codec memory. Keep one worker on one- and two-CPU hosts, otherwise reserve one CPU as both pinned runners do. Limit source workers to six and built and native file fan-out to two; keep measured conformance serial. No change to intra-test concurrency or production behavior. Local review covered timers, environment mutation and fixture ownership: frame, model and render tests have per-test directories and teardown, live disk uses explicit timestamps and finally cleanup, and process and transform tests control timers. The two adversarial subtitle inputs checked regex work with a wall clock that included time off CPU. Keep the same 1.5-second budget as thread CPU time for synchronous parsing, with unchanged input sizes and result/error assertions. This still depends on CPU speed for extreme cases; it is not a latency benchmark. Browser cadence, native recipe and resource contracts remain separate.
+[Runner checks](../tests/integration/runner.test.ts) exercise test discovery,
+daily partitions, CPU limits and child exit status. Earlier local measurements
+are in [task 1](TASK-1-TEST-LIFECYCLES.md) and [task 2](test-reliability-task-2.md).
 
 ## Local evidence
 

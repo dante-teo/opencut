@@ -1,3 +1,5 @@
+import { placeSequence } from '@opencut/sdk';
+import { placeSequence as sourcePlacement } from '../../packages/core/src/video-sequence.js';
 import { spawnSync } from 'node:child_process';
 import { fileWorkers } from '../../scripts/test-workers.js';
 import {
@@ -13,6 +15,11 @@ import { expect, it } from 'vitest';
 import config from '../../vitest.config.js';
 import { conformanceFiles } from '../../scripts/conformance-files.js';
 import { runMedia } from '../../scripts/test-media-remainder.js';
+
+it('loads the workspace SDK from source with no external tools on PATH', () => {
+  expect(placeSequence).toBe(sourcePlacement);
+  expect(process.env.PATH).toBe('');
+});
 
 it('selects each source test in exactly its intended mode', async () => {
   const files = globSync(['packages/**/*.test.ts', 'tests/**/*.test.ts'], {

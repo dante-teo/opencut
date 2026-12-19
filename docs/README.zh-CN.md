@@ -41,8 +41,8 @@ OpenCut 先用 Three.js 渲染机械模型和动画，再叠加蒸汽、火花�
 ```text
 请参考 https://github.com/dante-teo/opencut 帮我装好 OpenCut。
 按适合我电脑的安装指南操作，并确认 OpenCut 可以正常使用。
-为我的第一个视频项目建一个文件夹，在里面运行 `opencut skills install`，
-然后阅读并使用安装好的 `video-editor` 技能。
+为我的第一个视频项目建一个文件夹，运行 `opencut skills show`，
+阅读并使用内置的 `video-editor` 技能。
 打开片头示例的实时预览给我看，或者导出一个我能打开的 MP4 示例。
 请用简单的话告诉我项目文件夹在哪里。
 ```
@@ -151,7 +151,7 @@ pnpm build
 pnpm cli --help
 ```
 
-[源码快速上手](README.md) · [持续集成与发布检查](INSTALL.md#ci-and-release-checks) · [媒体预处理](VIDEO_DEFINITIONS.md#media-preprocessing-recipes) · [转换旧版 JSON 项目](CLI.md#convert-a-legacy-definition)
+[源码快速上手](README.md) · [持续集成与发布检查](INSTALL.md#ci-and-release-checks) · [助手指引精简实验与复现方法](../audits/agent-context/RESULTS.md) · [媒体预处理](VIDEO_DEFINITIONS.md#media-preprocessing-recipes) · [转换旧版 JSON 项目](CLI.md#convert-a-legacy-definition)
 
 ## 支持 OpenCut
 

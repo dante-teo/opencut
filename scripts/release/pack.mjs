@@ -1,3 +1,4 @@
+import skillReferences from '../../apps/cli/src/skill-references.json' with { type: 'json' };
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -99,23 +100,12 @@ async function createCliArchive() {
   );
   mkdirSync(join(path, 'docs'));
   for (const name of [
-    'README',
-    'INSTALL',
-    'EXPORT',
-    'CLI',
-    'SDK',
-    'NAMED_TIMING',
-    'AUDIO_MIX',
-    'EDITING',
-    'REVIEW',
-    'BEAUTY',
-    'MOTION',
-    'RECIPES',
-    'GRAPHICS',
-    'VIDEO_DEFINITIONS',
+    ...Object.values(skillReferences),
+    'INSTALL.md',
+    'EXPORT.md',
+    'NAMED_TIMING.md',
   ]) {
-    const file = 'docs/' + name + '.md';
-    copyFileSync(join(root, file), join(path, file));
+    copyFileSync(join(root, 'docs', name), join(path, 'docs', name));
   }
   for (const directory of [
     'examples/video',

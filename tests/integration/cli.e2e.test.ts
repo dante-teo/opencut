@@ -250,6 +250,7 @@ describe('bundled agent skill', () => {
   });
 
   it.each([
+    ['audio', 'AUDIO_MIX'],
     ['cli', 'CLI'],
     ['sdk', 'SDK'],
     ['workflow', 'README'],

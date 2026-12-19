@@ -25,6 +25,7 @@ export default defineConfig(({ mode }) => {
     },
     test: {
       environment: 'node',
+      setupFiles: ['./scripts/test-retries.ts'],
       // Built workflows also spawn CLI and codec processes.
       maxWorkers: fileWorkers(e2e ? 'built' : 'source'),
       // Local tests must work without installed media tools.

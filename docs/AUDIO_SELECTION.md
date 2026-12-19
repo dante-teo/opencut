@@ -14,31 +14,7 @@ Hard constraints use inclusive `lte`, `gte` or `eq` bounds and matching absolute
 
 ## Priority metrics
 
-| Metric                                                                 | Unit  | Favorable direction | Normalization span |
-| ---------------------------------------------------------------------- | ----- | ------------------- | -----------------: |
-| clippedSamples, flatSamples                                            | count | Lower               |                100 |
-| spectralLoss, worstActiveLoss                                          | dB    | Lower               |                  3 |
-| transientLoss                                                          | dB    | Closer to zero      |                  3 |
-| lostActiveFraction                                                     | ratio | Lower               |                0.1 |
-| waveformResidual, distortionResidual, worstActiveResidual, maximumJump | ratio | Lower               |                0.2 |
-| quietResidual                                                          | dBFS  | Lower               |                  6 |
-| integratedLufs                                                         | LUFS  | Closer to reference |                  6 |
-| loudnessRangeLu                                                        | LU    | Closer to reference |                  4 |
-| crestFactorDb                                                          | dB    | Closer to reference |                  4 |
-
-These spans are scoring scales. They do not establish audibility or perceptual quality. A reference level match alone cannot demonstrate vocal preservation or artifact safety.
-
-## Decision rules
-
-Choose at least one unique metric with a positive finite weight. Weights are normalized to sum to one in metric-name order. For lower-is-better metrics, subtract the candidate reading from the baseline reading. For target metrics, subtract candidate absolute target error from baseline absolute target error.
-
-Shrink each signed difference toward zero by its uncertainty, divide by its normalization span and clamp to the interval from −1 to 1. Multiply by normalized weight and sum the contributions. The unchanged baseline scores zero. Negative raw differences appear in `tradeoffs`, including changes within uncertainty.
-
-The propagated score uncertainty is the weighted sum of each difference uncertainty divided by its span, capped at one per criterion. The minimum meaningful improvement defaults to 0.05 and accepts values from 0 to 1. A challenger must strictly exceed both the minimum and its propagated uncertainty to displace an eligible baseline.
-
-Sort by descending score, then ascending candidate ID. Form each tie group against its highest-scoring remaining member using the sum of both score uncertainties. Within a group prefer the eligible baseline, then fewer changed stages, then ascending candidate ID using JavaScript string ordering. If the winning challenger lacks meaningful improvement, retain the eligible baseline. If no eligible revision remains, abstain.
-
-Selection uses bounded in-memory ranking with at most 17 rows and 64 constraints. Comparison rendering, hashing and evidence verification have separate costs. The selection identity incorporates the comparison identity, effective bounds, ordered priorities, threshold, ranking and chosen revision.
+The [ranking implementation](../packages/core/src/audio-ranking.ts) defines each metric’s unit, direction, normalization span and treatment of uncertainty. The spans scale the score. Audibility and vocal preservation require listening evidence.
 
 ## CLI and SDK replay
 

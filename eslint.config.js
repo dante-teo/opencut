@@ -49,6 +49,42 @@ export default tseslint.config(
     },
   },
   {
+    files: ['apps/preview-web/src/**/*.ts'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: [
+                'node:*',
+                'fs',
+                'fs/**',
+                'child_process',
+                '@opencut/*',
+                '**/packages/**',
+                '**/cli/src/**',
+              ],
+              allowTypeImports: true,
+              message: 'Use the preview service for playback and review data.',
+            },
+          ],
+        },
+      ],
+      'no-restricted-properties': [
+        'error',
+        ...[
+          'showOpenFilePicker',
+          'showSaveFilePicker',
+          'showDirectoryPicker',
+        ].map((property) => ({
+          property,
+          message: 'Project files are owned by the CLI.',
+        })),
+      ],
+    },
+  },
+  {
     files: [
       'apps/preview-web/src/protocol.ts',
       'packages/core/src/render-storage.ts',

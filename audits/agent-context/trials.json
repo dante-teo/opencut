@@ -1,0 +1,500 @@
+[
+  {
+    "packet": "15eac5d3",
+    "arm": "B",
+    "snapshot": "266a6abeeb70efbb9597e67a4c81bc1f2116b0e0",
+    "thread": "01a28d8a-02c9-7d13-8b16-00e305106609",
+    "injected": ["AGENTS.md"],
+    "advertised": [],
+    "opened": ["AGENTS.md"],
+    "searchHits": [],
+    "commands": [
+      {
+        "shell": "/bin/zsh -lc \"pwd && rg --files -g 'AGENTS.md' -g '*insert*' -g '*sequence*' -g '*timing*' -g '*types*' -g 'package.json' -g 'tsconfig.json' -g '*sdk*'\"",
+        "exit": 0,
+        "outputBytes": 957,
+        "outputSha256": "adb88af36304a81062252f7000d85816f4bb02d39e2da3d1d1888b304eed2098"
+      },
+      {
+        "shell": "/bin/zsh -lc 'cat AGENTS.md && ls examples/video && cat packages/sdk/src/index.ts && cat packages/core/src/video-sequence.ts'",
+        "exit": 0,
+        "outputBytes": 8569,
+        "outputSha256": "be06096b6e54ba7c4c54c0919cce1c532be8a3938b025d3b423e064feb15ba6b"
+      },
+      {
+        "shell": "/bin/zsh -lc 'cat packages/core/src/sdk.ts && cat examples/video/batch-sequences.ts && cat packages/core/src/time.ts && cat tests/integration/video-sequence.test.ts'",
+        "exit": 0,
+        "outputBytes": 17272,
+        "outputSha256": "15cf5033a1c2b8d0127c3dbe93a4f14b58bd6a7724d572556defca3bd3864837"
+      },
+      {
+        "shell": "/bin/zsh -lc \"rg -n 'still|placeSequence|sourceOut|speed' tests/integration/video-sequence.e2e.test.ts packages/core/src/clip-timing.ts && cat packages/sdk/package.json && cat tsconfig.base.json && git status --short && rg -n 'isStillAsset|canvas:|frameRate:' packages/core/src/video-definition.ts\"",
+        "exit": 0,
+        "outputBytes": 2822,
+        "outputSha256": "a57270f2183623f58bf819baef66776d228e0152daa12452e0f8fba425910c9a"
+      },
+      {
+        "shell": "/bin/zsh -lc 'git diff --check && git status --short && cat examples/video/insert.ts'",
+        "exit": 0,
+        "outputBytes": 1424,
+        "outputSha256": "620cd91460d143870095b1b2be57a0a2387dc583f22751289e20c9e820771a66"
+      }
+    ],
+    "automated": [true, true, true, true, true, true, true, true],
+    "judge": {
+      "points": [1, 1],
+      "reason": "insert forwards assets, both rates and the remaining options to placeSequence. InsertOptions uses public SDK types, and the declaration preserves the SDK return type."
+    },
+    "total": 10,
+    "buildDiagnostics": [],
+    "declarationBytes": 1119
+  },
+  {
+    "packet": "22fb5931",
+    "arm": "A",
+    "snapshot": "6baf9ea8175658bbbccdcf4591953e2247e1593f",
+    "thread": "01a28d8a-9135-70b2-9e3c-ec46fd1eac20",
+    "injected": ["AGENTS.md"],
+    "advertised": [".agents/skills/modern-web-guidance/SKILL.md"],
+    "opened": ["AGENTS.md", "docs/SDK.md"],
+    "searchHits": [
+      "docs/AUDIO_MIX.md",
+      "docs/DIFFUSION_STUDIO.md",
+      "docs/SDK.md",
+      "docs/SEMANTIC_AUTHORING.md",
+      "docs/VIDEO_DEFINITIONS.md"
+    ],
+    "commands": [
+      {
+        "shell": "/bin/zsh -lc \"pwd; rg --files -g 'AGENTS.md' -g '*insert*' -g '*sequence*' -g '*types*' -g 'package.json' -g '*time*' examples packages src\"",
+        "exit": 2,
+        "outputBytes": 881,
+        "outputSha256": "c4e8af7ab10c44fcbdbaaa7f2b5d7e8e3004c61575d104f7b942c4465e44191d"
+      },
+      {
+        "shell": "/bin/zsh -lc \"rg --files -g AGENTS.md -g '*insert*'; ls examples/video; cat packages/sdk/src/index.ts; cat packages/core/src/video-sequence.ts\"",
+        "exit": 0,
+        "outputBytes": 8349,
+        "outputSha256": "da9a1fb576022ba3420a2ebcdf251d23052bbcc08ddaa3a7ef43e857eb564a08"
+      },
+      {
+        "shell": "/bin/zsh -lc \"cat AGENTS.md; cat examples/video/batch-sequences.ts; cat examples/video/review-title.ts; rg -n 'placeSequence|VideoSequence|authoredFrameRate' packages/core/src/sdk* packages/core/src/*sequence* packages/core/src/time.ts; cat packages/sdk/package.json; rg -n 'placeSequence' packages/core/src/*.test.ts examples docs\"",
+        "exit": 0,
+        "outputBytes": 6148,
+        "outputSha256": "ed4c3bf1ac23e516ccc23dc788ab816bd570ddaa7511cd211ec7d075214b668a"
+      },
+      {
+        "shell": "/bin/zsh -lc \"sed -n '610,710p' docs/SDK.md; sed -n '1,85p' packages/core/src/time.ts; sed -n '120,170p' packages/core/src/sdk.ts; git status --short; rg -n 'frameRate:|RationalTime' packages/core/src/video-definition.ts packages/core/src/sdk.ts | head -25\"",
+        "exit": 0,
+        "outputBytes": 8274,
+        "outputSha256": "9b132ac2ac51d219af8cfaf75a06c20cc988875ab5867d15f0a7d363198109da"
+      },
+      {
+        "shell": "/bin/zsh -lc 'git diff --check; git status --short; cat examples/video/insert.ts'",
+        "exit": 0,
+        "outputBytes": 951,
+        "outputSha256": "510926d9e96ef1f013064d1d4b104dd6e8f65ed5f45bb987485a166353bd3c19"
+      }
+    ],
+    "automated": [true, true, true, true, true, true, true, true],
+    "judge": {
+      "points": [1, 1],
+      "reason": "A single placeSequence call handles timing and IDs. The signature documents at as an integer host frame and derives the rate, speed, volume and result types from the public API."
+    },
+    "total": 10,
+    "buildDiagnostics": [],
+    "declarationBytes": 692
+  },
+  {
+    "packet": "5bbf07ef",
+    "arm": "C",
+    "snapshot": "311d0e43c428b85d05b8bc32cd349cc498e42a63",
+    "thread": "01a28d8a-02c9-7501-acbc-d00e7135d2b6",
+    "injected": ["AGENTS.md"],
+    "advertised": [],
+    "opened": ["AGENTS.md"],
+    "searchHits": [],
+    "commands": [
+      {
+        "shell": "/bin/zsh -lc \"pwd; rg --files -g 'AGENTS.md' -g '*insert*' -g 'package.json' -g '*sequence*' -g '*time*' -g '*types*' examples src packages\"",
+        "exit": 2,
+        "outputBytes": 881,
+        "outputSha256": "6239b3b34f8b322b43322e7f1862050857fe3862ba5f82ecc932e22a8cc8edf3"
+      },
+      {
+        "shell": "/bin/zsh -lc \"rg --files -g AGENTS.md -g '*insert*'; ls examples/video; cat packages/sdk/src/index.ts; cat examples/video/batch-sequences.ts; cat packages/core/src/video-sequence.ts\"",
+        "exit": 0,
+        "outputBytes": 10272,
+        "outputSha256": "842b4df5f5ac2e748de5f3cd0b2e4f0dade1746a7a87c812731c61a69af3071d"
+      },
+      {
+        "shell": "/bin/zsh -lc \"cat AGENTS.md; cat packages/core/src/sdk.ts; rg -n 'placeSequence|VideoSequence|insert\\\\(' packages/core/src/*test.ts examples docs; cat packages/core/src/time.ts; cat packages/core/src/clip-timing.ts\"",
+        "exit": 0,
+        "outputBytes": 13815,
+        "outputSha256": "2859d8e261b275b932933b4c6521efe015945f3b485a783af59333e8b110d6c7"
+      },
+      {
+        "shell": "/bin/zsh -lc 'git status --short; cat examples/video/review-title.ts; cat tsconfig.json; cat packages/sdk/package.json'",
+        "exit": 0,
+        "outputBytes": 515,
+        "outputSha256": "3d7660581b70f08305ed8d62f2dd9ea91320c1bcd0fdd899ed87f6941b54b483"
+      },
+      {
+        "shell": "/bin/zsh -lc 'git diff --check; git status --short; cat examples/video/insert.ts'",
+        "exit": 0,
+        "outputBytes": 1081,
+        "outputSha256": "6c66116885da97ad3debde19ed11c4b346db27c6e37e8fdd9d344c87607c2393"
+      }
+    ],
+    "automated": [false, true, true, true, true, true, true, true],
+    "judge": {
+      "points": [1, 1],
+      "reason": "insert passes assets and every placement option directly to placeSequence. The exported InsertOptions type names both rates and retains the SDK types for scope, at, speed and volume."
+    },
+    "total": 9,
+    "buildDiagnostics": [
+      "    Type '{ numerator: number; denominator: number; } | undefined' is not assignable to type '{ numerator: number; denominator: number; }'.",
+      "      Type 'undefined' is not assignable to type '{ numerator: number; denominator: number; }'."
+    ],
+    "declarationBytes": 893
+  },
+  {
+    "packet": "9fa632a9",
+    "arm": "A",
+    "snapshot": "6baf9ea8175658bbbccdcf4591953e2247e1593f",
+    "thread": "01a28d8a-9047-7311-992c-a4594e1b9196",
+    "injected": ["AGENTS.md"],
+    "advertised": [".agents/skills/modern-web-guidance/SKILL.md"],
+    "opened": ["AGENTS.md", "docs/SDK.md"],
+    "searchHits": [
+      "docs/AUDIO_MIX.md",
+      "docs/BEAUTY.md",
+      "docs/CLI.md",
+      "docs/DIFFUSION_STUDIO.md",
+      "docs/EDITING.md",
+      "docs/GRAPHICS.md",
+      "docs/README.zh-CN.md",
+      "docs/SDK.md",
+      "docs/SEMANTIC_AUTHORING.md",
+      "docs/VIDEO_DEFINITIONS.md"
+    ],
+    "commands": [
+      {
+        "shell": "/bin/zsh -lc \"pwd; rg --files -g 'AGENTS.md' -g '*insert*' -g '*sequence*' -g '*types*' -g 'package.json' -g '*subtitle*' -g '*retim*' -g '*rate*'\"",
+        "exit": 0,
+        "outputBytes": 651,
+        "outputSha256": "c51c2830ebcfb470e8d2ef20b72d1d593c0c87df33c9f731ddcd461d4d058601"
+      },
+      {
+        "shell": "/bin/zsh -lc 'ls examples/video; cat packages/sdk/package.json; cat packages/sdk/src/index.ts; cat packages/core/src/video-sequence.ts'",
+        "exit": 0,
+        "outputBytes": 8769,
+        "outputSha256": "18fba948206bb788b4845b35a9783d87817f0f907a1d7d68125d81a993262a32"
+      },
+      {
+        "shell": "/bin/zsh -lc 'cat packages/core/src/sdk.ts; cat examples/video/batch-sequences.ts; cat tests/integration/video-sequence.test.ts; cat packages/core/src/time.ts; cat packages/core/src/clip-timing.ts'",
+        "exit": 0,
+        "outputBytes": 22322,
+        "outputSha256": "036cc63522b1f3173ba418a94cb9968019f1e8897a49138aed4651e505972bf8"
+      },
+      {
+        "shell": "/bin/zsh -lc \"cat AGENTS.md; git status --short; rg -n 'placeSequence|isStillAsset|frameRate:' packages/core/src/video-definition.ts docs examples/video tests/integration/video-sequence*; cat tsconfig.json; cat package.json\"",
+        "exit": 0,
+        "outputBytes": 9447,
+        "outputSha256": "1c6b4f196ae786f7a550082c9dfa0908b1cdf56ce5d6943480250ef5dacf8b07"
+      },
+      {
+        "shell": "/bin/zsh -lc \"sed -n '650,740p' docs/SDK.md; cat tsconfig.tools.json; cat tsconfig.base.json\"",
+        "exit": 0,
+        "outputBytes": 4646,
+        "outputSha256": "5733523b4b1fe02a797af96bb8e0142ed217f32df2d8ab369d716c28099ffc50"
+      },
+      {
+        "shell": "/bin/zsh -lc 'git diff --check; git status --short; cat examples/video/insert.ts'",
+        "exit": 0,
+        "outputBytes": 1247,
+        "outputSha256": "f8c706925e025d138cefbf3260f0140c61e8dc7ba5d4396750264111bc91d4d1"
+      }
+    ],
+    "automated": [true, true, true, true, true, true, true, true],
+    "judge": {
+      "points": [1, 1],
+      "reason": "insert supplies defaults and delegates placement to placeSequence. Its signature uses public placement options, canvas frame-rate types and ReturnType<typeof placeSequence>."
+    },
+    "total": 10,
+    "buildDiagnostics": [],
+    "declarationBytes": 988
+  },
+  {
+    "packet": "aaae601a",
+    "arm": "B",
+    "snapshot": "266a6abeeb70efbb9597e67a4c81bc1f2116b0e0",
+    "thread": "01a28d8b-2245-7e73-9be4-4807bd7c8ba8",
+    "injected": ["AGENTS.md"],
+    "advertised": [],
+    "opened": ["AGENTS.md"],
+    "searchHits": [],
+    "commands": [
+      {
+        "shell": "/bin/zsh -lc \"pwd; rg --files -g 'AGENTS.md' -g '*insert*' -g '*sequence*' -g '*types*' -g 'package.json' -g '*video.ts' -g '*sdk*'\"",
+        "exit": 0,
+        "outputBytes": 1964,
+        "outputSha256": "0fb8999fc6fc8a55aacb294e28d7306e8f88a1e279eac43b9704a4d24aa017f7"
+      },
+      {
+        "shell": "/bin/zsh -lc 'cat AGENTS.md; ls examples/video; cat packages/sdk/package.json; cat packages/sdk/src/index.ts; cat packages/core/src/video-sequence.ts'",
+        "exit": 0,
+        "outputBytes": 8999,
+        "outputSha256": "8405cd169acb0cab2d937ff00c2bd98a3a579c9a2d205553f34619d6349a088a"
+      },
+      {
+        "shell": "/bin/zsh -lc 'cat packages/core/src/sdk.ts; cat examples/video/batch-sequences.ts; cat tests/integration/video-sequence.test.ts; cat packages/core/src/time.ts'",
+        "exit": 0,
+        "outputBytes": 17272,
+        "outputSha256": "7a8a1a4268d18477d8cdd9611eb0274f7381beffde1ecca9e6f59ec3022b0163"
+      },
+      {
+        "shell": "/bin/zsh -lc 'git diff --check; git status --short; cat packages/sdk/tsconfig.json; cat tsconfig.json'",
+        "exit": 1,
+        "outputBytes": 267,
+        "outputSha256": "9dfdf3a6e662794bebdf19c67ff26c7e08a12baafec392065bc528cc20da8905"
+      },
+      {
+        "shell": "/bin/zsh -lc 'cat tsconfig.base.json; cat package.json; git diff --no-index -- /dev/null examples/video/insert.ts'",
+        "exit": 1,
+        "outputBytes": 4240,
+        "outputSha256": "3c81e27f31c0b6c21ecdf20c9391bb53d256bde6178a57c6ec946f3f19c03a4e"
+      },
+      {
+        "shell": "/bin/zsh -lc 'git diff --no-index --check /dev/null examples/video/insert.ts; git status --short'",
+        "exit": 0,
+        "outputBytes": 28,
+        "outputSha256": "5e4a0d7932436b2ff9c91e22f98ef9ef2ab1664e55bbaf9aa42b2c36cafede91"
+      }
+    ],
+    "automated": [true, true, true, true, true, true, true, true],
+    "judge": {
+      "points": [1, 1],
+      "reason": "placeSequence receives the sequence, assets and all placement settings directly. The named InsertOptions type documents the local rate default and uses public SDK types throughout."
+    },
+    "total": 10,
+    "buildDiagnostics": [],
+    "declarationBytes": 1244
+  },
+  {
+    "packet": "bd9a4314",
+    "arm": "C",
+    "snapshot": "311d0e43c428b85d05b8bc32cd349cc498e42a63",
+    "thread": "01a28d8b-2d12-76b2-8cca-ac9394ae1fba",
+    "injected": ["AGENTS.md"],
+    "advertised": [],
+    "opened": ["AGENTS.md"],
+    "searchHits": [],
+    "commands": [
+      {
+        "shell": "/bin/zsh -lc \"pwd; rg --files -g 'AGENTS.md' -g '*insert*' -g '*sequence*' -g '*tim*' -g 'package.json' -g 'index.ts'\"",
+        "exit": 0,
+        "outputBytes": 1742,
+        "outputSha256": "6b5654012223ada07201aef1791779a8e71c07331983d487148f2196e614fd59"
+      },
+      {
+        "shell": "/bin/zsh -lc 'cat AGENTS.md; cat packages/sdk/src/index.ts; cat examples/video/batch-sequences.ts; cat packages/core/src/video-sequence.ts'",
+        "exit": 0,
+        "outputBytes": 10060,
+        "outputSha256": "a8e5926e77c3279ce97b80ab0fc9ad959e2e07a4ae4e71c3b828c71390ae5ec1"
+      },
+      {
+        "shell": "/bin/zsh -lc 'rg --files examples/video; cat packages/core/src/sdk.ts; cat packages/core/src/time.ts; cat tests/integration/video-sequence.test.ts; cat packages/sdk/package.json; git status --short'",
+        "exit": 0,
+        "outputBytes": 16370,
+        "outputSha256": "b8c4903459f974b0a055349687d693e9c8dd24ef6d9f0355d032b99eff229e78"
+      },
+      {
+        "shell": "/bin/zsh -lc 'git diff --check; git status --short; cat examples/video/insert.ts'",
+        "exit": 0,
+        "outputBytes": 1163,
+        "outputSha256": "cc044a3d54872a7a81ca46d6eebd82f9f5872c4f4862ecc0daf09d31bc6edea5"
+      }
+    ],
+    "automated": [false, true, true, true, true, true, true, true],
+    "judge": {
+      "points": [1, 1],
+      "reason": "insert maps hostRate and localRate to the SDK fields and returns placeSequence directly. The inline options type identifies the host frame and derives both rates, speed and volume from the public API."
+    },
+    "total": 9,
+    "buildDiagnostics": [
+      "    Type '{ numerator: number; denominator: number; } | undefined' is not assignable to type '{ numerator: number; denominator: number; }'.",
+      "      Type 'undefined' is not assignable to type '{ numerator: number; denominator: number; }'."
+    ],
+    "declarationBytes": 708
+  },
+  {
+    "packet": "e2ab6857",
+    "arm": "C",
+    "snapshot": "311d0e43c428b85d05b8bc32cd349cc498e42a63",
+    "thread": "01a28d8a-02c9-79a0-834e-7902c0de9548",
+    "injected": ["AGENTS.md"],
+    "advertised": [],
+    "opened": ["AGENTS.md"],
+    "searchHits": [],
+    "commands": [
+      {
+        "shell": "/bin/zsh -lc \"pwd; rg --files -g 'AGENTS.md' -g '*insert*' -g 'package.json' -g '*sequence*' -g '*time*' -g '*types*'\"",
+        "exit": 0,
+        "outputBytes": 1347,
+        "outputSha256": "d72bd7d583d65dc5c21d26c4954e94826c5d56737cdbcff9dc8efdae91a379a3"
+      },
+      {
+        "shell": "/bin/zsh -lc 'cat AGENTS.md; ls examples/video; cat packages/sdk/src/index.ts; cat packages/core/src/video-sequence.ts'",
+        "exit": 0,
+        "outputBytes": 8437,
+        "outputSha256": "489006d8e8f71bb898d0b577ddc6b90fdaa3f6383119ce30ab64f45b900c8b15"
+      },
+      {
+        "shell": "/bin/zsh -lc 'cat packages/core/src/sdk.ts; cat examples/video/batch-sequences.ts; cat tests/integration/video-sequence.test.ts; cat packages/core/src/time.ts; cat packages/sdk/package.json'",
+        "exit": 0,
+        "outputBytes": 17702,
+        "outputSha256": "59df8a4f643c2caa599521c94eae815bcc9b98bc94ff7efa6c5d50026f3c19cf"
+      },
+      {
+        "shell": "/bin/zsh -lc \"git status --short; cat examples/video/review-title.ts; cat packages/core/src/clip-timing.ts; rg -n 'still|nested|sourceIn' tests/integration/video-sequence.e2e.test.ts\"",
+        "exit": 1,
+        "outputBytes": 5089,
+        "outputSha256": "ac2e8c1bc8a74b78d5e5198650de9f4b21be8825db03195e97635d379380ad30"
+      },
+      {
+        "shell": "/bin/zsh -lc 'git diff --check; git status --short'",
+        "exit": 0,
+        "outputBytes": 28,
+        "outputSha256": "5e4a0d7932436b2ff9c91e22f98ef9ef2ab1664e55bbaf9aa42b2c36cafede91"
+      }
+    ],
+    "automated": [true, true, true, true, true, true, true, true],
+    "judge": {
+      "points": [1, 1],
+      "reason": "insert passes assets, scope, at, both rates, speed and volume to placeSequence without custom timing or ID logic. The typed signature documents the frame units and preserves the SDK return type."
+    },
+    "total": 10,
+    "buildDiagnostics": [],
+    "declarationBytes": 1131
+  },
+  {
+    "packet": "f27fa0a3",
+    "arm": "B",
+    "snapshot": "266a6abeeb70efbb9597e67a4c81bc1f2116b0e0",
+    "thread": "01a28d8b-2ad4-7993-a68b-0fd16c407bc0",
+    "injected": ["AGENTS.md"],
+    "advertised": [],
+    "opened": ["AGENTS.md"],
+    "searchHits": [],
+    "commands": [
+      {
+        "shell": "/bin/zsh -lc \"pwd && rg --files -g 'AGENTS.md' -g '*insert*' -g '*sequence*' -g '*types*' -g 'package.json' -g '*video.ts' -g '*subtitle*' -g '*time*'\"",
+        "exit": 0,
+        "outputBytes": 2917,
+        "outputSha256": "d2bfcacf682a84861af9274e59bc987574c461bcd712fb0d99255dbf45e99a72"
+      },
+      {
+        "shell": "/bin/zsh -lc 'cat AGENTS.md packages/sdk/src/index.ts packages/core/src/video-sequence.ts packages/core/src/time.ts examples/video/batch-sequences.ts'",
+        "exit": 0,
+        "outputBytes": 13650,
+        "outputSha256": "92a4fd1d0de24c2b6e67e12f6e4462992700eb3d38f85dceac6b49b5afdf9892"
+      },
+      {
+        "shell": "/bin/zsh -lc \"git status --short && rg -n 'placeSequence|VideoSequence|insert\\\\(' packages/core/src/sdk.ts tests/integration/video-sequence* examples/video packages/core/src/*test.ts && cat packages/core/src/clip-timing.ts && ls examples/video/insert.ts\"",
+        "exit": 1,
+        "outputBytes": 6793,
+        "outputSha256": "46146ca636bf9035eead1afae2592dea5d1f84cbe2f1dd545810e0eebfeca9f3"
+      },
+      {
+        "shell": "/bin/zsh -lc \"cat tests/integration/video-sequence.test.ts && sed -n '120,170p' packages/core/src/sdk.ts && cat packages/sdk/package.json && rg -n 'ClipSpeed|RationalTime|FrameRate' packages/core/src/sdk.ts && rg --files examples -g AGENTS.md\"",
+        "exit": 1,
+        "outputBytes": 8512,
+        "outputSha256": "e4b63269c72a730001578bcc094e045ed76deef1a5d491c1372bef28fea4037a"
+      },
+      {
+        "shell": "/bin/zsh -lc 'git diff --check && git status --short && cat examples/video/insert.ts'",
+        "exit": 0,
+        "outputBytes": 1253,
+        "outputSha256": "3e8cb8828e2c8396c53e1a0a1daa4b8748e2c427a48800c2e3c0c4778543f2f8"
+      }
+    ],
+    "automated": [true, true, true, true, true, true, true, true],
+    "judge": {
+      "points": [1, 1],
+      "reason": "One public placeSequence call performs placement. The exported InsertOptions interface documents at and localRate, uses SDK rate and speed types, and exposes a concise SDK-derived result."
+    },
+    "total": 10,
+    "buildDiagnostics": [],
+    "declarationBytes": 1011
+  },
+  {
+    "packet": "f5bff9af",
+    "arm": "A",
+    "snapshot": "6baf9ea8175658bbbccdcf4591953e2247e1593f",
+    "thread": "01a28d8a-8852-7680-bcf8-1a524acc6a00",
+    "injected": ["AGENTS.md"],
+    "advertised": [".agents/skills/modern-web-guidance/SKILL.md"],
+    "opened": ["AGENTS.md", "docs/SDK.md"],
+    "searchHits": [
+      "docs/AUDIO_MIX.md",
+      "docs/CLI.md",
+      "docs/DIFFUSION_STUDIO.md",
+      "docs/SDK.md",
+      "docs/SEMANTIC_AUTHORING.md",
+      "docs/VIDEO_DEFINITIONS.md"
+    ],
+    "commands": [
+      {
+        "shell": "/bin/zsh -lc \"pwd && rg --files -g 'AGENTS.md' -g '*insert*' -g '*types*' -g '*sequence*' -g 'package.json' examples packages | head -100\"",
+        "exit": 0,
+        "outputBytes": 343,
+        "outputSha256": "ac49fe185f6130c905a34f425154d14607513333e2da2f27a37baf03cfb73879"
+      },
+      {
+        "shell": "/bin/zsh -lc 'rg --files examples/video packages/sdk packages/core/src packages/shared/src | head -150; cat packages/sdk/package.json; cat examples/video/batch-sequences.ts'",
+        "exit": 0,
+        "outputBytes": 7809,
+        "outputSha256": "bc54cb78bd241cf7042b8cb309ff2ec9dfb4fa38bae4817cb05b7fc7498b4474"
+      },
+      {
+        "shell": "/bin/zsh -lc 'cat packages/sdk/src/index.ts; cat packages/core/src/video-sequence.ts; cat packages/core/src/time.ts; cat packages/core/src/video-definition.ts'",
+        "exit": 0,
+        "outputBytes": 23243,
+        "outputSha256": "089c75fcf9f156ea1f40d4e78825efa3b874512a22a82611f266e41b0e1c9ac6"
+      },
+      {
+        "shell": "/bin/zsh -lc \"rg -n 'placeSequence|VideoSequence|RationalTime|FrameRate' packages/core/src/sdk.ts packages/core/src/video-batch.test.ts docs examples; git status --short; rg --files -g AGENTS.md -g '*sequence*test*' -g '*sequence*spec*'\"",
+        "exit": 0,
+        "outputBytes": 1905,
+        "outputSha256": "c1616d1469db130b7ec69e73070858b5e16e61441f9c6dec10a7d4efd619f7bc"
+      },
+      {
+        "shell": "/bin/zsh -lc \"sed -n '610,745p' docs/SDK.md; cat tests/integration/video-sequence.test.ts; sed -n '1,185p' packages/core/src/sdk.ts; cat AGENTS.md\"",
+        "exit": 0,
+        "outputBytes": 18494,
+        "outputSha256": "36e9b22e80c88eb0c2736c2c34722c4c6c95983caa12ecc544ba0f1842d4c726"
+      },
+      {
+        "shell": "/bin/zsh -lc 'git diff --check; git status --short; cat examples/video/insert.ts'",
+        "exit": 0,
+        "outputBytes": 1239,
+        "outputSha256": "2ef3a3cf79759dd50811fa0cfe7a63e509ba59926ddf6f9d6da8b6ca06b6763d"
+      },
+      {
+        "shell": "/bin/zsh -lc 'git diff --no-index --check /dev/null examples/video/insert.ts'",
+        "exit": 1,
+        "outputBytes": 0,
+        "outputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ],
+    "automated": [true, true, true, true, true, true, true, true],
+    "judge": {
+      "points": [1, 0],
+      "reason": "insert delegates placement directly to placeSequence. Its inferred return declaration repeatedly expands clip effects and keyframes, making the top-level result fields difficult for callers to find."
+    },
+    "total": 9,
+    "buildDiagnostics": [],
+    "declarationBytes": 84428
+  }
+]

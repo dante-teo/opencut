@@ -201,7 +201,7 @@ the source without building the CLI or requiring FFmpeg, a browser or
 Docker. See [Running tests](docs/INSTALL.md#running-tests) for focused
 checks and media tests.
 
-[Source quick start](docs/README.md) · [CI and release checks](docs/INSTALL.md#ci-and-release-checks) · [Media preprocessing](docs/VIDEO_DEFINITIONS.md#media-preprocessing-recipes) · [Convert a legacy JSON project](docs/CLI.md#convert-a-legacy-definition)
+[Source quick start](docs/README.md) · [CI and release checks](docs/INSTALL.md#ci-and-release-checks) · [Agent context audit and replay](audits/agent-context/RESULTS.md) · [Media preprocessing](docs/VIDEO_DEFINITIONS.md#media-preprocessing-recipes) · [Convert a legacy JSON project](docs/CLI.md#convert-a-legacy-definition)
 
 ## Support OpenCut
 

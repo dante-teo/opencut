@@ -80,6 +80,15 @@ it('scopes local references and offsets only timeline coordinates at 30000/1001'
   expect(sequence).toEqual(original);
 });
 
+it('accepts forwarded optional speed and gain with the same defaults as omission', () => {
+  type Options = Parameters<typeof placeSequence>[1];
+  function forward({ speed, volume }: Pick<Options, 'speed' | 'volume'>) {
+    return placeSequence(sequence, { ...placement, speed, volume });
+  }
+  expect(forward({})).toEqual(placeSequence(sequence, placement));
+  expect(forward({ volume: 0 }).tracks[2]).toMatchObject({ volume: 0 });
+});
+
 it('rejects missing IDs, duplicate clips, external references and unsafe shifts', () => {
   const place = (input: VideoSequence) => placeSequence(input, placement);
   const project = { ...sequence, assets: {} };

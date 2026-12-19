@@ -1,0 +1,80 @@
+path	line	startByte	endByte	action	basis
+AGENTS.md	3	27	70	keep in root	Consent and fixture provenance require knowledge of the operator and input.
+AGENTS.md	3	71	130	keep in root	Consent and fixture provenance require knowledge of the operator and input.
+AGENTS.md	3	131	161	keep in root	Consent and fixture provenance require knowledge of the operator and input.
+AGENTS.md	3	162	245	prune from root	Dependency fit, UI clarity and product direction are design judgments. No individual effect estimate.
+AGENTS.md	3	246	292	prune from root	Dependency fit, UI clarity and product direction are design judgments. No individual effect estimate.
+AGENTS.md	5	294	332	prune from root	Dependency fit, UI clarity and product direction are design judgments. No individual effect estimate.
+AGENTS.md	5	333	461	prune from root	eslint.config.js guards direct browser imports and file pickers; native/live-preview/src/http.rs limits served routes. CLI parity of future features still needs review.
+AGENTS.md	5	462	538	prune from root	eslint.config.js guards direct browser imports and file pickers; native/live-preview/src/http.rs limits served routes. CLI parity of future features still needs review.
+AGENTS.md	5	539	613	prune from root	eslint.config.js guards direct browser imports and file pickers; native/live-preview/src/http.rs limits served routes. CLI parity of future features still needs review.
+AGENTS.md	5	614	677	prune from root	eslint.config.js guards direct browser imports and file pickers; native/live-preview/src/http.rs limits served routes. CLI parity of future features still needs review.
+AGENTS.md	7	679	744	prune from root	package.json; docs/INSTALL.md; .github/workflows/linux.yml; .github/workflows/release.yml
+AGENTS.md	7	745	812	prune from root	package.json; docs/INSTALL.md; .github/workflows/linux.yml; .github/workflows/release.yml
+AGENTS.md	7	813	947	prune from root	package.json; docs/INSTALL.md; .github/workflows/linux.yml; .github/workflows/release.yml
+AGENTS.md	7	948	999	prune from root	package.json; docs/INSTALL.md; .github/workflows/linux.yml; .github/workflows/release.yml
+AGENTS.md	9	1001	1090	prune from root	vitest.config.ts; tests/integration/runner.test.ts; .node-version; package.json; .github/workflows/linux.yml
+AGENTS.md	9	1091	1149	prune from root	vitest.config.ts; tests/integration/runner.test.ts; .node-version; package.json; .github/workflows/linux.yml
+AGENTS.md	9	1150	1274	prune from root	tests/integration/lifecycle.test.ts exercises specific readiness gates. No universal detector of readiness.
+AGENTS.md	9	1275	1301	enforce and prune	scripts/test-retries.ts rejects positive effective Vitest retry counts before executing the suite.
+AGENTS.md	9	1302	1397	prune from root	tests/integration/lifecycle.test.ts and tests/integration/fixtures.test.ts cover concrete resource lifetimes. Ownership is reviewed per fixture.
+AGENTS.md	9	1398	1473	prune from root	scripts/test-workers.ts; tests/integration/runner.test.ts; scripts/conformance-files.ts
+AGENTS.md	9	1474	1531	prune from root	scripts/test-workers.ts; tests/integration/runner.test.ts; scripts/conformance-files.ts
+AGENTS.md	9	1532	1623	prune from root	Documentation navigation.
+skills/video-editor/SKILL.md	1	0	160	retain shipped metadata	Required by the skill discovery and installation interface.
+skills/video-editor/SKILL.md	6	166	204	retain shipped judgment	Editorial restrictions and permission to change source material depend on the brief.
+skills/video-editor/SKILL.md	6	205	224	retain shipped judgment	Editorial restrictions and permission to change source material depend on the brief.
+skills/video-editor/SKILL.md	6	225	281	reduce to discovery	opencut --help; apps/cli/src/skill-references.json
+skills/video-editor/SKILL.md	6	282	316	reduce to discovery	opencut --help; apps/cli/src/skill-references.json
+skills/video-editor/SKILL.md	6	317	346	reduce to discovery	opencut --help; apps/cli/src/skill-references.json
+skills/video-editor/SKILL.md	8	348	461	move to on-demand guides	docs/EDITING.md; docs/MOTION.md; apps/cli/src/skill-references.json. Editorial and motion quality were outside the authoring trial.
+skills/video-editor/SKILL.md	8	462	598	move to on-demand guides	docs/EDITING.md; docs/MOTION.md; apps/cli/src/skill-references.json. Editorial and motion quality were outside the authoring trial.
+skills/video-editor/SKILL.md	8	599	643	move to on-demand guides	docs/EDITING.md; docs/MOTION.md; apps/cli/src/skill-references.json. Editorial and motion quality were outside the authoring trial.
+skills/video-editor/SKILL.md	9	644	764	move to on-demand guides	docs/EDITING.md; docs/MOTION.md; apps/cli/src/skill-references.json. Editorial and motion quality were outside the authoring trial.
+skills/video-editor/SKILL.md	9	765	821	move to on-demand guides	docs/EDITING.md; docs/MOTION.md; apps/cli/src/skill-references.json. Editorial and motion quality were outside the authoring trial.
+skills/video-editor/SKILL.md	9	822	933	move to on-demand guides	docs/EDITING.md; docs/MOTION.md; apps/cli/src/skill-references.json. Editorial and motion quality were outside the authoring trial.
+skills/video-editor/SKILL.md	9	934	1017	move to on-demand guides	docs/EDITING.md; docs/MOTION.md; apps/cli/src/skill-references.json. Editorial and motion quality were outside the authoring trial.
+skills/video-editor/SKILL.md	9	1018	1035	move to on-demand guides	docs/EDITING.md; docs/MOTION.md; apps/cli/src/skill-references.json. Editorial and motion quality were outside the authoring trial.
+skills/video-editor/SKILL.md	9	1036	1088	move to on-demand guides	docs/EDITING.md; docs/MOTION.md; apps/cli/src/skill-references.json. Editorial and motion quality were outside the authoring trial.
+skills/video-editor/SKILL.md	10	1089	1161	move to on-demand guides	docs/EDITING.md; docs/MOTION.md; apps/cli/src/skill-references.json. Editorial and motion quality were outside the authoring trial.
+skills/video-editor/SKILL.md	10	1162	1218	prune from shipped entry	docs/AUDIO_MIX.md; packages/core/src/audio-operation.ts
+skills/video-editor/SKILL.md	10	1219	1321	prune from shipped entry	docs/AUDIO_MIX.md; packages/core/src/audio-operation.ts
+skills/video-editor/SKILL.md	10	1322	1405	prune from shipped entry	docs/AUDIO_MIX.md; packages/core/src/audio-operation.ts
+skills/video-editor/SKILL.md	10	1406	1469	prune from shipped entry	docs/AUDIO_MIX.md; packages/core/src/audio-operation.ts
+skills/video-editor/SKILL.md	10	1470	1582	prune duplicate from shipped entry	packages/media/src/dialogue-model.ts; packages/media/src/dialogue-levels.ts; tests/integration/dialogue-cli.e2e.test.ts. Audition remains a human decision.
+skills/video-editor/SKILL.md	10	1583	1615	prune duplicate from shipped entry	packages/media/src/dialogue-model.ts; packages/media/src/dialogue-levels.ts; tests/integration/dialogue-cli.e2e.test.ts. Audition remains a human decision.
+skills/video-editor/SKILL.md	10	1616	1677	prune duplicate from shipped entry	packages/media/src/dialogue-model.ts; packages/media/src/dialogue-levels.ts; tests/integration/dialogue-cli.e2e.test.ts. Audition remains a human decision.
+skills/video-editor/SKILL.md	10	1678	1767	prune duplicate from shipped entry	packages/media/src/dialogue-model.ts; packages/media/src/dialogue-levels.ts; tests/integration/dialogue-cli.e2e.test.ts. Audition remains a human decision.
+skills/video-editor/SKILL.md	10	1768	1846	prune duplicate from shipped entry	packages/media/src/dialogue-model.ts; packages/media/src/dialogue-levels.ts; tests/integration/dialogue-cli.e2e.test.ts. Audition remains a human decision.
+skills/video-editor/SKILL.md	10	1847	1930	prune duplicate from shipped entry	packages/media/src/dialogue-model.ts; packages/media/src/dialogue-levels.ts; tests/integration/dialogue-cli.e2e.test.ts. Audition remains a human decision.
+skills/video-editor/SKILL.md	10	1931	1978	prune duplicate from shipped entry	packages/media/src/dialogue-model.ts; packages/media/src/dialogue-levels.ts; tests/integration/dialogue-cli.e2e.test.ts. Audition remains a human decision.
+skills/video-editor/SKILL.md	10	1979	2043	prune duplicate from shipped entry	packages/media/src/dialogue-model.ts; packages/media/src/dialogue-levels.ts; tests/integration/dialogue-cli.e2e.test.ts. Audition remains a human decision.
+skills/video-editor/SKILL.md	11	2044	2143	move to on-demand guide	docs/REVIEW.md; human viewing and listening remain outside automated checks.
+skills/video-editor/SKILL.md	11	2144	2206	move to on-demand guide	docs/REVIEW.md; human viewing and listening remain outside automated checks.
+skills/video-editor/SKILL.md	11	2207	2250	move to on-demand guide	docs/REVIEW.md; human viewing and listening remain outside automated checks.
+skills/video-editor/SKILL.md	13	2252	2469	retain definition reference	tests/integration/cli.e2e.test.ts checks the link in the installed entry.
+skills/video-editor/SKILL.md	15	2471	2651	replace with executable example	examples/video/placed-cards.video.ts; tests/integration/video-sequence.test.ts; tests/integration/advanced-editing.e2e.test.ts
+skills/video-editor/SKILL.md	15	2652	2681	replace with executable example	examples/video/placed-cards.video.ts; tests/integration/video-sequence.test.ts; tests/integration/advanced-editing.e2e.test.ts
+skills/video-editor/SKILL.md	15	2682	2802	replace with executable example	examples/video/placed-cards.video.ts; tests/integration/video-sequence.test.ts; tests/integration/advanced-editing.e2e.test.ts
+skills/video-editor/SKILL.md	17	2804	2878	prune from shipped entry	packages/core/src/video-live.ts; tests/integration/live-sections.test.ts; docs/CLI.md
+skills/video-editor/SKILL.md	17	2879	2904	prune from shipped entry	packages/core/src/video-live.ts; tests/integration/live-sections.test.ts; docs/CLI.md
+skills/video-editor/SKILL.md	17	2905	2988	prune from shipped entry	packages/core/src/video-live.ts; tests/integration/live-sections.test.ts; docs/CLI.md
+skills/video-editor/SKILL.md	17	2989	3093	prune from shipped entry	packages/core/src/video-live.ts; tests/integration/live-sections.test.ts; docs/CLI.md
+skills/video-editor/SKILL.md	17	3094	3132	prune from shipped entry	packages/core/src/video-live.ts; tests/integration/live-sections.test.ts; docs/CLI.md
+skills/video-editor/SKILL.md	17	3133	3196	prune from shipped entry	packages/core/src/video-live.ts; tests/integration/live-sections.test.ts; docs/CLI.md
+skills/video-editor/SKILL.md	17	3197	3281	prune from shipped entry	packages/core/src/video-live.ts; tests/integration/live-sections.test.ts; docs/CLI.md
+skills/video-editor/SKILL.md	19	3283	3352	prune from shipped entry	apps/preview-web/src/protocol.ts; tests/integration/preview-state.test.ts; docs/REVIEW.md
+skills/video-editor/SKILL.md	19	3353	3467	prune from shipped entry	apps/preview-web/src/protocol.ts; tests/integration/preview-state.test.ts; docs/REVIEW.md
+skills/video-editor/SKILL.md	19	3468	3555	prune from shipped entry	apps/preview-web/src/protocol.ts; tests/integration/preview-state.test.ts; docs/REVIEW.md
+skills/video-editor/SKILL.md	19	3556	3618	prune from shipped entry	apps/preview-web/src/protocol.ts; tests/integration/preview-state.test.ts; docs/REVIEW.md
+skills/video-editor/SKILL.md	19	3619	3698	prune from shipped entry	apps/preview-web/src/protocol.ts; tests/integration/preview-state.test.ts; docs/REVIEW.md
+skills/video-editor/SKILL.md	19	3699	3750	prune from shipped entry	apps/preview-web/src/protocol.ts; tests/integration/preview-state.test.ts; docs/REVIEW.md
+skills/video-editor/SKILL.md	19	3751	3789	prune from shipped entry	apps/preview-web/src/protocol.ts; tests/integration/preview-state.test.ts; docs/REVIEW.md
+skills/video-editor/SKILL.md	21	3791	3853	prune from shipped entry	packages/core/src/video-sequence.ts; packages/core/src/time-remap.ts; tests/integration/video-sequence.test.ts; docs/AUDIO_MIX.md
+skills/video-editor/SKILL.md	21	3854	3911	prune from shipped entry	packages/core/src/video-sequence.ts; packages/core/src/time-remap.ts; tests/integration/video-sequence.test.ts; docs/AUDIO_MIX.md
+skills/video-editor/SKILL.md	21	3912	3959	prune from shipped entry	packages/core/src/video-sequence.ts; packages/core/src/time-remap.ts; tests/integration/video-sequence.test.ts; docs/AUDIO_MIX.md
+skills/video-editor/SKILL.md	21	3960	4029	prune from shipped entry	packages/core/src/video-sequence.ts; packages/core/src/time-remap.ts; tests/integration/video-sequence.test.ts; docs/AUDIO_MIX.md
+skills/video-editor/SKILL.md	21	4030	4180	move to on-demand guide	docs/GRAPHICS.md; tests/integration/shader.native.spec.ts
+skills/video-editor/SKILL.md	23	4182	4344	prune from shipped entry	packages/core/src/source-merge.ts; docs/CLI.md. Trusting a peer definition requires human judgment.
+skills/video-editor/SKILL.md	23	4345	4391	prune from shipped entry	packages/core/src/source-merge.ts; docs/CLI.md. Trusting a peer definition requires human judgment.
+skills/video-editor/SKILL.md	23	4392	4421	prune from shipped entry	packages/core/src/source-merge.ts; docs/CLI.md. Trusting a peer definition requires human judgment.

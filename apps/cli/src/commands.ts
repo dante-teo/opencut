@@ -1,3 +1,4 @@
+import skillReferences from './skill-references.json' with { type: 'json' };
 import { formatJson } from './format-json.js';
 import { parseArgs } from 'node:util';
 import { processingOptionHelp, processingOptions } from './recipe-options.js';
@@ -447,7 +448,7 @@ export function printHelp(positionals: string[], json: boolean | undefined) {
     ...section(
       ['skills', 'skills show'].includes(scope),
       '  Print the bundled video-editor skill. Use --reference with a bundled guide path.',
-      '  Guides in references/: editing.md, audio.md, motion.md, recipes.md, graphics.md, review.md, cli.md, sdk.md, workflow.md, video-definitions.md, beauty.md.',
+      `  Guides in references/: ${Object.keys(skillReferences).join(', ')}.`,
     ),
   ].join('\n');
   console.log(json ? formatJson({ commands: selected, help }) : help);

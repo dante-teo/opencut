@@ -5,6 +5,7 @@ use rustix::fs::{CWD, RenameFlags, renameat_with};
 use rustix::io::Errno;
 use serde_json::json;
 use std::{
+    collections::BTreeMap,
     env,
     error::Error,
     ffi::OsStr,
@@ -19,28 +20,21 @@ const ENTRY_POINT: &str = "SKILL.md";
 const SKILL_CONTENT: &str = include_str!("../../../skills/video-editor/SKILL.md");
 
 fn read_reference(reference: &OsStr) -> io::Result<(PathBuf, String)> {
-    let filename = match reference.to_str() {
-        Some("references/audio.md") => "AUDIO_MIX.md",
-        Some("references/motion.md") => "MOTION.md",
-        Some("references/recipes.md") => "RECIPES.md",
-        Some("references/graphics.md") => "GRAPHICS.md",
-        Some("references/editing.md") => "EDITING.md",
-        Some("references/review.md") => "REVIEW.md",
-        Some("references/cli.md") => "CLI.md",
-        Some("references/beauty.md") => "BEAUTY.md",
-        Some("references/sdk.md") => "SDK.md",
-        Some("references/video-definitions.md") => "VIDEO_DEFINITIONS.md",
-        Some("references/workflow.md") => "README.md",
-        _ => {
-            return Err(io::Error::new(
+    let guides: BTreeMap<&str, &str> =
+        serde_json::from_str(include_str!("../../../apps/cli/src/skill-references.json"))?;
+    let filename = reference
+        .to_str()
+        .and_then(|path| path.strip_prefix("references/"))
+        .and_then(|name| guides.get(name))
+        .ok_or_else(|| {
+            io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!(
                     "'{}' is not a bundled skill reference. Run opencut skills show --help.",
                     reference.to_string_lossy()
                 ),
-            ));
-        }
-    };
+            )
+        })?;
     let exe = env::current_exe()?;
     for directory in ["../docs", "../../../docs"] {
         let path = exe.with_file_name(directory).join(filename);

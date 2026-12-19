@@ -1,0 +1,12 @@
+import { insert } from './insert.js';
+import type { VideoDefinition, VideoSequence } from '@opencut/sdk';
+declare const assets: NonNullable<VideoDefinition['assets']>;
+declare const sequence: VideoSequence;
+for (const rate of [30, { numerator: 30000, denominator: 1001 }]) {
+  const placed = insert(sequence, assets, {
+    scope: 'part', at: 30, hostRate: rate, localRate: rate,
+    speed: { numerator: 2, denominator: 1 }, volume: 0.5,
+  });
+  const merge: Required<VideoSequence> = placed;
+  void merge;
+}

@@ -43,8 +43,8 @@ export function placeSequence(
     at: number;
     frameRate: VideoDefinition['canvas']['frameRate'];
     localFrameRate?: VideoDefinition['canvas']['frameRate'];
-    speed?: RationalTime;
-    volume?: number;
+    speed?: RationalTime | undefined;
+    volume?: number | undefined;
     muted?: boolean;
   },
 ): { [K in keyof VideoSequence]-?: NonNullable<VideoSequence[K]> } {

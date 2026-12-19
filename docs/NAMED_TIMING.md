@@ -19,35 +19,8 @@ remain scheduled only.
 
 ## Authoring contract
 
-See [vertical.video.ts](../examples/video/vertical.video.ts). Import `resolveTiming`
-from `@opencut/sdk` and supply `{ authorRate, deliveryRate, entries }`. Both rates
-accept integer fps or `{ numerator, denominator }`; delivery must match canvas.
-Use unique project IDs. Entries can refer forward or backward:
-
-- `{ id, start, end, duration }` needs any two constraints. All three must agree.
-  Duration is `{ frames, clock }`, positive and measured on the timeline after speed.
-- `{ id, name, marker }` defines an event. Start, end and marker points are
-  `{ fixed: frame, clock }` or `{ anchor: id, boundary, offset, clock }`.
-  Boundary is `start` or `end` for clips and `marker` for events. Offset defaults
-  to zero. A positive offset from an end leaves a gap; negative allows overlap
-  (use separate layers or legal transitions). Normal track rules still apply.
-- `clock` is `author` or `delivery` for that frame count only. Clips retain exact
-  seconds; inspection reports half-open delivery ranges rounded up at each edge.
-  Markers snap up before dependents use them. Each start, end and marker is a separate
-  dependency node. A marker can depend on a scene start and drive that scene's
-  end. Cycles, negative time and empty spans are invalid.
-
-`create4K60Delivery` scales delivery counts and retains the approved marker
-snapping grid (`markerRate`). React `propSpans` keep their logical boundaries;
-`fragments` lists the additional compiled clip IDs. Both fields are generated
-by OpenCut. Detached snapshots must keep positions and placements consistent
-with the graph or project validation fails.
-
-Spread `clip(id)` into text or still clips. For normal-speed media starting at
-source zero use its `id`, `at` and `sourceOut: duration`. Pass `markers` and
-`timing: graph` from the result into the definition. Compilation rechecks the
-placements against the graph. Unrelated absolute clips need no entry. Inspect
-`result.timing` or run `opencut timeline inspect examples/video/vertical.video.ts
---metadata-only --frame 88 --json` to see `timing.entries` (including fixed
-constraints) and `timing.positions` sorted by ID. The dialogue revision now
-changes just the author duration; downstream values follow automatically.
+The [vertical definition](../examples/video/vertical.video.ts) places clips and
+markers with two frame clocks. Inspect the base revision with
+`opencut timeline inspect examples/video/vertical.video.ts --metadata-only --frame 88 --json`.
+The [resolver](https://github.com/dante-teo/opencut/blob/main/packages/core/src/named-timing.ts) defines the constraints.
+[Revision tests](https://github.com/dante-teo/opencut/blob/main/tests/integration/semantic-authoring.test.ts) exercise them.

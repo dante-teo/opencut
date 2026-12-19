@@ -38,26 +38,17 @@ opencut render opening-card.video.ts -o final.mp4
 
 ## Install the agent skill in a project
 
-The [public video editing skill](../skills/video-editor/SKILL.md) is the source
-of the bundled instructions. An agent can read the entry point from any
-directory and load just the guide it needs. These commands work offline.
+Read the bundled editing skill from any directory. Use `--help` to list the
+available guides and `--reference` to open one offline.
 
 ```sh
 opencut skills show
+opencut skills show --help
 opencut skills show --reference references/editing.md
-opencut skills show --reference references/audio.md
-opencut skills show --reference references/motion.md
-opencut skills show --reference references/review.md
 ```
 
-Use [editing](EDITING.md) when choosing footage, [audio](AUDIO_MIX.md)
-when mixing tracks and [review](REVIEW.md) when checking a render. For animation, start with [motion direction](MOTION.md).
-Load `references/recipes.md` for editable examples or `references/graphics.md`
-for renderer requirements and supported APIs. For full command syntax, request
-`references/cli.md`.
-
-Run this from the project directory you want to use with Codex or another
-agent that discovers project skills in `.agents/skills`.
+To enable automatic discovery by Codex or another agent, run the installer in
+the video project.
 
 ```sh
 opencut skills install
@@ -215,11 +206,10 @@ Live Preview uses Playwright's Chromium by default. Set
 
 ### Testing conventions
 
-- Use Node from `.node-version`, pnpm from `packageManager` and `pnpm install --frozen-lockfile`. Run from the checkout root. `pnpm test` uses source aliases and an empty worker PATH. Put unit and internal integration cases in `*.test.ts` under packages or tests. Substitute external boundaries and assert arguments, results and failure paths.
-- Await a specific event, revision or completed write. Register listeners before triggering work. For cancellation and races, hold work behind explicit gates and test delayed completion. Advance fake clocks for timer logic. Poll only observable state with a finite deadline and report the last state and child diagnostics on timeout. No sleep-based readiness, retries or blanket timeout increases.
-- Use private temporary roots, cache locations and OS-assigned ports. Create parents, respect no-overwrite contracts and remove only owned files. In teardown release gates, close servers, await child closure, restore environment, mocks and clocks, and clean up even after failures. Do not rely on file order or another test’s artifacts.
-- Vitest caps source workers at six and built workflows at two, without exceeding the run-mode default of available CPUs minus one (minimum one). Compare `pnpm test --maxWorkers=1` with `pnpm test` to diagnose contention. Keep concurrency inside race tests intact. Measure benchmarks separately from functional checks; retain explicit latency, memory and throughput contracts.
-- Leave external compatibility (`*.e2e.test.ts`), real media, browser and exhaustive runs to scheduled CI. Standalone `test:media` covers every integration native spec with at most two file workers. Daily CI instead runs the remainder with the same CPU-aware cap, then serial conformance in a private fixture root. Register measurement specs once in `scripts/conformance-files.ts`; do not also add a daily standalone run.
+Wait for the event under test and drain the resources your test owns. For a
+race, hold the competing operations behind explicit gates. The
+[lifecycle tests](https://github.com/dante-teo/opencut/blob/main/tests/integration/lifecycle.test.ts) exercise early
+exit, delayed completion and cleanup with controlled children.
 
 ### Run one integration test
 

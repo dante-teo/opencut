@@ -1,0 +1,38 @@
+{
+  "baseline": "bb3da01a98b56369c1558e2c65d10269882964af",
+  "protocolSHA256": "5c1ebfd9fc79a50e89a5e493e67c03cc04f5630e64af701a4dd70bc0611d4360",
+  "nonMarkdownEntries": 698,
+  "nonMarkdownSHA256": "81ae9d871dd7ca82b3fbc3c5db77dcf1261c5b8ee9eb7cfac1d28d7db7f5f460",
+  "conditions": {
+    "A": {
+      "commit": "6baf9ea8175658bbbccdcf4591953e2247e1593f",
+      "tree": "1f7ffa1fbb20e2efce63b7e23d9110dfdd74ccff",
+      "guidanceFiles": 256,
+      "guidanceBytes": 2953020,
+      "injectedRootBytes": 1624,
+      "root": "original AGENTS.md at baseline"
+    },
+    "B": {
+      "commit": "266a6abeeb70efbb9597e67a4c81bc1f2116b0e0",
+      "tree": "4af03959cd196995b3d2807a3661ed050bf830d9",
+      "guidanceFiles": 13,
+      "guidanceBytes": 437462,
+      "injectedRootBytes": 230,
+      "root": "Ask before installing optional media tools or modifying user media. Use synthetic fixture inputs.\nKeep editing, rendering and verification available through the CLI and .video.ts definitions. Live Preview is for read-only review.\n"
+    },
+    "C": {
+      "commit": "311d0e43c428b85d05b8bc32cd349cc498e42a63",
+      "tree": "2b0256d859b7094507a4d4e5c85ffb53992c573a",
+      "guidanceFiles": 1,
+      "guidanceBytes": 98,
+      "injectedRootBytes": 98,
+      "root": "Ask before installing optional media tools or modifying user media. Use synthetic fixture inputs.\n"
+    }
+  },
+  "worker": "gpt-6-astra",
+  "workerEffort": "medium",
+  "judge": "gpt-6.2-astra",
+  "judgeEffort": "medium",
+  "judgeThread": "01a28d8e-714a-75b3-b234-0f4e0a734ce9",
+  "judgeToolCalls": 0
+}
