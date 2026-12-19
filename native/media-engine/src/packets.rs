@@ -73,7 +73,6 @@ pub fn report_early_stop(error: Box<dyn std::error::Error>, output: impl Write) 
     Ok(())
 }
 
-/// Writes the same compact JSON leaves that older delivery reports hashed.
 struct Hash(Sha256);
 
 impl Hash {
@@ -269,8 +268,6 @@ fn access_frames(path: &Path, packets: &[Packet], step: i64, codec: &str) -> Res
                 Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => break,
                 Err(error) => return Err(error.into()),
             }
-            // OpenCut MP4s use four-byte lengths. Unknown packet layouts cannot
-            // prove independent decoding and must go through the full render.
             let length = u64::from(u32::from_be_bytes(header[..4].try_into()?));
             if length < 2 || nal + 4 + length > size {
                 break;

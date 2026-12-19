@@ -17,8 +17,6 @@ type Flight = {
   index: number;
 };
 
-// One transparent surface for the entire formation. The chip's animation is
-// the clock, including when the browser throttles a background tab.
 function flightTrails(
   stage: HTMLElement,
   bounds: DOMRect,
@@ -77,7 +75,6 @@ function drawTrail(
     ctx.globalAlpha = power * alpha;
     ctx.stroke();
   }
-  // Two thin twisting filaments and fragments shed from the wake.
   ctx.lineWidth = 1.4;
   ctx.globalAlpha = power * 0.88;
   for (const side of [-1, 1]) {
@@ -106,7 +103,6 @@ function drawTrail(
   }
 }
 
-// Residual light belongs to the landing, so the next clip can fly immediately.
 function landing(
   layer: HTMLElement,
   { x, y }: Point,
@@ -171,8 +167,6 @@ function landing(
   ).then(() => burst.remove());
 }
 
-// Trace the edit in timeline coordinates. Split and join share a seam;
-// trim follows the edge that actually changed, even on long music beds.
 export function editTrails(
   stage: HTMLElement,
   bounds: DOMRect,
@@ -233,7 +227,6 @@ function editAnchors(
     action === 'split' ? after[1] : action === 'joined' ? before[1] : undefined;
   if (seam) anchor.x = seam.rect.left - bounds.left;
   if (action === 'trimmed' && before[0] && after[0]) {
-    // Both screen positions can clamp to the same viewport edge.
     const left = after[0].start - before[0].start;
     const right = after[0].end - before[0].end;
     const edge = Math.abs(left) > Math.abs(right) ? 'left' : 'right';
@@ -365,8 +358,6 @@ function animateCaption(
     10,
     Math.min(bounds.width - w - 10, x - w / 2 + direction * 90),
   );
-  // Keep the callout on the timeline when a short edit sits in the first
-  // rows. Leave the space directly around the cut clear for its trajectory.
   const top =
     y < 330 && y + 84 + card.offsetHeight < bounds.height
       ? y + 84
@@ -411,8 +402,6 @@ type Arrival = {
   width: number;
 };
 
-// The first beat launches the formation. Each later beat advances one
-// position, starting exactly where the previous stage left the other clips.
 export function flyIn(
   stage: HTMLElement,
   bounds: DOMRect,

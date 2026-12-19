@@ -273,8 +273,6 @@ export async function prepareExportDialogue(
       'The mapped dialogue clip must have active audio within the review window.',
     );
 
-  // Establish correspondence only when the original source and its clock
-  // agree across the whole overlapping placement.
   const spansBySource = Map.groupBy(spans, (span) => span.path);
   const correspondence =
     dialogue.length > 0 &&

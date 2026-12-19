@@ -13,7 +13,6 @@ import {
 import type { RecipeProcessLimits } from './recipe-process.js';
 
 export const interpolationBackendId = 'videotoolbox-interpolation-v3';
-/** The worker writes the kind and two input timestamps as signed 64-bit words. */
 export const interpolationSampleBytes = 24;
 export const interpolationSamplePath = (output: string) => `${output}.samples`;
 const interpolationAlgorithms = {
@@ -156,7 +155,6 @@ export async function runInterpolation(
       : null;
   const encode = [
     '-copyts',
-    // Rawvideo carries no tags. Set its range and matrix before conversion.
     ...(!offline ? colorOptions : []),
     '-f',
     'rawvideo',
@@ -218,8 +216,6 @@ export function interpolationTiming(
   denominator: number,
   seconds: number,
 ) {
-  // Use an integer number of clock ticks per frame and retain microsecond
-  // resolution for delayed starts and a partial final frame.
   const scale = numerator * Math.floor(1_000_000 / numerator);
   const frame = (scale / numerator) * denominator;
   const duration = Math.round(seconds * scale);

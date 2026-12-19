@@ -311,9 +311,6 @@ async function encodeMaster(
   return { decoded, path, decodedFrames: decodedSamples.length / channels };
 }
 
-// The input is a complete rendered float mix. All files belong to the caller's
-// private render directory. Keep the selected PCM alongside its exact AAC trial
-// so a range can be cut after processing without resetting the limiter.
 export async function renderDeliveryMaster(
   source: string | Float32Array,
   folder: string,
@@ -485,7 +482,6 @@ export async function deliverMasterRange(
     const format = masterFormat(rate, channels);
     const frames = end - start;
     const { signal } = options;
-    // Preserve full-mix limiter context and any timeline padding after the mix.
     await renderAudioFile(
       [
         ...format,
@@ -586,8 +582,6 @@ async function normalize(
   const linear =
     delta + truePeakDbtp <= target.truePeakDbtp &&
     loudnessRange <= target.loudnessRange;
-  // FFmpeg switches to dynamic mode for zero LRA, including short clips. A
-  // static measured gain preserves those clips if the measured peak permits it.
   const method = linear ? 'linear' : 'dynamic';
   const dynamic =
     normalizationOptions(target) +
@@ -614,8 +608,6 @@ async function normalize(
       ? `volume=${delta}dB:precision=double`
       : `${dynamic}:offset=${boost}`,
   );
-  // Peak-constrained masters can miss the target predicted by the first pass.
-  // Correct the pre-limiter gain once and keep the closer measured result.
   if (!linear) {
     const delivered = (await measure(destination, target, signal)).loudness
       .integratedLufs;
@@ -690,7 +682,6 @@ export async function masterAudioMix(
     rate,
     signal,
   );
-  // Do loudness matching and gain staging for the full composition before trimming.
   const comparison = options.audioComparison ?? 'after';
   let selected = after;
   if (comparison === 'before') {

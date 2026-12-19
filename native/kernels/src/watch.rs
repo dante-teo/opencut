@@ -23,7 +23,6 @@ impl SourceFileWatch {
         let notify: ThreadsafeFunction<(), ErrorStrategy::Fatal> =
             changed.create_threadsafe_function(1, |_| Ok(Vec::<JsUnknown>::new()))?;
         let watch = FileWatch::new([(PathBuf::from(path), observed)].into(), move || {
-            // Changes accumulate in the watcher while a notification is queued.
             notify.call((), ThreadsafeFunctionCallMode::NonBlocking);
         })?;
         Ok(Self { watch })

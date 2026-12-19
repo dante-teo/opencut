@@ -48,7 +48,6 @@ export type VideoCompileOptions = Pick<
   | 'musicSelection'
   | 'delivery'
 > & {
-  /** A JSON object validated by the definition. */
   params?: unknown;
   audioMixEdit?: VideoMixEdit | undefined;
 };
@@ -87,7 +86,6 @@ export interface VideoBuild {
   };
 }
 
-/** Compile a fresh definition using shared project rules and materialize referenced recipes. */
 export function compileVideo(
   file: string,
   options: VideoCompileOptions = {},
@@ -227,7 +225,6 @@ export async function compileResolvedVideo(
   }));
 }
 
-/** Evaluate authored positions without opening media or compiling graphic bundles. */
 export async function inspectDeclaredTimeline(
   file: string,
   position: PreviewPosition,
@@ -279,7 +276,6 @@ export async function inspectDeclaredTimeline(
   };
 }
 
-/** Compile against existing artifacts only, for preflight that must not write. */
 export async function compileCachedVideo(
   file: string,
   options: VideoCompileOptions = {},
@@ -300,7 +296,6 @@ export type VideoBuildInspection = Awaited<
   ReturnType<typeof inspectVideoBuild>
 >;
 
-/** Read the durable receipts for the exact currently resolved build without processing. */
 export async function inspectVideoBuild(
   file: string,
   options: VideoCompileOptions = {},
@@ -346,7 +341,6 @@ async function hashDefinition(
   return hashJson([root, imports]);
 }
 
-/** Validate recipe order and input streams without transcoding or writing a cache. */
 export async function inspectVideoRecipes(
   file: string,
   {
@@ -383,7 +377,6 @@ export async function readVideoInput(
   options.signal?.throwIfAborted();
   const resolved = resolve(file);
   record?.(identifyVideoInput(resolved, 'source'));
-  // Let package verification check the reserved entry itself for symlinks.
   const isPackageEntry = basename(resolved) === packageEntryName;
   const physical = await realpath(
     isPackageEntry ? dirname(resolved) : resolved,

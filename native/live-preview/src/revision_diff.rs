@@ -186,8 +186,6 @@ pub fn diff(before: Option<&Timeline>, after: &Timeline) -> Diff {
             .items
             .push(Change::item(kind, old, Some(new), direction));
     }
-    // Matching ID sequences prove there are no removals, including when
-    // the revision changes only markers, settings or track metadata.
     fn track_shape(track: &Track) -> (&str, usize) {
         (track.id.as_str(), track.items.len())
     }
@@ -255,7 +253,6 @@ fn compare_placement(old: Placement<'_>, new: Placement<'_>) -> Option<(ChangeKi
     (!same_bounds || a.signature != b.signature).then_some((Changed, None))
 }
 
-/// Find a whole clip and its two pieces. Swapping the inputs detects joins.
 fn find_cuts(
     before: &Timeline,
     previous: &TimelineIndex<'_>,
@@ -318,7 +315,6 @@ fn find_cuts(
             }
         }
     }
-    // Ambiguous matches should fall back to ordinary item changes.
     let mut uses = HashMap::new();
     for cut in &cuts {
         for id in [&cut.left, &cut.right] {
@@ -341,7 +337,6 @@ fn ripple_anchor(change: &Change) -> Option<(&str, u64, i128)> {
     (from != to).then_some((track, at, i128::from(to) - i128::from(from)))
 }
 
-// Only the trailing run of equally shifted items can follow a ripple edit.
 #[derive(Default)]
 struct RippleTail<'a> {
     delta: Option<i128>,
@@ -380,7 +375,6 @@ fn find_ripples(before: &Timeline, current: &TimelineIndex<'_>, diff: &Diff) -> 
     if anchors.is_empty() {
         return Vec::new();
     }
-    // A later edit owns its followers when multiple anchors share a delta.
     anchors.sort_by_key(|(_, at, _)| Reverse(*at));
     let mut followers: Vec<_> = placements(before)
         .filter_map(|old| {
@@ -415,7 +409,6 @@ fn find_ripples(before: &Timeline, current: &TimelineIndex<'_>, diff: &Diff) -> 
         } else {
             continue;
         };
-        // Anchors run latest first. Each scope visits a qualifying item once.
         let start = tail.items.partition_point(|item| item.start < at);
         let items: Vec<_> = tail
             .items
@@ -547,8 +540,6 @@ mod tests {
         after.tracks[0].items[2].signature = "independent change".into();
         assert!(diff(Some(&before), &after).ripples.is_empty());
 
-        // A later global edit claims C; the earlier edit can still claim B
-        // on its own track despite the unchanged item on the second track.
         after.tracks[0].items[2].signature = before.tracks[0].items[2].signature.clone();
         let mut other = example(25, 40, true).tracks.remove(0);
         other.id = "other".into();

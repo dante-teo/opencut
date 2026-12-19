@@ -441,8 +441,6 @@ export function planRecommendation(
   };
 }
 
-// Planning estimates for one full pass at 48 kHz. Charge a separate stereo
-// float buffer per pass and reserve extra passes for model and master work.
 export function estimateProcessing(type: string, samples: number) {
   const passes =
     type === 'denoise' ? 8 : type === 'master' ? 4 : type === 'pitch' ? 3 : 2;
@@ -458,8 +456,6 @@ export function selectSteps<
   let estimatedTimeMs = 0,
     estimatedTempBytes = 0;
   const accepted = new Set<T>();
-  // Spend in priority order, then restore signal order. Equal weights keep
-  // the original candidate order regardless of locale or host speed.
   for (const candidate of [...candidates].sort((a, b) => b.weight - a.weight)) {
     const step = candidate.step;
     if (

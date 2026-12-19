@@ -29,7 +29,6 @@ static void transferNV12(FILE *file, CVPixelBufferRef buffer, PixelTransferDirec
         uint8_t *base = CVPixelBufferGetBaseAddressOfPlane(buffer, plane);
         size_t stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, plane);
         size_t height = CVPixelBufferGetHeightOfPlane(buffer, plane);
-        // Both NV12 planes have width bytes per row, excluding alignment padding.
         if (stride == width) transferBytes(file, base, width * height, direction);
         else for (size_t y = 0; y < height; y++)
             transferBytes(file, base + y * stride, width, direction);
@@ -43,7 +42,6 @@ static void transferRGBA(FILE *file, CVPixelBufferRef buffer, PixelTransferDirec
     size_t components = CVPixelBufferGetWidth(buffer) * RGBAComponents;
     for (size_t y = 0; y < height; y += StripRows) {
         size_t rows = height - y < StripRows ? height - y : StripRows;
-        // Treat the interleaved channels as one row of scalar samples.
         vImage_Buffer half = { base + y * stride, rows, components, stride };
         vImage_Buffer bytes = { scratch, rows, components, components };
         size_t length = components * rows;

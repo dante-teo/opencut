@@ -226,7 +226,6 @@ function processingFilters(
     (mix.preset === 'clear-voiceover' ? (noisy ? 75 : 45) : noisy ? 62 : 25);
   if (pass) chain.push(`highpass=f=${pass}:p=1`);
   if (settings.cleanup && noisy && !mix.ai) {
-    // afftdn delays its audio by two 600-sample hops at 48 kHz.
     const attenuation = fixed(
       Math.max(0.01, settings.cleanup * (noiseLeadSeconds ? 27 : 17)),
     );
@@ -298,7 +297,6 @@ function authoredGain(clip: AudioRenderClip, windows: AudioSampleLookup) {
         (sample - release) / (timelineEnd - timelineStart - release),
       );
     if (keys?.length) {
-      // Profile and phrase scans can revisit earlier samples.
       while (index && keys[index - 1]!.sample >= sample) index--;
       while (index < keys.length - 1 && keys[index]!.sample < sample) index++;
       const current = keys[index]!;
@@ -483,7 +481,6 @@ async function stageDialogue(
         control,
       );
     if (run) {
-      // Drain the tempo filter once at the end of the contiguous source range.
       if (!run.raw) {
         const shared = join(directory, 'run.wav');
         await isolate(shared, run.clips, run.samples, { pre: 0, post: 0 });

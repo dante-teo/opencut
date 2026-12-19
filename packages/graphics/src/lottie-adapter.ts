@@ -43,7 +43,6 @@ export function lottieFrameAdapter(
             clock.op - clock.ip - 0.000001,
             time * clock.fr,
           );
-          // lottie-web applies its firstFrame (the asset's ip) internally.
           animation.goToAndStop(relative, true);
         },
         dispose() {

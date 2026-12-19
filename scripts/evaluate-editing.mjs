@@ -1,7 +1,6 @@
 import process from 'node:process';
 import { Buffer } from 'node:buffer';
 import console from 'node:console';
-// Run from checkout root after building the packages and CLI. Only synthetic inputs.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -285,7 +284,6 @@ export default defineVideo({
     }
   };
   const draft = render('draft', 0);
-  // The brief requires a bright detail over uninterrupted sound.
   const failed =
     draft.status === 'review-required' &&
     draft.issues.length === 8 &&

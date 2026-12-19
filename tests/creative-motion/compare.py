@@ -1,4 +1,3 @@
-"""Run from a built checkout. Only writes synthetic outputs to a fresh directory."""
 from pathlib import Path
 from subprocess import run, PIPE
 from math import atan2, pi
@@ -38,13 +37,11 @@ def metrics(path):
     def frame(n):
         return pixels[n * size:(n + 1) * size]
 
-    # Track the cream disc against the dark tiles and orange paper.
     visible = []
     for n in range(48, 96):
         data = frame(n)
         visible.append(sum(data[3 * (side * y + x) + 1] > 190
                            for y in range(70, 140) for x in range(100, 140)))
-    # At the midpoint, count visible directions outside the central seed.
     data = frame(120)
     sectors = set()
     for y in range(-110, 110):
@@ -53,7 +50,6 @@ def metrics(path):
                 continue
             if data[3 * (side * (y + 120) + x + 120)] > 90:
                 sectors.add(int((atan2(y, x) + pi) * 12 / pi) % 24)
-    # First frame with 90% of the settled orange O's bright area.
     orange = rgb(path, "-vf", "crop=126:230:438:66", "-frames:v", "48")
     step = 126 * 230 * 3
     areas = [sum(v > 200 for v in orange[i:i+step:3]) for i in range(0, len(orange), step)]
@@ -125,7 +121,6 @@ for definition, left, right, pair in [
     guided = render_draft(right, definition, right_source)
     side_by_side(original, guided, out / pair)
 
-    # Isolate the frame-hook mistake from the badge design decision.
     if left == "east":
         mistake = "{frame:f}=useGraphicFrame()"
         assert left_source.count(mistake) == 1

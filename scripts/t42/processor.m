@@ -8,8 +8,6 @@ static void fail(NSString *message) {
     exit(1);
 }
 
-// FFmpeg handles decode, orientation and encode. This process uses tightly packed
-// NV12 (420v) or RGBA8 on disk and attributes supplied by the Apple configuration.
 API_AVAILABLE(macos(15.4))
 static VTFrameProcessorFrame *makeFrame(NSDictionary *attributes, int w, int h, OSType format, CMTime pts) {
     CVPixelBufferRef buffer = NULL;

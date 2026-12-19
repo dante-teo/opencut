@@ -49,7 +49,6 @@ function measureAudioBin(
   };
 }
 
-/** Sample a bounded window on the picture clock. No persistent decoded media. */
 export async function inspectMediaWindow(
   file: string,
   start: number,
@@ -159,7 +158,6 @@ export async function inspectMediaWindow(
     }
     const first = Math.round((rate * i * length) / count);
     const last = Math.round((rate * (i + 1) * length) / count);
-    // Draw each column once. -1 leaves missing samples blank, 0 draws silence.
     const waveform = sheet && audio ? new Int8Array(width).fill(-1) : undefined;
     const levels =
       audio && measureAudioBin(audio, stride, first, last, waveform);

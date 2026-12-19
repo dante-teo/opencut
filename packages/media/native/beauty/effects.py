@@ -1,5 +1,3 @@
-"""Plan, validate, and composite source-space beauty edits."""
-
 import cv2
 import numpy as np
 
@@ -36,7 +34,6 @@ from contours import (
 
 
 def destination_points(field, points):
-    """Invert the accepted sampling map at a small set of source landmarks."""
     points = np.asarray(points, np.float32)
     candidate = points.copy()
     for _ in range(10):
@@ -49,7 +46,6 @@ def destination_points(field, points):
 
 
 def shape_measurements(field, alpha, head, face, pose, effective):
-    """Measure the accepted geometric map relative to its source silhouette."""
     result = {}
     if effective.get("headReduce", (0, None))[0]:
         mask = None
@@ -67,9 +63,6 @@ def shape_measurements(field, alpha, head, face, pose, effective):
         outlines = () if mask is None else cv2.findContours(
             (mask >= .5).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE,
         )[0]
-        # Measure the boundary through the validated inverse field. Counting
-        # resampled mask pixels makes subpixel changes depend on the position
-        # of the head against the raster, especially in wide shots.
         if outlines:
             outline = max(outlines, key=cv2.contourArea)
             area = cv2.contourArea(outline)
@@ -119,7 +112,6 @@ def shape_measurements(field, alpha, head, face, pose, effective):
 
 
 def composite_geometry(image, plate, original_alpha, alpha, delta, moved, x, y):
-    """Composite the output patch from only the pixels its map can sample."""
     edit = moved & ((alpha > .025) | delta)
     left, top, width, height = cv2.boundingRect(edit.astype(np.uint8))
     if not width:
@@ -132,7 +124,6 @@ def composite_geometry(image, plate, original_alpha, alpha, delta, moved, x, y):
     source = np.s_[sample_top:sample_bottom, sample_left:sample_right]
     opacity = original_alpha[source][..., None]
     premultiplied = image[source].astype(np.float32) * opacity
-    # Remove the old background in verified soft samples before resampling.
     restored = delta[source] & (opacity[..., 0] > 0) & (opacity[..., 0] < 1)
     if np.any(restored):
         weight = opacity[restored]
@@ -147,13 +138,10 @@ def composite_geometry(image, plate, original_alpha, alpha, delta, moved, x, y):
 
 
 def body_geometry_window(person, values):
-    """Keep a high-resolution body map near the person and its possible motion."""
     height, width = person.shape
     x, y, subject_width, subject_height = cv2.boundingRect((person > 26).astype(np.uint8))
     if not subject_width:
         return None
-    # Leg lift, arm reach, and head contraction can all expose pixels outside
-    # the old bounds. Leave space for their combined travel and background fit.
     travel = (.13 * values.get("legLength", 0) + .18 * values.get("armLength", 0)
               + .15 * max((values.get(name, 0) for name in GEOMETRY_SET - {"legLength", "armLength"}), default=0))
     margin = max(128, round(max(subject_width, subject_height) * travel + min(height, width) * .035))
@@ -195,8 +183,6 @@ def geometry_edit(image, original, person, parts, face, pose, protected, context
     if (background_context and {"headReduce"} < requested <= FACE_GEOMETRY
             and baseline[1]["headReduce"] != (values["headReduce"], None)
             and policy["invalidGeometry"] == policy["unreliableReconstruction"] == "attenuate"):
-        # Both retries use the same frame and reference footage. Reuse its
-        # alignment only when their occupied pixels also match.
         registered = None
         previous_mask = None
 
@@ -233,9 +219,6 @@ def geometry_edit(image, original, person, parts, face, pose, protected, context
             or policy["invalidGeometry"] != "attenuate" or policy["unreliableReconstruction"] != "attenuate"):
         return baseline
 
-    # A combined deformation can fail even where individual contours are
-    # supported. Try upper-body edits without the lift before isolating one
-    # control. Each candidate goes through the same geometry and plate checks.
     unobserved = {"head-contour-unreliable", "arm-chain-occluded-or-unreliable", "region-not-visible"}
     visible = [name for name in shapes if name in requested and baseline[1][name][1] not in unobserved]
     candidates = [(name,) for name in visible]
@@ -265,9 +248,6 @@ def geometry_at_source_resolution(image, original, person, parts, face, pose, pr
         face_height = np.linalg.norm(face[152] - face[10])
         bounds = [face]
         if "headReduce" in requested:
-            # Match the support of the actual head field, using the observed
-            # hair boundary. An arbitrary face-height box includes most of
-            # the torso at high resolution.
             neck = .97 * face[152] + .03 * face[10]
             ys, xs = np.nonzero((parts == 1) & (person > 128))
             hair_x, hair_y = xs.astype(np.float32) - neck[0], ys.astype(np.float32) - neck[1]
@@ -461,7 +441,6 @@ def shape_strength_improves(values, baseline, candidate, image, stationary):
 
 
 def head_lift_clearance(head, clearance):
-    """Keep a protected head moving evenly rather than stretching it around pins."""
     region, component = head[-1]
     mask = np.zeros(clearance.shape, np.uint8)
     mask[region] = component
@@ -476,7 +455,6 @@ def head_lift_clearance(head, clearance):
 
 
 def retained_shape_strength(name, value, person, parts, face, pose, head, clearance, lift):
-    """Measure how much of one control's field survived local contour pins."""
     if person.size > 2_000_000:
         return large_shape_strength(name, value, person, parts, face, pose, head, clearance, lift)
     contribution = Field(person.shape)
@@ -498,7 +476,6 @@ def retained_shape_strength(name, value, person, parts, face, pose, head, cleara
 
 
 def large_shape_strength(name, value, person, parts, face, pose, head, clearance, lift):
-    """Measure only a control's visible displacement and bound the sampling buffers."""
     shifted = lift is not None and name != "legLength"
     contribution = None
     if name != "legLength" or lift is None:
@@ -532,7 +509,6 @@ def large_shape_strength(name, value, person, parts, face, pose, head, clearance
 
 
 def shape_contributions(person, parts, face, pose, values, head, lift, feather):
-    """Keep independent contour controls in the same composed coordinates."""
     result = {}
     for name in ("headReduce", "armLength", "legLength", "faceSlim"):
         if name not in values:
@@ -550,7 +526,6 @@ def shape_contributions(person, parts, face, pose, values, head, lift, feather):
 
 
 def choose_shape_pins(alpha, coordinates, vectors, *, keep_background=False, priority=None):
-    """Pin only the motions that would uncover or cover protected background."""
     total = vectors.sum(axis=0)
     loss = np.full(len(coordinates), np.inf)
     all_controls = (1 << len(vectors)) - 1
@@ -582,8 +557,6 @@ def apply_shape_pins(alpha, pixels, components, weights, pins, strength, *, keep
         np.column_stack((field.dx[row, col], field.dy[row, col])) * weights[name][row, col, None] * strength
         for name, field in components.items()
     ])
-    # Preserve the cheek edit when pinning the outer head motion alone can
-    # cover the same uncertain background.
     priority = np.array([4. if name == "faceSlim" else 1. for name in components]) if "faceSlim" in components else None
     chosen = choose_shape_pins(alpha, coordinates, vectors, keep_background=keep_background, priority=priority)
     added = False
@@ -623,7 +596,6 @@ def retained_component_strength(component, weight, person):
 
 
 def portrait_backoff(field, eye_dx, eye_dy):
-    """Find a stronger valid contour scale while preserving the eye field."""
     dx, dy = field.dx, field.dy
     contour_x, contour_y = dx - eye_dx, dy - eye_dy
     low, high = 0., 1.
@@ -665,7 +637,6 @@ def remap_geometry(image, original, person, parts, face, pose, protected, contex
         if contour is not None:
             head = head_geometry(person, parts, face, pose, contour)
     diagnostics = build_geometry(field, person, parts, face, pose, contour_values, head, wrist_anchor=wrist_anchor)
-    # Feather displacement near protected pixels and frame edges.
     height, width = person.shape
     edge = frame_edge if frame_edge is not None else max(9, min(height, width) * .035)
     if contour_values.keys() == {"legLength"} and field.lift is not None:
@@ -679,7 +650,6 @@ def remap_geometry(image, original, person, parts, face, pose, protected, contex
         conflict = np.any((np.abs(field.dx) + np.abs(field.dy) > .4) & (distance < 2))
         clearance_width = edge
         if {"headReduce", "faceSlim"} <= contour_values.keys():
-            # Small cheek shifts need a shorter transition than the outer head.
             reach = np.maximum(np.abs(field.dx), np.abs(field.dy))
             reach = cv2.dilate(reach, np.ones((7, 7), np.uint8))
             clearance_width = np.clip(3.5 * reach + 2, 6, edge)
@@ -735,8 +705,6 @@ def remap_geometry(image, original, person, parts, face, pose, protected, contex
     for attempt in range(8):
         contour_strength = strength if separate_pins or attempt < 6 else 0
         if attempt == 6 and not separate_pins:
-            # Keep a conservative interior change when the contour cannot be
-            # reconstructed. Full-head and leg-length changes need a valid plate.
             eligible = {key: values[key] for key in internal_names if diagnostics.get(key, (0, None))[0]}
             if eligible:
                 internal = Field(person.shape)
@@ -767,8 +735,6 @@ def remap_geometry(image, original, person, parts, face, pose, protected, contex
         if not field.valid(1):
             if policy["invalidGeometry"] == "fail":
                 raise ValueError("Beauty deformation has invalid coordinates or excessive stretching.")
-            # Broaden the protected portrait seam before scaling both
-            # controls. The next attempt must pass the same validity check.
             if (components is not None and "faceSlim" in components and transition < 2
                     and any(np.any(pin) for pin in pins.values())):
                 transition *= 1.5
@@ -786,9 +752,6 @@ def remap_geometry(image, original, person, parts, face, pose, protected, contex
             break
         alpha = cv2.remap(original_alpha, x, y, cv2.INTER_LINEAR).clip(0, 1)
         alpha[protected] = 0
-        # Whenever a moved soft edge exposes background at a formerly
-        # occupied pixel, use a verified background estimate for the blend.
-        # Reusing the original pixel would add the old edge underneath it.
         delta = moved & (original_alpha > .025) & (alpha < .975)
         plate, temporal, spatial, missing = reconstruct_background(
             original, delta, occupied, context_for_reconstruction,
@@ -876,8 +839,6 @@ def remap_geometry(image, original, person, parts, face, pose, protected, contex
                 return image, effective, {}
             if policy["invalidGeometry"] == "fail":
                 raise ValueError("The accepted warp did not move the requested shape in the intended direction.")
-            # Rebuild without the unverified effect so the report and pixels
-            # agree, including when more than one shape control is active.
             remaining = {name: value for name, value in values.items() if name not in unverified}
             result, effective, metrics = remap_geometry(
                 image, original, person, parts, face, pose, protected, context, remaining, policy, head_neighbors,

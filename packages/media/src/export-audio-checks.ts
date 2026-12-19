@@ -85,16 +85,12 @@ async function decodeWindow(
 ) {
   const channels = mono ? 1 : input.audio.channels!;
   const bytes = count * channels * Float32Array.BYTES_PER_ELEMENT;
-  // first_pts uses the input rate. A whole-second anchor represents the same
-  // presentation time on both grids, including for negative source starts.
   const anchorSeconds = Math.min(0, Math.floor(start / rate));
   const inputRate = input.audio.sampleRate ?? rate;
   const inputAnchor = anchorSeconds * inputRate;
   const [timeNumerator = 0, timeDenominator = 1] =
     input.audio.timeBase?.split('/').map(Number) ?? [];
   const tickSeconds = timeNumerator / timeDenominator;
-  // Ignore timestamp rounding in coarser containers without masking a full
-  // timestamp tick. A sample-clock stream can report one-sample shifts exactly.
   const timestampTolerance = tickSeconds > 1 / inputRate ? tickSeconds / 2 : 0;
   const firstSample = start - anchorSeconds * rate;
   const endSample = firstSample + count;
@@ -120,8 +116,6 @@ async function decodeWindow(
       input.path,
       '-map',
       '0:' + input.audio.index,
-      // Honor the demuxed timestamps and decoder AAC skip samples. Trim only
-      // after aligning and resampling, using sample counts on the output grid.
       '-af',
       'aresample=' +
         rate +
@@ -195,8 +189,6 @@ export async function decodeComparisonReference(
   };
 }
 
-// Quality assets are standalone renders of the exact requested half-open scope.
-// Decode the entire stream without timestamp compensation, padding or resampling.
 export async function decodeQualityAsset(
   path: string,
   count: number,
@@ -284,8 +276,6 @@ export async function decodeQualityAsset(
     failMedia(
       'PARTIAL_OUTPUT: Actual decoded length differs from the requested range.',
     );
-  // AAC decoders may return the unused suffix of the final 1024-sample access unit.
-  // Only discard that suffix after verifying the exact presentation duration above.
   const pcm = new Float32Array(raw.buffer, raw.byteOffset, count * 2);
   if (!pcm.every(Number.isFinite))
     failMedia('CORRUPT_OUTPUT: Non-finite audio samples.');

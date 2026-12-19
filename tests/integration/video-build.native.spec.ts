@@ -134,7 +134,6 @@ test('exports share a private copy for hard-linked media and recheck each alias 
       quality: 'fast',
       processing: { cacheDirectory },
     });
-    // Replace the alias after snapshots were taken and before the final commit.
     let replaced = false;
     await assert.rejects(
       renderCompiledVideo(video, output, {
@@ -261,7 +260,6 @@ PATH="$T53_PATH" exec ffmpeg "$@"
 `,
     { mode: 0o700 },
   );
-  // Interrupt the first recipe before its output can be validated.
   const args = renderArgs(file, output, cache);
   assert.equal(
     (await inspectVideoBuild(file, { processing })).state,
@@ -306,7 +304,6 @@ PATH="$T53_PATH" exec ffmpeg "$@"
   assert.match(saved.stderr, /step 1: cache-hit/);
   await absent(staged);
 
-  // A cache hit must leave unknown files in an earlier staging directory.
   await mkdir(staged);
   const stagingNote = join(staged, 'keep.txt');
   await writeFile(stagingNote, 'unowned staging file');

@@ -1,5 +1,4 @@
 import { defineVideo, videoParams, type VideoDefinition } from '@opencut/sdk';
-// This function is embedded in the standalone Waterline example.
 function stationChart(values: [number, number, number, number]) {
   const baseline = 790;
   const stations = [

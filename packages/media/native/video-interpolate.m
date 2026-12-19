@@ -89,7 +89,6 @@ static void interpolate(int width, int height, BOOL offline, int32_t timescale, 
         if (cut) lastReference = -1;
         while (tick < duration) {
             double time = (double)tick * speed * 1000000 / timescale;
-            // Match original frames despite rounding decoded timestamps to microseconds.
             if (time >= right - 0.5) break;
             CVPixelBufferRef output = previous;
             int64_t kind = time <= left + 0.5 ? 0 : 2;
@@ -138,7 +137,6 @@ static void interpolate(int width, int height, BOOL offline, int32_t timescale, 
         fail(@"Decoder emitted frames without associated timestamps.");
     if ((double)duration * speed * 1000000 / timescale < left - 1)
         fail(@"Decoded picture extends beyond its declared duration. Remux the input with correct video timing.");
-    // No future reference is available for the final source frame.
     for (; tick < duration; tick += step) {
         double time = (double)tick * speed * 1000000 / timescale;
         recordSample(samples, time <= left + 0.5 ? 0 : 2, left, left);

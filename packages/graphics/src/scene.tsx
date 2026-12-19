@@ -183,7 +183,6 @@ function SceneText({
     register(
       (async () => {
         await document.fonts.ready;
-        // Translated glyphs affect scroll extents even though their layout boxes stay put.
         const animated = [...box.querySelectorAll('span')].flatMap((span) =>
           span.style.transform
             ? [{ span, transform: span.style.transform }]

@@ -275,7 +275,6 @@ test('native T11 audio rendering through the media engine', async (t) => {
       Math.abs(Number(video.duration) - Number(audio.duration)) < 0.0011,
     );
     const samples = pcm(output);
-    // AAC decoding may expose up to one padded 1024-sample packet at EOF.
     assert.ok(
       Math.abs(samples.length - Math.round(report.durationSeconds * 48000)) <
         1024,
@@ -423,8 +422,6 @@ test('native T11 audio rendering through the media engine', async (t) => {
         for (const start of [0.25, 1.25])
           assert.ok(tone(result.samples, 880, start) > 0.08);
 
-        // A separately placed audio-track clip must use the same trimmed source
-        // mapping as original video audio, including after an independent split.
         const independent = add(
           example(),
           'silent-video',

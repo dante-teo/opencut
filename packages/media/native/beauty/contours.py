@@ -1,5 +1,3 @@
-"""Foreground matte refinement and transfer of soft moving edges."""
-
 import warnings
 
 import cv2
@@ -20,7 +18,6 @@ from background import (
 
 
 def limb_tips(person, pose):
-    """Locate observed foreground near reliable wrists, hands, ankles and feet."""
     support = np.zeros(person.shape, np.uint8)
     if pose is None:
         return support
@@ -40,7 +37,6 @@ def guided_contour(image, alpha, tile=640):
     radius = 3
     if alpha.size <= tile * tile:
         return cv2.ximgproc.guidedFilter(image.astype(np.float32) / 255, alpha, radius, .0016)
-    # The two box-filter passes together depend only on a 2-radius halo.
     halo = 2 * radius + 1
     height, width = alpha.shape
     result = np.empty_like(alpha)
@@ -55,7 +51,6 @@ def guided_contour(image, alpha, tile=640):
 
 
 def refine_contour(image, person, protected, pose=None, known_background=None):
-    """Use the detected silhouette as a trimap for a bounded RGB edge fit."""
     matte = cv2.morphologyEx(person, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
     support = cv2.findNonZero((matte >= 128).astype(np.uint8))
     if support is None:
@@ -75,9 +70,6 @@ def refine_contour(image, person, protected, pose=None, known_background=None):
     labels = np.where(sampled >= 128, cv2.GC_PR_FGD, cv2.GC_PR_BGD).astype(np.uint8)
     labels[outer > max(5, margin * scale * .64)] = cv2.GC_BGD
     labels[(core > max(4, margin * scale * .45)) & (sampled > 225)] = cv2.GC_FGD
-    # These thin structures can lack a deep trimap interior. Keep the
-    # independently observed mask core at the joints rather than allowing the
-    # color model to remove a hand or foot that differs from the torso.
     if pose is not None:
         tips = limb_tips(person, pose)[top:bottom, left:right]
         at_tip = cv2.resize(tips, size, interpolation=cv2.INTER_NEAREST) != 0
@@ -93,8 +85,6 @@ def refine_contour(image, person, protected, pose=None, known_background=None):
         cv2.setRNGSeed(17)
         cv2.grabCut(rgb, labels, None, np.zeros((1,65), np.float64), np.zeros((1,65), np.float64), 1, cv2.GC_INIT_WITH_MASK)
         fit = cv2.resize((labels % 2).astype(np.float32), (prior.shape[1], prior.shape[0]), interpolation=cv2.INTER_LINEAR)
-        # Keep model evidence on the edge and preserve the high-confidence
-        # trimap interiors. The color fit resolves where the edge actually lies.
         original = .85 * cv2.GaussianBlur(fit, (0,0), .78) + .15 * original
     soft = guided_contour(crop, original)
     fit = ramp((soft - .15) / .70)
@@ -111,7 +101,6 @@ def refine_contour(image, person, protected, pose=None, known_background=None):
 
 
 def clear_false_accessories(image, person, parts, protected, context):
-    """Remove accessory labels when two source frames show the same background."""
     candidates = (parts == 5) & (person > 26) & ~protected
     if len(context) < 2 or not np.any(candidates) or person.size > 2_000_000:
         return person, parts
@@ -170,7 +159,6 @@ def context_skin_opacity(image, backdrop, skin_seed):
 
 
 def temporal_arm_skin(image, person, parts, pose, protected, observations):
-    """Resolve an unknown arm label only when both surrounding poses agree."""
     labels = parts.copy()
     rows, cols = np.nonzero((parts == 5) & (person >= 150) & ~protected)
     if pose is None or not len(rows):
@@ -216,7 +204,6 @@ def temporal_arm_skin(image, person, parts, pose, protected, observations):
 
 
 def refine_context_hands(image, person, parts, pose, protected, references):
-    """Confirm a blurred hand by its attachment, color, and independent backdrop."""
     if pose is None:
         return person, parts
     silhouette, semantic = person.copy(), parts.copy()
@@ -266,7 +253,6 @@ def refine_context_hands(image, person, parts, pose, protected, references):
 
 
 def observed_head_background(image, person, pose, face, protected, context):
-    """Keep stable wall details out of the moving head matte."""
     if len(context) < 2:
         return None
     if pose is not None and pose[0, 2] >= .80:
@@ -300,7 +286,6 @@ def observed_head_background(image, person, pose, face, protected, context):
 
 
 def infer_head_contour(image, person, pose, protected, neighbors):
-    """Use nearby masks to seed a new, image-checked head segmentation."""
     if pose is None or pose[0, 2] < .80 or len(neighbors) < 2:
         return None
     height, width = person.shape
@@ -317,7 +302,6 @@ def infer_head_contour(image, person, pose, protected, neighbors):
     aligned = []
     for mask, origin, anchor, old_span, to_source in neighbors:
         scale = span / old_span
-        # The saved guide may use a smaller raster than the rendered source.
         if not .80 <= scale / to_source <= 1.24:
             continue
         offset = nose + (origin - anchor) * scale - [left, top]
@@ -356,7 +340,6 @@ def infer_head_contour(image, person, pose, protected, neighbors):
 
 
 def transfer_limb_edges(image, result, person, pose, alpha, moved, x, y, context):
-    """Transfer observed motion blur where source and destination backing agree."""
     tips = limb_tips(person, pose)
     if not np.any(tips & moved):
         return result
@@ -413,7 +396,6 @@ def transfer_limb_edges(image, result, person, pose, alpha, moved, x, y, context
 
 
 def restore_vacated_limb_edges(result, image, person, alpha, pose, protected, lift, references):
-    """Recover source fringes left behind a lifted limb on a confirmed smooth backdrop."""
     h, w = person.shape
     restored = result
     for chain in ((11, 13, 15, 17, 19, 21), (12, 14, 16, 18, 20, 22),
@@ -463,7 +445,6 @@ def restore_vacated_limb_edges(result, image, person, alpha, pose, protected, li
 
 
 def transfer_smooth_portrait_edges(image, result, person, protected, alpha, x, y, head):
-    """Move the optical edge intact when the visible backdrop is locally uniform."""
     neck, across, reach_x, reach_y = head[:4]
     down = np.array([-across[1], across[0]])
     corners = np.array([neck + across * side * reach_x + down * level * reach_y
@@ -477,8 +458,6 @@ def transfer_smooth_portrait_edges(image, result, person, protected, alpha, x, y
     mask = person[region]
     clear = cv2.erode(((mask < 8) & ~protected[region]).astype(np.uint8), np.ones((13, 13), np.uint8))
     rgb = image[region].astype(np.float32)
-    # Compare the first two color moments over an observed collar. Reject
-    # bricks, clothing edges and shadows whose local color varies appreciably.
     size = (41, 41)
     count = cv2.boxFilter(clear.astype(np.float32), -1, size, normalize=False)
     weights = clear[..., None].astype(np.float32)
@@ -505,7 +484,6 @@ def transfer_smooth_portrait_edges(image, result, person, protected, alpha, x, y
 
 def transfer_portrait_hair_edges(image, result, original_alpha, alpha, parts, protected, head, moved, x, y, references,
                                 *, registered=False):
-    """Move a fine hair edge only where both positions have a verified backdrop."""
     neck, across, reach_x, reach_y, *_ = head
     down = np.array([-across[1], across[0]])
     corners = np.array([neck + across * side * reach_x + down * v * reach_y

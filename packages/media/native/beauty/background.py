@@ -1,11 +1,8 @@
-"""Observed and spatially verified background reconstruction."""
-
 import cv2
 import numpy as np
 
 
 def align_background(image, occupied, other_image, other_occupied):
-    """Estimate a translation using only tracked background features."""
     available = ~(occupied | other_occupied)
     h, w = image.shape
     scale = np.ones(2, np.float32)
@@ -31,7 +28,6 @@ def align_background(image, occupied, other_image, other_occupied):
 
 
 def reject_patch_joins(recovered, resolved, tiles, step):
-    # Independently fitted surfaces must agree where tiles meet.
     for row in np.unique(tiles[:, 0]) * step:
         if row > 0:
             difference = np.abs(recovered[row].astype(np.int16) - recovered[row - 1]).max(axis=1)
@@ -47,7 +43,6 @@ def reject_patch_joins(recovered, resolved, tiles, step):
 
 
 def smooth_background_patch(image, missing, known, gradients, distance):
-    """Fit and verify a low-frequency RGB surface around each exposed gap."""
     h, w = missing.shape
     step = 10
     search = 28
@@ -74,7 +69,6 @@ def smooth_background_patch(image, missing, known, gradients, distance):
         if (len(ya) < 80 or np.count_nonzero(near) < 18
                 or float(np.mean(gradients[ya[near], xa[near]])) > .025):
             continue
-        # Use alternating samples for the fit and for its local validation.
         sample = np.arange(0, len(ya), max(2, len(ya) // 512))
         near[sample] = False
         if np.count_nonzero(near) < 9:
@@ -114,7 +108,6 @@ def surface_basis(x, y, scale):
 
 
 def extend_background_edges(image, missing, known, distance, labels):
-    """Continue a smooth background a short distance across a revealed edge."""
     recovered = np.zeros_like(image)
     resolved = np.zeros_like(missing)
     reach = max(5, min(9, image.shape[0] * .018))
@@ -132,11 +125,8 @@ def extend_background_edges(image, missing, known, distance, labels):
     outward = offset / length[:, None]
     tangent = outward[:, ::-1] * [-1, 1]
 
-    # An outward strip should predict withheld samples on the same line and
-    # both sides of it. This rejects textured or crossing background edges.
     columns = np.array([1, 2, 3, 4, 5, 6], np.float32)
     known_pixels = known.astype(np.float32)
-    # Keep coordinate arrays below OpenCV's signed 16-bit remapping limit.
     for first in range(0, len(x), 8_192):
         batch = slice(first, first + 8_192)
         ray = start[batch, None, :] + outward[batch, None, :] * columns[None, :, None]
@@ -160,7 +150,6 @@ def extend_background_edges(image, missing, known, distance, labels):
 
 
 def continue_background_texture(image, missing, known, distance):
-    """Use short-range texture continuation only when an observed collar is predictable."""
     h, w = missing.shape
     missing = missing & (distance <= max(4.3, min(7.0, h * .012)))
     step = 12
@@ -192,7 +181,6 @@ def continue_background_texture(image, missing, known, distance):
 
 
 def verified_background_area(image, witness, usable, collar, *, search=31, minimum=12):
-    """Validate a reference locally, including around visible scene changes."""
     if np.count_nonzero(collar) < minimum:
         return np.zeros_like(usable)
     error = np.zeros(collar.shape, np.float32)
@@ -203,7 +191,6 @@ def verified_background_area(image, witness, usable, collar, *, search=31, minim
 
 
 def continue_deep_background(image, missing, known, distance):
-    """Use two agreeing models for a deeper gap with an equivalent visible holdout."""
     recovered = image.copy()
     resolved = np.zeros_like(missing)
     step, reach = 12, 14
@@ -248,7 +235,6 @@ def continue_deep_background(image, missing, known, distance):
 
 
 def corroborated_background(image, neighborhood, known, context, *, search=31, minimum=12, include_collar=False):
-    """Find background observed in two matching source frames."""
     support = np.zeros_like(known)
     background = image.copy()
     collar = neighborhood & known
@@ -276,7 +262,6 @@ def corroborated_background(image, neighborhood, known, context, *, search=31, m
 
 
 def register_portrait_background(image, occupied, references):
-    """Register the observed backdrop across camera pan, rotation and zoom."""
     gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
     h, w = gray.shape
     features = cv2.goodFeaturesToTrack(gray, 160, .02, 7, mask=(~occupied).astype(np.uint8))
@@ -302,7 +287,6 @@ def register_portrait_background(image, occupied, references):
             continue
         observed = cv2.warpPerspective((~mask.astype(bool)).astype(np.float32), matrix, (w, h)) > .999
         aligned = cv2.warpPerspective(rgb, matrix, (w, h))
-        # Estimate the local lighting difference only from visible background.
         collar = cv2.erode((observed & ~occupied).astype(np.uint8), np.ones((7, 7), np.uint8))
         samples = cv2.boxFilter(collar.astype(np.float32), -1, (41, 41), normalize=False)
         delta = (image.astype(np.float32) - aligned) * collar[..., None]
@@ -314,7 +298,6 @@ def register_portrait_background(image, occupied, references):
 
 
 def continue_context_background(image, plate, missing, occupied, references):
-    """Corroborate a wider collar when the original shot exposes a deep gap."""
     x, y, width, height = cv2.boundingRect(missing.astype(np.uint8))
     h, w = missing.shape
     margin = 34
@@ -335,7 +318,6 @@ def continue_context_background(image, plate, missing, occupied, references):
 
 
 def reconstruct_patch(image, delta, occupied, context, *, use_background_support=False):
-    """Use corroborated source background before extending a smooth edge."""
     if not np.any(delta):
         return image, 0, 0, delta
     recovered = image.copy()
@@ -378,8 +360,6 @@ def reconstruct_patch(image, delta, occupied, context, *, use_background_support
         if not np.any(missing):
             return recovered, temporal, 0, missing
 
-    # A narrow smooth gap can be extrapolated from known background alone.
-    # Test background structure away from the old subject's edge.
     known = ~(cv2.dilate(occupied.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0)
     if use_background_support and len(context) >= 2:
         neighborhood = cv2.dilate(missing.astype(np.uint8), np.ones((39, 39), np.uint8)) != 0
@@ -424,8 +404,6 @@ def reconstruct_patch(image, delta, occupied, context, *, use_background_support
     if not np.any(missing):
         return recovered, temporal, spatial, missing
 
-    # Exclude the uncertain trimap around the subject when fitting the coarse
-    # surface. Validate the fine-scale result separately on visible texture.
     patch_known = cv2.erode(known.astype(np.uint8), np.ones((9, 9), np.uint8)) != 0
     patch, resolved = smooth_background_patch(image, missing, patch_known, gradients, distance)
     recovered[resolved] = patch[resolved]
@@ -445,7 +423,6 @@ def reconstruct_patch(image, delta, occupied, context, *, use_background_support
 
 
 def reconstruct_background(image, delta, occupied, context, *, use_background_support=False, crop_to_gap=False):
-    """Limit large-frame reconstruction buffers to the affected neighborhood."""
     if (not crop_to_gap and delta.size < 4_000_000) or not np.any(delta):
         return reconstruct_patch(image, delta, occupied, context, use_background_support=use_background_support)
     height, width = delta.shape

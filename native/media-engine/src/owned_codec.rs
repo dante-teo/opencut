@@ -107,8 +107,6 @@ impl std::error::Error for LimitError {}
 fn wait_for_exit(pid: u32) -> io::Result<()> {
     let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::uninit();
     loop {
-        // Leave the PID unreaped until we can take the owner lock. Its
-        // cancellation thread can still signal this child while we wait.
         let status = unsafe {
             libc::waitid(
                 libc::P_PID,
@@ -190,7 +188,6 @@ pub fn wait_with_limits(limits: Limits) -> Result<ExitStatus> {
                 }
             }
             if remaining == 0 {
-                // Match the pipeline's rightmost failure, if any.
                 let status = failed_exit
                     .or(unsuccessful)
                     .or(status)
@@ -219,8 +216,6 @@ pub fn wait_with_limits(limits: Limits) -> Result<ExitStatus> {
                 }
             }
         }
-        // Leave the child handle available to the owner-pipe thread while
-        // the codecs are running. The thread can stop the admitted children.
         thread::sleep(Duration::from_millis(5));
     }
 }
@@ -240,8 +235,6 @@ fn watch_owner_input(mut owner: impl Read + Send + 'static) -> Result<()> {
                 job.cancelled = true;
                 kill_children(&mut job.children);
             }
-            // A codec or one of its descendants may keep a pipe open. Give
-            // the job time to reap its codec before enforcing group shutdown.
             thread::sleep(Duration::from_millis(750));
             unsafe { libc::killpg(pid, libc::SIGKILL) };
         })?;
@@ -256,7 +249,6 @@ pub fn watch_owner(raw_codec: bool) -> Result<()> {
         if unsafe { libc::fcntl(OWNER_FD, libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
             return Err(io::Error::last_os_error().into());
         }
-        // Raw codec stdin ends independently when the encoder drains.
         watch_owner_input(unsafe { std::fs::File::from_raw_fd(OWNER_FD) })
     } else {
         watch_owner_input(io::stdin())

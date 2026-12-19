@@ -128,7 +128,6 @@ async function createCliArchive() {
     .filter((entry) => !entry.isDirectory())
     .map((entry) => join(entry.parentPath, entry.name).slice(path.length + 1))
     .sort();
-  // Preserve executable modes for the bundled native workers.
   await createTar(
     {
       cwd: path,
@@ -159,7 +158,6 @@ function stageRustLicenses(path) {
     ]),
   );
   const output = join(path, 'licenses', 'rust');
-  // Upstream MIT licenses for pinned crates with no license in the crates.io archive.
   const missingCrateLicenses = [
     {
       repository: 'https://github.com/napi-rs/napi-rs',
@@ -176,13 +174,10 @@ function stageRustLicenses(path) {
     {
       repository: 'https://github.com/madsmtm/objc2',
       license: 'MIT',
-      // All three published commits have the same upstream LICENSE.md blob.
       file: 'objc2.txt',
       crates: ['objc2@0.6.5', 'objc2-encode@4.1.0', 'objc2-foundation@0.3.2'],
     },
     {
-      // Both published commits point to the same upstream notice. The core
-      // archive omits a repository field, so match the exact crate versions.
       license: 'MIT OR Apache-2.0 OR Zlib',
       file: 'zune-image.txt',
       crates: ['zune-core@0.4.12', 'zune-jpeg@0.4.21'],

@@ -90,7 +90,6 @@ pub fn detect_dialogue(
     for phrase in audible.chunk_by(|left, right| right.from - left.to <= 9600.) {
         let from = phrase[0].from;
         let to = phrase[phrase.len() - 1].to;
-        // Drop isolated quiet impacts and retain strong single-window utterances.
         if to - from >= 7200. || phrase[0].level >= (-42_f64).max(upper - 5.) {
             phrases.push(Interval { from, to });
             levels.extend(phrase.iter().map(|window| window.level));
@@ -166,7 +165,6 @@ pub fn dialogue_curve(
             levels.push(window.level + 20. * gain(env, &gain_at, sample)?.log10());
         }
         let difference = activity.level - percentile(levels, 0.65, activity.level);
-        // Preserve the contrast between quiet and loud phrases.
         let correction = if difference.abs() <= 9. {
             (difference * 0.45).clamp(-3., 3.)
         } else {

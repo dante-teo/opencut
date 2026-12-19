@@ -637,7 +637,6 @@ test('full render copies approved AAC across picture settings and blocks an inco
     'software',
   );
   const approved = path('approved.mp4');
-  // A matching render report is not required for the approved MP4.
   await rename(review, approved);
 
   const master = path('master.mp4');
@@ -675,7 +674,6 @@ test('full render copies approved AAC across picture settings and blocks an inco
   const { storage: freshStorage } = json('render', 'plan', ...pictureArgs).data;
   assert.equal(peakScratchBytes, freshStorage.peakScratchBytes + approvedBytes);
 
-  // The authored grid can change too when all audio edits keep the same timing.
   await write(60, 30);
   const masterResult = json('render', ...args).data;
   assert.equal(masterResult.codec, 'hevc');
@@ -916,14 +914,12 @@ test('export verification distinguishes silence, missing passages and one-frame 
   const muxedSpeech = join(directory, 'speech.mka');
   const card = join(directory, 'card.mp4');
   const timeline = join(directory, 'picture.mp4');
-  // Use nonperiodic signals so different offsets cannot match a repeated tone.
   ffmpeg([
     ...lavfi('aevalsrc=0.22*sin(2*PI*(220*t+410*t*t))*sin(PI*t/2):s=44100:d=2'),
     '-c:a',
     'pcm_s24le',
     speech,
   ]);
-  // Matroska rounds PCM packet timestamps to its millisecond time base.
   ffmpeg(['-i', speech, '-c:a', 'copy', muxedSpeech]);
   ffmpeg([
     ...lavfi('color=c=gray:s=96x128:r=60:d=1.5'),
@@ -988,7 +984,6 @@ test('export verification distinguishes silence, missing passages and one-frame 
   await writeFile(
     manifest,
     JSON.stringify({
-      // Stay inside the silent region to exclude AAC ringing at the dialogue cut.
       silence: [{ start: '00:02.1', end: '00:06.9' }],
       match: [
         { start: 0, end: 2, reference: 'speech.wav' },
@@ -1062,7 +1057,6 @@ test('export verification distinguishes silence, missing passages and one-frame 
   assert.equal(late.offsetSamples, 800);
   assert.equal(late.offsetMilliseconds, 1000 / 60);
 
-  // Move the AAC packets on the MP4 presentation clock without changing their samples.
   const offsetTrack = join(directory, 'offset-track.mp4');
   ffmpeg([
     '-i',
@@ -1423,8 +1417,6 @@ test('30-to-60 interpolation exposes actual presentation times and cut and capti
   const delivered = await render(60, 2, 'master');
   let renderReport = delivered.renderReport;
   if (!nativeInterpolation) {
-    // The fixture was actually interpolated with FFmpeg. Supply the shot
-    // provenance normally recorded by the macOS recipe worker.
     const shot = delivered.contactTimeline.clips.find(
       ({ id }: { id: string }) => id === 'motion',
     );
@@ -1556,7 +1548,6 @@ test('30-to-60 interpolation exposes actual presentation times and cut and capti
     delivered.renderReport,
     '--closeout',
   ).data.cleanupPlan;
-  // The delivered interpolation still depends on unverified hardware.
   assert.deepEqual(closeout.eligible, []);
   assert.equal(closeout.uncertain.length, 1);
   const [protectedEntry] = closeout.uncertain;
@@ -1567,7 +1558,6 @@ test('30-to-60 interpolation exposes actual presentation times and cut and capti
     ),
   );
 
-  // Retire this synthetic delivery and the last reference to its recipe.
   await rename(delivered.path, file('retired.mp4'));
   await rename(delivered.renderReport, file('retired.render.json'));
   await copyFile(file('preview.video.ts'), file('master.video.ts'));
@@ -2226,7 +2216,6 @@ const delivery = create4K60Delivery(${JSON.stringify({
     ],
   })}, { interpolateShots: ['preroll-shot'] });\n`;
   await writeFile(definition, preset + 'export default delivery;\n');
-  // Run the same trim and 60 fps timeline on Linux using frame repetition.
   await writeFile(
     portable,
     preset +
@@ -2312,8 +2301,6 @@ export default delivery;\n`,
     const ffprobePath = command('sh', ['-c', 'command -v ffprobe'])
       .toString()
       .trim();
-    // Model a source whose metadata still advertises zero but whose first
-    // displayed frame is absent. All other probes read the real fixture.
     await writeFile(
       join(toolDirectory, 'ffprobe'),
       `#!/bin/sh
@@ -2948,7 +2935,6 @@ test('limited BT.709 picture stays continuous across cache and bounded picture s
     }
   }
   assert.ok(losslessFrame);
-  // Recreate the 0.6.0 transport and compare metadata and the pixel payload.
   const legacy = join(directory, 'legacy.nut');
   ffmpeg(['-i', intermediate, '-c:v', 'copy', legacy]);
   const legacyColor = colorInfo(legacy);
@@ -3768,7 +3754,6 @@ test('report fingerprints follow unchanged copies and reject an overwritten expo
     );
     assert.equal(exportEntry.status, status);
     assert.deepEqual(exportEntry.roles, ['unverified-export']);
-    // Both the historical build and the supplied report should still contribute.
     assert.equal(exportEntry.references.length, 2);
     assert.ok(
       result.diagnostics.some(
@@ -3866,8 +3851,6 @@ test('cleanup applies a reviewed plan and preserves shared cache, active deliver
   const receipt = join(recipeDir, 'result.json');
   const payload = join(recipeDir, `media.${exclusive.format}`);
   const samples = payload + '.samples';
-  // Exercise the version 1 interpolation inventory with real cached video.
-  // Producing native interpolation samples requires VideoToolbox.
   const originalSamples = Buffer.alloc(4 * 24);
   for (let frame = 0; frame < 4; frame++)
     originalSamples.writeBigInt64LE(BigInt(frame), frame * 24);
@@ -4234,7 +4217,6 @@ if (isMainThread) {
   await access(ownedPath);
   await rm(legacyPath);
   await rm(unreadablePath);
-  // Remove the fixture directories so they do not represent missing receipts.
   await rm(legacyDirectory, { recursive: true });
   await rm(unreadableDirectory, { recursive: true });
   await rename(take, take + '.missing');
@@ -4278,7 +4260,6 @@ if (isMainThread) {
   if (linux || macosTrash) {
     const trash = join(directory, 'test-trash');
     const receipt = await readFile(join(ownedPath, 'result.json'));
-    // Renaming and restoring the source can change its filesystem identity.
     const refreshed = json(...closeoutArgs, '--cleanup-plan').data.cleanupPlan;
     assert.deepEqual(refreshed.eligible, closeout.eligible);
     const result = runCli(
@@ -4394,7 +4375,6 @@ test(
     );
     const picture = await readFile(output);
     const report = await readFile(saved.renderReport);
-    // Both failure paths must preserve the same real delivery.
     await t.test(
       'rejects an insufficient scratch budget before encoding',
       async () => {

@@ -154,7 +154,6 @@ fn modified(metadata: &Metadata) -> SystemTime {
     metadata.modified().unwrap_or(UNIX_EPOCH)
 }
 
-// The caller holds the recipe cache's exclusive SQLite lease throughout this pass.
 fn trim(root: &Path, max_bytes: u64) -> io::Result<u64> {
     let root_info = fs::symlink_metadata(root)?;
     if !root_info.is_dir() {

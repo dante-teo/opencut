@@ -25,7 +25,6 @@ async function processSample(sample: Probe, scale: number) {
   const dimensions = [String(width), String(height)];
   const interpolation = 'offline' in sample;
   const rgba = interpolation ? sample.offline : sample.mode === 'video';
-  // Feed two SDR frames to the same worker that runs the recipe.
   const pixels = width * height;
   const frameBytes = rgba ? pixels * 4 : (pixels * 3) / 2;
   const frames = Buffer.alloc(2 * frameBytes, 128);
@@ -110,8 +109,6 @@ async function processSample(sample: Probe, scale: number) {
 export async function verifyGuestFrameProcessors(
   processors: Record<string, FrameProcessorProbe>,
 ) {
-  // Some macOS guests accept a configuration before the driver fails on use.
-  // Keep the advertised capability when the worker processes real frames.
   for (const sample of samples) {
     const processor = processors[sample.effect];
     if (!processor?.testedSizes) continue;

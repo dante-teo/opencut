@@ -51,7 +51,6 @@ function cadenceConversion(input: number, output: number) {
   if (input > output + 0.000001) return 'frame-selection';
 }
 
-/** Inspect the current cache snapshot without writing checkpoints or building media. */
 export async function planVideoRender(
   file: string,
   output: string,
@@ -643,7 +642,6 @@ export async function planVideoRender(
   };
 }
 
-/** Index captured files once per consuming asset, not once per partition. */
 export function pictureInputs(
   video: Pick<
     import('./video-compiler.js').CompiledVideo,

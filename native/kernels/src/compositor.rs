@@ -88,7 +88,6 @@ pub fn scale_preview_group(
         let edge = |value, scale| round(value as f64 * scale) as i64;
         let right = edge(clip.x + clip.width, scale_x);
         let bottom = edge(clip.y + clip.height, scale_y);
-        // A nonempty project rectangle can round to zero preview pixels.
         clip.x = edge(clip.x, scale_x).min(i64::from(width) - 1);
         clip.y = edge(clip.y, scale_y).min(i64::from(height) - 1);
         clip.width = (right - clip.x).max(1);

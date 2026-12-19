@@ -29,7 +29,6 @@ export function serializePackageEntry(definition: ParsedVideoDefinition) {
 function parsePackageEntry(source: string) {
   let value: unknown;
   try {
-    // Read the generated TypeScript data literal without executing the module.
     if (!source.startsWith(entryPrefix) || !source.endsWith(entrySuffix))
       throw new Error('Expected a static default export.');
     value = JSON.parse(source.slice(entryPrefix.length, -entrySuffix.length));
@@ -145,7 +144,6 @@ export function packageRecipes(definition: ParsedVideoDefinition) {
     if (isEnhancementStep(step))
       required.add(step.backend === 'swiftvr' ? 'swiftvr' : 'enhancement');
   }
-  // Keep manifest order independent of asset order.
   const native = (
     Object.keys(nativeContracts) as (keyof typeof nativeContracts)[]
   )
@@ -162,7 +160,6 @@ export function packageRecipes(definition: ParsedVideoDefinition) {
   return { recipes, native };
 }
 
-/** Check individual components so a link may not redirect traversal. */
 export async function packageFile(root: string, path: string) {
   const parsed = packagePath.safeParse(path);
   if (!parsed.success) failDefinition(`Unsafe package path '${path}'.`);
@@ -185,7 +182,6 @@ export async function packageFile(root: string, path: string) {
   return absolute;
 }
 
-/** Reject collisions on case-insensitive and Unicode-normalizing filesystems. */
 export function assertUniquePackagePaths(paths: Iterable<string>) {
   const spellings = new Map<string, { path: string; file: boolean }>();
   for (const path of paths) {
@@ -284,8 +280,6 @@ export async function verifyPackageContents(
     if (item.path === manifest.entry || bundle) {
       const content = await readFile(file, { encoding: 'utf8', signal });
       const entryHash = createHash('sha256').update(content).digest('hex');
-      // Read the entry and verify the bytes actually parsed, even if it changed
-      // after the streaming inventory check.
       if (entryHash !== item.sha256)
         failDefinition(
           'Package build entry or graphics bundle changed during verification.',

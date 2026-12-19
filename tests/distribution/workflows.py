@@ -1,5 +1,3 @@
-"""Evaluate installed OpenCut in a fresh project using its public CLI only."""
-
 import argparse
 import hashlib
 import json
@@ -373,14 +371,13 @@ def verify_package(test, package, files):
     assert Path(installed["path"], "SKILL.md").read_text().startswith("---\nname: video-editor\n")
     repeat = test.run("reinstall-skill", "skills", "install")
     assert repeat["status"] == "already-installed"
-    # Node's TypeScript loader rejects definitions under node_modules.
     shutil.copyfile(package / example, test.project / example.name)
     test.render("opening", example.name)
     files["opening"] = test.probe("opening.mp4", 640, 360, 24, 48)
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description='Evaluate installed OpenCut in a fresh project using its public CLI only.')
     parser.add_argument("cli", type=Path)
     parser.add_argument("project", type=Path, help="Fresh directory outside the checkout")
     parser.add_argument("media", type=Path)

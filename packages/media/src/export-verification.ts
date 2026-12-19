@@ -55,7 +55,6 @@ export interface AudioPacketComparison {
   passed: boolean;
 }
 
-/** Compare encoded payloads per audio track in demux order, independent of container tags. */
 export async function compareAudioPackets(
   approved: string,
   delivered: string,
@@ -128,7 +127,6 @@ export class ExportFrameDecodeError extends MediaError {
   }
 }
 
-/** Save paired contact-sheet tiles and measure Rec. 709 luma on the same pixel grid. */
 export async function compareExportFrames(
   preview: Mp4FrameIndex,
   delivered: Mp4FrameIndex,

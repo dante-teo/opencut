@@ -71,7 +71,6 @@ const compileSchema = z.object({
   frameCount: z.int().positive().optional(),
   error: z.string().optional(),
 });
-// A legacy receipt can describe references, but cannot establish build ownership.
 const legacyCompileSchema = compileSchema
   .extend({
     inputs: z.array(
@@ -204,8 +203,6 @@ export async function prepareVideoBuild(
       throw error;
     }
     inputs.set(path, { path, sha256: digest.sha256 });
-    // The definition and its modules have already been evaluated. Media and
-    // font files are read later by the compiler, so keep checking those.
     if (expected === undefined) identities.set(path, identity);
   };
   for (const input of sources.values())
@@ -311,7 +308,6 @@ export function checkpointQualityCompilation(
 ) {
   const previous = checkpoints.get(video);
   if (!previous) return compile();
-  // Use the original recorded composition and input fingerprints.
   const build = locateBuild(
     { ...previous, preview, delivery: delivery ? true : undefined },
     definition,
@@ -404,7 +400,6 @@ async function compileCheckpoint(
       checkpoints.set(video, build);
       return video;
     } catch (error) {
-      // Preserve the original error if persistence itself is the failure.
       await checkpoint('failed', { error: errorMessage(error) }).catch(
         () => {},
       );
@@ -516,7 +511,6 @@ async function renderCheckpoint<T extends object>(
   }
 }
 
-// A crash can happen after the rename but before the publication receipt is saved.
 function reconcilePublication(
   { published, settings, verified }: RenderReceipt,
   actual: Fingerprint | undefined,
@@ -757,7 +751,6 @@ export async function* readCompileReceipts(
   }
 }
 
-/** Keep inputs to deliveries and to render attempts whose ownership is unresolved. */
 export async function buildRetainsRecipeMedia(
   directory: string,
   signal?: AbortSignal,
@@ -781,7 +774,6 @@ export async function buildRetainsRecipeMedia(
   return false;
 }
 
-/** Read historical build and publish receipts for one definition. */
 export async function listDefinitionBuildArtifacts(
   cache: string,
   definition: string,

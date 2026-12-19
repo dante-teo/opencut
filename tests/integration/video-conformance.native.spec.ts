@@ -302,7 +302,6 @@ test(
       'desaturated red is neutral',
     );
     const retimedPixels = [12, 20].map((frame) => {
-      // At half speed these project frames sample source frames 6 and 10.
       const x = 16 + 4 * (frame / 2);
       const atExpectedTime = pixel(rgb(frame), width, x, 80)[1]!;
       const atNormalSpeed = pixel(rgb(frame), width, 16 + 4 * frame, 80)[1]!;
@@ -312,8 +311,6 @@ test(
       );
       return { frame, x, atExpectedTime, atNormalSpeed };
     });
-    // With sourceIn at project frame 6, the three missing source ticks hold
-    // frame 11 at timeline frames 27–29. Frame 12 first appears at frame 30.
     const vfrFrames = [
       [27, 11],
       [28, 11],
@@ -358,7 +355,6 @@ test(
       previewTolerance,
     );
     assert.ok(frameMetrics.passed, JSON.stringify(frameMetrics));
-    // The same oracle must reject a missing overlay and a frame sampled outside the dissolve.
     for (const [bad, expected] of [
       [7, 8],
       [27, 24],
@@ -581,7 +577,6 @@ test('audio effect ordering has the expected noncommutative gain', async (t) => 
     ffmpeg(['-i', path, '-map', '0:a:0', '-c:a', 'pcm_s16le', wav]);
     artifactPaths.push(wav);
   }
-  // The mono source is downmixed into stereo, but only EQ-first drives the limiter.
   assert.ok(amplitudes[0]! < 0.15 && amplitudes[0]! > 0.07);
   assert.ok(amplitudes[1]! > amplitudes[0]! * 1.7 && amplitudes[1]! < 0.39);
   run.measure('ordered effects', {

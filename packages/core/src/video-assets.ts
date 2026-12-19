@@ -176,7 +176,6 @@ export async function compileVideoAssets(
   return { assets, recipes, qualitySensitive, deliverySensitive };
 }
 
-/** Estimated streams for planning only. The renderer always requires probed artifacts. */
 function predictRecipeOutput(
   { input, inspection }: RecipeInput,
   plan: RecipeCachePlan,
@@ -403,7 +402,6 @@ function assetReference(
   return { id, name, provenance, file: { type: 'relative' as const, path } };
 }
 
-/** Translate probe metadata into the compiled asset fields. */
 export function describeMediaAsset(probed: MediaMetadata) {
   const image = Media.isStillImage(probed);
   const durationSeconds = image ? null : probed.durationSeconds;
@@ -438,7 +436,6 @@ export function describeMediaAsset(probed: MediaMetadata) {
       hasAudio: probed.hasAudio,
     },
   };
-  // ffprobe exposes decimal seconds. Record the source bound to microsecond precision.
   if (durationSeconds !== null && durationSeconds > 0) {
     const numerator = Math.round(durationSeconds * 1_000_000);
     if (Number.isSafeInteger(numerator) && numerator > 0)

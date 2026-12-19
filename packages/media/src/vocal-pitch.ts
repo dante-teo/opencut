@@ -1,6 +1,5 @@
 import * as Shared from '@opencut/shared';
 
-// Interleaved stereo, 48 kHz. All positions outside the DSP loop are timeline samples.
 export const pitchVersion = 'period-ola-1';
 export type PitchTarget =
   | { mode: 'curves' }
@@ -48,8 +47,6 @@ const limitations = [
 const clamp = (v: number, limit: number) =>
   Math.min(limit, Math.max(-limit, v));
 
-// Normalized autocorrelation on a box-filtered 12 kHz analysis signal.
-// Compare equal spans at every lag and refine the peak between samples.
 function estimate(
   pcm: Float32Array,
   center: number,
@@ -117,8 +114,6 @@ function estimate(
   const period = lag + clamp((a - c) / (2 * (a - 2 * b + c)), 0.5);
   const hz = 12000 / period;
   if (hz < 64.9 || hz > 1001) return uncertain;
-  // A common repeat of two strong tones may be a spurious low F0.
-  // Measure fundamental support over complete cycles before accepting it.
   const length = Math.floor(Math.floor(size / period) * period);
   let re = 0,
     im = 0,
@@ -166,8 +161,6 @@ export function analyzePitch(
   for (let i = 0; i < pcm.length / 2; i += hopSamples) {
     signal?.throwIfAborted();
     const end = Math.min(pcm.length / 2, i + hopSamples);
-    // The longer tracking window can straddle a silence or a consonant.
-    // Gate each output interval independently before admitting it to synthesis.
     let energy = 0,
       peak = 0;
     for (let j = 2 * i; j < 2 * end; j++) {
@@ -353,10 +346,6 @@ export function correctPitch(
       begin = end;
       continue;
     }
-    // Integrate source and output epochs independently. Repeating or skipping
-    // whole periods changes F0 without stretching the source time axis. Fixed
-    // grain bandwidth retains the vocal-tract impulse response. Both channels
-    // share epochs, weights and fractional interpolation positions.
     const sampleControl = (t: number, key: 'f0Hz' | 'appliedShiftCents') => {
       const pos = Math.max(begin, Math.min(end - 1, t / hop - 0.5));
       const i = Math.floor(pos),

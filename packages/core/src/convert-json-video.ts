@@ -180,7 +180,6 @@ function bindingTargets({
   return targets;
 }
 
-/** Convert a legacy JSON composition into standalone TypeScript source. */
 export function convertJsonVideoDefinition(source: string): string {
   let value: unknown;
   try {

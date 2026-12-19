@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Run CLI render profiles against generated sources. No tools or models are installed."""
 
 import argparse
 import json
@@ -119,8 +118,6 @@ def definition(directory, name, input_file, width, height, fps, seconds, steps=(
 
 
 def compare(reference, output, *, held_out=False, temporal=False):
-    # Exclude the subtitle area for pixel metrics. Omit the last held frame
-    # from interpolated results, and compare only synthesized odd positions.
     selection = "select='mod(n,2)*lt(n,PREV_LAST)',settb=1/48,setpts=N," if held_out else ""
     if held_out:
         frame_count = run("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
@@ -150,7 +147,7 @@ def compare(reference, output, *, held_out=False, temporal=False):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description='Run CLI render profiles against generated sources. No tools or models are installed.')
     parser.add_argument("label", help="new directory name under tests/fixtures/generated")
     parser.add_argument("--sustained-seconds", type=int, default=30)
     parser.add_argument("--action-fixture", type=Path,

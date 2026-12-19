@@ -154,7 +154,6 @@ function inspectNodeBounds(
   });
 }
 
-/** Resolve graphic sources at a project frame without starting the renderer. */
 export async function inspectGraphicFrames(
   video: CompiledVideo,
   frame: number,

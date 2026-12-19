@@ -3,7 +3,6 @@ import { legacyPictureCompositor, type PictureClock } from './visual-group.js';
 import { runPictureRender } from './media-engine.js';
 import { runMediaTool, type MediaToolControl } from './process.js';
 
-/** Keep the previous backend available for direct parity comparisons. */
 export function useRustPicture() {
   return process.env.OPENCUT_PICTURE_BACKEND !== 'legacy';
 }

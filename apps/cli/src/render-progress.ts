@@ -9,7 +9,6 @@ export function progressAttempt() {
 }
 let lastLine = 0;
 let lastStage: string | undefined;
-/** Keep machine-readable events on stderr and give interactive users the layer and frame count. */
 export function writeRenderProgress(event: RenderProgress, json?: boolean) {
   if (json) {
     process.stderr.write(JSON.stringify({ ...event, attempt }) + '\n');

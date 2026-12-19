@@ -5,7 +5,6 @@ export type TimelineItem = FrameInterval & {
   trackId?: string;
 };
 
-/** Compare matched placements on a common delivery grid. */
 export function timingChange(before: FrameInterval, after: FrameInterval) {
   const movementFrames = after.startFrame - before.startFrame;
   const durationDelta = after.endFrame - before.endFrame - movementFrames;
@@ -78,7 +77,6 @@ function occupancy(
   return findings;
 }
 
-/** Ignore translated gaps/overlaps; report only new or enlarged intervals. */
 export function timelineFindings(
   before: readonly TimelineItem[],
   after: readonly TimelineItem[],
@@ -99,7 +97,6 @@ export function timelineFindings(
       f.ids,
       f.kind === 'gap' && f.startFrame === 0,
     ]);
-  // A new item can split a pre-existing hole without creating new empty time.
   const holes = new Map<string, Finding[]>();
   for (const f of old)
     if (f.kind === 'gap') {

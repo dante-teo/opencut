@@ -9,8 +9,6 @@ const maxFindings = 32;
 type FindingCode = 'near-black' | 'possible-freeze';
 const maxFrames = 28800;
 
-// Downsample every frame, preserving presentation order and VFR durations.
-// These are review hints. A static title or a fade can legitimately trigger one.
 export async function scanPicture(
   media: Mp4FrameIndex,
   start: number,
@@ -72,7 +70,6 @@ function inspectFrames(
   const tick = (i: number) => media.ticks[i] ?? media.end;
   const { numerator, denominator } = media.timeBase;
   const at = (i: number) => (tick(i) * numerator) / denominator;
-  // Compare elapsed ticks directly so a half-second span survives rounding.
   const halfSecondTicks = Math.ceil(denominator / (2 * numerator));
   const findings: {
     code: FindingCode;
@@ -95,7 +92,6 @@ function inspectFrames(
   }
   let black: number | undefined;
   let still: number | undefined;
-  // The extra iteration closes runs that reach the exclusive end.
   for (let frame = start; frame <= end; frame++) {
     const offset = (frame - start) * pixels;
     let sum = 0,

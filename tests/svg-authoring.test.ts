@@ -25,7 +25,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 async function loadRoll(path: string) {
-  // Vitest transforms the consumer TSX with the classic JSX factory.
   vi.stubGlobal('React', {
     createElement: (_tag: string, props: unknown) => ({ props }),
   });
@@ -174,7 +173,7 @@ it.each([42, 51])(
         sourceStartFrame: 6 * scale,
       });
       if (roll?.assetId !== 'roll') throw Error('missing roll');
-      expect(roll.timelineStartFrame + roll.frameCount).toBe(84 * scale); // exclusive end
+      expect(roll.timelineStartFrame + roll.frameCount).toBe(84 * scale);
       const contact = impact === 42 ? 1.2 : 1.5;
       const size = scale === 1 ? design : { width: 2160, height: 3840 };
       expect(definition.assets?.roll).toMatchObject({

@@ -5,7 +5,6 @@ import type { RenderControls } from '../../packages/media/src/index.js';
 import { bindRenderSources } from '../../packages/core/src/render-plan.js';
 import { dirname, resolve } from 'node:path';
 
-/** Reference renderer for authored timeline snapshots used in native tests. */
 export async function renderFixture(
   project: Project,
   location: string,
@@ -32,7 +31,6 @@ export function addFixtureClip(project: Project, clip: TimelineClip) {
   return project;
 }
 
-/** Describe two contiguous intervals for sample and timestamp comparisons. */
 export function splitFixtureClip(
   project: Project,
   id: string,

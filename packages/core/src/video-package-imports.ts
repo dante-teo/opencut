@@ -3,7 +3,6 @@ import type { ScriptImport } from './video-script.js';
 import { videoInputIdentity } from './video-input.js';
 import { VideoDefinitionError } from './video-definition.js';
 
-/** The runtime trace misses erased type imports and inactive literal imports. */
 export async function scanPackageImports(path: string, signal?: AbortSignal) {
   if (!/\.(?:[cm]?[jt]s|tsx|jsx)$/.test(path)) return [];
   signal?.throwIfAborted();

@@ -4,9 +4,6 @@ import { hashJson } from '@opencut/core/video-live';
 
 type Plan = Awaited<ReturnType<CompiledVideo['resolveRender']>>;
 
-// The ordinary mix can omit track IDs. Graphic analysis selects clips by
-// project track even when a move leaves the mixed audio unchanged. Attach
-// that selection to cache identities only, never to the renderer's layer key.
 export function previewDependencies(
   plan: Plan,
   clips: readonly { id: string; trackId: string }[],
@@ -49,8 +46,6 @@ type Settings = Pick<
   quick: boolean;
 };
 
-// A cut must be on both frame grids for FFmpeg to copy packets between
-// sections. Keep the opener short even if the first common tick is far away.
 function playbackGrid(
   { numerator, denominator }: Plan['frameRate'],
   limit: Settings['frameRateLimit'],
@@ -77,8 +72,6 @@ function playbackGrid(
   };
 }
 
-// Hash resolved layers, including bundle keys, evaluated props and embedded
-// media identities. A dynamic scene is atomic unless authored as separate clips.
 export function planPlayback(
   plan: Plan,
   identity: CompiledVideo['sourceIdentity'],
@@ -119,22 +112,16 @@ export function planPlayback(
   const canvas = { width, height, frameRate, backgroundColor, visualGroups };
   const { numerator, denominator } = canvas.frameRate;
   const grid = playbackGrid(frameRate, frameRateLimit);
-  // Private snapshot names are random on every launch. Bind those paths
-  // to the verified original file identity and demuxer suffix instead.
   const bind = <T extends { path?: string | undefined }>(clip: T) => {
     const source = clip.path && bindings.get(clip.path);
     return source
       ? [{ ...clip, path: undefined }, source]
       : [clip, clip.path && identity(clip.path)];
   };
-  // Generated clip IDs can change when a sibling is appended. Only
-  // transition ownership and routed sound depend on those IDs.
   const layer = ({ clipId, ...clip }: Plan['visualClips'][number]) => [
     visualTransitions?.some((t) => t.afterClipId === clipId) ? clipId : null,
     bind(clip),
   ];
-  // Mastering, routed effects and source sample windows can depend on audio
-  // outside the requested interval. Keep their full context separate from video.
   const globalMix =
     professionalMix ||
     musicComparison ||
@@ -154,7 +141,6 @@ export function planPlayback(
     musicComparison,
     globalMix && frameCount,
   ]);
-  // Include limiter release and lookahead, rounding sub-frame overlaps outwards.
   const history = Math.ceil((0.05 * numerator) / denominator);
   const ahead = Math.ceil((0.005 * numerator) / denominator);
   const sections = [];
@@ -174,8 +160,6 @@ export function planPlayback(
       ...visible,
       ...(transitions ?? []).flatMap((t) => t.layers),
     ].some((c) => c.graphic?.audioAnalysis);
-    // With no sound or moving layers, a held title or empty canvas has
-    // identical packets anywhere on the timeline for the same duration.
     const held =
       !globalMix &&
       !audioClips.length &&

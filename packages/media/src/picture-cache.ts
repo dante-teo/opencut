@@ -116,7 +116,6 @@ function relativeTime(time: Time, frame: number, rate: FrameRate) {
   return [(n / a).toString(), (d / a).toString()];
 }
 
-/** Use render inputs and clip-local sample positions as the identity of a range. */
 export async function planPictureRanges({
   options,
   cache,
@@ -148,7 +147,6 @@ export async function planPictureRanges({
       let mediaKey: string | undefined;
       let still = !!text;
       if (text) {
-        // Include the raster so font installation and fallback affect cache hits.
         const { png, x, y, warning } = await rasterize(clip);
         if (warning) warnings.push(`Clip '${clip.clipId}': ${warning}`);
         sourceKey = png && [digest(png), x, y];
@@ -189,8 +187,6 @@ export async function planPictureRanges({
           ...(region ? ['visible-source-region-v1', region] : []),
         ];
       }
-      // Font changes affect every placement, even if these glyphs happen to
-      // rasterize identically. Include the actual provider sampling surface.
       const fontKey = text?.embeddedFont && digest(text.embeddedFont);
       if (clip.graphic?.raster || clip.graphic?.previewDensity)
         sourceKey = [
@@ -382,8 +378,6 @@ export async function planPictureRanges({
         ]);
       }
     }
-    // Saved packets depend on raster bytes as in picture-v1. Intermediate
-    // ranges additionally track font inputs even for unchanged glyphs.
     const packetKey = digest(JSON.stringify([settings, count, composition]));
     const fonts = active.flatMap((index) => {
       const { clip, transition } = layersInOrder[index]!;
@@ -415,7 +409,6 @@ export function encodedPictureKey(
   ranges: Awaited<ReturnType<typeof planPictureRanges>>,
   settings: readonly unknown[],
 ) {
-  // Explanation metadata (notably clip IDs) never participates in packet identity.
   const pictures = ranges.map(
     ({ key, packetKey, startFrame, endFrame, pending }) => ({
       key: packetKey ?? key,
@@ -427,7 +420,6 @@ export function encodedPictureKey(
   return digest(JSON.stringify(['opencut-picture-v1', pictures, settings]));
 }
 
-/** Retain only the already verified picture packets, with a content-specific ID. */
 export async function saveEncodedPicture(
   cache: NonNullable<PictureCache['encoded']>,
   key: string,

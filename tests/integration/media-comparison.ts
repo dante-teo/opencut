@@ -108,7 +108,6 @@ export function verifyVideoTimestamps(
       `Expected ${count} decoded video frames, found ${frames.length}`,
     );
   return frames.map(({ pts }, frame) => {
-    // Compare ticks as exact rationals before using seconds in the report.
     if (
       pts === undefined ||
       !Number.isSafeInteger(pts) ||

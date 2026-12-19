@@ -240,7 +240,6 @@ export function keyframeGain(keys: GainKeys, time: RationalTime): number {
   return gainAtIndex(keys, time, i < 0 ? keys.length : i);
 }
 
-// Timeline compilation has already validated that these keys increase strictly.
 export function validatedKeyframeGain(keys: GainKeys, time: RationalTime) {
   let lo = 0;
   let hi = keys.length;
@@ -307,9 +306,6 @@ export function audioFadeGain(
       to,
       duration: release,
     } = resolveAudioFade('fadeOut', fades.fadeOut);
-    // The query and duration may both be representable while their difference
-    // is too precise for the persisted rational format. Keep it in bigint
-    // until converting the final interpolation ratio.
     const remaining = timeDifferenceNumerator(duration, offset);
     const scale = BigInt(duration.denominator) * BigInt(offset.denominator);
     const progress =

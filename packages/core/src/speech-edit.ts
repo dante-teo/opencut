@@ -21,7 +21,6 @@ function checked(input: unknown) {
   return transcript;
 }
 
-// Never silently discard unaligned speech when extracting a partial cue.
 function alignmentIssue(s: Segment) {
   if (s.review.length)
     return s.review.join(' ').trim() || 'Alignment needs review';
@@ -73,7 +72,6 @@ export function transcriptDigest(
     failDefinition(
       'Choose an increasing source range and a nonnegative phrase gap.',
     );
-  // Match the half-open query to the same clock used for displayed rows.
   const windowStart = round(start);
   const windowEnd = round(end);
   if (windowStart === windowEnd) return [];
@@ -144,7 +142,6 @@ const picksSchema = z
 export type SpeechPick = z.input<typeof indexedPickSchema>;
 export type PhrasePick = z.input<typeof phrasePickSchema>;
 
-/** One continuous source range per pick, in story order. Times are exact seconds. */
 export function buildSpeechEdit(
   sources: Record<string, unknown>,
   picks: readonly (SpeechPick | PhrasePick)[],
@@ -182,7 +179,6 @@ export function buildSpeechEdit(
       failDefinition(id + ': quote changed. Check the transcript selection.');
     const a = s.words[first]!,
       b = s.words[last]!;
-    // Split shared air between adjacent selections so it never plays twice.
     const left = first ? (s.words[first - 1]!.end + a.start) / 2 : s.start;
     const right = s.words[last + 1]
       ? (b.end + s.words[last + 1]!.start) / 2

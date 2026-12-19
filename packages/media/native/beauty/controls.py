@@ -1,5 +1,3 @@
-"""Beauty control values, protected regions, and skin processing."""
-
 import cv2
 import numpy as np
 
@@ -95,7 +93,6 @@ def under_eyes(shape, face, scale):
 
 
 def makeup_alpha(alpha, visible_face, scale, red, yellow, strength):
-    # Taper the edit near liner, lip contours and the jaw in face-relative units.
     distance_to_edge = cv2.distanceTransform((alpha > 0).astype(np.uint8), cv2.DIST_L2, 3)
     weight = strength * visible_face
     adjusted = alpha.copy()
@@ -108,7 +105,6 @@ def makeup_alpha(alpha, visible_face, scale, red, yellow, strength):
 
 
 def skin_layers(original, alpha, face, visible_face, scale, active, makeup):
-    # Share local estimates across coverage checks without changing the input mask.
     local = any(name in active for name in LOCAL_SKIN)
     if not makeup and not local:
         return alpha, {}
@@ -127,7 +123,6 @@ def skin_layers(original, alpha, face, visible_face, scale, active, makeup):
         return channel + (mean - channel) * ramp((support - .1) / .3)
 
     if "skinEvenness" in active:
-        # Keep the broad kernel at least 7x7 when both radii round down to 2.
         layers["skinEvenness"] = tuple(
             np.clip(average(c, .055, min_radius=3) - average(c, .009), -7, 7) * .8
             for c in (red, yellow)
@@ -136,7 +131,6 @@ def skin_layers(original, alpha, face, visible_face, scale, active, makeup):
         highlights = ramp((average(light, .025) - 35) / 43)
         layers["skinGlow"] = 7 * highlights * ramp((100 - light) / 23)
     if "blemishRemoval" in active:
-        # Small, moderately dark or red deviations only. Reject deep shadows.
         shadow = average(light, .024) - light
         excess = red - average(red, .024)
         weight = ramp((np.maximum(shadow, excess * 1.5) - 2) / 5) * (1 - ramp((np.abs(shadow) - 15) / 12))
@@ -171,7 +165,6 @@ def skin_edit(image, person, parts, face, protected, effect, values):
     confidence = ramp((person.astype(np.float32) - 150) / 95)
     mask = cv2.erode(skin.astype(np.uint8), np.ones((3, 3), np.uint8))
     alpha = cv2.GaussianBlur(mask.astype(np.float32), (0, 0), 1.25) * skin * confidence * ~protected
-    # Limit floating-point intermediates and repeated Lab conversions to the subject.
     x, y, w, h = cv2.boundingRect((alpha > 0).astype(np.uint8))
     if not w:
         return image, {name: (0, "protected-region-or-skin-unreliable") for name in active}
@@ -185,8 +178,6 @@ def skin_edit(image, person, parts, face, protected, effect, values):
     original = image.astype(np.float32) / 255
     alpha, layers = skin_layers(original, alpha, face, visible_face, scale, active, options.get("makeupProtect", 0))
     redness = alpha * visible_face
-    # Redness correction is limited to the central forehead and perinasal region.
-    # Outer cheek and lip regions may contain intentional blush or lipstick.
     if face is not None:
         zone = polygon(alpha.shape, face[[9, 107, 168, 48, 2, 278, 168, 336]])
         redness *= cv2.GaussianBlur(zone.astype(np.float32) / 255, (0, 0), 1.5)
@@ -200,18 +191,15 @@ def skin_edit(image, person, parts, face, protected, effect, values):
         return source, diagnostics
     smoothed = original
     if "skinSmooth" in active:
-        # Work in encoded RGB for the edge-aware filter and retain high-contrast features.
         sigma = np.clip(scale / 65, 1.1, 5)
         low = cv2.bilateralFilter(original, 0, .065, float(sigma), borderType=cv2.BORDER_REFLECT101)
         preserve = options.get("texturePreserve", 0)
         if preserve:
             fine = original - cv2.GaussianBlur(original, (0, 0), float(np.clip(scale / 400, .55, 1.2)))
-            # Restore only detail actually lost, never sharpen beyond the source.
             low += preserve * np.clip(fine, np.minimum(original - low, 0), np.maximum(original - low, 0))
         smoothed = original + (low - original) * (alpha * (.8 * active["skinSmooth"]))[..., None]
         del low
 
-    # All leave-one-out comparisons except the smoothing check share the same base.
     lab = cv2.cvtColor(smoothed, cv2.COLOR_RGB2Lab) if active.keys() - {"skinSmooth"} else None
     output, redness_reason = paint_skin(image, smoothed, lab, alpha, redness, visible_face, active, layers)
     for name, value in active.items():
@@ -253,10 +241,8 @@ def paint_skin(image, srgb, lab, alpha, redness, visible_face, active, layers):
         if "darkCircles" in active or "skinGlow" in active or "blemishRemoval" in active:
             np.minimum(light, 100, out=light)
         if "skinBrighten" in active:
-            # Midtone-weighted lightness lift with vanishing endpoints.
             light += 11 * active["skinBrighten"] * alpha * np.sin(np.pi * light / 100)
         if "facialRedness" in active:
-            # Correct a bounded, local excess above a robust complexion baseline.
             sample = red[(alpha > .4) & visible_face]
             if sample.size:
                 baseline = float(np.median(sample))

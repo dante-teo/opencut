@@ -1,4 +1,3 @@
-// Mechanical Foley. Render nine seconds of deterministic stereo PCM.
 import { Buffer } from 'node:buffer';
 import { spawnSync } from 'node:child_process';
 const hz = 48000,

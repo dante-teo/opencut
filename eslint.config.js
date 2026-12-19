@@ -16,6 +16,29 @@ export default tseslint.config(
     ],
   },
   js.configs.recommended,
+  {
+    files: [
+      'scripts/benchmark-live-cache.mjs',
+      'tests/creative-motion/engines.mjs',
+    ],
+    languageOptions: { globals: { window: 'readonly', document: 'readonly' } },
+  },
+  {
+    files: ['scripts/test-retries.ts'],
+    rules: {
+      'no-empty-pattern': ['error', { allowObjectPatternsAsParameters: true }],
+    },
+  },
+  {
+    files: [
+      'apps/cli/src/index.ts',
+      'apps/preview-web/src/app.ts',
+      'packages/graphics/src/diagnostics.ts',
+      'packages/media/src/host-resources.ts',
+      'packages/media/src/stem-assets.ts',
+    ],
+    rules: { 'no-empty': ['error', { allowEmptyCatch: true }] },
+  },
   tseslint.configs.recommended,
   { files: ['**/*.js'], languageOptions: { sourceType: 'module' } },
   {

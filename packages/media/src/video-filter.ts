@@ -1,4 +1,3 @@
-/** Fit the display aspect ratio within the bounds on an even, square-pixel grid. */
 export function fitDisplayScale(
   width: number | string,
   height: number | string,
@@ -11,7 +10,6 @@ export function fitDisplayScale(
   );
 }
 
-/** FFmpeg consumes the same resolved geometry as the browser compositor. */
 export function fitVisual(
   geometry: {
     scaledWidth: number;
@@ -34,7 +32,6 @@ export function fitVisual(
   );
 }
 
-/** Seek by input timestamp and pass preroll through to the sampler. */
 export function indexedSeekArgs(seconds: number) {
   return seconds ? ['-ss', seconds.toFixed(6), '-noaccurate_seek'] : [];
 }

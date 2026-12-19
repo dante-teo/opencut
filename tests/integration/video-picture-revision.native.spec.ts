@@ -574,7 +574,6 @@ test('local revision reports timestamp failures and produces a reusable fallback
   const bin = path('bin');
   await mkdir(bin);
   const ffprobe = runTool('which', ['ffprobe']).trim();
-  // Inject timestamp errors at specific points in the revision pipeline.
   await writeFile(
     join(bin, 'ffprobe'),
     `#!/usr/bin/env node
@@ -1287,7 +1286,6 @@ test(
           ({ id }: { id: string }) => id === 'other-caption',
         );
         assert.match(layer.rasterKey, /^[0-9a-f]{64}$/);
-        // Simulate a different font fallback for an otherwise unchanged cue.
         layer.rasterKey = (layer.rasterKey[0] === '0' ? '1' : '0').repeat(64);
         const staleReport = path('different-font.render.json');
         await writeJson(staleReport, stale);

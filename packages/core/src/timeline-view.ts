@@ -4,12 +4,10 @@ import { addTimes, compareValidatedTimes, frameTime } from './time.js';
 
 const ZERO = { numerator: 0, denominator: 1 };
 
-/** Track insertion order, then exact timeline start order. No media access or mutation. */
 export function listTimeline(project: Project) {
   return listValidatedTimeline(requireProject(project));
 }
 
-/** Listing for projects already validated by the definition compiler. */
 export function listValidatedTimeline(validated: Project) {
   let duration =
     validated.settings.durationFrames === undefined

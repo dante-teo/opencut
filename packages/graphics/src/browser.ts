@@ -124,7 +124,6 @@ export function installGraphic(
       image.loading = 'eager';
       return image.decode();
     });
-    // Computed urls include imported CSS and styles set by React.
     const cssSources = new Set<string>();
     for (const element of host.querySelectorAll('*')) {
       for (const pseudo of [null, '::before', '::after']) {
@@ -190,7 +189,6 @@ export function installGraphic(
         throw new Error(
           'Browser animations must use a host-controlled Anime.js timeline.',
         );
-      // Synchronize with paint while keeping time on the requested source frame.
       await new Promise<void>((ready) => nextPaint(() => ready()));
     }
     if (profile)

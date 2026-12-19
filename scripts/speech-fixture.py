@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Generate a bilingual speech fixture and known timing windows without user media."""
 
 from array import array
 import argparse
@@ -40,7 +39,7 @@ def generate(tool, where, text, voice, name):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description='Generate a bilingual speech fixture and known timing windows without user media.')
     parser.add_argument("--espeak", default="espeak-ng")
     args = parser.parse_args()
     if ROOT.is_symlink():

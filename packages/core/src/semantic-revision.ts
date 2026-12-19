@@ -137,7 +137,6 @@ function snapshot(video: RevisionSnapshot) {
     };
   };
   const uses = new Map<string, number>();
-  // Declared compilation preserves track/clip traversal, including anonymous clips.
   let index = 0;
   for (const [i, track] of d.tracks.entries()) {
     const { clips, id: trackId, type } = track;
@@ -155,7 +154,6 @@ function snapshot(video: RevisionSnapshot) {
       uncertain: !trackId,
       fields: Object.keys(mix).length ? { audio: mix } : {},
     });
-    // Correspond anonymous placements by timeline order, not declaration order.
     const anonymous = clips.flatMap((clip, j) =>
       clip.id ? [] : [{ j, start: project.clips[index + j]!.timelineStart }],
     );
@@ -250,7 +248,6 @@ function reviewLimit({ frameCount, project }: RevisionSnapshot) {
   return null;
 }
 
-/** Authored correspondence is review evidence only, never picture reuse evidence. */
 export function compareSemanticRevisions(
   before: RevisionSnapshot,
   after: RevisionSnapshot,
@@ -258,8 +255,6 @@ export function compareSemanticRevisions(
   const a = snapshot(before),
     b = snapshot(after);
   const sameGrid = compareTimes(a.rate, b.rate) === 0;
-  // Compare relative stacking of surviving layers, not absolute array indices:
-  // inserting a new track must not mark every following track as reordered.
   for (const [current, other] of [
     [a, b],
     [b, a],

@@ -1,4 +1,3 @@
-// Stage both passes together so the finishing definition resolves its local media.
 import { copyFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';

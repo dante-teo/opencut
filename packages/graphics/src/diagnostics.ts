@@ -8,9 +8,7 @@ export function graphicsDiagnostics(encoded?: string) {
   if (encoded) {
     try {
       map = new SourceMap(JSON.parse(encoded) as SourceMapPayload);
-    } catch {
-      // Legacy or unreadable debug data still has a generated location.
-    }
+    } catch {}
   }
   return (cause: unknown) => {
     if (!(cause instanceof Error)) return String(cause);

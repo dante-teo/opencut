@@ -73,7 +73,6 @@ function geometry(
   });
   return {
     sourceWindow,
-    // Use the processed display aspect while sampling the original pixels.
     sar:
       (window.width * processed.sar * sourceWindow.height) /
       (window.height * sourceWindow.width),
@@ -139,7 +138,6 @@ async function stillPanels(
   const scaleY = g.scaledHeight / sourceWindow.height;
   const percent = (n: number, d: number) => `${(n / d) * 100}%`;
   const { top = 0, right = 0, bottom = 0, left = 0 } = g.crop ?? {};
-  // Crop the original in the browser to retain the color-managed image.
   const layer = `left:${percent(g.x, width)};top:${percent(g.y, height)};width:${percent(g.layerWidth, width)};height:${percent(g.layerHeight, height)};transform:rotate(${g.angle}rad);opacity:${g.opacity};clip-path:inset(${top * 100}% ${right * 100}% ${bottom * 100}% ${left * 100}%)`;
   const image = `left:${percent(-sourceWindow.x * scaleX - g.cropX, g.layerWidth)};top:${percent(-sourceWindow.y * scaleY - g.cropY, g.layerHeight)};width:${percent(oriented.width * scaleX, g.layerWidth)};height:${percent(oriented.height * scaleY, g.layerHeight)}`;
   const panels = [

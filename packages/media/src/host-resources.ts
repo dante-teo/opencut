@@ -13,9 +13,7 @@ export function hostRenderResources() {
   let plan: ReturnType<typeof nativeKernels>['hostRenderResources'] | undefined;
   try {
     plan = nativeKernels().hostRenderResources;
-  } catch {
-    // Keep system diagnostics available if the engine addon could not load.
-  }
+  } catch {}
   if (plan) return plan(installedBytes, parallelism, appleSilicon);
   const GiB = 1024 ** 3;
   const nativeBudgetBytes = Math.min(

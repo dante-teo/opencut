@@ -46,7 +46,6 @@ export type GraphicAudioControls = Pick<
   | 'onProgress'
 >;
 
-/** The dependency edges run from graphic -> analysis -> resolved audio inputs. */
 export function bindGraphicAudio<
   T extends Plan & Pick<VideoTimelineOptions, 'boundSourceIdentity'>,
 >(
@@ -122,7 +121,6 @@ export function bindGraphicAudio<
       mixed ? video.audioMixEdit : undefined,
       audioClips.map((clip) => [clip, video.sourceIdentity(clip.path)]),
     ]);
-    // Beat markers affect pixels and leave the slower FFT reusable.
     const pictureKey = hashJson([graphic.key, key, settings.beats]);
     recipes.set(pictureKey, { settings, options, key });
     return { ...clip, graphic: { ...graphic, key: pictureKey } };

@@ -27,9 +27,7 @@ export interface RenderProgress {
   totalFrames: number;
   elapsedSeconds: number;
   remainingSeconds: number | null;
-  /** Stage throughput estimate, when available. */
   estimateScope?: 'stage';
-  /** Active wall-clock time across the export and time since meaningful progress. */
   exportElapsedSeconds?: number;
   idleSeconds?: number;
   heartbeat?: true;
@@ -39,7 +37,6 @@ export interface RenderProgress {
 type ProgressReporter = (event: RenderProgress) => void;
 const trackedCallbacks = new WeakSet<ProgressReporter>();
 
-/** Cache ranges can span more frames than the selected preview. */
 export function renderCompositionProgress(
   start: number,
   end: number,
@@ -63,8 +60,6 @@ export function renderCompositionProgress(
   };
 }
 
-/** Keep temporary files on their own stage clocks. Only the delivery
- * observer may announce publication or complete a revision range. */
 export function revisionProgress(
   report: ProgressReporter | undefined,
   segments: Parameters<ExportEstimate['planRevision']>[0],
@@ -104,7 +99,6 @@ export function revisionProgress(
   };
 }
 
-/** Use the outermost render entry point's clock through every nested stage. */
 export async function withExportProgress<T>(
   onProgress: ProgressReporter | undefined,
   run: (
@@ -155,8 +149,6 @@ export async function withExportProgress<T>(
   }
   const timer = setInterval(() => {
     const now = performance.now();
-    // The final verification notification runs before publication. Leave the
-    // commit and its receipts free of timer callbacks after that boundary.
     if (
       active.aborted ||
       !current ||
@@ -204,7 +196,6 @@ export async function withExportProgress<T>(
   }
 }
 
-/** FFmpeg -progress records end with progress=continue/end, independent of chunks. */
 export function renderProgress(
   totalFrames: number,
   onProgress?: (progress: RenderProgress) => void,

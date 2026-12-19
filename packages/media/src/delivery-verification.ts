@@ -23,7 +23,6 @@ interface ExpectedDelivery {
   checkStreamTiming: boolean;
 }
 
-/** Verify the private stage and retain its identity through publication. */
 export async function verifyStagedDelivery(
   staged: string,
   {
@@ -82,7 +81,6 @@ export async function verifyStagedDelivery(
       );
   }
 
-  // Decode/count output frames rather than trusting its container header.
   const counted = await countDecodedVideo(staged, signal);
   checkIdentity();
   if (

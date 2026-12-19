@@ -33,7 +33,6 @@ function timestamp(value: string): RationalTime {
   );
 }
 
-/** UI timing fields accept a timestamp, decimal seconds or an exact fraction. */
 export function parseSubtitleTime(value: string): RationalTime {
   const input = value.trim();
   if (input.includes(':')) return timestamp(input);
@@ -179,7 +178,6 @@ export function serializeSubtitles(
     let start = milliseconds(cue.start);
     let end = milliseconds(cue.end);
     if (start === end) {
-      // Keep the interval nonempty and move neither boundary by a full millisecond.
       if (
         BigInt(cue.start.numerator) * 1000n <
         start * BigInt(cue.start.denominator)
@@ -187,7 +185,6 @@ export function serializeSubtitles(
         start--;
       else end++;
     }
-    // The rounded timestamps must be representable when read back into a project.
     rationalTime(start, 1000n);
     rationalTime(end, 1000n);
     let text = normalizeSubtitleText(
@@ -209,7 +206,6 @@ export function serializeSubtitles(
         .replaceAll('>', '&gt;');
     return { start, end, text };
   });
-  // A rounded short cue can move to the preceding millisecond.
   timed.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
   const blocks = timed.map(({ start, end, text }, index) => {
     const timing = `${formatTimestamp(start, format)} --> ${formatTimestamp(end, format)}`;

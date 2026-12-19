@@ -19,17 +19,13 @@ export interface VisualKeyframe {
   time: KeyframeTime;
   value: number;
   easing: KeyframeEasing;
-  /** Subdomain of the outgoing easing curve retained by a split or trim. */
   curve?: [number, number] | undefined;
-  /** Unclamped curve sample at a trim or split boundary. */
   curveValue?: number | undefined;
-  /** Original value delta for trimming a nonmonotonic curve. */
   curveAmplitude?: number | undefined;
 }
 export type VisualKeyframes = Partial<
   Record<AnimatedProperty, VisualKeyframe[] | undefined>
 >;
-/** Clip-local animation bound to its exact start on the project timeline. */
 export interface VisualAnimation {
   start: KeyframeTime;
   keyframes: VisualKeyframes;
@@ -40,7 +36,6 @@ type PositionKey = Pick<
   'value' | 'curveValue' | 'curveAmplitude'
 >;
 
-/** Convert position samples and their easing curves to a new canvas scale. */
 export function scalePositionKeys<
   T extends Partial<Record<'x' | 'y', PositionKey[] | undefined>>,
 >(tracks: T, scale: number): T {
@@ -107,8 +102,6 @@ export function maximumVisualScale(
     const delta = endValue - startValue;
     const amplitude =
       left.curveAmplitude ?? (to === from ? 0 : delta / (to - from));
-    // Bound the eased and affine terms independently. Full-range keys
-    // cancel the affine term so ordinary springs get a tighter bound.
     const affineStart = startValue - amplitude * from;
     const affineEnd = endValue - amplitude * to;
     maximum = Math.max(
@@ -120,7 +113,6 @@ export function maximumVisualScale(
   return Math.min(visualRanges.scale[1], maximum);
 }
 
-/** Rotation and keyframes need a transformable layer rather than a baked placement. */
 export function usesLayerTransform(
   rotation: number | undefined,
   animated: boolean,
@@ -129,7 +121,6 @@ export function usesLayerTransform(
 }
 
 const zero = { numerator: 0, denominator: 1 };
-/** Exact difference numerator over the product of the two denominators. */
 export function timeDifferenceNumerator(a: KeyframeTime, b: KeyframeTime) {
   return (
     BigInt(a.numerator) * BigInt(b.denominator) -
@@ -143,7 +134,6 @@ function difference(a: KeyframeTime, b: KeyframeTime) {
   };
 }
 
-/** Sample a normalized subdomain without cancellation near flat endpoints. */
 function easingProgress(
   easing: NamedEasing,
   t: number,
@@ -240,7 +230,6 @@ export function sampleKeyframes(
   );
 }
 
-/** Both compositors call this sampler using the same exact project clock. */
 export function evaluateVisual<T extends VisualTransform>(
   visual: T,
   keyframes: VisualKeyframes | undefined,

@@ -25,7 +25,6 @@ export interface RebuildStage {
   externalDependencies: string[] | null;
 }
 
-/** Compare declarations and freshly probed tools even after an upstream miss. */
 export function verifyRebuildStages(
   expected: readonly RebuildStage[],
   observed: readonly RebuildStage[],
@@ -63,7 +62,6 @@ export interface CloseoutRequiredFile {
   identity: string | null;
 }
 
-/** Compare retained inputs without requiring any derived media to exist. */
 export function verifyCloseoutInputs(
   expected: readonly CloseoutRequiredFile[],
   observed: readonly CloseoutRequiredFile[],

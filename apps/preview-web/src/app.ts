@@ -107,7 +107,6 @@ async function monitorCache() {
       }
     } else timeline.cache(null);
   } catch {
-    // The event stream handles connection errors.
   } finally {
     window.setTimeout(monitorCache, 750);
   }
@@ -215,8 +214,6 @@ async function sendPresence() {
     await lease([...own.keys()], [], true);
   } catch (cause) {
     if (!(cause instanceof RequestFailure) || cause.status !== 410) return;
-    // Any expired neighbour can cause the entire renewal to fail. Retry
-    // with just the displayed resource before discarding its image or video.
     clearFrames();
     releaseScrub();
     const current = display;
@@ -390,7 +387,6 @@ function update() {
 }
 
 function mediaPath(resource: string) {
-  // Resource names are opaque identifiers, never paths supplied by a project.
   if (!/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(resource))
     throw new Error('Invalid preview resource.');
   return 'media/' + resource;
@@ -474,8 +470,6 @@ function dispose(current: Display | null) {
   release(current.media);
 }
 
-// A parked image keeps its lease. Limit decoded pixels and leave space in
-// the eight-resource heartbeat for playback and in-flight requests.
 const recentFrames = new Map<number, Display>();
 const maxFramePixels = 6 * 1024 * 1024;
 
@@ -491,9 +485,6 @@ function parkFrame(entry: Display) {
   for (const { media } of recentFrames.values())
     pixels += media.width * media.height;
   for (const [frame, oldest] of recentFrames) {
-    // Keep a short five-frame jog (display plus four neighbours) for
-    // small previews. Respect the decoded pixel cap and reserve three
-    // leases for playback, scrubbing and an in-flight request.
     if (recentFrames.size <= 4 && pixels <= maxFramePixels && own.size <= 5)
       break;
     recentFrames.delete(frame);
@@ -524,7 +515,6 @@ function retireDisplay(
   version: Version,
 ) {
   if (previous === next) return;
-  // All parked frames belong to the same version as the displayed image.
   if (
     previous &&
     next &&
@@ -581,7 +571,6 @@ function commit(version: Version, frame: number, next: Display | null) {
     next.node.dataset.end = String(next.media.end);
     delete next.node.dataset.staged;
   }
-  // Sample only committed stills. Never read pixels back or draw per playback frame.
   if (next?.node instanceof HTMLImageElement && next.node.naturalWidth)
     light?.drawImage(next.node, 0, 0, spill.width, spill.height);
   else if (!next || previous?.media.revision !== version.revision)
@@ -687,8 +676,6 @@ async function buffer(
   );
 }
 
-// A drag can borrow the idle playback element. Never promote an approximate
-// sample to the committed display or send it as frame evidence.
 let scrub: (PlaybackDisplay & { key: string | undefined }) | null = null;
 function canScrub(version: Version) {
   return (
@@ -698,8 +685,6 @@ function canScrub(version: Version) {
       (scrub.key && scrub.key === version.timeline.scrubKey))
   );
 }
-// Lease watched windows only when needed so dragging across a join
-// doesn't pin old media against server eviction.
 const watched = new Map<string, Media>();
 let scrubLease: string | undefined;
 let scrubTimeout: number | undefined;
@@ -911,7 +896,6 @@ function prepareNextWindow(video: HTMLVideoElement) {
   const frame = nextPlaybackFrame(owner.media, version.timeline, looping);
   if (frame === null) return;
   const { frameRate } = version.timeline;
-  // Start early because a cached window can be much quicker than its successor.
   const current: Lookahead = {
     owner,
     version,
@@ -937,8 +921,6 @@ function prepareNextWindow(video: HTMLVideoElement) {
 async function loadNextWindow(current: Lookahead, playback: PlaybackRequest) {
   const { owner, version, frame } = current;
   const { frameRate } = version.timeline;
-  // Keep an in-flight render when its owner reaches the join. Timing out
-  // here would make the fallback request render the same window again.
   const signal = current.abort.signal;
   try {
     const next = await choosePlayback(version, frame, signal, playback);
@@ -1011,8 +993,6 @@ async function showReview(version: Version, signal: AbortSignal) {
     await buffer(next.node, time, signal, true);
     signal.throwIfAborted();
     let position = frame;
-    // The outgoing review kept playing while the replacement loaded. Freeze
-    // its audio clock before the final seek, even at low preview frame rates.
     if (!current && playing && !target && isPlaybackDisplay(display) && shown) {
       const { node, media } = display;
       node.pause();
@@ -1047,7 +1027,6 @@ async function showPlayback(version: Version, signal: AbortSignal) {
     const media = await choosePlayback(version, frame, signal);
     const next = stagePlayback(media);
     const resume = resumeTime(version.timeline);
-    // Center frame seeks, but resume from the paused audio clock when known.
     const offset = (at: number) =>
       resume === null
         ? seconds(at - media.start + (at > media.start ? 0.25 : 0), rate)
@@ -1063,7 +1042,6 @@ async function showPlayback(version: Version, signal: AbortSignal) {
       await buffer(next.node, offset(frame), signal, resume !== null);
       const latest = targetFrame(version);
       if (!contains(media, latest)) continue;
-      // Freeze the old video and audio before the final positioning and swap.
       stopAtCurrentFrame();
       if (latest !== frame)
         await buffer(next.node, offset(latest), signal, resume !== null);
@@ -1164,8 +1142,6 @@ function watchPlayback(video: HTMLVideoElement) {
       () => position(video.currentTime),
       options,
     );
-  // A native loop can emit waiting and playing in the same paint.
-  // Avoid flashing a status overlay on every cached wraparound.
   let loopWait: number | undefined;
   const cancelLoopWait = () => clearTimeout(loopWait);
   lifetime.signal.addEventListener('abort', cancelLoopWait, { once: true });
@@ -1259,7 +1235,6 @@ function toggle() {
   }
   invalidateTask();
   if (playing) {
-    // Safari grants audible playback permission per element during a gesture.
     for (const player of players) {
       if (player === display?.node) continue;
       void player.play().catch(() => {});

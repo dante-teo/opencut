@@ -123,7 +123,6 @@ function validateCueTimes(cues: readonly SubtitleCue[]) {
   }
 }
 
-/** Partition overlaps into display lanes. A release at the start time frees its lane. */
 export function subtitleLanes(cues: readonly SubtitleCue[]): SubtitleCue[][] {
   validateCueTimes(cues);
   const lanes: SubtitleCue[][] = [];
@@ -200,7 +199,6 @@ export function subtitleTextLayers(
   return compileSubtitleTextLayers(project);
 }
 
-/** Group and place positive, validated cues before applying authored typography. */
 export function compileSubtitleTextLayers(
   project: Pick<Project, 'settings' | 'subtitles'>,
 ): SubtitleTextSegment[][] {

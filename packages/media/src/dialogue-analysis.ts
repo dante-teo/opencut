@@ -20,7 +20,6 @@ export interface DialogueProfile {
 export const clamp = (value: number, lo: number, hi: number) =>
   Math.min(hi, Math.max(lo, value));
 
-/** K-weighted stereo energy and a coarse spectral tilt estimate in 100 ms windows. */
 export async function profileDialogue(
   path: string,
   key: string,

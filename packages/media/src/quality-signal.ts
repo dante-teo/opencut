@@ -1,4 +1,3 @@
-// Interleaved stereo, 48 kHz. Never shift or trim a candidate to improve its score.
 export function compareQualitySignal(
   a: Float32Array,
   b: Float32Array,
@@ -147,8 +146,6 @@ export function compareQualitySignal(
       }
     }
   }
-  // Coarse coverage across the entire window, dense lags near zero. Keep the
-  // same sample positions for every lag and require positive correlation.
   const radius = Math.min(1024, Math.floor(frames / 4));
   let offset = 0,
     best = -1,
@@ -179,8 +176,6 @@ export function compareQualitySignal(
     }
   }
   const residual = x.energy && y.energy ? Math.sqrt(error / x.energy) : null;
-  // Compare active windows independently so a short dropout or burst cannot hide
-  // behind a large amount of unchanged audio elsewhere in the render.
   let worstActiveResidual = 0,
     worstTruthRegression = 0,
     truthBlocks = 0;

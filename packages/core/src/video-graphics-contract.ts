@@ -210,7 +210,6 @@ export function resolveGraphicProps(
   ) as GraphicProps;
 }
 
-/** Anime.js placements use whole samples on the project's rational frame grid. */
 export function graphicFrameIndex(
   time: number | RationalTime,
   rate: FrameRate,

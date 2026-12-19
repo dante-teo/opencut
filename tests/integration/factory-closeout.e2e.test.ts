@@ -291,7 +291,6 @@ test(
       assert.deepEqual(await snapshot(shared), originalShared);
       assert.deepEqual(await retainedContents(), originalContents);
 
-      // Linux respects the isolated XDG trash. macOS uses the account's Trash.
       if (process.platform === 'linux') {
         const result = apply(current.planId);
         assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -321,8 +320,6 @@ test(
         );
         assert.deepEqual(await snapshot(trashed), originalActive);
       } else {
-        // Exercise real post-removal inspection without sending files to the account Trash.
-        // This simulates the move only. The Linux branch checks the native trash operation.
         const isolated = join(root, 'removed-exclusive');
         await rename(active, isolated);
         assert.deepEqual(await snapshot(isolated), originalActive);

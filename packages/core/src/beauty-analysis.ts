@@ -442,7 +442,6 @@ export async function analyzeBeauty(
     await writeCheckpoint(join(stage, 'result.json'), receipt);
     signal.throwIfAborted();
     const target = join(root, id);
-    // This path is derived from the receipt identity under the analysis cache.
     await rm(target, { recursive: true, force: true });
     await rename(stage, target);
     stage = undefined;

@@ -186,7 +186,6 @@ async function checkSubtitleFile(
     };
   try {
     const { format, cues } = await Video.readSubtitleFile(file, signal);
-    // Round with the same rules as subtitles export, including sub-ms cues.
     const expected = Video.parseSubtitles(
       Video.serializeSubtitles(
         timeline.captions.map((c) => ({ ...c, text: c.text! })),
@@ -259,7 +258,6 @@ function lumaTolerance(flag: string, input: string | undefined) {
   return value;
 }
 
-// Reports may include extra fields alongside the two frame-rate components.
 const reportFrameRate = Video.contactTimelineSchema.shape.frameRate.strip();
 
 function exportedBoundaries(
@@ -479,8 +477,6 @@ function pictureClock(
   media: Mp4FrameIndex,
   clock: ReturnType<typeof checkFrameClock> | undefined,
 ) {
-  // Use the exact grid only after checking the decoded timestamps against it.
-  // This removes muxer rounding when two files have different time bases.
   const rate = clock?.matches ? clock.rate : undefined;
   const at = (frame: number) =>
     rate

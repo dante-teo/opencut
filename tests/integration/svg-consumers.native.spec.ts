@@ -153,7 +153,6 @@ for (const name of ['chart', 'roll'] as const)
         ),
       );
       if (name === 'chart') {
-        // Replace a private directory entry, never write through a pnpm hard link.
         const dependency = video.graphicInputs.find(
           ({ kind, path }) =>
             kind === 'graphic-runtime' &&
@@ -259,7 +258,6 @@ for (const name of ['chart', 'roll'] as const)
       await rename(at('bundle'), at('portable'));
       await rm(src, { recursive: true });
       await rm(at('cache'), { recursive: true });
-      // Use the same dependency closure and built files as the release archive.
       const { stageRuntime, readManifest, writeManifest } = createRequire(
         import.meta.url,
       )('../../scripts/release/stage.mjs');

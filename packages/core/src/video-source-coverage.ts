@@ -19,7 +19,6 @@ type CoverageOptions = Pick<
   'outputFrameRate' | 'range' | 'signal'
 >;
 
-/** Check which original picture frames the composition and delivery grids select. */
 export async function inspectVideoSourceCoverage(
   video: CompiledVideo,
   options: CoverageOptions = {},

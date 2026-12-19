@@ -13,7 +13,6 @@ export const phraseSchema = z.strictObject({
 
 export type SpeechPhrase = z.input<typeof phraseSchema>;
 
-/** Match literal, whole aligned tokens, including the original separators between them. */
 export function locatePhrase(
   id: string,
   text: string,
@@ -27,7 +26,6 @@ export function locatePhrase(
     if (/[\p{L}\p{M}\p{N}]/u.test(text.slice(cursor, from)))
       throw new VideoDefinitionError(id + ': unaligned text before word ' + i);
     const raw = text.slice(from, to);
-    // Each aligned end has just one possible start for a literal of this length.
     starts.set(to - raw.trimStart().length, i);
     const start = from + raw.trimEnd().length - phrase.length;
     const first = starts.get(start);

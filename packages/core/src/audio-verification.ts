@@ -3,8 +3,6 @@ export interface FactoryCandidate {
   candidateSha256: string;
 }
 
-// The authorized host supplies this pair from its immutable source export.
-// A tree object ID alone cannot reproduce the digest of the recursive listing.
 export function factoryCandidate(value: unknown): FactoryCandidate | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     return undefined;
@@ -100,7 +98,6 @@ export function stereoDifference(
     channelCount: 2 as const,
     comparedSamples: left.length / 2,
     maxAbsError,
-    // Exact equality has no finite logarithmic level. Keep the linear error available.
     rmsErrorDbfs: squared === 0 ? null : 10 * Math.log10(squared / left.length),
   };
 }

@@ -75,7 +75,6 @@ function merge(ranges: readonly Range[]) {
   return result;
 }
 
-/** Bind text dependencies to the pixels produced with the actual font fallback. */
 function withRasterKeys(timeline: RevisionTimeline): RevisionTimeline {
   return {
     ...timeline,
@@ -130,8 +129,6 @@ export async function planPictureRevision(
     });
     if (passed === false && reason) reasons.push(reason);
   }
-  // Legacy reports lack raster keys. When the full picture key differs, any
-  // text range without matching raster evidence must be encoded again.
   const samePicture = before.pictureKey === timeline.pictureKey;
   const { ranges: differences } = samePicture
     ? compareRevisionTimelines(before, timeline)
@@ -513,7 +510,6 @@ async function executePictureRevision(
             Media.renderVideoTimeline({
               ...plan,
               ...settings,
-              // Visuals keep the entire timeline, including reactive analysis.
               visualClips: plan.visualClips.filter(
                 ({ subtitle }) => settings.burnSubtitles || !subtitle,
               ),
@@ -559,8 +555,6 @@ async function executePictureRevision(
     const joined = join(scratch, 'joined.mp4');
     await run(
       [
-        // Keep the demuxer's verified video clock, including negative DTS.
-        // AAC priming in an encoded part can otherwise shift the concat output.
         '-copyts',
         '-f',
         'concat',

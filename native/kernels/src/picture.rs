@@ -38,7 +38,6 @@ fn visit_partitions(
     for (i, layer) in layers.into_iter().enumerate() {
         let start = layer.start_frame.clamp(start_frame, end_frame);
         let end = layer.end_frame.clamp(start_frame, end_frame);
-        // Keep cut points even when the interval has no active frames.
         edges.entry(start).or_default();
         edges.entry(end).or_default();
         if start < end {
@@ -103,11 +102,9 @@ pub fn picture_range_budget(
     memory_bytes: i64,
 ) -> PictureRangeBudget {
     let pixels = (i64::from(width) * i64::from(height)).max(1);
-    // Budget in pixels processed, with a two-minute ceiling for small canvases.
     let max_frames = (3840 * 2160 * 600 / pixels)
         .min(120 * i64::from(numerator) / i64::from(denominator.max(1)))
         .max(1);
-    // Reserve room per worker for decoder, layer, compositor and encoder buffers.
     let per_worker = (pixels * 256).max(512 * 1024 * 1024);
     PictureRangeBudget {
         max_frames,
@@ -524,7 +521,6 @@ impl InputRanges {
             })
             .collect();
         entries.sort_unstable_by_key(|entry| entry.range.start_frame);
-        // Median splits give a balanced tree stored in one contiguous array.
         fn index(entries: &mut [IndexedInput]) -> i64 {
             let (left, tree) = entries.split_at_mut(entries.len() / 2);
             let Some((root, right)) = tree.split_first_mut() else {

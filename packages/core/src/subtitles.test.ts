@@ -69,7 +69,6 @@ describe('subtitle sidecars', () => {
       'WEBVTT' + '\n'.repeat(80_000) + '00:00.000 --> 00:01.000\n字幕';
     const started = process.threadCpuUsage();
     expect(parseSubtitles(file, 'vtt')[0]?.text).toBe('字幕');
-    // Bound synchronous parser work, not time descheduled by the OS.
     const { user, system } = process.threadCpuUsage(started);
     expect(user + system).toBeLessThan(1_500_000);
   });
@@ -79,7 +78,6 @@ describe('subtitle sidecars', () => {
     const malformed = cue + '<b '.repeat(40_000);
     const started = process.threadCpuUsage();
     expect(() => parseSubtitles(malformed, 'vtt')).toThrow('fit within 4096');
-    // Bound synchronous parser work, not time descheduled by the OS.
     const { user, system } = process.threadCpuUsage(started);
     expect(user + system).toBeLessThan(1_500_000);
     expect(

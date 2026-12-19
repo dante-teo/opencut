@@ -1,5 +1,3 @@
-"""Local fixture publication checks; no network or media executables."""
-
 import tempfile
 import unittest
 from pathlib import Path

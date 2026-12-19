@@ -56,7 +56,6 @@ impl Slot {
                         result = &mut job => result,
                         _ = notice.closed() => {
                             cancel.send_replace(true);
-                            // Keep this entry active until its managed codec is reaped.
                             job.await
                         }
                     };
@@ -80,8 +79,6 @@ impl Slot {
 
 #[derive(PartialEq)]
 struct Key {
-    // The adapter creates a new private path for every source identity and
-    // the revision registry admits only requests with a live source lease.
     path: PathBuf,
     stream: u32,
     sample: Sample,
@@ -147,7 +144,6 @@ impl ClipPreviewCache {
     pub fn get(&self, source: &ClipPreviewSource) -> Option<Arc<Slot>> {
         let key = Key::from(source);
         let mut entries = self.entries.lock().unwrap();
-        // Repeated requests for the newest sample need neither a scan nor a move.
         if let Some((recent, slot)) = entries.back() {
             if *recent == key {
                 return Some(slot.clone());

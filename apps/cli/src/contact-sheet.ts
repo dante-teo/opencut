@@ -207,7 +207,6 @@ export async function runContactSheet(file: string, values: CommandOptions) {
         requestedTime: time,
       });
     }
-    // A cut at endFrame contributes its preceding frame to the sheet.
     const preceding = startFrame > 0 ? at(startFrame - 1) : undefined;
     const lastBoundary = endFrame === length ? end : at(endFrame);
     function addBoundary(kind: BoundaryKind, time: RationalTime, id?: string) {

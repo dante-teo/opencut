@@ -143,7 +143,6 @@ import {
 import { fingerprintFile, hashJson, ifPresent } from './video-integrity.js';
 
 export interface AudioOperationOptions {
-  /** Supplied by the authorized host independently of project and media data. */
   factoryCandidate?: FactoryCandidate | undefined;
   definition?: string | undefined;
   params?: unknown;
@@ -270,8 +269,6 @@ async function checkEngineeringDestination(
   )
     throw new EngineeringBudgetError('storage');
 }
-// The capture is private to one fresh analysis. It cannot be supplied in JSON,
-// shared across concurrent evaluations or satisfied by a cached report.
 type QualityCapture = { pcm?: Float32Array; start?: number; end?: number };
 const qualityCaptures = new WeakMap<AudioOperationOptions, QualityCapture>();
 export const qualitySteps = {
@@ -1663,7 +1660,6 @@ async function persistEngineeringHistory(
         check();
         await file.writeFile(data, { signal: active });
       } finally {
-        // No successful status is visible while asynchronous close is pending.
         await file.close();
       }
     },
@@ -1866,7 +1862,6 @@ async function estimateEngineeringRun(
   const baselineBytes = waveBytes + reportBytes;
   const candidateBytes = baselineBytes + Math.max(65536, definitionBytes * 2);
   const workingBytes = 2 * (pcmBytes + waveBytes);
-  // The loop reserves history separately for the entire run.
   const memoryBytes = 16777216 + 6 * pcmBytes;
   const required = historyBytes + baselineBytes + candidateBytes + workingBytes;
   if (!Number.isSafeInteger(required))
@@ -2126,7 +2121,6 @@ async function runEngineer(
         candidates,
       );
     const winner = entries.find((entry) => entry.id === selection.selectedId);
-    // Comparison emits one paired evaluation per candidate in ascending ID order.
     const ordered = candidates
       .slice(-16)
       .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -3893,7 +3887,6 @@ export async function runAudioOperation(
               message:
                 'Ambiguous source, repeats or damaged peaks. Review the measured intervals and compare dry and processed audio.',
             });
-          // Insert before the mix, and before clip effects that consume a stem.
           const provider = stem
             ? stages.findIndex(
                 (stage) =>
@@ -4127,7 +4120,6 @@ export async function runAudioOperation(
           for (const id of requestedBypass)
             if (!stages.some((stage) => stage.id === id))
               invalidRequest('bypassStageIds', `Unknown stage '${id}'.`);
-          // A solo stem needs its verified source even when auditioning the unprocessed part.
           const bypass = new Set(
             result.stages
               .filter(
@@ -4333,8 +4325,6 @@ export async function runAudioOperation(
             add(scope.kind, scope.id ?? 'mix');
             for (const [index, clip] of selected.entries()) {
               if (clip.muted || clip.volume === 0) continue;
-              // Selected clips are copies. The sample plan is keyed by the
-              // original objects, and mapping retains their order and windows.
               const window = mapping[index]!;
               const routes =
                 clip.vocalMix?.routes.filter(
@@ -4466,8 +4456,6 @@ export async function runAudioOperation(
             if (professionalInput) {
               for (const message of professionalInput.warnings)
                 result.warnings.push({ code: 'PROFESSIONAL_MIX', message });
-              // The professional graph already rendered the complete wet mix. Only a
-              // requested WAV needs an in-memory copy of the verified output below.
               pcm = new Float32Array(0);
             } else {
               pcm = await renderRoomScope(

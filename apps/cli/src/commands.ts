@@ -119,7 +119,6 @@ const deliveryOptions = [
   ...processingOptions,
 ];
 
-/** The usage syntax declares command flags. Shared controls can also be listed in extended help. */
 function command(args: string, additionalOptions: readonly string[] = []) {
   const flags = Array.from(
     args.matchAll(/--([a-z][a-z0-9-]*)/g),
@@ -354,7 +353,6 @@ export function commandUsage(command: Command) {
   return `opencut ${command} ${commands[command].usage}`;
 }
 
-// A known single-word command may be followed by its file operand.
 function commandName([group = '', sub]: string[]) {
   if (sub === undefined) return group;
   const qualified = `${group} ${sub}`;

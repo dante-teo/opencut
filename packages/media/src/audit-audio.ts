@@ -20,8 +20,6 @@ type Rate = { numerator: number; denominator: number };
 const searchMs = 150;
 const minimumCorrelation = 0.72;
 
-// Compare the strongest peak to competitors outside the timing tolerance.
-// A periodic waveform can score almost perfectly at several different offsets.
 export function auditMatch(
   reference: Float32Array,
   pcm: Float32Array,
@@ -32,7 +30,6 @@ export function auditMatch(
   const kernel = nativeKernels();
   const best = kernel.matchAudioSamples(reference, pcm, expected);
   const peak = best.start;
-  // A permissive delivery tolerance must not hide distinct peaks.
   const radius = Math.max(
     1,
     Math.round((Math.min(2, toleranceMs) * rate) / 1000),
@@ -52,7 +49,6 @@ export function auditMatch(
   }
   const offsetSamples = peak == null ? null : peak - expected;
   const strong = (best.correlation ?? 0) >= minimumCorrelation;
-  // A single possible alignment says nothing about timing, even at r=1.
   const searchable =
     expected > radius && pcm.length - reference.length - expected > radius;
   const unique =
@@ -92,7 +88,6 @@ export async function auditAudio(
   const file = join(scratch, 'delivery.f32');
   try {
     let log = '';
-    // One presentation-aligned decode, scratch on disk, bounded random reads.
     const anchor = Math.round(origin * rate);
     await runMediaTool(
       'ffmpeg',
@@ -161,7 +156,6 @@ export async function auditAudio(
           args: string[] = [];
         let input = 0;
         const first = Math.round((from / rate + offset) * 48000);
-        // A mapped excerpt may have a lead-in before project frame zero.
         const pad = Math.max(0, -first);
         const end = first + Math.ceil((length * 48000) / rate);
         await buildAudioGraph(
@@ -260,8 +254,6 @@ export async function auditAudio(
         }
         try {
           const search = Math.round((rate * searchMs) / 1000);
-          // At a delivery edge, move the reference inward, keeping its
-          // original sample offset when converting a match back to cue time.
           const margin = Math.min(
             search,
             Math.floor(length / 4),

@@ -111,7 +111,6 @@ test('audit actual deliveries, reference timing, revision evidence and progress'
     assert.equal(cue(shifted).offsetMilliseconds, ((at - 45) * 1000) / 60);
     assert.equal(cue(shifted).reason, name);
   }
-  // Whole-file references need search space on both sides of zero.
   generated('sine=f=1000:r=48000:d=1', 'periodic.wav');
   for (const [source, expected] of [
     ['periodic.wav', 'inconclusive'],

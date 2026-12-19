@@ -64,7 +64,6 @@ export interface ProjectRenderPlan extends Pick<
   backgroundColor: string;
   frameRate: FrameRate;
   frameCount: number;
-  /** Bottom to top, by track array order, then timeline start. */
   visualClips: VisualRenderClip[];
   audioClips: AudioRenderClip[];
   professionalMix?: Shared.ProfessionalMix;
@@ -89,7 +88,6 @@ export function frameAtOrAfter(time: RationalTime, rate: FrameRate): number {
   return nativeKernels().framePosition(time, rate).ceil;
 }
 
-/** Pure compilation from saved-model semantics to ordered, integer-frame segments. */
 export function planProjectRender(
   project: Project,
   options?: { burnSubtitles?: boolean | undefined },
@@ -154,8 +152,6 @@ export function planValidatedProjectRender(
       'Rendering supports at most 600 seconds. Shorten the timeline.',
     );
   const sampledFrame = (time: RationalTime) => {
-    // Both fractions were validated. Use exact integer division locally when
-    // their products fit, and the native wide-integer clock for larger values.
     const ticks = time.numerator * numerator;
     const unit = time.denominator * denominator;
     if (!Number.isSafeInteger(ticks) || !Number.isSafeInteger(unit))
@@ -367,7 +363,6 @@ export function planValidatedProjectRender(
   };
 }
 
-/** Bind each timeline layer to the source selected by the project compiler. */
 export function bindRenderSources(
   {
     visualClips,

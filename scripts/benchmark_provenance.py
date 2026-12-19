@@ -1,5 +1,3 @@
-"""Identify the CLI build used by both OpenCut benchmark drivers."""
-
 import hashlib
 import re
 import subprocess

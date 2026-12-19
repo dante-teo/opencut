@@ -81,8 +81,6 @@ export function transformedMediaReadback(
   const x = range('x');
   const y = range('y');
   const scale = range('scale');
-  // Springs and custom Beziers can overshoot positions or scale. Keep the
-  // full canvas unless those channels are bounded by their endpoints.
   if (!x || !y || !scale) return;
   const geometry = Shared.visualGeometry(
     width,
@@ -200,7 +198,6 @@ async function* decodedFrames(
 
 class IncompleteTransformFrames extends MediaError {}
 
-/** Stage one alpha-preserving layer. Only the current input and output frames are held in memory. */
 export async function stageTransformLayer(
   options: TransformLayerOptions,
   destination: string,
@@ -218,8 +215,6 @@ export async function stageTransformLayer(
     const seek = source.sampling?.seek;
     if (!seek) throw error;
     checkRenderSignal(signal);
-    // A demuxer can seek by DTS to a keyframe that starts after the requested
-    // presentation tick. Discard the short stage and sample from the origin.
     await rm(destination, { force: true });
     await writeTransformLayer(
       {
@@ -333,7 +328,6 @@ async function writeTransformLayer(
     : undefined;
   const output = createCanvas(width, height);
   const ctx = output.getContext('2d');
-  // The default filter can repeat samples at very small fractional offsets.
   if (animation && source.kind !== 'text') ctx.imageSmoothingQuality = 'high';
   const raster =
     source.kind === 'text' ? await loadImage(await source.rasterize()) : null;
@@ -390,8 +384,6 @@ async function writeTransformLayer(
     ? nativeKernels().paintPictureLayer
     : undefined;
   const evaluateVisual = createRenderVisualSampler();
-  // A layer can span the whole project. Limit only time without frame flow,
-  // including a blocked first read, encoder backpressure and final drain.
   const stalled = new MediaError(
     'FFmpeg transform stalled for 10 minutes without frame progress.',
   );
@@ -435,8 +427,6 @@ async function writeTransformLayer(
           } else graphic = image;
         }
       }
-      // An identical PNG under a constant transform produces the same
-      // immutable RGBA buffer. Avoid another full-resolution canvas readback.
       if (staticTransform) {
         yield staticTransform;
         continue;

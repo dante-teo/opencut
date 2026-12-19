@@ -1,7 +1,6 @@
 import { sourceColorMatrix } from '@opencut/shared';
 import { type MediaStream, recipeInputArguments } from './probe.js';
 
-/** Preserve explicit stream tags. FFmpeg calls inferred SD color smpte170m in metadata. */
 export function recipeColorSpace(video: MediaStream) {
   const { colorSpace, width, height, codec } = video;
   if (colorSpace && !['unknown', 'unspecified'].includes(colorSpace))

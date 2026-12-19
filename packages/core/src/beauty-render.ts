@@ -53,7 +53,6 @@ export async function runBeautyRecipe(
       throw new MediaError(
         'Beauty decode configuration differs from the analysis. Reanalyze the original source.',
       );
-    // While remuxing, both the picture and the combined artifact exist.
     const stageBytes = source.audio
       ? Math.floor(limits.maxTemporaryBytes / 2)
       : limits.maxTemporaryBytes;
@@ -123,8 +122,6 @@ export async function runBeautyRecipe(
           '1',
           '-video_track_timescale',
           String(decode.timeScale),
-          // Audio and picture can use different clocks. Keep the edit list
-          // fine enough to preserve both stream starts through the remux.
           '-movie_timescale',
           String(Math.max(1_000_000, decode.timeScale)),
           '-movflags',

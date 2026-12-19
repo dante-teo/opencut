@@ -43,7 +43,6 @@ import {
 const cli = resolve('apps/cli/dist/index.js');
 const example = videoExample('review.video.ts');
 
-// Stop observing the source tree before deleting it, even on setup failure.
 async function watchFixture(t: TestContext, prefix: string) {
   const directory = await mkdtemp(join(fixtureDirectory, prefix));
   let stop: (() => Promise<void>) | undefined;
@@ -305,7 +304,6 @@ test('watch observes imports, missing files and in-place media changes without m
   t.diagnostic(
     `Missing-import failure to media recovery ${(performance.now() - started).toFixed(0)} ms; media rewrite to playable revision ${(performance.now() - beforeMedia).toFixed(0)} ms including decode.`,
   );
-  // Retarget the authored path without changing either of the target files.
   const nextAlias = join(directory, 'editor-media.png');
   await symlink(join(fixtureDirectory, 'still.png'), nextAlias);
   await rename(nextAlias, mediaAlias);
@@ -523,8 +521,6 @@ test('definition previews agree with final composited frames and audio timing', 
       join(directory, `frame-${frame}.png`),
     );
     const rgb = decodeFrames(result.path, [0], 320, 180).get(0)!;
-    // This compares a lossless RGB PNG to a 4:2:0 H.264 decode. Chroma can
-    // introduce large errors on single-pixel colored edges in this fixture.
     const comparison = compareRgb(rgb, finalFrames.get(frame)!, {
       mean: 5,
       p95: 25,

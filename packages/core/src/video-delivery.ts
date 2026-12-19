@@ -25,9 +25,7 @@ import {
 } from './video-definition.js';
 
 export interface Delivery4K60Options {
-  /** IDs of video clips that need optical-flow interpolation. */
   interpolateShots?: readonly string[];
-  /** Source asset IDs already at delivery cadence. They bypass recipe creation. */
   nativeSources?: readonly string[];
 }
 
@@ -40,7 +38,6 @@ interface InterpolationShot {
   end: RationalTime;
 }
 
-/** Recompose a 16:9 or 9:16 definition on a 4K, 60 fps canvas. */
 export function create4K60Delivery(
   approved: VideoDefinition,
   { interpolateShots = [], nativeSources = [] }: Delivery4K60Options = {},

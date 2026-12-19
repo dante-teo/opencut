@@ -134,7 +134,6 @@ fn js_bigint(value: BigInt) -> JsBigInt {
     }
 }
 
-/// Preserve the unreduced fraction exposed by the TypeScript SDK.
 #[napi]
 pub fn map_timeline_position(time: Time, from: Time, to: Time, rate: Time) -> SourcePosition {
     let (numerator, denominator) = source_position_parts(time, from, to, rate);
@@ -153,7 +152,6 @@ fn source_position_parts(time: Time, from: Time, to: Time, rate: Time) -> (BigIn
     )
 }
 
-/// Quantize an exact source origin once for the FFmpeg nanosecond clock.
 #[napi]
 pub fn source_origin_nanoseconds(time: Time, from: Time, to: Time, rate: Time) -> Result<i64> {
     if ![time, from, to, rate].into_iter().all(Time::is_safe) || rate.numerator == 0 {
@@ -266,8 +264,6 @@ fn subtitle_placements(cues: &[ClipInterval]) -> Result<Vec<SubtitlePlacement>> 
         events.push((interval.start, true, cue));
         events.push((interval.end, false, cue));
     }
-    // Release an ending cue before placing a touching one. Stable authored
-    // order decides how simultaneous starts stack.
     events.sort_unstable_by(|(time, start, cue), (other, other_start, other_cue)| {
         time.compare(*other)
             .then(start.cmp(other_start))
@@ -315,7 +311,6 @@ pub struct SubtitleDisplayFrames {
     pub end_frame: f64,
 }
 
-/// Assign display lanes on exact times before projecting to half-open frames.
 #[napi]
 pub fn plan_subtitle_display_frames(
     cues: Vec<ClipInterval>,

@@ -167,7 +167,6 @@ fn delivery_geometry(options: DeliveryOptions) -> Result<DeliveryGeometry, &'sta
                 _ => return Err("Unknown render codec, quality or resolution preset."),
             }
         };
-        // Round down to even dimensions without moving through floating point.
         let scaled = |side: u64| ((side * scale_n) / (2 * scale_d) * 2).max(2);
         (scaled(width), scaled(height))
     };
@@ -228,21 +227,16 @@ fn playback_rate(
         return Ok((n, d));
     }
 
-    // Fit whole output frames into the exact authored window duration so audio
-    // and the next window still meet on the project clock.
     let duration_ticks = project_frames * d;
     let count = (u128::from(duration_ticks) * u128::from(limit_n)
         / (u128::from(n) * u128::from(limit_d)))
     .max(1) as u64;
     let divisor = num_integer::gcd(count * n, duration_ticks);
     let (numerator, denominator) = (count * n / divisor, duration_ticks / divisor);
-    // FFmpeg's time bases use signed 32-bit components.
     if numerator <= i32::MAX as u64 && denominator <= i32::MAX as u64 {
         return Ok((numerator, denominator));
     }
 
-    // Round down so the cap still holds. At the supported timeline lengths
-    // this clock changes the window duration by less than an audio millisecond.
     let scale = 10_000_000;
     let scaled = (u128::from(count * n) * u128::from(scale) / u128::from(duration_ticks)) as u64;
     let divisor = num_integer::gcd(scaled, scale);

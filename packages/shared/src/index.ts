@@ -10,7 +10,6 @@ export type * from './three-scene.js';
 export type * from './reactive-audio.js';
 export * from './color-grade.js';
 
-// Preserve processing state across cuts when only the saved bypass settings differ.
 export function activeAudioChainKey(
   effects: readonly { type: string; enabled?: boolean | undefined }[] = [],
 ) {
@@ -34,7 +33,6 @@ export interface SourceWindow {
   height: number;
 }
 
-/** Headless composition rules used by both FFmpeg and the browser preview. */
 export interface VisualTransform {
   sourceWindow?: SourceWindow | undefined;
   crop?:
@@ -98,7 +96,6 @@ export function scaleTextStyle<T extends Partial<TextLayer>>(
 export const canvasColorPattern =
   /^(?:#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?|transparent)$/;
 
-/** H.264 has no alpha. Flatten a transparent canvas over black at export. */
 export function opaqueCanvasColor(color: string): string {
   if (color === 'transparent') return '#000000';
   if (color.length === 7) return color;
@@ -122,12 +119,6 @@ export function fittingBox(width: number, height: number, scale = 1) {
   };
 }
 
-/**
- * Project pixels, top-left origin, centered fitting rectangle; positive x/y right/down.
- * sourceWidth/Height describe DISPLAY pixels (sample aspect and rotation applied).
- * FFmpeg's static scale/crop uses even pixel dimensions. Canvas motion can
- * sample continuous geometry so a small change is visible on every frame.
- */
 export function visualGeometry(
   width: number,
   height: number,
@@ -196,7 +187,6 @@ export function visualGeometry(
   };
 }
 
-/** Browser-compatible SDR YUV matrix fallback for untagged sources. */
 export function sourceColorMatrix(
   colorSpace: string | null | undefined,
   width: number,
@@ -214,11 +204,9 @@ export function sourceColorMatrix(
     ].includes(colorSpace ?? '')
   )
     return colorSpace!;
-  // Untagged VP9 uses BT.709 in Chromium even at SD resolutions.
   return codec === 'vp9' || width >= 1280 || height > 576 ? 'bt709' : 'bt601';
 }
 
-/** Exact source and timeline boundaries passed from the evaluator to the renderer. */
 export interface RenderTimeMapping {
   timelineStart: { numerator: number; denominator: number };
   timelineEnd: { numerator: number; denominator: number };
@@ -227,7 +215,6 @@ export interface RenderTimeMapping {
   speed: { numerator: number; denominator: number };
 }
 
-/** Render and inspection must agree on whether a local clock origin was supplied. */
 export function pictureRetiming({
   speed,
   sourceOriginNs,
@@ -243,7 +230,6 @@ export function pictureRetiming({
   };
 }
 
-/** Draw a fitted layer with the same crop, rotation pivot and alpha in both Canvas engines. */
 export function drawMediaLayer<Image>(
   ctx: {
     save(): void;
@@ -297,7 +283,6 @@ export function drawMediaLayer<Image>(
   ctx.restore();
 }
 
-/** Move a neutral text raster around the original text layout origin. */
 export function transformTextLayer(
   ctx: {
     translate(x: number, y: number): void;

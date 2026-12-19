@@ -1,5 +1,3 @@
-"""Source-space displacement fields for face and body controls."""
-
 import cv2
 import numpy as np
 
@@ -13,7 +11,6 @@ from controls import (
 
 
 class Field:
-    """An inverse displacement field in source pixels."""
 
     def __init__(self, shape):
         self.y = np.broadcast_to(np.arange(shape[0], dtype=np.float32)[:, None], shape)
@@ -44,7 +41,6 @@ class Field:
         self.vector(0, v * strength, direction, weight)
 
     def compose_lift(self, lift):
-        """Evaluate existing local edits at the source coordinates of the lift."""
         self.lift = lift
         if self.dx.any() or self.dy.any():
             height, width = self.dx.shape
@@ -68,8 +64,6 @@ class Field:
         left, top, region_w, region_h = cv2.boundingRect(((self.dx != 0) | (self.dy != 0)).astype(np.uint8))
         if not region_w or not scale:
             return True
-        # Include adjacent cells and overlap by one row between bands so that
-        # every triangle crossing a working boundary is checked.
         first, last = max(0, top - 1), min(height, top + region_h + 1)
         left, right = max(0, left - 1), min(width, left + region_w + 1)
         rows = max(1, 1_000_000 // (right - left) - 1)
@@ -92,7 +86,6 @@ class Field:
 
 
 def stretch_arm(field, joints, hand, gain, width, stationary):
-    """Extend each bone from the shoulder, sharing transforms at the elbow."""
     shoulder = joints[0]
     segments = []
     for index, (start, end) in enumerate(zip(joints[:-1], joints[1:])):
@@ -101,7 +94,6 @@ def stretch_arm(field, joints, hand, gain, width, stationary):
         pad = max(4, length * (.35 if index else .24))
         reach = 0.0
         if index and len(hand):
-            # Keep translation constant through the fingers.
             reach = float(np.clip(np.max((hand - end) @ direction), 0, length * .65))
         segments.append((start, direction, length, pad, reach, -gain * (start - shoulder)))
 
@@ -131,8 +123,6 @@ def observed_arm_chain(person, joints, torso):
         return False
     if np.all(person[y, x] >= 150):
         return True
-    # A motion-blurred endpoint can straddle two pixels or sit beside the
-    # mask core. Require continuous observed support along the forearm too.
     elbow, wrist = joints[1:]
     distance = np.linalg.norm(wrist - elbow)
     radius = max(2, min(6, round(distance * .16)))
@@ -146,7 +136,6 @@ def observed_arm_chain(person, joints, torso):
 
 
 def extend_with_fixed_wrist(field, joints, person, parts, stationary, value, *, full_length=False):
-    """Open a supported elbow bend while leaving a difficult wrist in place."""
     shoulder, elbow, wrist = joints
     lengths = np.linalg.norm(np.diff(joints, axis=0), axis=1)
     direction = unit(elbow - shoulder) + unit(elbow - wrist)
@@ -157,8 +146,6 @@ def extend_with_fixed_wrist(field, joints, person, parts, stationary, value, *, 
     if (not (1 <= x < w - 1 and 1 <= y < h - 1)
             or person[y, x] < 150 or parts[y, x] == 5 or stationary[y, x] < .8):
         return False
-    # A projected centerline can fall beside a narrow, foreshortened arm.
-    # Check contiguous visible material across both links near the elbow.
     for endpoint, length in zip((shoulder, wrist), lengths):
         link = endpoint - elbow
         tangent = unit(link)
@@ -176,8 +163,6 @@ def extend_with_fixed_wrist(field, joints, person, parts, stationary, value, *, 
     radius = float(lengths.min()) * .62
     distance, across = field.coordinates(elbow, axis)
     if full_length:
-        # Keep the shoulder and wrist in place while moving the elbow enough
-        # to achieve the same chain extension as the free-wrist control.
         target = float(lengths.sum()) * (1 + .12 * value)
         low, high = 0., radius * .29
         ends = joints[[0, 2]]
@@ -230,9 +215,6 @@ def arm_lengthening(field, points, visible, person, parts, value, *, wrist_ancho
             if wrist_anchor:
                 wrist_limited.append(joints)
                 continue
-            # A nearby label is not necessarily over the wrist. Keep that
-            # material still only if the wrist and two hand points are
-            # independently labeled as visible skin.
             xx, yy = np.rint(hand).astype(int).T
             if parts[wrist_y, wrist_x] != 2 or np.count_nonzero(parts[yy, xx] == 2) < 2:
                 wrist_limited.append(joints)
@@ -283,7 +265,6 @@ def face_basis(person, parts, face):
 
 
 def frontal_head_contour(person, pose):
-    """Find a bounded head silhouette joined to the neck of a reliable pose."""
     if pose is None or np.any(pose[[0, 2, 5, 7, 8, 11, 12], 2] < .80):
         return None
     nose = pose[0, :2]
@@ -295,9 +276,6 @@ def frontal_head_contour(person, pose):
     if np.dot(shoulder_center - nose, down) < 0:
         across, down = -across, -down
     shoulder_span = np.linalg.norm(shoulders[0] - shoulders[1])
-    # Inner landmarks can move closer together in a turn without the
-    # silhouette shrinking. Size the search for the full head, then require
-    # its component to end inside that search independently of the landmarks.
     width = max(np.linalg.norm(ears[0] - ears[1]), shoulder_span * .42)
     depth = np.dot(shoulder_center - nose, down)
     if width < 8 or depth < width * .65 or depth > width * 2.5:
@@ -326,8 +304,6 @@ def frontal_head_contour(person, pose):
         return None
     side = float(np.abs(u[head]).max())
     height = float(-v[head].min())
-    # A contour truncated by the search window may include a raised arm or
-    # lack an observable crown. Only the lower neck is deliberately cut.
     if (side >= width * 1.10 or not depth * .75 <= height <= depth * 1.75
             or np.count_nonzero(head) < width * height * .55):
         return None
@@ -335,7 +311,6 @@ def frontal_head_contour(person, pose):
 
 
 def profile_head_contour(person, pose):
-    """Trace a visible side profile and its attached hair above the neck."""
     if pose is None or np.any(pose[[0, 2, 5, 7, 8, 11, 12, 23, 24], 2] < .80):
         return None
     nose = pose[0, :2]
@@ -345,7 +320,6 @@ def profile_head_contour(person, pose):
     ears = (pose[[7, 8], :2] - nose) @ across
     span = float(np.max(np.abs(ears)))
     depth = float((shoulders - nose) @ down)
-    # A side profile places the nose ahead of both ears along the head axis.
     if (span < 7 or np.prod(ears) <= 0 or np.min(np.abs(ears)) < .24 * span
             or not .80 * span <= depth <= 3.1 * span):
         return None
@@ -362,7 +336,6 @@ def profile_head_contour(person, pose):
     yy, xx = np.ogrid[top:bottom, left:right]
     u = (xx - origin[0]) * across[0] + (yy - origin[1]) * across[1]
     v = (xx - origin[0]) * down[0] + (yy - origin[1]) * down[1]
-    # Use the connected soft silhouette so fine hair can follow the head.
     observed = (person[patch] > 85) & (np.abs(u) <= extent) & (v <= 0) & (v >= -reach)
     _, labels = cv2.connectedComponents(observed.astype(np.uint8))
     anchors = [
@@ -395,7 +368,6 @@ def pose_head_contour(person, pose):
 
 
 def cropped_head_boundary(person, parts, face):
-    """Distinguish a known cropped head from a weak contour observation."""
     if face is None:
         return False
     height, width = person.shape
@@ -439,7 +411,6 @@ def head_geometry(person, parts, face, pose, observed_head=None):
 
 
 def ground_anchor(person, pose, knee, ankle, foot):
-    """Resolve slight ankle drift only against the same observed shoe."""
     point = pose[ankle, :2]
     x, y = np.rint(point).astype(int)
     if person[y, x] >= 128:
@@ -460,8 +431,6 @@ def ground_anchor(person, pose, knee, ankle, foot):
 
     def connects_to_shoe(position, dense):
         for tip in tips:
-            # A further correction needs pixel-by-pixel support so it
-            # cannot cross a shadow or latch onto a disconnected edge.
             steps = max(7, int(np.ceil(np.linalg.norm(position - tip))) + 1) if dense else 7
             chain = np.rint(np.linspace(position, tip, steps)).astype(int)
             if np.all(person[chain[:, 1], chain[:, 0]] >= 128):
@@ -490,8 +459,6 @@ def build_geometry(field, person, parts, face, pose, values, head=None, *, wrist
         if name in diagnostics:
             diagnostics[name] = (value(name), None)
 
-    # Face detail retains the same resolution and semantic requirements.
-    # Whole-head geometry can use a separately observed head silhouette.
     face_names = ("faceSlim", "eyeEnlarge")
     if any(value(name) for name in face_names):
         basis = face_basis(person, parts, face)
@@ -504,7 +471,6 @@ def build_geometry(field, person, parts, face, pose, values, head=None, *, wrist
             if value("faceSlim"):
                 center = (face[1] + face[152]) / 2
                 u, v, weight = field.ellipse(center, across, (span * .70, face_height * .46))
-                # Nose, mouth and the center of the chin are the fixed core.
                 sides = ramp((np.abs(u) / span - .16) * 6)
                 field.vector(.18 * value("faceSlim") * u, 0, across, weight * sides)
                 accept("faceSlim")
@@ -531,8 +497,6 @@ def build_geometry(field, person, parts, face, pose, values, head=None, *, wrist
             weight *= ramp((-v + .13 * depth) / (taper * depth))
             if contour is not None:
                 region, component = contour
-                # Nearby arms can be close even when the head boundary is
-                # distinct. Keep the warp localized to the observed head.
                 support = np.zeros_like(person)
                 support[region] = component
                 distance = cv2.distanceTransform(1 - support, cv2.DIST_L2, 3)
@@ -588,8 +552,6 @@ def build_geometry(field, person, parts, face, pose, values, head=None, *, wrist
 
     feet = [[index for index in pair if visible[index]] for pair in ((29, 31), (30, 32))]
     if value("legLength") and torso and visible[[25, 26, 27, 28]].all() and all(feet):
-        # Ground is the lowest observed foot; tibia/femur stretch progressively
-        # toward the hips and the upper body moves up by the same displacement.
         ankles = [ground_anchor(person, pose, knee, ankle, foot)
                   for knee, ankle, foot in ((25, 27, feet[0]), (26, 28, feet[1]))]
         contacts = [*points[feet[0] + feet[1], 1], *(y for y in ankles if y is not None)]
@@ -602,12 +564,8 @@ def build_geometry(field, person, parts, face, pose, values, head=None, *, wrist
         elif len(available) and (space := float(available[0]) - 5) > 1:
             actual = min(desired, space * .8)
             bounds = np.flatnonzero(np.any(person > 127, axis=0))
-            # Fade outside the observed silhouette over enough pixels for
-            # the requested lift. A narrow fixed fade can invalidate an
-            # otherwise smooth full-strength map beside an extended hand.
             edge = max(8, span * .23, actual * 5.5)
             feather = ramp((bounds[-1] + edge - field.x) / edge) * ramp((field.x - bounds[0] + edge) / edge)
-            # Fade out at both feet, preserving their placement and contacts.
             ankle = float(min(contacts))
             progress = np.clip((ankle - field.y) / max(1, ankle - hips[1]), 0, 1)
             field.compose_lift((actual * progress * feather).astype(np.float32))

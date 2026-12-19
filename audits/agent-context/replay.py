@@ -1,5 +1,3 @@
-"""Rebuild the submitted sources and run the eight probes against a built checkout."""
-
 import argparse
 import json
 from pathlib import Path
@@ -9,7 +7,7 @@ import tempfile
 from zipfile import ZipFile
 
 here = Path(__file__).resolve().parent
-parser = argparse.ArgumentParser(description=__doc__)
+parser = argparse.ArgumentParser(description='Rebuild the submitted sources and run the eight probes against a built checkout.')
 parser.add_argument("repo", type=Path, help="OpenCut checkout with built packages and locked dependencies")
 parser.add_argument("--expect", choices=("baseline", "pass"), default="baseline",
                     help="Verify the recorded baseline or require all eight checks to pass")

@@ -237,7 +237,6 @@ export async function compileReactGraphic(
         name: 'opencut-graphics',
         setup(plugin) {
           const delegated = {};
-          // Observe unresolved local inputs so creating the missing file can recover a watch.
           if (missing)
             plugin.onResolve({ filter: /^\.\.?\// }, async (args) => {
               if (args.pluginData === delegated) return;

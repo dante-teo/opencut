@@ -41,7 +41,6 @@ pub struct Web {
 }
 
 pub fn router(web: Web, token: &str) -> Router {
-    // Explicit routes keep project and session directories outside the web root.
     let prefix = format!("/{token}");
     Router::new()
         .route(&format!("{prefix}/"), get(index))
@@ -124,7 +123,6 @@ async fn events(State(web): State<Web>) -> Response {
         let event = Event::default().data(std::str::from_utf8(value.json().ok()?).ok()?);
         Some((Ok::<_, Infallible>(event), (updates, false)))
     });
-    // Snapshot state can coalesce. Edit events are independent of picture presentation.
     let edits = stream::unfold(web.edits.subscribe(), |mut edits| async move {
         let edit = edits.recv().await?;
         let event = Event::default()
@@ -329,7 +327,6 @@ async fn read_media(
         Kind::Frame => "image/png",
         _ => "video/mp4",
     };
-    // Keep both the resource and the stream slot alive until the HTTP body drops.
     let stream = ReaderStream::with_capacity(file.take(end - start), 64 * 1024).map(move |chunk| {
         let _pinned = (&resource, &permit);
         chunk

@@ -26,7 +26,6 @@ export interface DenoiseReport {
   reason?: string;
 }
 
-// Keep the tracked child PID across exec, including during cancellation.
 const launch = `import os,resource,sys
 limit=int(sys.argv[1])
 resource.setrlimit(resource.RLIMIT_FSIZE,(limit,limit))
@@ -235,7 +234,6 @@ export async function denoisePcm(
       failMedia(
         'STALE_INPUT: DeepFilterNet identity changed during inference.',
       );
-    // -D removes the STFT and lookahead delay. Do not shift the result again.
     const wet = wetSamples(
       await readFile(join(out, 'speech.wav'), { signal }),
       padded,

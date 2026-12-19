@@ -3,7 +3,6 @@ import { z } from 'zod';
 import type { Project } from './project.js';
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/);
-// Both visual group effects use FFmpeg's gblur sigma parameter.
 export const maxVisualGroupBlur = 1024;
 export const visualGroupsSchema = z
   .array(

@@ -61,7 +61,6 @@ export class EncoderProbeError extends MediaError {
   }
 }
 
-/** Share a confirmed encoder selection within one render invocation. */
 export class RenderEncoderProbe {
   #verified?: { key: string; report: RenderEncoderReport };
 

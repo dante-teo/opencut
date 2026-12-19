@@ -96,7 +96,6 @@ export function increasingFrameIndices(
   );
 }
 
-/** Decode exact presentation-order indices with the contact-sheet sampling path. */
 export async function decodeMp4Tiles(
   index: Mp4FrameIndex,
   frames: readonly number[],

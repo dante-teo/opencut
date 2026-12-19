@@ -1,4 +1,3 @@
-"""OpenCut raw RGB worker for the pinned MLX-Gen SwiftVR streaming API."""
 import fcntl
 import math
 import os
@@ -23,8 +22,6 @@ def read_frames(timing, source, frame_bytes, count, scale, ticks, tolerance, cut
             origin = pts
         if not math.isfinite(score) or abs(pts - origin - index * ticks * 1e6 / scale) > tolerance:
             raise ValueError("SwiftVR needs constant frame cadence. Apply a frameRate recipe first.")
-        # Restart temporal state at cuts and before the rotary table runs out.
-        # Only real scene boundaries belong in the texture audit.
         cut = index > 0 and score >= 8
         if cut and cuts:
             print(index, file=cuts)
@@ -39,8 +36,7 @@ def read_frames(timing, source, frame_bytes, count, scale, ticks, tolerance, cut
 
 
 def chunks(frames, length):
-    """One frame of lookahead distinguishes a full chunk from a padded tail."""
-    size = length + 4  # The first chunk includes the codec's warm-up frames.
+    size = length + 4
     pending = list(islice(frames, size + 1))
     if not pending:
         return
@@ -50,8 +46,6 @@ def chunks(frames, length):
         size = length
         pending.extend(islice(frames, size))
 
-    # SwiftVR needs 4n + 1 frames. Only the final decode drops padding,
-    # even when the repeated frames straddle a chunk boundary.
     padding = (1 - len(pending)) % 4
     pending.extend([pending[-1]] * padding)
     if len(pending) > size:
@@ -116,7 +110,6 @@ def main(output):
     from mflux.models.swiftvr.variants.upscale.swiftvr import SwiftVR
     from mflux.models.swiftvr.variants.upscale.swiftvr_util import SwiftVRUtil
 
-    # Keep the lock until all frames have been written.
     with open(Path(sys.prefix) / ".opencut.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         mx.set_cache_limit(1024 ** 3)

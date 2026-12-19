@@ -68,7 +68,6 @@ impl Spectrum {
         Self {
             ring: vec![0.; window],
             hann: (0..window)
-                // The previous analysis rounded the Hann weights to f32.
                 .map(|i| (0.5 - 0.5 * (TAU * i as f64 / window as f64).cos()) as f32 as f64)
                 .collect(),
             bucket: (0..window)
@@ -111,10 +110,11 @@ impl Spectrum {
         let scale = self.ring.len() as f64;
         let values = std::iter::once((energy / scale).sqrt() as f32)
             .chain(self.waveform.iter().copied())
-            .chain(self.output[..bins].iter().map(|bin| {
-                // An FFT bin can only contain the sum of a finite number of f32 samples.
-                (4. * (bin.re * bin.re + bin.im * bin.im).sqrt() / scale) as f32
-            }));
+            .chain(
+                self.output[..bins]
+                    .iter()
+                    .map(|bin| (4. * (bin.re * bin.re + bin.im * bin.im).sqrt() / scale) as f32),
+            );
         for (bytes, value) in self.row.chunks_exact_mut(4).zip(values) {
             bytes.copy_from_slice(&value.to_le_bytes());
         }
@@ -143,8 +143,6 @@ pub fn measure(pcm: impl Read, mut output: impl Write, settings: Settings) -> Re
         Ok(())
     };
 
-    // Keep reading after the authored sample count so a truncated PCM sample
-    // or a decoder failure cannot appear as a successful analysis.
     let mut decoded = 0;
     let mut bytes = [0; 4];
     while pcm.read(&mut bytes[..1])? != 0 {

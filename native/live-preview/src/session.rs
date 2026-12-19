@@ -87,7 +87,6 @@ pub struct PreviewRequest {
     pub generation: u64,
     pub kind: Kind,
     pub frame: u64,
-    // Frames the player can show while this window renders. Zero starts playback.
     pub lead_frames: Option<u64>,
     pub wait_for_full_ms: Option<u64>,
 }
@@ -153,7 +152,6 @@ pub enum ClipPreviewSource {
 
 pub struct ClipPreview {
     pub source: ClipPreviewSource,
-    // The adapter may release the pinned sources only after admitted decodes finish.
     _lease: Arc<()>,
 }
 
@@ -168,8 +166,6 @@ struct Pending {
 
 impl Pending {
     fn full_deadline(&self, generation: u64, full: &Key) -> Option<Instant> {
-        // Segmented requests carry a picture or window hash instead of the
-        // full revision hash. Their playback grace still belongs to this build.
         self.full_deadline
             .filter(|_| self.generation == generation || self.key.revision == full.revision)
     }
@@ -554,7 +550,6 @@ impl Session {
 
     async fn notice_source_changes(&mut self) -> io::Result<()> {
         if !self.watcher.take_changes().is_empty() {
-            // A queued recovery build may still target the last observed source revision.
             if self.dirty.is_some()
                 && self.active.is_none()
                 && self.source_revision > self.build_source_revision
@@ -611,7 +606,6 @@ impl Session {
         Ok(())
     }
 
-    // A damaged file must not suppress a retry or leave stale readiness.
     fn prune_media(&mut self) {
         let mut files = self.resources.lock().unwrap();
         let broken: HashSet<_> = files
@@ -713,8 +707,6 @@ impl Session {
     }
 
     fn trim_revisions(&mut self) {
-        // Always retain the latest presentable and candidate handles. A browser
-        // can pin a previous revision for additional requests while paused there.
         let background = self.background.as_ref().map(|job| job.generation);
         let active = self.active.as_ref().map(|job| job.generation);
         let good = self
@@ -766,8 +758,6 @@ impl Session {
                 index += 1;
             }
         }
-        // Only speculative sections can share the adapter. Move the first
-        // to the background slot and use the same policy to refill the other.
         self.dispatch_one().await?;
         if self.background.is_none()
             && self.active.as_ref().is_some_and(|a| {
@@ -789,8 +779,6 @@ impl Session {
             return Ok(());
         }
         if let Some(active) = &self.active {
-            // A packet join is short. A fallback re-render must yield to
-            // uncached interactive work even on a segmented timeline.
             if active.protected_full(self.snapshot.review) {
                 return Ok(());
             }
@@ -866,8 +854,6 @@ impl Session {
         } else if let Some((generation, key)) = self.warm.take() {
             (Job::Render(RenderJob::Warm(key)), generation, None)
         } else if let Some((generation, key)) = self.next_section() {
-            // Let the initial still take the foreground slot before filling
-            // both lanes. Background work is independent of any viewer.
             if self.revisions[&generation].plan.attempted.is_empty()
                 && self.revisions[&generation].plan.focus == 0
                 && Instant::now() < self.background_after
@@ -994,8 +980,6 @@ impl Session {
             }
             return Ok(());
         }
-        // The adapter replies only after its job has stopped. Publication
-        // checks can continue while the slot serves another clip codec.
         drop(active.full_slot.take());
         if active.cancelled.is_none()
             && active.generation == self.snapshot.generation
@@ -1064,8 +1048,6 @@ impl Session {
             }
             return Ok(());
         }
-        // FFmpeg has closed its inputs. Admission may reclaim them for the
-        // joined video now, while respecting leases held by other readers.
         drop(active.sources);
         let generation = active.generation;
         match (active.job, event) {
@@ -1121,8 +1103,6 @@ impl Session {
                 self.reuse_sections(generation);
                 self.snapshot.candidate = Some(version.clone());
                 self.publish_edit(&version);
-                // Give the browser a chance to request the new revision's
-                // visible clip media before starting speculative playback.
                 self.background_after = Instant::now() + CLIP_BURST_GRACE;
                 self.successful_build = Some(generation);
                 self.retain_source_watches();
@@ -1386,8 +1366,6 @@ impl Session {
             {
                 return;
             }
-            // Admitted decodes can open their source again after probing it.
-            // Keep those paths intact until their last lease has been released.
             let directory = self.launch.directory.join("adapter");
             self.adapter = AdapterState::Cleaning {
                 restart,
@@ -1587,7 +1565,6 @@ impl Session {
             .resources
             .extend(request.hold.into_iter().map(|id| (id, expires)));
         drop(registry);
-        // A browser can display a candidate by reusing a frame without a render request.
         if let Some(generation) = displayed_generation {
             self.presentable(generation);
         }
@@ -1712,7 +1689,6 @@ impl Session {
         }
         let window_to_warm = match request.kind {
             Kind::Frame => Some((request.frame, 0)),
-            // Render the first continuation while the browser loads the opener.
             Kind::Window
                 if request.lead_frames == Some(0)
                     && key.start == request.frame
@@ -1763,8 +1739,6 @@ impl Session {
             .lead_frames
             .filter(|lead| !segmented && !cached && *lead != 0)
         {
-            // Avoid starting a speculative full render only to cancel it at
-            // the next short join. Cached windows still give it time to run.
             let rate = &version.timeline.frame_rate;
             let lead_seconds = lead as f64 * rate.denominator as f64 / rate.numerator as f64;
             if lead_seconds < MIN_WINDOW_LEAD_SECONDS as f64 {
@@ -1824,8 +1798,6 @@ impl Session {
         requested: &Key,
         adaptive: bool,
     ) -> Option<&Key> {
-        // Adaptive players request the next window at the exclusive end, so
-        // even one cached frame advances playback. Other clients need lead.
         let lead = if adaptive {
             1
         } else {
@@ -1872,8 +1844,6 @@ impl Session {
             if client.latest == request.id && !request.answer.is_closed() {
                 let resource = media.resource.clone();
                 if request.answer.send(Ok(media)).is_ok() {
-                    // Unacknowledged deliveries expire even when the tab stays
-                    // connected and continues sending requests after a scrub.
                     let expires = Instant::now() + DELIVERY_LEASE;
                     client
                         .resources
@@ -1925,8 +1895,6 @@ impl Session {
             .collect()
     }
 
-    // Only the outgoing review gets a separate allowance. Count every byte,
-    // including files still leased by readers of even older revisions.
     fn storage_limit(&self, resources: &HashMap<String, Arc<Resource>>, kind: Kind) -> u64 {
         if !self.snapshot.review {
             return std::env::var("OPENCUT_LIVE_CACHE_BYTES")
@@ -2044,7 +2012,6 @@ fn can_reserve(
     fits(bytes, count, additional, limit)
 }
 
-// Compute the whole eviction plan first. Dropping a Resource removes its file.
 fn eviction_plan(
     resources: &HashMap<String, Arc<Resource>>,
     protected: &HashSet<&str>,
@@ -2124,7 +2091,6 @@ async fn verify_inputs(slot: &mut Option<Active>) -> (Active, io::Result<bool>) 
     else {
         return std::future::pending().await;
     };
-    // Leave the job in its lane if another select branch wins.
     let result = inputs.await.map_err(io::Error::other);
     (slot.take().expect("a verifying preview job"), result)
 }
@@ -2902,7 +2868,6 @@ mod tests {
         assert!(stream.path.exists());
         assert!(session.snapshot.error.is_none());
 
-        // The third video must wait for the oldest reader.
         resolve_revision(&mut session, 3);
         assert_eq!(render(&mut session, 3, bytes), 2 * bytes);
         assert!(session.next_full_render().is_none());

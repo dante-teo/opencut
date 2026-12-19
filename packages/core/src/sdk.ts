@@ -1,4 +1,3 @@
-/** Public video authoring and editing API shared with the SDK package. */
 export {
   defineVideo,
   videoDefinitionFormats,

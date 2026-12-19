@@ -3,7 +3,6 @@ use std::io::{self, BufRead, Read};
 pub const MAX_RECORD_BYTES: usize = 64 * 1024;
 pub const MAX_SAFE_TICK: i64 = (1 << 53) - 1;
 
-/// Read one extra byte so the caller can distinguish a full line from an oversized one.
 pub fn read_record(reader: &mut impl BufRead, line: &mut String) -> io::Result<usize> {
     line.clear();
     reader.take((MAX_RECORD_BYTES + 1) as u64).read_line(line)

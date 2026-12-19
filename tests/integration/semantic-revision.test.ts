@@ -20,7 +20,6 @@ import {
   type RevisionTimeline,
 } from '../../packages/core/src/video-revision.js';
 
-// Substitute only the built JS worker; fixtures contain literal JSON exports.
 vi.mock('../../packages/core/src/video-script.js', async (original) => ({
   ...(await original<
     typeof import('../../packages/core/src/video-script.js')

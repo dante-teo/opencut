@@ -154,7 +154,6 @@ export async function assertSimilarExports(
     assert.deepEqual([video?.width, video?.height], [width, height]);
     verifyVideoTimestamps(path, { numerator: fps, denominator: 1 }, frameCount);
   }
-  // Retain coverage of short-lived visual errors while bounding decoder output.
   const batchSize = Math.max(
     1,
     Math.floor((32 * 1024 ** 2) / (width * height * 3)),

@@ -8,15 +8,12 @@ export const deliveryPresets = ['web', 'broadcast', 'film'] as const;
 export type DialoguePreset = (typeof dialoguePresets)[number];
 export type DeliveryPreset = (typeof deliveryPresets)[number];
 
-/** Linear interpolation in dB on the mixer's 48 kHz sample clock. */
 export interface MixGainPoint {
   sample: number;
   db: number;
 }
 export interface MixAutomation {
-  /** Clip-local keys. An empty curve explicitly disables correction. */
   dialogue?: Record<string, MixGainPoint[]> | undefined;
-  /** Project-time keys for the music bus. An empty curve disables ducking. */
   music?: MixGainPoint[] | undefined;
 }
 

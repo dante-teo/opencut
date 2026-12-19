@@ -59,7 +59,6 @@ export function nativeKernels(): Kernels {
   return (kernels ??= require('../dist/opencut-kernels.node') as Kernels);
 }
 
-/** Compile each immutable animation channel once for this render or evaluation. */
 export function createRenderVisualSampler() {
   const channels = new WeakMap<
     readonly Shared.VisualKeyframe[],

@@ -21,7 +21,6 @@ import { compileSubtitleTextLayers } from './subtitles.js';
 import { compareTimes, frameTime, subtractTimes, timeSchema } from './time.js';
 import type { RationalTime } from './time.js';
 
-/** Derived intent only: no decoded frames, stream offsets, or media availability. */
 interface ResolvedClipProperties extends TimelineClip {
   duration: RationalTime;
   timelineEnd: RationalTime;
@@ -46,16 +45,13 @@ interface ResolvedClipProperties extends TimelineClip {
   audioBus?: Project['tracks'][number]['audioBus'];
   trackVolume?: number | undefined;
   trackMuted?: boolean | undefined;
-  /** Unknown means the decoder must inspect the actual source. */
   audioPresence: 'present' | 'absent' | 'unknown';
 }
 
 export type ResolvedMediaClip = ResolvedClipProperties & {
   assetId: string;
-  /** Metadata-free visual assets are conservatively classified as video. */
   kind: 'video' | 'audio' | 'image' | 'graphic';
 };
-/** Adjacent pieces with the same mapping can share one decoder or tempo filter. */
 export function continuesMediaRun(
   previous: ResolvedMediaClip,
   clip: ResolvedMediaClip,
@@ -80,7 +76,6 @@ export type ResolvedTextClip = ResolvedClipProperties & {
 };
 export type ResolvedTimelineClip = ResolvedMediaClip | ResolvedTextClip;
 
-/** Shared resolution for point evaluation and offline render compilation. */
 export function resolveTimeline(project: Project) {
   return resolveValidatedTimeline(requireProject(project));
 }
@@ -200,7 +195,6 @@ export function resolveValidatedTimeline(project: Project) {
 
 type ClipSample = {
   sourceTime: RationalTime;
-  /** Opacity-based eligibility, not occlusion or decoded-alpha detection. */
   visible: boolean;
   effectiveVolume: number;
   transitionId?: string;
@@ -211,11 +205,8 @@ export interface TimelineEvaluation {
   time: RationalTime;
   duration: RationalTime;
   boundary: 'inside' | 'end' | 'after';
-  /** Nominal clip intervals. Video handles appear only in visualClips. */
   activeClips: EvaluatedTimelineClip[];
-  /** Bottom to top. Includes transparent clips, whose visible flag is false. */
   visualClips: EvaluatedTimelineClip[];
-  /** Includes muted sources; unknown stream presence remains a candidate. */
   audioClips: EvaluatedTimelineClip[];
   mixingSources: EvaluatedTimelineClip[];
   gap: boolean;
@@ -223,7 +214,6 @@ export interface TimelineEvaluation {
   backgroundColor: string;
 }
 
-/** Evaluate exact nonnegative seconds on half-open intervals without sampling media. */
 export function evaluateTimeline(
   project: Project,
   time: RationalTime,
@@ -231,7 +221,6 @@ export function evaluateTimeline(
   return createTimelineEvaluator(project)(time);
 }
 
-/** Validate and resolve one snapshot once; recreate after edits. Results stay detached. */
 export function createTimelineEvaluator(
   project: Project,
   sampleVisuals = false,
@@ -243,7 +232,6 @@ export function createTimelineEvaluator(
   );
 }
 
-/** Build native indexes for a timeline already resolved from a validated snapshot. */
 export function createResolvedTimelineEvaluator(
   project: Project,
   timeline: ReturnType<typeof resolveValidatedTimeline>,
@@ -373,7 +361,6 @@ export function createResolvedTimelineEvaluator(
   };
 }
 
-/** Frame indices always use the project rate, never a source's average frame rate. */
 export function evaluateTimelineFrame(
   project: Project,
   frame: number,

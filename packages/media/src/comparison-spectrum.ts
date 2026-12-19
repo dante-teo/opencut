@@ -16,7 +16,6 @@ export function comparisonCopy(
   return copy;
 }
 
-// Interleaved 48 kHz stereo. Sum channel powers independently to preserve side energy.
 export function comparisonSpectrum(
   pcm: Float32Array,
   gainDb: number,

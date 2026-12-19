@@ -20,7 +20,6 @@ interface RenderBudget {
 
 const storage = new AsyncLocalStorage<RenderBudget>();
 
-/** Each batch slot has its own share of the temporary disk and native budget. */
 export async function withRenderBudget<T>(
   limits: {
     maxTemporaryBytes?: number;
@@ -32,7 +31,6 @@ export async function withRenderBudget<T>(
   render: () => Promise<T>,
 ) {
   const parent = storage.getStore();
-  // Nested audio operations must stay inside the engineering run's budget.
   if (parent?.signal) {
     checkRenderBudget();
     const remaining = parent.remainingBytes;
@@ -99,8 +97,6 @@ export async function withRenderBudget<T>(
           new MediaError('Render exceeded its native memory budget.'),
           { code: 'ENOMEM' },
         );
-      // A sampling result applies to the render, including siblings admitted
-      // while the sample was in progress.
       for (const { stop } of children.values()) stop(budget.nativeFailure);
     };
     void sampleProcessMemory(pids, groups).then(
@@ -126,7 +122,6 @@ export async function withRenderBudget<T>(
     try {
       value = await storage.run(budget, render);
     } catch (error) {
-      // A terminated child can report a generic exit before its resource error.
       checkOutcome();
       throw error;
     }
@@ -294,7 +289,6 @@ export function hasRenderWriteLimit() {
   return storage.getStore()?.configuredTemporaryBytes !== undefined;
 }
 
-/** Bound individual writes at the OS level before charging the finished file. */
 export function renderToolCommand(
   tool: string,
   args: string[],

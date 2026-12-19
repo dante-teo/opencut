@@ -15,7 +15,6 @@ fn exited_process(error: &io::Error) -> bool {
 pub fn resident_bytes(pid: u32) -> io::Result<u64> {
     let sample = match std::fs::read_to_string(format!("/proc/{pid}/statm")) {
         Ok(sample) => sample,
-        // The process can exit between opening and reading its procfs entry.
         Err(error) if exited_process(&error) => return Ok(0),
         Err(error) => return Err(error),
     };
@@ -64,7 +63,6 @@ fn select_group_members(groups: HashSet<u32>, selected: &mut HashSet<u32>) -> io
         if selected.contains(&pid) {
             continue;
         }
-        // Process exit between directory iteration and getpgid is normal.
         let group = unsafe { libc::getpgid(pid as libc::pid_t) };
         if group < 0 {
             let error = io::Error::last_os_error();
@@ -102,7 +100,6 @@ fn select_group_members(groups: HashSet<u32>, selected: &mut HashSet<u32>) -> io
                 io::Error::from_raw_os_error(errno)
             )));
         }
-        // The system may truncate a result that fills the entire buffer.
         if count as usize >= members.len() {
             return Err(io::Error::other(
                 "Process group exceeded the RSS sampling limit.",

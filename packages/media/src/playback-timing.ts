@@ -7,7 +7,6 @@ type FrameGrid = {
   outputFrameRate: VideoTimelineOptions['frameRate'];
 };
 
-/** Decode every frame when the requested cadence needs a fractional stride. */
 export function playbackTiming(
   { startFrame, endFrame, outputFrameCount, outputFrameRate: rate }: FrameGrid,
   limit: VideoTimelineOptions['previewFrameRateLimit'],

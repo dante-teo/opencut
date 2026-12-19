@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { visibleMarkers } from '../apps/preview-web/src/timeline-layout.js';
 
-// Isolate range selection from layout, DOM painting and media requests.
 for (const count of [100, 10000, 100000]) {
   const markers = Array.from({ length: count }, (_, i) => ({
     id: String(i),

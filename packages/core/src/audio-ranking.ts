@@ -84,7 +84,6 @@ type ReferenceRow = {
   }[];
 };
 
-/** Only consume the absolute profiles produced by a fresh authorized comparison. */
 export function referenceSelectionMeasure(
   metric: string,
   baseline: ReferenceRow | undefined,
@@ -149,7 +148,6 @@ type SelectionEvaluation = {
   }[];
 };
 
-/** Convert only fresh quality and reference results. Serialized ranking rows are never inputs. */
 export function selectionEvidence(
   baselineId: string,
   candidates: readonly { id: string; definition: string; revisionId: string }[],
@@ -199,7 +197,6 @@ export function selectionEvidence(
     const absolute: VerifiedSelectionEntry['absolute'] = new Map();
     const side = baseline ? 'baseline' : 'candidate';
     const metrics = report?.metrics ?? [];
-    // Prefer decoded delivery evidence when a delivery was evaluated. Never substitute matched values for absolute bounds.
     for (const domain of ['pcm', 'decoded']) {
       for (const metric of metrics) {
         if (metric.domain !== domain) continue;
@@ -526,7 +523,6 @@ export function rankAudio(
   };
 }
 
-/** Internal boundary for freshly verified comparison evidence. Never pass untrusted request rows here. */
 export function selectVerifiedAudio(
   comparisonId: string,
   baselineId: string,

@@ -9,8 +9,6 @@ import {
 } from './render-budget.js';
 import { stemModels, stemWorker, type StemBackend } from './stem-worker.js';
 
-// No subprocess writes media files. Keep one bounded output allocation per pass,
-// cap diagnostics independently and wait for close even on abort or pipe failure.
 async function pcmPass(
   tool: string,
   args: string[],
@@ -48,7 +46,6 @@ async function pcmPass(
     child.stdout.on('error', stop);
     child.stderr.on('error', stop);
     child.stdin.on('error', (error: NodeJS.ErrnoException) => {
-      // An early worker exit can close stdin before the checkpoint diagnostic arrives.
       if (error.code !== 'EPIPE') stop(error);
     });
     child.stderr.on('data', (block: Buffer) => {
@@ -121,7 +118,6 @@ export async function inferStem(
     );
   if (channels !== 1 && channels !== 2)
     throw new Error('UNSUPPORTED_LAYOUT: Choose mono or stereo.');
-  // A small rational conversion ratio keeps Torch resampling kernels bounded.
   if (
     ![
       8000, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 88200, 96000,

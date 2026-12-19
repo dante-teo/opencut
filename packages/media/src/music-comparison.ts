@@ -61,8 +61,6 @@ export async function prepareMusicComparison(
   await mkdir(directory);
   const samples = audioSampleAtFrame(options.frameCount, options.frameRate);
   const measured = new Map<string, LoudnessMeasurement>();
-  // Choose a common target after trim and fades and before ducking, keeping
-  // peak headroom for every candidate and bounding gain on quiet beds.
   for (const [index, candidate] of candidates.entries()) {
     checkRenderSignal(signal);
     const clips = allClips.filter((clip) => clip.trackId === candidate);

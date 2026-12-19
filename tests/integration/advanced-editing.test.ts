@@ -51,8 +51,6 @@ it('keeps exact source offsets across uneven steps of a slowing ramp', () => {
     endSpeed: ramp.startSpeed,
     muted: false,
   });
-  // At frame 2 the speed has fallen from 1.5 to 1.1. The first two
-  // frames consume 2.6 source frames, so the join is at 14.6 / 24 s.
   const joinTime = fraction(73, 120);
   expect(clips).toMatchObject([
     {

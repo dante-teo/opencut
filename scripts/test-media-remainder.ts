@@ -4,8 +4,6 @@ import { globSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { conformanceFiles } from './conformance-files.js';
 
-// The daily job follows this with conformance.ts. Keep the standalone
-// test:media command exhaustive for callers running it by itself.
 export function runMedia(
   selection: 'all' | 'remainder',
   spawn: (

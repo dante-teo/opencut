@@ -58,7 +58,6 @@ function loadEngine() {
   }));
 }
 
-/** Probe growing ranges of whole segments, then narrow the wrap boundary. */
 function fittingEnd(
   segments: string[],
   start: number,
@@ -137,7 +136,6 @@ export interface TextRaster {
   height: number;
   png: Buffer | null;
   warning: string | null;
-  /** Native font ink extents in text-local pixels, before stroke and shadow. */
   ink?: readonly InkBox[];
   panel?: InkBox;
 }
@@ -148,7 +146,6 @@ const rasters = new LRUCache<string, TextRaster>({
   sizeCalculation: (raster) => Math.max(1, raster.png?.byteLength ?? 0),
 });
 
-/** One project-pixel raster per static style. Both compositors use its integer origin. */
 export async function rasterizeTextLayer(
   width: number,
   height: number,
@@ -287,7 +284,6 @@ export async function rasterizeTextLayer(
         },
       }),
   };
-  // Advisory measurements need native ink extents, not an unbounded PNG.
   if (neutral === 'measure') {
     const result = { ...empty, ...geometry };
     rasters.set(key, result);

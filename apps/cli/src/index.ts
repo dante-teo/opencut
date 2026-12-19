@@ -10,8 +10,6 @@ import {
 } from './commands.js';
 import { positiveIntegerOption, UsageError } from './usage.js';
 
-// Reuse V8 bytecode for the large render graph across CLI invocations.
-// Keep authored definitions in their isolated workers with fresh module URLs.
 async function cacheRenderModules() {
   if (
     process.env.NODE_DISABLE_COMPILE_CACHE ||
@@ -36,9 +34,7 @@ async function cacheRenderModules() {
     const stat = lstatSync(directory);
     if (stat.isDirectory() && stat.uid === uid && (stat.mode & 0o077) === 0)
       enableCompileCache(directory);
-  } catch {
-    // Read-only or unavailable temp storage must not block rendering.
-  }
+  } catch {}
 }
 
 async function run(args: string[]) {

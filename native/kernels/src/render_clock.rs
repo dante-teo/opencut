@@ -83,8 +83,6 @@ fn fade(
         return None;
     }
     let (num, den) = (BigInt::from(time.numerator), BigInt::from(time.denominator));
-    // A fade that occupies just part of the clip meets its ordinary gain
-    // at the inner edge. An authored full-length ramp may use another gain.
     (inner == 1. || &num * &duration.1 == &duration.0 * &den).then_some((num, den))
 }
 
@@ -183,8 +181,6 @@ fn sample_at(
         };
         denominator = denominator.checked_mul(scale)?;
     }
-    // Round the sum once on the absolute 48 kHz grid. Rounding the
-    // requested duration separately would move some fades by one sample.
     let twice = numerator.checked_mul(96_000)?.checked_add(denominator)?;
     safe_sample(twice / (2 * denominator))
 }

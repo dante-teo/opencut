@@ -154,8 +154,6 @@ export function validateRenderClocks(
   try {
     return nativeKernels().validRenderClocks(picture, audio, rate);
   } catch {
-    // Preserve the render-plan diagnostic for malformed objects at the
-    // JavaScript boundary, including a missing rational member.
     return false;
   }
 }

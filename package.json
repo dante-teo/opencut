@@ -14,7 +14,7 @@
     "build:packages": "pnpm -r --filter './packages/*' build",
     "build": "pnpm -r build",
     "typecheck": "pnpm --filter @opencut/media exec node native/binding-types.mjs && pnpm -r --filter './packages/*' exec tsc -p tsconfig.json --emitDeclarationOnly && pnpm --filter @opencut/cli typecheck && tsc -p tsconfig.tools.json",
-    "lint": "eslint . --max-warnings 0",
+    "lint": "node scripts/comments.ts && eslint . --max-warnings 0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "pnpm --filter @opencut/media exec node native/build.mjs --kernels-only && vitest run",

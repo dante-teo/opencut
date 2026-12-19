@@ -41,7 +41,6 @@ export type AudioMixAnalysisOptions = Pick<
   audioMixCacheDirectory?: string | undefined;
 };
 
-/** Analyze the exact PCM mix and decoded AAC without composing the picture. */
 export function analyzeVideoMix(
   video: CompiledVideo,
   options: AudioMixAnalysisOptions = {},

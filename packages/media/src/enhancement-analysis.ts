@@ -1,5 +1,3 @@
-// Interleaved stereo on the render clock. The two BS.1770 K-weighting
-// sections below are specific to 48 kHz. Keep their state across blocks.
 function weighting() {
   let x1 = 0,
     x2 = 0,
@@ -128,8 +126,6 @@ export function measureEnhancement(
   return { summary, blocks };
 }
 
-// Smooth changes over groups of at least four 100 ms blocks. Sparse groups
-// get no upward correction. Use absolute timeline positions across trims.
 export function enhancementLevelKeys(
   measurement: ReturnType<typeof measureEnhancement>,
   strength: number,
@@ -174,7 +170,6 @@ export function enhancementLevelKeys(
   if (high - low < 3) return keys;
   const reference = (low + high) / 2;
   for (const { sample, level } of groups) {
-    // Cancel even the largest possible positive base gain at sparse keys.
     const correction =
       level === null
         ? -bound

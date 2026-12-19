@@ -7,7 +7,6 @@ export type VocalDucking = {
   releaseMs?: number | undefined;
 };
 
-/** Measure the aligned, post-fader vocal sum in 10 ms stereo windows. */
 export function vocalActivity(pcm: Float32Array, settings?: VocalDucking) {
   if (pcm.length % 2)
     throw new Error('UNSUPPORTED_LAYOUT: Expected interleaved stereo.');
@@ -91,7 +90,6 @@ export function vocalActivity(pcm: Float32Array, settings?: VocalDucking) {
   return { activity, duckingCurve };
 }
 
-/** Apply a route's authored gain on the absolute timeline before its effects. */
 export function vocalFader(
   route: {
     automation?: readonly Key[] | undefined;
@@ -108,7 +106,6 @@ export function vocalFader(
   return `aeval='val(0)*${expression}|val(1)*${expression}':c=stereo`;
 }
 
-/** A positive offset delays only the audio. Trim negative project time after processing. */
 export function vocalAlignment(start: number, offset: number) {
   const aligned = start + offset;
   if (![start, offset, aligned].every(Number.isSafeInteger))
@@ -118,7 +115,6 @@ export function vocalAlignment(start: number, offset: number) {
     : `adelay=${aligned}S:all=1`;
 }
 
-/** Absolute 48 kHz clock. Balanced branches keep FFmpeg expression depth bounded. */
 export function vocalGainExpression(
   keys: readonly Key[],
   gainDb: number,
@@ -158,7 +154,6 @@ export function vocalGainExpression(
 }
 
 export function vocalPlacement(pan: number, mono: boolean) {
-  // FFmpeg's mono to stereo conversion already applies -3.01 dB per channel.
   if (!Number.isFinite(pan) || Math.abs(pan) > 1)
     throw new Error('Invalid route pan.');
   const angle = ((pan + 1) * Math.PI) / 4;
@@ -167,7 +162,6 @@ export function vocalPlacement(pan: number, mono: boolean) {
   return `pan=stereo|c0=${pan === 1 ? 0 : left}*c0|c1=${pan === -1 ? 0 : right}*c1`;
 }
 
-/** Apply a measured full-timeline curve to a stereo range without resetting its envelope. */
 export function applyVocalDucking(
   pcm: Float32Array,
   curve: readonly Key[],
@@ -216,7 +210,6 @@ export function applyVocalDucking(
   return output;
 }
 
-/** Four phases including the original samples. Zero-pad the project edges. */
 export function vocalTruePeak(pcm: Float32Array, signal?: AbortSignal) {
   if (pcm.length % 2)
     throw new Error('UNSUPPORTED_LAYOUT: Expected interleaved stereo.');

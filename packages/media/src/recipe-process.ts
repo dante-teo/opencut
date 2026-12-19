@@ -21,7 +21,6 @@ const failedPacketAllocation =
 
 type NativeRecipePipeline = RecipePipeline & {
   label: string;
-  /** @deprecated The native owner now creates an anonymous scene timing pipe. */
   timingPipe?: string;
 };
 
@@ -76,8 +75,6 @@ function recipeFailure(
   const error = new MediaError(
     `${label} failed: ${diagnostic.trim() || status}`,
   );
-  // FFmpeg's allocation cap can reject a packet before the RSS sampler sees
-  // an overage. Classify only requests above the actual cap.
   const refusedAllocation =
     typeof status === 'number' &&
     status !== 0 &&

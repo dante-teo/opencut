@@ -241,7 +241,6 @@ async function resolveLayout(
   const outline = position(fitted);
   const rect = outline.length >= 3 ? bounds(outline) : undefined;
   if (visible(rect, width, height)) return { bounds: rect, outline };
-  // Skip a layer only when the transition itself put it out of view.
   if (rampGeometry) {
     const authored = position(fitted, false);
     if (authored.length >= 3 && visible(bounds(authored), width, height))
@@ -259,7 +258,6 @@ const move = ({ left, right, top, bottom }: Bounds, x: number, y: number) => ({
   bottom: bottom + y,
 });
 
-/** Maximum perpendicular distance of any canvas corner outside the fitted polygon. */
 function uncovered(canvas: Bounds, outline: Point[]) {
   return Math.max(
     0,
@@ -387,7 +385,6 @@ export interface LayoutCheck extends Measurement {
   passed: boolean;
 }
 
-/** Check every active project frame and report the worst frame per resolved segment. */
 export async function inspectVideoLayout(
   video: CompiledVideo,
   options: { burnSubtitles?: boolean; signal?: AbortSignal | undefined } = {},
@@ -422,7 +419,6 @@ export async function inspectVideoLayout(
       'against' in assertion && assertion.against !== undefined
         ? clips.filter((clip) => objectId(clip) === assertion.against)
         : null;
-    // A static reference can change which bounds apply only when a segment starts or ends.
     const referenceBoundaries = references?.some(
       (clip) => clip.animation || transitionRanges.has(clip.clipId),
     )
@@ -599,7 +595,6 @@ interface LayoutIssue {
   evidence: Record<string, unknown>;
 }
 
-/** Sample the project at actual delivery timestamps, not at nominal output FPS. */
 export async function reviewLayout(
   plan: Plan | undefined,
   intent: LayoutReview,

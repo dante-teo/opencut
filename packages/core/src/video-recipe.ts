@@ -45,7 +45,6 @@ export type RecipeMedia = {
   durationSeconds: number | null;
   frameRate: number | null;
   hasAudio: boolean;
-  /** End of the audio stream on the container clock, including any lead-in. */
   audioDurationSeconds: number | null;
   videoStartSeconds: number | null;
   audioStartSeconds: number | null;
@@ -167,7 +166,6 @@ export function inspectRecipe(
       const parameters =
         authored.type === 'superResolution'
           ? {
-              // Keep the schema's field order for JSON-based cache keys.
               type: authored.type,
               backend:
                 authored.backend ??
@@ -495,7 +493,6 @@ function trimRecipeMedia(
     );
 
   const video = streamOverlap(input.videoStartSeconds, videoEnd, start, end);
-  // Unknown audio endpoints can be resolved by the probe after the trim.
   const audio = streamOverlap(
     input.audioStartSeconds,
     input.audioDurationSeconds ?? end,
@@ -505,8 +502,6 @@ function trimRecipeMedia(
   if (input.kind === 'video' ? !video : !audio)
     throw new Error(`Trim range must overlap the ${input.kind} stream.`);
 
-  // Timed video containers start at the first retained stream. Audio-only
-  // outputs pad a leading gap with silence on the requested trim clock.
   const origin = video
     ? Math.min(video.start, audio?.start ?? video.start)
     : start;
@@ -564,7 +559,6 @@ export async function preflightPictureTrim(
   const pictureStart = Math.round(((video.startTimeSeconds ?? origin) * d) / n);
   const toTicks = (seconds: number) => (seconds * d) / n;
   const toSeconds = (ticks: number) => (ticks * n) / d;
-  // Remove floating-point noise before choosing the enclosing integer PTS.
   const coveringTick = pictureStart + Math.floor(toTicks(start) + 1e-7);
   const endTick = pictureStart + Math.ceil(toTicks(end) - 1e-7);
   const toMicroseconds = (ticks: number) => Math.round(toSeconds(ticks) * 1e6);
@@ -574,8 +568,6 @@ export async function preflightPictureTrim(
     throw new MediaError(
       'A picture-clock trim requires at least one microsecond.',
     );
-  // Seeking at the head of an edited MP4 can skip the random access packet
-  // needed to decode its first displayed frame. Read through preroll there.
   const before = Math.floor(toSeconds(coveringTick) * 1e6) - 1_000_000;
   const seekFromMicros = before > Math.round(origin * 1e6) ? before : null;
   const {
@@ -588,7 +580,6 @@ export async function preflightPictureTrim(
       path: input.path,
       stream: video.index,
       coveringTick,
-      // The filter also trims on the microsecond output clock after rescaling.
       endTick: Math.min(
         endTick,
         Math.ceil(toTicks((startUs + durationUs - 0.5) / 1e6)),
@@ -638,8 +629,6 @@ export async function preflightPictureTrim(
       '-copyts',
       ...(seek > 0 ? ['-ss', seek.toFixed(6), '-noaccurate_seek'] : []),
     ],
-    // Retain the frame covering the cut. Its visible interval starts at zero;
-    // later frames and audio retain their offsets from the requested in-point.
     video: [
       '-vf',
       `trim=start_pts=${first}:end_pts=${endTick},settb=AVTB,setpts=max(PTS-(${startUs})\\,0),trim=end_pts=${durationUs}`,
@@ -712,7 +701,6 @@ export function recipeArguments(
       filters.push(
         `loudnorm=I=${parameters.targetLufs}:TP=-1.5:LRA=11:linear=false`,
       );
-    // Audio-only containers have no start offset. Preserve silence at the head.
     if (!video) filters.push('aresample=async=1:first_pts=0');
     if (parameters.type === 'normalizeAudio')
       filters.push(`aresample=${audio.sampleRate ?? 48000}`);
@@ -768,9 +756,6 @@ export function validateRecipeOutput(
       'Recipe result did not contain the expected media streams, dimensions, or duration.',
     );
   if (step.parameters.type === 'beauty') {
-    // The beauty worker verifies decoded picture and audio timestamps before
-    // this check. A container can omit stream duration and include initial
-    // codec padding in its reported start. Only compare real stream lengths.
     if (
       (input.video?.durationSeconds != null &&
         Math.abs(
@@ -860,8 +845,6 @@ export function originalRecipeTime(
         (seconds ?? time.numerator / time.denominator) * parameters.speed;
     }
   }
-  // Recipes seek and sample on a microsecond clock. Round the mapped time
-  // once so chained speeds do not inflate the rational denominator.
   return seconds === undefined
     ? time
     : rationalTime(BigInt(Math.round(seconds * 1_000_000)), 1_000_000n);
@@ -885,8 +868,6 @@ export function originalRecipeBounds(
       };
     } catch (error) {
       if (!(error instanceof RangeError)) throw error;
-      // Keep the existing microsecond representation if the exact sum
-      // cannot cross the JSON boundary as safe integers.
     }
   }
   return {

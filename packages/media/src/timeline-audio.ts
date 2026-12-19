@@ -32,7 +32,6 @@ interface AudioWindow {
 import { deliverMasterRange } from './audio-mastering.js';
 import { renderRoomScope } from './audio-graph.js';
 
-/** Prepare a mastered audio input or append the live mix to the delivery filters. */
 export async function prepareTimelineAudio(
   options: VideoTimelineOptions,
   { startFrame, endFrame, outputFrameCount, outputFrameRate }: AudioWindow,
@@ -165,7 +164,6 @@ export async function prepareTimelineAudio(
   return { musicLoudness: music.musicLoudness };
 }
 
-/** Keep whole tempo runs when any piece can affect the mix. */
 export function audioReuseDependencies(
   options: Pick<
     VideoTimelineOptions,
@@ -175,12 +173,9 @@ export function audioReuseDependencies(
   const { audioClips = [], musicComparison } = options;
   const selected = selectedMusicClips(audioClips, musicComparison);
   const samples = planAudioSamples({ ...options, audioClips: selected });
-  // Professional mastering may split a run for analysis, but still depends on
-  // the source and boundaries of all pieces in its contiguous tempo window.
   const runs = groupAudioRuns(selected, () => true).filter((run) =>
     run.some((clip) => hasAudibleSamples(clip, samples)),
   );
-  // Matching measures every candidate, including tracks outside the final mix.
   const candidates = new Set(
     musicComparison?.matchLoudness ? musicComparison.candidates : [],
   );
@@ -190,7 +185,6 @@ export function audioReuseDependencies(
   return { runs, loudnessClips };
 }
 
-/** Reproduce the mix in an audio-only MP4 with the same mux step as delivery. */
 export async function renderTimelineAudioReference(
   options: VideoTimelineOptions,
   window: AudioWindow,
@@ -230,7 +224,6 @@ export async function renderTimelineAudioReference(
   return reference;
 }
 
-/** Mix a pinned live timeline once, retaining limiter history across seeks. */
 export async function renderLivePcm(
   options: Pick<
     VideoTimelineOptions,

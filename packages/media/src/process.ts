@@ -77,8 +77,6 @@ export async function sourceFileStamp(path: string) {
   return identity;
 }
 
-// execFile passes arguments directly, without shell expansion. Bound both runtime
-// and buffered output, and close stdin so tools cannot wait for user input.
 export async function runMediaTool(
   tool: string,
   args: string[],
@@ -155,8 +153,6 @@ export async function runMediaTool(
           reject(renderDiskBudgetError(control?.stage));
           return;
         }
-        // The guest scaler can log a failed lookup even when its hardware
-        // encoder succeeds. Keep all other diagnostics and nonzero exits fatal.
         const remainingDiagnostics =
           tool === 'ffmpeg' && control?.videoToolboxEncoder
             ? videoToolboxDiagnostics(diagnostics)
@@ -220,7 +216,6 @@ export async function runMediaTool(
         }
       });
       control.signal?.addEventListener('abort', stop, { once: true });
-      // Covers cancellation between the initial check and listener registration.
       if (control.signal?.aborted) stop();
       timeout = setTimeout(() => {
         timedOut = true;

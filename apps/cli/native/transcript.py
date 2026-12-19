@@ -1,5 +1,3 @@
-"""Run the optional local Qwen3 recognizer or forced aligner."""
-
 from contextlib import redirect_stdout
 from importlib import metadata, util
 import json

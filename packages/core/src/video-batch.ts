@@ -80,7 +80,6 @@ export type VideoBatchProgress = { id: string; output: string } & (
 export interface VideoBatchOptions {
   outputDirectory: string;
   deliveryReports?: boolean;
-  /** Select IDs from the manifest to run again or render on their own. */
   only?: readonly string[];
   concurrency?: number | undefined;
   failFast?: boolean | undefined;
@@ -138,7 +137,6 @@ function planVariants(variants: unknown, only: readonly string[] | undefined) {
         `Variants '${other}' and '${id}' both target '${output}'. Choose distinct output filenames.`,
       );
     outputs.set(key, id);
-    // Snapshot SDK inputs before any async work; an invalid value fails only its variant.
     try {
       return { id, output, params: structuredClone(params) };
     } catch {
@@ -153,7 +151,6 @@ function planVariants(variants: unknown, only: readonly string[] | undefined) {
   return plan.filter(({ id }) => selected.has(id));
 }
 
-/** Divide a single resource snapshot among variants, without sampling the host again. */
 export function planBatchResources(
   count: number,
   options: Readonly<
@@ -215,7 +212,6 @@ export function planBatchResources(
   return { concurrency, limits, processing, authoringHeapMb };
 }
 
-/** Compile and render independent variants with bounded foreground work. */
 export async function batchRenderVideo(
   file: string,
   variants: unknown,

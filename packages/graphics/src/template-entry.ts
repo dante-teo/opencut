@@ -14,7 +14,6 @@ function templateName(key: string) {
     : undefined;
 }
 
-/** Recognize direct template entries without executing authored modules in Node. */
 export function templateEntry(
   path: string,
   content: string,

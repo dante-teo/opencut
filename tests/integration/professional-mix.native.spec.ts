@@ -83,8 +83,6 @@ test(
       const file = join(directory, 'session.video.ts');
       const dialogue = join(directory, 'session.flac');
       const music = join(directory, 'bed.wav');
-      // Two differently recorded synthetic utterances. The two music tracks
-      // overlap, and an unrelated stereo effect must remain unducked.
       makeAudio(
         dialogue,
         'aevalsrc=if(between(t\\,0.40\\,1.10)\\,0.22*(sin(2*PI*317*t)+0.25*sin(2*PI*951*t))\\,if(between(t\\,1.20\\,1.75)\\,0.05*sin(2*PI*377*t)\\,0)+0.002*sin(2*PI*61*t)):s=32000:d=2',

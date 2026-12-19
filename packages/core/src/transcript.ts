@@ -141,7 +141,6 @@ export function applyTranscriptTimings(
 const exact = (seconds: number) =>
   parseSubtitleTime((Math.round(seconds * 1e6) / 1e6).toFixed(6));
 
-/** Turn source-timed segments into subtitle cues at a new timeline placement. */
 export function transcriptCues(input: Transcript, at?: RationalTime) {
   const transcript = transcriptSchema.parse(input);
   validateTranscriptWindows(transcript);
@@ -154,7 +153,6 @@ export function transcriptCues(input: Transcript, at?: RationalTime) {
   return cues;
 }
 
-/** Strict replacement import: rebase both cues and duration on the subtitle clock. */
 export function transcriptTake(input: Transcript) {
   const transcript = transcriptSchema.parse(input);
   validateTranscriptWindows(transcript);
@@ -178,7 +176,6 @@ export function transcriptTake(input: Transcript) {
   return { duration, cues };
 }
 
-/** Place an already validated segment relative to the selected source origin. */
 export function transcriptCue(
   segment: Segment,
   origin: RationalTime,
@@ -186,7 +183,6 @@ export function transcriptCue(
 ): NonNullable<VideoDefinition['subtitles']>['cues'][number] {
   const shifted = (seconds: number) =>
     addTimes(at, subtractTimes(exact(seconds), origin));
-  // Use window bounds whenever the alignment leaves anything for review.
   const words = segment.review.length ? [] : segment.words;
   const start = words[0]?.start ?? segment.start;
   const end = words.at(-1)?.end ?? segment.end;
@@ -219,7 +215,6 @@ export function transcriptCue(
   return cue;
 }
 
-/** Reuse one audio recording with source-relative narration clips and timed subtitles. */
 export function transcriptNarrationSegments(
   transcript: Transcript,
   audio: string,

@@ -22,7 +22,6 @@ for tool in cargo rustc rustup; do
   fi
 done
 
-# Corepack uses Node's HTTP client, which needs explicit proxy support in Cloud.
 export NODE_USE_ENV_PROXY=1
 corepack enable --install-directory "$bin" pnpm
 pnpm install --frozen-lockfile

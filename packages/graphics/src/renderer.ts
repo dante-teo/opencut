@@ -19,7 +19,6 @@ export type { GraphicTemplate } from './template-props.js';
 export type { BuiltinGraphic, ReactGraphicBundle } from './compiler.js';
 
 const browserChannel = 'chromium-headless-shell';
-// Use the pinned Playwright registry so launch and readiness resolve the same binary.
 const { registry } = createRequire(import.meta.url)(
   'playwright-core/lib/coreBundle',
 ) as {
@@ -88,8 +87,6 @@ export function openReactGraphics(
     })());
 
   async function disposeSurface(surface: Surface) {
-    // Use a bounded Playwright operation. The context still closes if a
-    // component's disposal throws or misses its deadline.
     const disposal = surface.page
       .evaluate(async () => window.disposeOpenCutGraphic?.())
       .catch(() => {});
@@ -114,7 +111,6 @@ export function openReactGraphics(
       .launchServer({
         host: '127.0.0.1',
         chromiumSandbox: true,
-        // The caller owns the foreground cancellation and temporary outputs.
         handleSIGINT: false,
         handleSIGTERM: false,
         handleSIGHUP: false,
@@ -165,7 +161,6 @@ export function openReactGraphics(
     try {
       if (previous) await disposeSurface(previous);
     } finally {
-      // Let a close issued in the same turn win before opening a browser.
       await previous?.context.close();
     }
     const context = await (
@@ -267,7 +262,6 @@ export function openReactGraphics(
         throw new Error('The graphics renderer already has a pending frame.');
       const { width, height } = request.timing;
       const started = profile ? performance.now() : 0;
-      // Distinct prop values must not share a page's module state.
       const key = JSON.stringify([
         bundle.key,
         request.raster,

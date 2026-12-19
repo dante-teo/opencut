@@ -171,7 +171,6 @@ function jobArguments(job: Job, maxAllocationBytes = renderAllocationLimit()) {
   ];
 }
 
-/** Keep the owner pipe open until close and reap the whole group after a worker failure. */
 function superviseNativeJob(
   child: ChildProcess,
   owner: NonNullable<ChildProcess['stdio'][number]>,
@@ -201,7 +200,6 @@ function superviseNativeJob(
     failure ??= error;
     if (closed || child.pid === undefined || stopping) return;
     stopping = true;
-    // Let the Rust owner reap its codec before taking the group down.
     owner.destroy();
     watchdog = setTimeout(killGroup, 1000);
     watchdog.unref();
@@ -213,7 +211,6 @@ function superviseNativeJob(
   });
   child.once('exit', (code) => {
     if (code !== 0 && child.pid !== undefined) {
-      // A crashing worker can leave a codec holding its pipes.
       stopping = true;
       killGroup();
     }
@@ -269,7 +266,6 @@ function waitForJob(
     () => worker.stop(new MediaError(message)),
     timeoutMs,
   );
-  // A picture encode can be longer than the stall timeout.
   const refresh = () => timer.refresh();
   progress?.on('data', refresh);
   return worker.done.finally(() => {
@@ -346,7 +342,6 @@ function startOwnedCodec(
 ) {
   const recipe = job.kind !== 'pictureCodec';
   const input = job.kind === 'pictureCodec' && job.input;
-  // Raw picture input can finish independently of the owner pipe.
   const child = spawn(
     fileURLToPath(executable),
     jobArguments(job, maxAllocationBytes),
@@ -388,7 +383,6 @@ export async function runRecipeCodec(
 ) {
   checkRenderSignal(signal);
   const { worker } = startOwnedCodec(job, signal, progress, maxAllocationBytes);
-  // The native deadline owns codec cleanup. Keep a watchdog for a hung owner.
   return waitForJob(
     worker,
     job.timeoutMs + 1000,
@@ -517,8 +511,6 @@ export async function analyzeGraphicAudio(
     failMedia(
       'Audio analysis exceeds 64 MiB. Increase hop or reduce output features.',
     );
-  // An owned, aligned buffer binds the response to this one analysis. A failed
-  // job never returns a partial view or makes it available to the cache.
   const output = Buffer.allocUnsafeSlow(4 + length * 4);
   const result = await runMediaJob(
     { kind: 'graphicAudio', path, samples, window, hop, waveform, bins },

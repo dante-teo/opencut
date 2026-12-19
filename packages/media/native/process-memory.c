@@ -40,8 +40,6 @@ int main(int argc, char **argv) {
     if (strcmp(argv[1], "group") == 0) {
         pid_t group = parse_pid(argv[2]);
         if (!group || argc != 3) return 2;
-        // Only enumerate the detached recipe group. A full buffer may be
-        // truncated, so fail closed instead of reporting a partial sample.
         pid_t pids[4096];
         errno = 0;
         int count = proc_listpgrppids(group, pids, sizeof(pids));

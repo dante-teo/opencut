@@ -18,7 +18,6 @@ import {
 import type { RecipeProcessLimits } from './recipe-process.js';
 
 export const enhancementBackendId = 'videotoolbox-enhancement-v4';
-// Encoder changes invalidate cached artifacts without changing the package contract.
 const enhancementCacheVersion = `${enhancementBackendId}:encoder-v2`;
 
 const worker = fileURLToPath(new URL('./video-enhance', import.meta.url));
@@ -78,8 +77,6 @@ function enhancementTiming(input: MediaMetadata) {
     denominator,
     seconds,
   );
-  // A container with a coarse time base can round frame times differently.
-  // Count frames from timestamps, allowing only the source clock's rounding.
   const tolerance = Math.min(
     (tickNumerator / tickDenominator) * 1_000_000 + 1,
     2001,
@@ -232,8 +229,6 @@ export async function runEnhancement(
   const filterWidth = portrait ? targetHeight : targetWidth;
   const filterHeight = portrait ? targetWidth : targetHeight;
   const tags = enhancementColorTags(video, colorSpace);
-  // Set the tags on the converted frames as well as on the encoder. The
-  // offline worker's raw RGB stream carries neither primaries nor transfer.
   const colorParameters = [
     'range=tv',
     ...tags.map(({ field, value }) => `${colorFields[field]}=${value}`),
@@ -251,14 +246,12 @@ export async function runEnhancement(
     `settb=1/${scale}`,
     `setpts=PTS+${offset}`,
   ];
-  // Keep the lossless encoder at zero frame delay while bounding CPU work.
   const encodeThreads = String(Math.min(4, availableParallelism()));
   const colors = [
     '-color_range',
     'tv',
     ...tags.flatMap(({ field, value }) => [`-${colorFields[field]}`, value]),
   ];
-  // Explicitly tag video range even when H.264 omits the other color tags.
   const pictureOutput = losslessRecipeOutput(
     scale,
     colors,
@@ -321,7 +314,6 @@ export async function runEnhancement(
         encoder: [
           '-copyts',
           ...(!offline ? colors : []),
-          // The internal scaler surface can be larger than the source or target.
           '-max_pixels',
           String(Math.max(limits.maxPixels, rawWidth * rawHeight)),
           '-f',
@@ -371,8 +363,6 @@ export async function runEnhancement(
       signal,
       remainingTime(),
     );
-    // SwiftVR reconstructs texture. Report disagreements with the source
-    // without silently replacing the requested generative result.
     if (!swift && fallbackShots > 0) {
       const maxTemporaryBytes =
         limits.maxTemporaryBytes - (await lstat(output)).size;
@@ -402,7 +392,6 @@ export async function runEnhancement(
         ],
         { ...limits, maxTemporaryBytes, timeoutMs: remainingTime() },
         signal,
-        // Progress already reached the end of this step during AI encoding.
         () => {},
       );
       await rename(fallback, output);

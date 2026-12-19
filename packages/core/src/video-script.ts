@@ -33,7 +33,6 @@ function isModuleNotFound(error: unknown) {
 }
 
 function isSdkAbsent(parentURL: string) {
-  // Find the manifest independently of the exported entry point.
   try {
     return findPackageJSON(sdk, parentURL) === undefined;
   } catch (error) {
@@ -59,8 +58,6 @@ export async function readDefinitionScript(
   params?: VideoParameters,
   trace?: (edge: ScriptImport) => void,
 ): Promise<ResolvedVideoDefinition> {
-  // Node keys ESM modules by URL. Pass the build ID along each local import
-  // edge, including dynamic imports, while leaving package imports alone.
   const build = randomUUID();
   const parameter = 'opencut-build';
   const url = pathToFileURL(path);
@@ -81,7 +78,6 @@ export async function readDefinitionScript(
       const { parentURL } = context;
       if (
         !parentURL?.startsWith('file:') ||
-        // Only authored URLs carry our literal UUID. Avoid parsing the SDK graph.
         !parentURL.includes(build) ||
         new URL(parentURL).searchParams.get(parameter) !== build
       )
@@ -95,8 +91,6 @@ export async function readDefinitionScript(
       try {
         resolved = nextResolve(specifier, context);
       } catch (error) {
-        // The global CLI has its SDK beside the core, outside
-        // the authored project's normal Node module search path.
         if (
           specifier === sdk &&
           isModuleNotFound(error) &&
@@ -149,7 +143,6 @@ export async function readDefinitionScript(
         } finally {
           checkSource(input);
         }
-        // Node's TypeScript loader returns the source bytes before stripping types.
         if (input.identity && ArrayBuffer.isView(result.source)) {
           const bytes = Buffer.from(
             result.source.buffer,
@@ -169,7 +162,6 @@ export async function readDefinitionScript(
     },
   });
   try {
-    // An async default export can still import helpers after module evaluation.
     const value: unknown = await (await import(url.href)).default;
     const result = await resolveVideoDefinition(value, params);
     for (const input of loadedSources.values()) checkSource(input);

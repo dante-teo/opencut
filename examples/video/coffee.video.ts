@@ -7,7 +7,6 @@ import {
   type VideoDefinition,
 } from '@opencut/sdk';
 
-// Synthetic alignment for the test footage. In production import a reviewed sidecar.
 function take(revised: boolean): Transcript {
   return {
     version: 1,

@@ -151,7 +151,6 @@ it('pins inputs, serializes exact preview/export seeks, separates raster caches 
     await expect(
       renderer.frame(clip, 11, AbortSignal.abort()),
     ).rejects.toMatchObject({ name: 'AbortError' });
-    // Use a new source time to avoid hits from the direct queue/cache checks.
     frame.mockClear();
     const options = {
       ...canvas,

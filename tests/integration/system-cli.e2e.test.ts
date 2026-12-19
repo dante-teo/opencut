@@ -48,7 +48,6 @@ it('reports compact capabilities with actionable states when FFmpeg is missing',
       env: {
         ...process.env,
         PATH: tmpdir(),
-        // Node responds to the backend's --version probe without needing PATH.
         OPENCUT_DEEPFILTER: process.execPath,
         OPENCUT_DEEPFILTER_MODEL: '',
       },

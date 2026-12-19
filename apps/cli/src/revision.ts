@@ -586,7 +586,6 @@ function hasOutputEntry(path: string) {
   try {
     return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
   } catch {
-    // The command will report any destination error when it runs.
     return false;
   }
 }

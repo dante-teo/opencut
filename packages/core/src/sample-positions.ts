@@ -9,7 +9,6 @@ function lowerBound(frames: readonly number[], target: number) {
   return low;
 }
 
-/** Index requested output frames once for all half-open layer windows. */
 export function samplePositions(requested: readonly number[]) {
   const frames = [...new Set(requested)].sort((a, b) => a - b);
   const searchable = !frames.includes(NaN);

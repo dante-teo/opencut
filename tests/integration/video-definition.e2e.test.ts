@@ -240,7 +240,6 @@ export default ${JSON.stringify(definition())};`,
       export const { durationFrames } = await import('./parts.ts');
     `,
     );
-    // Run the public SDK under native Node rather than Vitest's module loader.
     const sdk = new URL('../../packages/sdk/dist/index.js', import.meta.url);
     const result = spawnSync(
       process.execPath,

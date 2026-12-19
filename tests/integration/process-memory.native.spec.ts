@@ -96,7 +96,6 @@ test(
       assert.equal(combined, groupOnly);
       assert.ok(Math.abs(groupOnly - both) <= 1024 * 1024);
     } finally {
-      // Let the shell reap its child before the test can exit.
       if (worker && child.exitCode === null) process.kill(worker, 'SIGTERM');
       if (!worker) process.kill(-leader, 'SIGTERM');
       await exit;

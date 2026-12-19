@@ -41,7 +41,6 @@ try {
       case 'fn':
         return [def];
       case 'interface': {
-        // N-API accepts an explicitly undefined Option field on these input objects.
         const fields = [
           'DecodeInput',
           'DecodeWindow',

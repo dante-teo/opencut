@@ -106,7 +106,6 @@ test('audio findings map a cropped timeline range back to the trimmed source', a
   });
   assert.equal(result.status, 'complete', JSON.stringify(result.warnings));
   assert.ok(Array.isArray(result.findings) && result.findings.length);
-  // The source starts nine frames later than its placement at 1,600 samples per frame.
   for (const finding of result.findings) {
     assert.deepEqual(finding.entities, [{ kind: 'clip', id: 'note' }]);
     assert.ok(finding.startSample >= 12000 && finding.endSample <= 60000);

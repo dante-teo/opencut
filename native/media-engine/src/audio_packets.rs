@@ -113,14 +113,11 @@ pub fn scan(source: impl Read, path: &str, include_timing: bool) -> Result<Vec<T
                         Some(("pts", value)) => pts = safe_tick(value),
                         Some(("dts", value)) => dts = safe_tick(value),
                         Some(("duration", value)) => duration = safe_tick(value),
-                        Some((key, value)) if include_timing => {
-                            // FFprobe can namespace compact side-data keys.
-                            match key.rsplit(':').next() {
-                                Some("skip_samples") => skip_samples = value.parse()?,
-                                Some("discard_padding") => discard_padding = value.parse()?,
-                                _ => {}
-                            }
-                        }
+                        Some((key, value)) if include_timing => match key.rsplit(':').next() {
+                            Some("skip_samples") => skip_samples = value.parse()?,
+                            Some("discard_padding") => discard_padding = value.parse()?,
+                            _ => {}
+                        },
                         _ => {}
                     }
                 }

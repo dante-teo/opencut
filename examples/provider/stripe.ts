@@ -1,6 +1,5 @@
 import type { FrameProvider } from '@opencut/sdk';
 
-// A translucent orange stripe sweeps across the footage once per second.
 const stripe: FrameProvider = ({
   width,
   height,

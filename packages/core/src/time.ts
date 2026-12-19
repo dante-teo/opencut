@@ -4,7 +4,6 @@ import { z } from 'zod';
 const natural = z.int().nonnegative();
 const positive = z.int().positive();
 
-/** Exact seconds. Components must be safe JSON integers; fractions need not be reduced. */
 export const timeSchema = z.strictObject({
   numerator: natural,
   denominator: positive,
@@ -22,7 +21,6 @@ export function authoredFrameRate(rate: number | FrameRate): FrameRate {
   return typeof rate === 'number' ? { numerator: rate, denominator: 1 } : rate;
 }
 
-/** Cross-multiply with wide integers to compare large rational components exactly. */
 export function compareTimes(a: RationalTime, b: RationalTime): -1 | 0 | 1 {
   timeSchema.parse(a);
   timeSchema.parse(b);
@@ -40,7 +38,6 @@ export function compareValidatedTimes(
   return delta < 0 ? -1 : delta > 0 ? 1 : 0;
 }
 
-/** Zero-based frame boundary in seconds, including fractional rates such as 30000/1001. */
 export function frameTime(frame: number, rate: FrameRate): RationalTime {
   natural.parse(frame);
   frameRateSchema.parse(rate);
@@ -71,7 +68,6 @@ export function rationalTime(
   return { numerator: Number(numerator), denominator: Number(denominator) };
 }
 
-/** Keep intermediate products exact, then reduce to safe JSON integers. */
 export function multiplyRatios(a: RationalTime, b: RationalTime): RationalTime {
   return rationalTime(
     BigInt(a.numerator) * BigInt(b.numerator),
@@ -86,7 +82,6 @@ export function divideRatios(a: RationalTime, b: RationalTime): RationalTime {
   });
 }
 
-/** Exact, reduced arithmetic; reject negative or unrepresentable results without rounding. */
 export function addTimes(a: RationalTime, b: RationalTime): RationalTime {
   timeSchema.parse(a);
   timeSchema.parse(b);

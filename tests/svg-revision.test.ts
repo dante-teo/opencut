@@ -13,7 +13,6 @@ import {
 } from '../packages/core/src/video-revision.ts';
 import { hashJson } from '../packages/core/src/video-integrity.ts';
 
-// Replace the external bundler and media probe, not capture, receipts or range planning.
 vi.mock('@opencut/graphics/renderer', () => ({
   async compileReactGraphic(
     entry: string,
