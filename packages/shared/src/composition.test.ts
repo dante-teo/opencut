@@ -3,6 +3,7 @@ import {
   canvasColorPattern,
   evaluateVisual,
   opaqueCanvasColor,
+  transitionLayerGeometry,
   visualGeometry,
 } from './index.js';
 
@@ -102,4 +103,26 @@ it('accepts explicit canvas alpha and defines opaque export flattening', () => {
   expect(opaqueCanvasColor('transparent')).toBe('#000000');
   expect(opaqueCanvasColor('#ffffff80')).toBe('#808080');
   expect(opaqueCanvasColor('#183048')).toBe('#183048');
+});
+
+it('clips incoming and outgoing wipes at complementary edges', () => {
+  const canvas = { left: 0, top: 0, right: 80, bottom: 40 };
+  const cases = [
+    ['right', 'right', 'left', 20],
+    ['left', 'left', 'right', 60],
+    ['down', 'bottom', 'top', 10],
+    ['up', 'top', 'bottom', 30],
+  ] as const;
+  for (const [direction, incoming, outgoing, edge] of cases) {
+    const style = { kind: 'wipe', direction } as const;
+    const clip = (direction: 'in' | 'out') =>
+      transitionLayerGeometry(
+        0.25,
+        { startFrame: 0, endFrame: 5, direction, style },
+        80,
+        40,
+      ).clip;
+    expect(clip('in')).toEqual({ ...canvas, [incoming]: edge });
+    expect(clip('out')).toEqual({ ...canvas, [outgoing]: edge });
+  }
 });

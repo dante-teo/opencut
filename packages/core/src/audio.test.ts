@@ -7,6 +7,8 @@ import {
   frameTime,
   keyframeGain,
 } from './index.js';
+import { audioEffectSchema } from './audio.js';
+import { audioStageSchema, resolveAudioStage } from './audio-processing.js';
 
 const rate = { numerator: 30, denominator: 1 };
 const at = (n: number) => frameTime(n, rate);
@@ -169,4 +171,56 @@ describe('studio effects', () => {
     Object.assign(project.clips[0]!, { effects: [effect] });
     expect(() => planProjectRender(project)).toThrow();
   });
+});
+
+it('preserves explicit effect settings and disabled stages', () => {
+  const scope = { kind: 'stem', id: 'voice' };
+  const input = {
+    type: 'effect',
+    id: 'delay',
+    enabled: false,
+    scope,
+    settings: { type: 'delay', timeMs: 40, mix: 0, feedback: 0 },
+  };
+  const stage = audioStageSchema.parse(input);
+  expect(resolveAudioStage(stage)).toEqual({
+    ...input,
+    settings: { ...input.settings, repeats: 1 },
+  });
+  expect(stage).toEqual(input);
+  expect(
+    audioStageSchema.safeParse({
+      ...input,
+      settings: { type: 'dereverb', strength: 0 },
+    }).success,
+  ).toBe(false);
+  const dedicated = audioStageSchema.parse({
+    type: 'dereverb',
+    id: 'room',
+    scope,
+    settings: { strength: 0 },
+  });
+  expect(resolveAudioStage(dedicated)).toMatchObject({
+    enabled: true,
+    settings: { strength: 0 },
+  });
+});
+
+it('checks echo delay defaults on both effects and dedicated stages', () => {
+  const settings = { maxDelayMs: 30 };
+  const type = 'echo-reduction';
+  const effect = audioEffectSchema.safeParse({ type, ...settings });
+  const stage = audioStageSchema.safeParse({
+    id: 'echo',
+    type,
+    scope: { kind: 'clip', id: 'voice' },
+    settings,
+  });
+  const message = 'Maximum delay must exceed minimum delay.';
+  expect(effect.error?.issues).toMatchObject([
+    { message, path: ['maxDelayMs'] },
+  ]);
+  expect(stage.error?.issues).toMatchObject([
+    { message, path: ['settings', 'maxDelayMs'] },
+  ]);
 });

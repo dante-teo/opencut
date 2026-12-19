@@ -266,6 +266,52 @@ async function decodeMasterPcm(
   return readMasterPcm(path, frames, channels, padding, signal);
 }
 
+async function encodeMaster(
+  stem: string,
+  frames: number,
+  rate: number,
+  channels: number,
+  options: RenderControls,
+  signal?: AbortSignal,
+) {
+  const pcmPath = stem + '.f32';
+  const path = stem + '.m4a';
+  const decodedPath = stem + '-decoded.f32';
+  await renderAudioFile(
+    [
+      ...masterFormat(rate, channels),
+      '-i',
+      pcmPath,
+      '-map',
+      '0:a:0',
+      ...aacEncoderArguments(options),
+      '-threads',
+      '1',
+      '-f',
+      'mp4',
+    ],
+    path,
+    signal,
+  );
+  const decodedSamples = await decodeMasterPcm(
+    ['-i', path],
+    decodedPath,
+    frames,
+    1023,
+    rate,
+    channels,
+    signal,
+  );
+  const decoded = await meterMasterPcm(
+    decodedPath,
+    decodedSamples,
+    rate,
+    channels,
+    signal,
+  );
+  return { decoded, path, decodedFrames: decodedSamples.length / channels };
+}
+
 // The input is a complete rendered float mix. All files belong to the caller's
 // private render directory. Keep the selected PCM alongside its exact AAC trial
 // so a range can be cut after processing without resetting the limiter.
@@ -303,7 +349,6 @@ export async function renderDeliveryMaster(
       'INVALID_REQUEST: Unsupported master delivery format.',
     );
   const prefix = join(folder, 'master-' + randomUUID());
-  const format = masterFormat(rate, channels);
   const expected = Math.round((timelineSamples * rate) / 48000);
   const save = async (path: string, samples: Float32Array) => {
     signal?.throwIfAborted();
@@ -359,42 +404,21 @@ export async function renderDeliveryMaster(
     async (samples, attempt) => {
       const stem = `${prefix}-${attempt}`;
       const pcmPath = stem + '.f32';
-      const path = stem + '.m4a';
-      const decodedPath = stem + '-decoded.f32';
       await save(pcmPath, samples);
       const pcm = await meter(pcmPath, samples);
-      await renderAudioFile(
-        [
-          ...format,
-          '-i',
-          pcmPath,
-          '-map',
-          '0:a:0',
-          ...aacEncoderArguments(options),
-          '-threads',
-          '1',
-          '-f',
-          'mp4',
-        ],
-        path,
+      const frames = samples.length / channels;
+      const { decoded, path, decodedFrames } = await encodeMaster(
+        stem,
+        frames,
+        rate,
+        channels,
+        options,
         signal,
       );
-      const decodedSamples = await decode(
-        ['-i', path],
-        decodedPath,
-        samples.length / channels,
-        1023,
-      );
-      const decoded = await meter(decodedPath, decodedSamples);
       return {
         pcm,
         decoded,
-        delivery: {
-          path,
-          pcmPath,
-          frames: samples.length / channels,
-          decodedFrames: decodedSamples.length / channels,
-        },
+        delivery: { path, pcmPath, frames, decodedFrames },
       };
     },
     signal,
@@ -461,9 +485,7 @@ export async function deliverMasterRange(
   let masterRange: AudioMixReport['masterRange'];
   if (start !== 0 || end !== selected.frames) {
     const prefix = join(folder, `master-range-${randomUUID()}`);
-    path = prefix + '.m4a';
     const pcmPath = prefix + '.f32';
-    const decodedPath = prefix + '-decoded.f32';
     const channels = master.audioChannels;
     const format = masterFormat(rate, channels);
     const frames = end - start;
@@ -490,38 +512,16 @@ export async function deliverMasterRange(
       channels,
       signal,
     );
-    await renderAudioFile(
-      [
-        ...format,
-        '-i',
-        pcmPath,
-        '-map',
-        '0:a:0',
-        ...aacEncoderArguments(options),
-        '-threads',
-        '1',
-        '-f',
-        'mp4',
-      ],
-      path,
-      signal,
-    );
-    const decodedSamples = await decodeMasterPcm(
-      ['-i', path],
-      decodedPath,
+    const encoded = await encodeMaster(
+      prefix,
       frames,
-      1023,
       rate,
       channels,
+      options,
       signal,
     );
-    const decoded = await meterMasterPcm(
-      decodedPath,
-      decodedSamples,
-      rate,
-      channels,
-      signal,
-    );
+    path = encoded.path;
+    const { decoded } = encoded;
     for (const reading of [pcm, decoded]) {
       if (reading.samplePeakDbfs !== null && reading.truePeakDbtp === null)
         throw new MediaError(
