@@ -12,7 +12,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { MediaError, renderDiskUsage } from '@opencut/media';
 import { getApplicationInfo } from './application-info.js';
 import { describeProjectContactTimeline } from './contact-timeline.js';
@@ -28,7 +28,12 @@ import {
   matchesFingerprint,
   syncPath,
 } from './video-integrity.js';
+import {
+  inspectDefinitionHashes,
+  type VideoCompileOptions,
+} from './video-files.js';
 
+const digest = fileFingerprintSchema.shape.sha256.optional().catch(undefined);
 const reportSchema = z.object({
   path: z.string().min(1),
   frameCount: z.int().positive(),
@@ -39,6 +44,14 @@ const reportSchema = z.object({
   outputFingerprint: z.unknown().optional(),
   build: z
     .object({
+      definition: z
+        .object({
+          path: z.string().min(1),
+          sha256: digest,
+          compositionSha256: digest,
+        })
+        .optional()
+        .catch(undefined),
       render: z
         .object({ quality: z.enum(['fast', 'quality', 'maximum']).optional() })
         .optional(),
@@ -55,11 +68,7 @@ const reportSchema = z.object({
     .catch(undefined),
 });
 
-export async function readDeliveryReport(
-  file: string,
-  definition: string,
-  signal?: AbortSignal,
-) {
+async function parseDeliveryReport(file: string, signal?: AbortSignal) {
   const reportPath = resolve(file);
   const text = await readFile(reportPath, { encoding: 'utf8', signal });
   const unsupported = () =>
@@ -86,12 +95,24 @@ export async function readDeliveryReport(
     throw unsupported();
 
   const fromReport = (path: string) => resolve(dirname(reportPath), path);
+  return { report, reportPath, fromReport };
+}
+
+export async function readDeliveryReport(
+  file: string,
+  definition: string,
+  signal?: AbortSignal,
+) {
+  const { report, reportPath, fromReport } = await parseDeliveryReport(
+    file,
+    signal,
+  );
   if (report.definitionPath) {
     const recorded = fromReport(report.definitionPath);
     if ((await realpath(recorded).catch(() => recorded)) !== definition)
       throw Object.assign(
         new Error(
-          `Render report belongs to '${recorded}'. Inspect that timeline or supply a report for '${definition}'.`,
+          `Render report belongs to '${recorded}'. Inspect that timeline or supply a report for '${definition}'. For read-only diagnostics after a move, use inspect dependencies with --render-report and --relocated-output <master.mp4> without cleanup or closeout flags.`,
         ),
         {
           code: 'RENDER_REPORT_TIMELINE_MISMATCH',
@@ -107,15 +128,24 @@ export async function readDeliveryReport(
       report.build?.render?.quality ??
       report.revisionEvidence?.settings.quality,
   };
-  const expected = fileFingerprintSchema.safeParse(report.outputFingerprint);
+  return {
+    ...delivery,
+    ...(await verifyOutput(output, report.outputFingerprint, signal)),
+  };
+}
+
+async function verifyOutput(
+  output: string,
+  fingerprint: unknown,
+  signal?: AbortSignal,
+) {
+  const expected = fileFingerprintSchema.safeParse(fingerprint);
   if (!expected.success)
     return {
-      ...delivery,
       reason: 'missing-or-invalid-fingerprint',
     } as const;
   const actual = await inspectOutputFingerprint(output, signal);
   return {
-    ...delivery,
     fingerprint: expected.data,
     observedIdentity: actual?.identity,
     reason: !actual
@@ -124,6 +154,83 @@ export async function readDeliveryReport(
         ? undefined
         : 'fingerprint-mismatch',
   } as const;
+}
+
+export async function inspectDeliveryRelocation(
+  file: string,
+  reportFile: string,
+  delivery: string,
+  options: Pick<VideoCompileOptions, 'signal' | 'params'> = {},
+) {
+  const { report, reportPath, fromReport } = await parseDeliveryReport(
+    reportFile,
+    options.signal,
+  );
+  const output = resolve(delivery);
+  const build = report.build?.definition;
+  const conflict =
+    build &&
+    report.definitionPath &&
+    fromReport(build.path) !== fromReport(report.definitionPath);
+  const recorded = report.definitionPath ?? build?.path ?? null;
+  const current = resolve(file);
+  const hashes = await inspectDefinitionHashes(file, options).catch((error) => {
+    options.signal?.throwIfAborted();
+    return { error: errorMessage(error) };
+  });
+  const { reason } = await verifyOutput(
+    output,
+    report.outputFingerprint,
+    options.signal,
+  );
+  function location(recorded: string | null, current: string) {
+    if (!recorded || !isAbsolute(recorded)) return 'unknown';
+    return resolve(recorded) === current ? 'same' : 'different';
+  }
+  function compare(key: 'sha256' | 'compositionSha256') {
+    if (conflict) return 'conflicting-definition-paths';
+    if (!build?.[key]) return 'missing-or-invalid-digest';
+    if (!('compositionSha256' in hashes) || !hashes[key]) return 'unavailable';
+    return hashes[key] === build[key] ? 'match' : 'different';
+  }
+  return {
+    reportPath,
+    definition: {
+      recorded,
+      current,
+      buildPath: build?.path ?? null,
+      location: location(recorded, current),
+      source: compare('sha256'),
+      composition: compare('compositionSha256'),
+      ...('error' in hashes && { error: hashes.error }),
+    },
+    delivery: {
+      recorded: report.path,
+      current: output,
+      location: location(report.path, output),
+      bytes: reason ?? 'match',
+    },
+    projectIdentity: 'unknown',
+    timelineEquivalence: 'unknown',
+    nextSteps: [
+      ...(reason
+        ? [
+            'Locate the original master and a trusted report with its byte count and SHA-256.',
+          ]
+        : []),
+      ...(conflict
+        ? ['Find a trusted report with consistent definition and build paths.']
+        : !build?.sha256 || !build.compositionSha256
+          ? [
+              'Check available revision evidence with review audit or compare archived inputs. Build digests may never have been recorded.',
+            ]
+          : []),
+      ...('error' in hashes
+        ? ['Restore unavailable inputs and check definition parameters.']
+        : []),
+      'Check the archived definition, imports, parameters and assets against the current project. Inspect dependencies separately before considering cleanup.',
+    ],
+  };
 }
 
 export const deliveryReportPath = (output: string) =>

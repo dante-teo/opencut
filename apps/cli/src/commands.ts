@@ -72,7 +72,12 @@ const optionTypes = {
     'context-source',
     'context-start',
   ]),
-  ...stringOptions(['render-report', 'against', 'boundaries']),
+  ...stringOptions([
+    'relocated-output',
+    'render-report',
+    'against',
+    'boundaries',
+  ]),
   'render-report-dir': { type: 'string', multiple: true },
   strict: { type: 'boolean' },
   ...stringOptions(['audit-options']),
@@ -191,7 +196,7 @@ const commands = {
   ),
   inspect: command(`${definition} ${params}`, processingOptions),
   'inspect dependencies': command(
-    `${definition} [--artifact-root <directory> ...] [--render-report <report.json>] [--recipe-cache <directory>] [--cleanup-plan | --apply-cleanup <plan-id> [--dry-run]] [--closeout] ${params}`,
+    `${definition} [--artifact-root <directory> ...] [--render-report <report.json>] [--recipe-cache <directory>] [--cleanup-plan | --apply-cleanup <plan-id> [--dry-run]] [--closeout] ${params} | ${definition} --render-report <report.json> --relocated-output <master.mp4> ${params}`,
   ),
   'recipes inspect': command(`${definition} ${qualityOption} ${params}`),
   'recipes validate': command(`${definition} ${qualityOption} ${params}`),
