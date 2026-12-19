@@ -257,14 +257,59 @@ async function checkEngineeringDestination(
 }
 // The capture is private to one fresh analysis. It cannot be supplied in JSON,
 // shared across concurrent evaluations or satisfied by a cached report.
-const qualityCaptures = new WeakMap<
-  AudioOperationOptions,
-  { pcm?: Float32Array; start?: number; end?: number }
->();
+type QualityCapture = { pcm?: Float32Array; start?: number; end?: number };
+const qualityCaptures = new WeakMap<AudioOperationOptions, QualityCapture>();
+export const qualitySteps = {
+  analyze(options: AudioOperationOptions, capture: QualityCapture) {
+    qualityCaptures.set(options, capture);
+    return runAudioOperation('analyze', options);
+  },
+  render: (options: AudioOperationOptions) =>
+    runAudioOperation('render', options),
+};
 const engineeringDefinitions = new WeakMap<
   AudioOperationOptions,
   (definition: ReturnType<typeof parseVideoDefinition>) => void
 >();
+
+function resolveAudioLimits(
+  request: Pick<z.infer<typeof audioRequestSchema>, 'limits'>,
+) {
+  const limits = {
+    maxTimeMs: request.limits?.maxTimeMs ?? defaultAudioLimits.maxTimeMs,
+    maxTempBytes:
+      request.limits?.maxTempBytes ?? defaultAudioLimits.maxTempBytes,
+    maxMemoryBytes:
+      request.limits?.maxMemoryBytes ?? defaultAudioLimits.maxMemoryBytes,
+    maxThreads: request.limits?.maxThreads ?? defaultAudioLimits.maxThreads,
+  };
+  if (limits.maxTimeMs > 2147483647)
+    failure(
+      'INVALID_REQUEST',
+      'limits.maxTimeMs',
+      'Maximum supported timer is 2147483647 ms.',
+    );
+  return limits;
+}
+
+function audioDeadline(
+  signal: AbortSignal,
+  started: number,
+  maxTimeMs: number,
+  message: string,
+) {
+  const deadline = new AbortController();
+  const combined = AbortSignal.any([signal, deadline.signal]);
+  const remaining = () => Math.floor(maxTimeMs - (performance.now() - started));
+  const check = () => {
+    signal.throwIfAborted();
+    if (deadline.signal.aborted || remaining() <= 0)
+      failure('BUDGET', 'limits.maxTimeMs', message);
+  };
+  check();
+  const timer = setTimeout(() => deadline.abort(), remaining());
+  return { combined, remaining, check, timer };
+}
 
 async function runQualityEvaluation(
   options: AudioOperationOptions,
@@ -290,36 +335,14 @@ async function runQualityEvaluation(
     ),
   );
   const request = audioRequestSchema.parse(shared);
-  const limits = {
-    maxTimeMs: request.limits?.maxTimeMs ?? defaultAudioLimits.maxTimeMs,
-    maxTempBytes:
-      request.limits?.maxTempBytes ?? defaultAudioLimits.maxTempBytes,
-    maxMemoryBytes:
-      request.limits?.maxMemoryBytes ?? defaultAudioLimits.maxMemoryBytes,
-    maxThreads: request.limits?.maxThreads ?? defaultAudioLimits.maxThreads,
-  };
-  if (limits.maxTimeMs > 2147483647)
-    failure(
-      'INVALID_REQUEST',
-      'limits.maxTimeMs',
-      'Maximum supported timer is 2147483647 ms.',
-    );
-  const deadline = new AbortController();
-  const combined = AbortSignal.any([signal, deadline.signal]);
-  const remaining = () =>
-    Math.floor(limits.maxTimeMs - (performance.now() - started));
-  const check = () => {
-    signal.throwIfAborted();
-    if (deadline.signal.aborted || remaining() <= 0)
-      failure(
-        'BUDGET',
-        'limits.maxTimeMs',
-        'Quality evaluation time budget exhausted.',
-      );
-  };
-  check();
-  const timer = setTimeout(() => deadline.abort(), remaining());
-  const capture: { pcm?: Float32Array; start?: number; end?: number } = {};
+  const limits = resolveAudioLimits(request);
+  const { combined, remaining, check, timer } = audioDeadline(
+    signal,
+    started,
+    limits.maxTimeMs,
+    'Quality evaluation time budget exhausted.',
+  );
+  const capture: QualityCapture = {};
   const baselineOptions: AudioOperationOptions = {
     definition: options.definition,
     params: options.params,
@@ -332,8 +355,7 @@ async function runQualityEvaluation(
   );
   let folder: string | undefined;
   try {
-    qualityCaptures.set(baselineOptions, capture);
-    const baseline = await runAudioOperation('analyze', baselineOptions);
+    const baseline = await qualitySteps.analyze(baselineOptions, capture);
     check();
     const finish = (): AudioResult => {
       collect?.(evaluation, capture.start, capture.end);
@@ -408,64 +430,44 @@ async function runQualityEvaluation(
       );
     folder = await mkdtemp(join(tmpdir(), '.opencut-quality-'));
     check();
-    const renderBaseline = await runAudioOperation('render', {
-      definition: options.definition,
-      params: options.params,
-      signal: combined,
-      output: join(folder, 'baseline.wav'),
-      request: {
-        ...shared,
-        expectedRevisionId: input.baseline.revisionId,
-        limits: {
-          ...limits,
-          maxTempBytes: limits.maxTempBytes - meterBytes - (bytes + 56),
-          maxMemoryBytes: limits.maxMemoryBytes - reserved,
-          maxTimeMs: remaining(),
+    const directory = folder;
+    const renderSide = async (side: 'baseline' | 'candidate') => {
+      const render = await qualitySteps.render({
+        definition:
+          side === 'baseline' ? options.definition : input.candidate.definition,
+        params: options.params,
+        signal: combined,
+        output: join(directory, `${side}.wav`),
+        request: {
+          ...shared,
+          expectedRevisionId: input[side].revisionId,
+          limits: {
+            ...limits,
+            maxTempBytes:
+              side === 'baseline'
+                ? limits.maxTempBytes - meterBytes - (bytes + 56)
+                : limits.maxTempBytes - bytes - 56,
+            maxMemoryBytes: limits.maxMemoryBytes - reserved,
+            maxTimeMs: remaining(),
+          },
         },
-      },
-    });
-    check();
-    baseline.usage.hashedBytes += renderBaseline.usage.hashedBytes;
-    if (renderBaseline.status !== 'complete') {
-      const issue = renderBaseline.diagnostics[0];
+      });
+      check();
+      baseline.usage.hashedBytes += render.usage.hashedBytes;
+      if (render.status === 'complete') return render;
+      const issue = render.diagnostics[0];
       if (issue?.code === 'BUDGET')
         failure('BUDGET', issue.path, issue.message);
       evaluation.failures.push({
         code: issue?.code === 'STALE_INPUT' ? 'STALE_INPUT' : 'PARTIAL_OUTPUT',
         message:
-          issue?.message ?? 'Independent baseline render did not complete.',
+          issue?.message ?? `Independent ${side} render did not complete.`,
       });
-      return finish();
-    }
-    const candidate = await runAudioOperation('render', {
-      definition: input.candidate.definition,
-      params: options.params,
-      signal: combined,
-      output: join(folder, 'candidate.wav'),
-      request: {
-        ...shared,
-        expectedRevisionId: input.candidate.revisionId,
-        limits: {
-          ...limits,
-          maxTempBytes: limits.maxTempBytes - bytes - 56,
-          maxMemoryBytes: limits.maxMemoryBytes - reserved,
-          maxTimeMs: remaining(),
-        },
-      },
-    });
-    check();
-    baseline.usage.hashedBytes += candidate.usage.hashedBytes;
-    if (candidate.status !== 'complete') {
-      const issue = candidate.diagnostics[0];
-      if (issue?.code === 'BUDGET')
-        failure('BUDGET', issue.path, issue.message);
-      evaluation.failures.push({
-        code: issue?.code === 'STALE_INPUT' ? 'STALE_INPUT' : 'PARTIAL_OUTPUT',
-        message:
-          issue?.message ?? 'Independent candidate render did not complete.',
-      });
-      return finish();
-    }
+    };
+    const renderBaseline = await renderSide('baseline');
+    if (!renderBaseline) return finish();
+    const candidate = await renderSide('candidate');
+    if (!candidate) return finish();
     const revisions = selectionCaptures.get(options);
     if (revisions) {
       const record = (id: string, definition: string, render: AudioResult) => {
@@ -579,6 +581,15 @@ function comparisonReading(value: unknown): ComparisonReading {
   };
 }
 
+function checkReferenceAuthorization(raw: unknown) {
+  if (!referenceAuthorized(raw))
+    failure(
+      'REFERENCE_UNAUTHORIZED',
+      'reference.authorized',
+      'Explicit authorization is required before reading a reference.',
+    );
+}
+
 async function runComparison(
   options: AudioOperationOptions,
   raw: unknown,
@@ -588,12 +599,7 @@ async function runComparison(
 ) {
   if (options.output !== undefined)
     failure('INVALID_REQUEST', 'output', 'Comparison is read-only.');
-  if (!referenceAuthorized(raw))
-    failure(
-      'REFERENCE_UNAUTHORIZED',
-      'reference.authorized',
-      'Explicit authorization is required before reading a reference.',
-    );
+  checkReferenceAuthorization(raw);
   const parsed = comparisonSchema.parse(raw);
   const { candidates, baseline, reference, constraints, ...shared } = parsed;
   const all = [baseline, ...candidates];
@@ -607,31 +613,14 @@ async function runComparison(
       'candidates',
       'Supply 1–16 candidates with distinct IDs including the unchanged baseline.',
     );
-  const maxTimeMs = shared.limits?.maxTimeMs ?? defaultAudioLimits.maxTimeMs;
-  const maxMemoryBytes =
-    shared.limits?.maxMemoryBytes ?? defaultAudioLimits.maxMemoryBytes;
-  const maxTempBytes =
-    shared.limits?.maxTempBytes ?? defaultAudioLimits.maxTempBytes;
-  if (maxTimeMs > 2147483647)
-    failure(
-      'INVALID_REQUEST',
-      'limits.maxTimeMs',
-      'Maximum supported timer is 2147483647 ms.',
-    );
-  const deadline = new AbortController();
-  const combined = AbortSignal.any([signal, deadline.signal]);
-  const remaining = () => Math.floor(maxTimeMs - (performance.now() - started));
-  const check = () => {
-    signal.throwIfAborted();
-    if (deadline.signal.aborted || remaining() <= 0)
-      failure(
-        'BUDGET',
-        'limits.maxTimeMs',
-        'Comparison time budget exhausted.',
-      );
-  };
-  check();
-  const timer = setTimeout(() => deadline.abort(), remaining());
+  const { maxTimeMs, maxMemoryBytes, maxTempBytes } =
+    resolveAudioLimits(shared);
+  const { combined, check, timer } = audioDeadline(
+    signal,
+    started,
+    maxTimeMs,
+    'Comparison time budget exhausted.',
+  );
   const verify = async (
     asset: { path: string; sha256: string },
     field: string,
@@ -1519,12 +1508,7 @@ async function prepareEngineeringRun(
   ledger.usage.hashedBytes += definition.bytes;
   const files = [{ path: input.definition, sha256: definition.sha256 }];
   if (request.reference) {
-    if (!referenceAuthorized(request))
-      failure(
-        'REFERENCE_UNAUTHORIZED',
-        'reference.authorized',
-        'Explicit authorization is required before reading a reference.',
-      );
+    checkReferenceAuthorization(request);
     const path = request.reference.path;
     if (/^[a-z][a-z0-9+.-]*:|^[/\\]{2}/i.test(path) || path.includes('\0'))
       failure(
@@ -2465,12 +2449,7 @@ export async function runAudioOperation(
     const rawRequest =
       options.request === undefined ? { version: 1 } : options.request;
     if (operation === 'engineer') {
-      if (!referenceAuthorized(rawRequest))
-        failure(
-          'REFERENCE_UNAUTHORIZED',
-          'reference.authorized',
-          'Explicit authorization is required before reading a reference.',
-        );
+      checkReferenceAuthorization(rawRequest);
       return await runEngineer(
         options,
         engineerSchema.parse(rawRequest),
@@ -2806,20 +2785,7 @@ export async function runAudioOperation(
         room ??
         render ??
         audioRequestSchema.parse(rawRequest));
-    const limits = {
-      maxTimeMs: request.limits?.maxTimeMs ?? defaultAudioLimits.maxTimeMs,
-      maxTempBytes:
-        request.limits?.maxTempBytes ?? defaultAudioLimits.maxTempBytes,
-      maxMemoryBytes:
-        request.limits?.maxMemoryBytes ?? defaultAudioLimits.maxMemoryBytes,
-      maxThreads: request.limits?.maxThreads ?? defaultAudioLimits.maxThreads,
-    };
-    if (limits.maxTimeMs > 2147483647)
-      failure(
-        'INVALID_REQUEST',
-        'limits.maxTimeMs',
-        'Maximum supported timer is 2147483647 ms.',
-      );
+    const limits = resolveAudioLimits(request);
     timeout = setTimeout(() => timer.abort(), limits.maxTimeMs);
     if (limits.maxMemoryBytes < 1048576)
       failure(

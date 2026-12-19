@@ -18,19 +18,23 @@ export const declipSettings = z.strictObject({
   maxRepairMs: z.number().finite().min(0.1).max(10).optional(),
   thresholdDbfs: z.number().finite().min(-24).max(0).optional(),
 });
+function validDelay(settings: {
+  minDelayMs?: number | undefined;
+  maxDelayMs?: number | undefined;
+}) {
+  return (settings.minDelayMs ?? 30) < (settings.maxDelayMs ?? 500);
+}
+const delayIssue = {
+  path: ['maxDelayMs'],
+  message: 'Maximum delay must exceed minimum delay.',
+};
 export const roomEchoSettings = z
   .strictObject({
     strength: unit.optional(),
     minDelayMs: z.number().finite().min(10).max(1000).optional(),
     maxDelayMs: z.number().finite().min(10).max(1000).optional(),
   })
-  .refine(
-    (settings) => (settings.minDelayMs ?? 30) < (settings.maxDelayMs ?? 500),
-    {
-      path: ['maxDelayMs'],
-      message: 'Maximum delay must exceed minimum delay.',
-    },
-  );
+  .refine(validDelay, delayIssue);
 export const roomDiffuseSettings = z.strictObject({
   strength: unit.optional(),
 });
@@ -39,10 +43,16 @@ export const denoiseSettings = z.strictObject({
   model: z.enum(['builtin', 'local']).optional(),
   strength: unit.optional(),
 });
-export const eqBandSchema = z.strictObject({
-  type: z.literal('eq'),
-  id: effectId,
-  enabled,
+function effect<T extends string, S extends z.ZodRawShape>(type: T, fields: S) {
+  return z.strictObject({
+    type: z.literal(type),
+    id: effectId,
+    enabled,
+    ...fields,
+  });
+}
+
+export const eqBandSchema = effect('eq', {
   frequency: z.number().finite().min(20).max(20000),
   db: z.number().finite().min(-18).max(18),
   q: z.number().finite().min(0.1).max(30).optional(),
@@ -147,63 +157,18 @@ function checkPitchSettings(
 }
 export const pitchSettings = pitchFields.superRefine(checkPitchSettings);
 export const audioEffectSchema = z.discriminatedUnion('type', [
-  z
-    .strictObject({
-      type: z.literal('pitch'),
-      id: effectId,
-      enabled,
-      ...pitchFields.shape,
-    })
-    .superRefine(checkPitchSettings),
-  z.strictObject({
-    type: z.literal('tone'),
-    id: effectId,
-    enabled,
-    ...toneSettings.shape,
-  }),
-  z.strictObject({
-    type: z.literal('level'),
-    id: effectId,
-    enabled,
-    ...levelSettings.shape,
-  }),
-  z.strictObject({
-    type: z.literal('declip'),
-    id: effectId,
-    enabled,
-    ...declipSettings.shape,
-  }),
-  z.strictObject({
-    type: z.literal('denoise'),
-    id: effectId,
-    enabled,
-    ...denoiseSettings.shape,
-  }),
-  z
-    .strictObject({
-      type: z.literal('echo-reduction'),
-      id: effectId,
-      enabled,
-      ...roomEchoSettings.shape,
-    })
-    .refine(
-      (settings) => (settings.minDelayMs ?? 30) < (settings.maxDelayMs ?? 500),
-      {
-        path: ['maxDelayMs'],
-        message: 'Maximum delay must exceed minimum delay.',
-      },
-    ),
-  z.strictObject({
-    type: z.literal('dereverb'),
-    id: effectId,
-    enabled,
-    ...roomDiffuseSettings.shape,
-  }),
+  effect('pitch', pitchFields.shape).superRefine(checkPitchSettings),
+  effect('tone', toneSettings.shape),
+  effect('level', levelSettings.shape),
+  effect('declip', declipSettings.shape),
+  effect('denoise', denoiseSettings.shape),
+  effect('echo-reduction', roomEchoSettings.shape).refine(
+    validDelay,
+    delayIssue,
+  ),
+  effect('dereverb', roomDiffuseSettings.shape),
   eqBandSchema,
-  z.strictObject({
-    type: z.literal('compressor'),
-    id: effectId,
-    enabled,
+  effect('compressor', {
     threshold: z.number().min(-50).max(-1),
     ratio: z.number().min(1).max(20),
     attackMs: z.number().min(0.01).max(2000).optional(),
@@ -211,43 +176,28 @@ export const audioEffectSchema = z.discriminatedUnion('type', [
     makeupDb: z.number().min(0).max(24).optional(),
     detection: z.enum(['peak', 'rms']).optional(),
   }),
-  z.strictObject({
-    type: z.literal('limiter'),
-    id: effectId,
-    enabled,
+  effect('limiter', {
     ceiling: z.number().min(-20).max(-1),
     attackMs: z.number().min(0.1).max(80).optional(),
     releaseMs: z.number().min(1).max(8000).optional(),
   }),
-  z.strictObject({
-    type: z.literal('de-esser'),
-    id: effectId,
-    enabled,
+  effect('de-esser', {
     amount: unit,
     frequency: unit.optional(),
     maximum: unit.optional(),
   }),
-  z.strictObject({
-    type: z.literal('noise-reduction'),
-    id: effectId,
-    enabled,
+  effect('noise-reduction', {
     reductionDb: z.number().min(0.01).max(40),
     floorDb: z.number().min(-80).max(-20).optional(),
     adaptive: z.boolean().optional(),
   }),
-  z.strictObject({
-    type: z.literal('delay'),
-    id: effectId,
-    enabled,
+  effect('delay', {
     timeMs: z.number().int().min(1).max(2000),
     mix: unit,
     repeats: z.number().int().min(1).max(5).optional(),
     feedback: unit.optional(),
   }),
-  z.strictObject({
-    type: z.literal('reverb'),
-    id: effectId,
-    enabled,
+  effect('reverb', {
     mix: z.number().min(0).max(0.5),
     decayMs: z.number().int().min(100).max(4000).optional(),
   }),

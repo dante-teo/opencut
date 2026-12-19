@@ -65,14 +65,9 @@ export function transitionLayerGeometry(
   }
   const edge = Math.round(size * progress);
   const boundary = positive ? edge : size - edge;
-  const side =
-    positive === incoming
-      ? horizontal
-        ? 'right'
-        : 'bottom'
-      : horizontal
-        ? 'left'
-        : 'top';
+  const leading = horizontal ? 'left' : 'top';
+  const trailing = horizontal ? 'right' : 'bottom';
+  const side = positive === incoming ? trailing : leading;
   const clip = { ...canvas, [side]: boundary };
   return {
     ...layer,

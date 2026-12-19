@@ -39,14 +39,21 @@ export const audioScopeSchema = z
         message: 'End must follow start.',
       });
   });
-const stageBase = {
-  id,
-  enabled: z.boolean().optional(),
-  scope: z.strictObject({ kind: z.literal('clip'), id }),
-};
-const stemGain = z.number().min(-96).max(24).optional();
+const clipScope = z.strictObject({ kind: z.literal('clip'), id });
 const processingScope = z.strictObject({ kind: z.enum(['clip', 'stem']), id });
 const routeGain = z.number().min(-96).max(24);
+function isInlineEffect(effect: AudioEffect) {
+  return ![
+    'pitch',
+    'echo-reduction',
+    'dereverb',
+    'denoise',
+    'declip',
+    'tone',
+    'level',
+  ].includes(effect.type);
+}
+
 const vocalRouteSchema = z.strictObject({
   id,
   enabled: z.boolean().optional(),
@@ -73,16 +80,7 @@ const vocalRouteSchema = z.strictObject({
   effects: z
     .array(
       audioEffectSchema.refine(
-        (effect) =>
-          ![
-            'pitch',
-            'echo-reduction',
-            'dereverb',
-            'denoise',
-            'declip',
-            'tone',
-            'level',
-          ].includes(effect.type),
+        isInlineEffect,
         'Use dedicated processing stages before vocal routing.',
       ),
     )
@@ -137,93 +135,57 @@ export function effectiveMaster(settings: z.infer<typeof masterSettings>) {
     maxLraLossLu: settings.maxLraLossLu ?? 2,
   };
 }
+const mixScope = z.strictObject({
+  kind: z.literal('mix'),
+  id: z.never().optional(),
+});
+function stage<T extends string, S extends z.ZodType, R extends z.ZodType>(
+  type: T,
+  settings: S,
+  scope: R,
+) {
+  return z.strictObject({
+    id,
+    enabled: z.boolean().optional(),
+    scope,
+    type: z.literal(type),
+    settings,
+  });
+}
+
+const inlineSettings = audioEffectSchema.refine(
+  (effect) =>
+    effect.id === undefined &&
+    effect.enabled === undefined &&
+    isInlineEffect(effect),
+  'Use dedicated restoration stages and put id and enabled on the stage.',
+);
+
 export const audioStageSchema = z.discriminatedUnion('type', [
-  z.strictObject({
-    ...stageBase,
-    scope: z.strictObject({ kind: z.literal('mix'), id: z.never().optional() }),
-    type: z.literal('master'),
-    settings: masterSettings,
-  }),
-  z.strictObject({
-    ...stageBase,
-    scope: z.strictObject({ kind: z.literal('mix'), id: z.never().optional() }),
-    type: z.literal('vocal-mix'),
-    settings: vocalMixSettings,
-  }),
-  z.strictObject({
-    ...stageBase,
-    scope: processingScope,
-    type: z.literal('pitch'),
-    settings: pitchSettings,
-  }),
-  z.strictObject({
-    ...stageBase,
-    scope: processingScope,
-    type: z.literal('tone'),
-    settings: toneSettings,
-  }),
-  z.strictObject({
-    ...stageBase,
-    scope: processingScope,
-    type: z.literal('level'),
-    settings: levelSettings,
-  }),
-  z.strictObject({
-    ...stageBase,
-    scope: z.strictObject({ kind: z.enum(['clip', 'stem']), id }),
-    type: z.literal('declip'),
-    settings: declipSettings,
-  }),
-  z.strictObject({
-    ...stageBase,
-    type: z.literal('stems'),
-    settings: z.strictObject({
+  stage('master', masterSettings, mixScope),
+  stage('vocal-mix', vocalMixSettings, mixScope),
+  stage('pitch', pitchSettings, processingScope),
+  stage('tone', toneSettings, processingScope),
+  stage('level', levelSettings, processingScope),
+  stage('declip', declipSettings, processingScope),
+  stage(
+    'stems',
+    z.strictObject({
       manifest: z
         .string()
         .min(1)
         .refine((value) => value.trim().length > 0 && !value.includes('\0')),
       manifestId: z.string().regex(/^[a-f0-9]{64}$/),
       mode: z.enum(['both', 'voice', 'accompaniment']).optional(),
-      voiceGainDb: stemGain,
-      accompanimentGainDb: stemGain,
+      voiceGainDb: routeGain.optional(),
+      accompanimentGainDb: routeGain.optional(),
     }),
-  }),
-  z.strictObject({
-    ...stageBase,
-    scope: z.strictObject({ kind: z.enum(['clip', 'stem']), id }),
-    type: z.literal('denoise'),
-    settings: denoiseSettings,
-  }),
-  z.strictObject({
-    ...stageBase,
-    scope: z.strictObject({ kind: z.enum(['clip', 'stem']), id }),
-    type: z.literal('effect'),
-    settings: audioEffectSchema.refine(
-      (effect) =>
-        effect.id === undefined &&
-        effect.enabled === undefined &&
-        effect.type !== 'echo-reduction' &&
-        effect.type !== 'dereverb' &&
-        effect.type !== 'denoise' &&
-        effect.type !== 'declip' &&
-        effect.type !== 'tone' &&
-        effect.type !== 'level' &&
-        effect.type !== 'pitch',
-      'Use dedicated restoration stages and put id and enabled on the stage.',
-    ),
-  }),
-  z.strictObject({
-    ...stageBase,
-    scope: processingScope,
-    type: z.literal('echo-reduction'),
-    settings: roomEchoSettings,
-  }),
-  z.strictObject({
-    ...stageBase,
-    scope: processingScope,
-    type: z.literal('dereverb'),
-    settings: roomDiffuseSettings,
-  }),
+    clipScope,
+  ),
+  stage('denoise', denoiseSettings, processingScope),
+  stage('effect', inlineSettings, processingScope),
+  stage('echo-reduction', roomEchoSettings, processingScope),
+  stage('dereverb', roomDiffuseSettings, processingScope),
 ]);
 export const audioStagesSchema = z
   .array(audioStageSchema)
@@ -411,18 +373,28 @@ export const roomRenderRequestSchema = audioRequestSchema.extend({
   bypassStageIds: z.array(id).max(256).optional(),
 });
 
-export function resolveAudioStage(stage: AudioStage) {
+const effectDefaults: Partial<
+  Record<AudioEffect['type'], Record<string, unknown>>
+> = {
+  eq: { shape: 'bell', q: 1 },
+  compressor: { attackMs: 5, releaseMs: 100, makeupDb: 0, detection: 'rms' },
+  limiter: { attackMs: 5, releaseMs: 50 },
+  'de-esser': { maximum: 0.5, frequency: 0.5 },
+  'noise-reduction': { floorDb: -50, adaptive: true },
+  delay: { repeats: 1, feedback: 0.5 },
+};
+
+export function resolveAudioStage(input: AudioStage) {
+  const stage = { ...input, enabled: input.enabled ?? true };
   if (stage.type === 'master')
     return {
       ...stage,
-      enabled: stage.enabled ?? true,
       settings: effectiveMaster(stage.settings),
     };
   if (stage.type === 'vocal-mix') {
     const { routes, ducking, headroomDb } = stage.settings;
     return {
       ...stage,
-      enabled: stage.enabled ?? true,
       settings: {
         routes: routes.map((route) => ({
           ...route,
@@ -448,13 +420,11 @@ export function resolveAudioStage(stage: AudioStage) {
   if (stage.type === 'declip')
     return {
       ...stage,
-      enabled: stage.enabled ?? true,
       settings: resolveDeclip(stage.settings),
     };
   if (stage.type === 'stems')
     return {
       ...stage,
-      enabled: stage.enabled ?? true,
       settings: {
         ...stage.settings,
         mode: stage.settings.mode ?? 'both',
@@ -465,7 +435,6 @@ export function resolveAudioStage(stage: AudioStage) {
   if (stage.type === 'echo-reduction')
     return {
       ...stage,
-      enabled: stage.enabled ?? true,
       settings: {
         strength: stage.settings.strength ?? 0.4,
         minDelayMs: stage.settings.minDelayMs ?? 30,
@@ -475,13 +444,11 @@ export function resolveAudioStage(stage: AudioStage) {
   if (stage.type === 'dereverb')
     return {
       ...stage,
-      enabled: stage.enabled ?? true,
       settings: { strength: stage.settings.strength ?? 0.3 },
     };
   if (stage.type === 'denoise')
     return {
       ...stage,
-      enabled: stage.enabled ?? true,
       settings: {
         backend: stage.settings.backend,
         model: stage.settings.model ?? 'builtin',
@@ -491,7 +458,6 @@ export function resolveAudioStage(stage: AudioStage) {
   if (stage.type === 'tone')
     return {
       ...stage,
-      enabled: stage.enabled ?? true,
       settings: {
         bands: stage.settings.bands.map((band) => ({
           ...band,
@@ -504,7 +470,6 @@ export function resolveAudioStage(stage: AudioStage) {
   if (stage.type === 'level')
     return {
       ...stage,
-      enabled: stage.enabled ?? true,
       settings: {
         ...stage.settings,
         targetLufs: stage.settings.targetLufs ?? -23,
@@ -514,7 +479,6 @@ export function resolveAudioStage(stage: AudioStage) {
   if (stage.type === 'pitch')
     return {
       ...stage,
-      enabled: stage.enabled ?? true,
       settings: {
         target: stage.settings.target,
         ...(stage.settings.curves !== undefined && {
@@ -528,36 +492,9 @@ export function resolveAudioStage(stage: AudioStage) {
       },
     };
   const effect = stage.settings;
-  const defaults: Record<string, unknown> = {};
-  switch (effect.type) {
-    case 'eq':
-      Object.assign(defaults, { shape: 'bell', q: 1 });
-      break;
-    case 'compressor':
-      Object.assign(defaults, {
-        attackMs: 5,
-        releaseMs: 100,
-        makeupDb: 0,
-        detection: 'rms',
-      });
-      break;
-    case 'limiter':
-      Object.assign(defaults, { attackMs: 5, releaseMs: 50 });
-      break;
-    case 'de-esser':
-      Object.assign(defaults, { maximum: 0.5, frequency: 0.5 });
-      break;
-    case 'noise-reduction':
-      Object.assign(defaults, { floorDb: -50, adaptive: true });
-      break;
-    case 'delay':
-      Object.assign(defaults, { repeats: 1, feedback: 0.5 });
-      break;
-  }
   return {
     ...stage,
-    enabled: stage.enabled ?? true,
-    settings: { ...defaults, ...effect },
+    settings: { ...effectDefaults[effect.type], ...effect },
   };
 }
 
