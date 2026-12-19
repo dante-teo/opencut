@@ -1,4 +1,3 @@
-// This function is embedded in the standalone Waterline example.
 export function stationChart(values: [number, number, number, number]) {
   const baseline = 790;
   const stations = [

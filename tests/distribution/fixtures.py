@@ -1,5 +1,3 @@
-"""Create controlled media with known cuts, timing and a UHD reference."""
-
 import subprocess
 import sys
 from pathlib import Path
@@ -27,7 +25,6 @@ def generate(directory):
            "aevalsrc='0.16*(sin(2*PI*220*t)+0.45*sin(2*PI*330*t))*"
            "(0.3+0.7*pow(cos(2*PI*t),8))':s=48000:d=4", video=False)
 
-    # A smoothly moving block with a known hard cut and retained 48 fps truth.
     graph = (
         "color=c=0x163650:s=640x360:r=48:d=2[bg];"
         "color=c=0xe7c166:s=80x64:r=48:d=2[object];"

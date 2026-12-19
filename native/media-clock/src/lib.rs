@@ -4,7 +4,6 @@ const MICROS: u32 = 1_000_000;
 
 pub struct PresentationClock {
     pub target_micros: i64,
-    /// Greatest integer presentation tick at or before the requested time.
     pub covering_tick: i64,
 }
 

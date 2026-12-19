@@ -9,8 +9,6 @@ export function decodeAudio(path: string, channel: 0 | 1 = 0) {
       `Expected ${sampleRate} Hz export audio, found ${timestamps.sampleRate}`,
     );
   const { frames, numerator, denominator } = timestamps;
-  // Raw PCM has no PTS. Its indices represent the project clock only after
-  // verifying that the decoded audio starts at zero and has no gaps or overlaps.
   let sampleCount = 0;
   for (const [i, { pts, nb_samples }] of frames.entries()) {
     if (

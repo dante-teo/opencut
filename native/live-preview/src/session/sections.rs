@@ -70,8 +70,6 @@ impl Session {
             .filter(|k| k.kind == Kind::Window && self.lookup(k).is_some())
             .map(|k| k.revision.as_str())
             .collect();
-        // A whole-track sound edit needs one new mix. Reuse the verified
-        // full picture even when the independent windows have been evicted.
         if !plan.sections.is_empty() {
             plan.remix = self.revisions.values().rev().find_map(|old| {
                 if old.plan.sections.len() != plan.sections.len()
@@ -110,8 +108,6 @@ impl Session {
         plan
     }
 
-    // Resource paths stay opaque. Only the presentation bounds change
-    // when a static section has another occurrence on the timeline.
     pub(super) fn reuse_sections(&mut self, generation: u64) {
         let Some(rev) = self.revisions.get(&generation) else {
             return;
@@ -161,8 +157,6 @@ impl Session {
             return None;
         }
         let focus = plan.sections.partition_point(|s| s.end <= plan.focus);
-        // Give the oldest hole every sixth speculative slot. Explicit
-        // requests are already served by the foreground queue.
         let fair = plan.attempted.len() % 6 == 5;
         plan.sections
             .iter()
@@ -173,8 +167,6 @@ impl Session {
                 if self.cache.contains_key(&key) || self.preparing(&key) {
                     return None;
                 }
-                // After a remix the window can have old audio. Reuse just
-                // its picture for a join. Explicit requests get fresh audio.
                 let changed = plan.changed.contains_key(&s.start);
                 if revision.full == FullPlayback::Pending
                     && !changed
@@ -200,8 +192,6 @@ impl Session {
             .map(|(_, _, key)| (generation, key))
     }
 
-    // Pin the exact resources selected for packet copy until the adapter
-    // replies. A sibling job may trigger eviction in the meantime.
     pub(super) fn picture_sources(&self, generation: u64, job: &Job) -> Vec<(Arc<Resource>, u64)> {
         let Job::Render(render) = job else {
             return vec![];
@@ -226,8 +216,6 @@ impl Session {
                 if let Some((_, file)) = plan.remix.as_ref().and_then(|k| self.lookup(k)) {
                     return vec![(file, key.end)];
                 }
-                // A previous full picture already has the correct clock.
-                // Multiple windows need both compatible clocks and coverage.
                 if !plan.can_join && plan.sections.len() > 1 {
                     return vec![];
                 }

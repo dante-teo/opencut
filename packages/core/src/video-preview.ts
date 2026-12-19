@@ -36,12 +36,10 @@ export function evenlySpacedFrames(start: number, end: number, count: number) {
   );
 }
 
-/** Inspect and render a compiled definition on its project frame grid. */
 export function previewVideo(video: CompiledVideo) {
   return createVideoPreview(video, false);
 }
 
-/** Create renderers for a revision whose sources are already private snapshots. */
 export function previewPinnedVideo(
   video: CompiledVideo,
   pinnedPlan: Awaited<ReturnType<CompiledVideo['resolveRender']>>,

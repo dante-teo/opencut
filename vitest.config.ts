@@ -8,7 +8,6 @@ const e2ePattern = '**/*.e2e.test.ts';
 export default defineConfig(({ mode }) => {
   const e2e = mode === 'e2e';
   return {
-    // Exercise the current sources even on a checkout with no compiled JS.
     resolve: {
       alias: e2e
         ? []
@@ -26,9 +25,7 @@ export default defineConfig(({ mode }) => {
     test: {
       environment: 'node',
       setupFiles: ['./scripts/test-retries.ts'],
-      // Built workflows also spawn CLI and codec processes.
       maxWorkers: fileWorkers(e2e ? 'built' : 'source'),
-      // Local tests must work without installed media tools.
       env: e2e ? {} : { PATH: '' },
       exclude: [
         ...configDefaults.exclude,

@@ -102,7 +102,6 @@ function transitionSplitLimits(project: Project) {
   return limits;
 }
 
-/** Transition windows must stay on one side of a split. Edges are allowed. */
 export function validateMotionSplit(
   video: CompiledVideo,
   clip: string,
@@ -162,7 +161,6 @@ function sliceKeys(
   from: RationalTime,
   to: RationalTime,
 ) {
-  // Every interior position is the next original key, in timeline order.
   const first = keys.findLastIndex(
     ({ time }) => compareValidatedTimes(time, from) <= 0,
   );
@@ -393,7 +391,6 @@ export function editMotionDefinition(
   );
 }
 
-/** Save a resolved revision alongside its input so local asset paths still resolve. */
 export async function saveMotionDefinition(
   video: CompiledVideo,
   output: string,

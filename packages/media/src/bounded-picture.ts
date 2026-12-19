@@ -112,13 +112,10 @@ export function boundPictureInputs(
   for (const frame of edges) {
     if (frame === endFrame) break;
     for (const key of ends.get(frame) ?? []) active.delete(key);
-    // Continuing inputs already belong to this window. Only openings can grow it.
     for (const key of starts.get(frame) ?? []) {
       active.add(key);
       window.add(key);
     }
-    // An overlapping stack is split spatially by the compositor. Do not
-    // keep adding unrelated inputs to its time window.
     if (frame > boundary && window.size > maxPictureInputs) {
       ranges.push({ startFrame: boundary, endFrame: frame });
       boundary = frame;

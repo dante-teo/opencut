@@ -37,13 +37,11 @@ function copyBuild(from, to) {
   cpSync(join(from, 'dist'), join(to, 'dist'), {
     recursive: true,
     filter(path) {
-      // Native builders publish <executable>.<pid>.build with a rename.
       if (path.endsWith('.map') || /\.\d+\.build$/.test(path)) return false;
       if (path.startsWith(join(from, 'dist/live-web') + '/')) {
         const name = path.slice(join(from, 'dist/live-web').length + 1);
         return liveWebFiles.includes(name);
       }
-      // Match emitted modules to current sources so stale output cannot ship.
       const match = /\/dist\/(.+?)(?:\.d\.ts|\.js)$/.exec(path);
       return (
         !match ||
@@ -60,7 +58,6 @@ function runtimeDependencies(manifest) {
     ...Object.keys(manifest.dependencies ?? {}).map((name) => [name, false]),
     ...Object.keys(manifest.peerDependencies ?? {}).flatMap((name) => {
       const optional = !!manifest.peerDependenciesMeta?.[name]?.optional;
-      // Optional declaration-only peers belong in authoring environments.
       return optional && name.startsWith('@types/') ? [] : [[name, optional]];
     }),
     ...Object.keys(manifest.optionalDependencies ?? {}).map((name) => [
@@ -118,7 +115,6 @@ export function stageRuntime(root, destination, app, appManifest) {
     if (internal) {
       mkdirSync(target, { recursive: true });
       copyBuild(path, target);
-      // The Rust binding generator emits this public declaration directly into dist.
       if (name === '@opencut/media')
         cpSync(
           join(path, 'dist/kernel-bindings.d.ts'),

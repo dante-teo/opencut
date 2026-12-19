@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Measure the audio-dependent preview, MP4 index and software export workflows."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -64,7 +63,6 @@ def make_projects(cases):
                "-preset", "veryfast", "cuts.mp4")
         ffmpeg("-stream_loop", "39", "-i", "cuts.mp4", "-map", "0:v",
                "-c", "copy", "late.mp4")
-        # Compare equal output work while varying decoder lead-in and input count.
         for name, starts in (("single", [0]), ("reverse-cuts", [150, 120, 90, 60, 30, 0]),
                              ("late", [7000])):
             length = 180 // len(starts)
@@ -241,8 +239,6 @@ def make_projects(cases):
 
 
 def authoring_benchmark(entry, work, runs):
-    # Keep a real local module allocation reachable from each imported namespace.
-    # The result itself is small and every iteration compiles the public SDK entry.
     (work / "local.ts").write_text(
         "export const values = new Array(131072).fill(42);\n", encoding="utf-8",
     )
@@ -606,7 +602,6 @@ def watch_idle_benchmark(entry, work, runs):
 
 
 def watch_decodes_benchmark(entry, work, runs, helpers, shared_source=False):
-    """Keep the first playback render busy while a timeline requests clip media."""
     if not Path("preview-4k.mp4").exists():
         ffmpeg("-f", "lavfi", "-i", "testsrc2=s=3840x2160:r=24:d=1.5",
                "-c:v", "libx264", "-preset", "ultrafast", "-threads", "2", "preview-4k.mp4")
@@ -724,7 +719,7 @@ exec "$OPENCUT_BENCH_FFPROBE" "$@"
                         independent = endpoints.pop("clip:clip-view-6")
                     futures = {name: pool.submit(decode, address) for name, address in endpoints.items()}
                     if shared_source:
-                        time.sleep(0.15)  # Let the same-source requests join the in-flight probe.
+                        time.sleep(0.15)
                         futures[first] = decoding
                         futures["clip:clip-view-6"] = pool.submit(decode, independent)
                     while not all(task.done() for task in futures.values()):
@@ -745,8 +740,6 @@ exec "$OPENCUT_BENCH_FFPROBE" "$@"
 
 
 def recipe_pipe_benchmark(entry, work, runs, measure):
-    # Forward real raw frames and check the paired scene/timing records through
-    # the same descriptor that a VideoToolbox worker receives.
     worker = work / "recipe-passthrough.py"
     worker.write_text('''import os, sys
 from pathlib import Path
@@ -902,8 +895,6 @@ def benchmark(entry, repeats, work, cases):
             result["picture"] = ffmpeg(
                 "-i", str(output), "-map", "0:v:0", "-f", "hash", "-",
             ).decode().strip()
-        # Include adjacent publication staging in the sample, and remove each
-        # completed delivery before taking the next case's peak.
         shutil.rmtree(delivery)
         events = (work / (name + ".stderr")).read_text().splitlines()
         result["stageWork"] = [
@@ -1021,7 +1012,7 @@ def benchmark(entry, repeats, work, cases):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description='Measure the audio-dependent preview, MP4 index and software export workflows.')
     parser.add_argument("--cli", type=Path, default=ROOT / "apps/cli/dist/index.js")
     parser.add_argument("--source-revision", help="Git commit of a CLI built from a source archive.")
     parser.add_argument("--runs", type=int, default=3)

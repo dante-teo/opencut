@@ -148,8 +148,6 @@ test(
 test('native T02 CLI against existing synthetic fixtures', async (t) => {
   requireTool('ffmpeg');
   requireTool('ffprobe');
-  // Never generate over an existing fixture. New test outputs stay in an owned
-  // subdirectory of generated/ and are removed even when an assertion fails.
   const directory = await mkdtemp(join(generated, 't02-'));
   const run = (...args: string[]) =>
     invokeCli(args, { cwd: directory, timeout: 15_000 });
@@ -220,8 +218,6 @@ test('native T02 CLI against existing synthetic fixtures', async (t) => {
           '1',
           ...rgbPipe,
         ]);
-        // Independent sequential decode and timestamp selection, rather than the
-        // implementation's input seek, verifies which source frame was extracted.
         const expected = spawnSync('ffmpeg', [
           ...quietInput(frame.sourcePath),
           '-vf',

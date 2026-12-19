@@ -59,7 +59,6 @@ it('checks the three neutral-gray comparisons independently of a decoder', () =>
     const l1 = 116 * Math.cbrt(from) - 16;
     const l2 = 116 * Math.cbrt(to) - 16;
     expect(comparison.deltaLStar).toBeCloseTo(l2 - l1, 4);
-    // For neutral grays CIEDE2000 reduces to its lightness term.
     const distance = ((l1 + l2) / 2 - 50) ** 2;
     const difference =
       Math.abs(l2 - l1) / (1 + (0.015 * distance) / Math.sqrt(20 + distance));

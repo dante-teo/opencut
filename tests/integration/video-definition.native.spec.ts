@@ -514,7 +514,6 @@ test('transformed layers decode sequentially when an indexed seek skips over a V
       '8',
       indexed,
     ]);
-    // Use the same input bytes under a name that selects sequential decoding.
     await copyFile(indexed, sequential);
     const timeline = (path: string, output: string) => ({
       width: 160,
@@ -546,7 +545,6 @@ test('transformed layers decode sequentially when an indexed seek skips over a V
     const actual = await renderVideoTimeline(timeline(indexed, 'render.mp4'));
     assert.equal(await hash(actual.path), await hash(reference.path));
 
-    // The single-frame attempt inside the gap produces no indexed frames.
     const range = { startFrame: 15, endFrame: 16 };
     const expectedFrame = await renderTimelineFrame({
       ...timeline(sequential, 'reference.png'),

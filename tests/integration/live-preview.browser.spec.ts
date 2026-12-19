@@ -44,7 +44,6 @@ import { dragUntilScrub } from './scrub-drag.js';
 async function beginScrub(page: Page, x: number, y: number) {
   await page.mouse.move(x, y);
   const capture = await page.evaluateHandle(() => {
-    // Hold only seek()'s idle settle, not media, animation or network timers.
     const timers: Window = window;
     const schedule = timers.setTimeout;
     timers.setTimeout = (handler, delay, ...args) =>
@@ -173,7 +172,6 @@ function statusPoller(statusUrl: string, diagnostics: () => string) {
   };
 }
 
-// Keep ordinary synthetic runs out of the user's persistent media cache.
 process.env.OPENCUT_LIVE_DISK_BYTES ??= '0';
 
 test(
@@ -286,7 +284,6 @@ test(
       let peak = 0;
       for (let i = 0; i < data.length; i += 2)
         peak = Math.max(peak, Math.abs(data.readInt16LE(i)));
-      // The five-second section starts at the tone. All other sections are silent.
       assert.equal(peak > 100, Math.abs(Number(duration) - 5) < 0.01);
     }
     await launch(4);
@@ -375,7 +372,6 @@ test(
       await page.locator('#sheet').getAttribute('data-scrubbing'),
       null,
     );
-    // Keep the test off the system clipboard.
     await page.evaluate(() => {
       Object.defineProperty(navigator, 'clipboard', {
         value: {
@@ -418,17 +414,13 @@ test(
     for (const frame of [1, 0, 1, 0]) await stepTo(frame);
     await waitForStatus((state) => displayed(state)?.frame === 0);
     assert.deepEqual(frameRequests, [1]);
-    // Four detached neighbours fit. A five-frame jog reuses frame zero.
     for (const frame of [1, 2, 3, 4, 3, 2, 1, 0]) await stepTo(frame);
     await waitForStatus((state) => displayed(state)?.frame === 0);
     assert.deepEqual(frameRequests, [1, 2, 3, 4]);
-    // One step farther must evict frame zero, then reload it on return.
     for (const frame of [1, 2, 3, 4, 5, 4, 3, 2, 1, 0]) await stepTo(frame);
     await waitForStatus((state) => displayed(state)?.frame === 0);
     assert.deepEqual(frameRequests, [1, 2, 3, 4, 5, 0]);
 
-    // Frame one is parked in the browser. Simulate its eviction on the
-    // server and reject renewals until the browser requests the frame again.
     const expiredHolds: string[][] = [];
     const requestsBeforeExpiry = frameRequests.length;
     const expireFrame = async (route: Route) => {
@@ -748,7 +740,6 @@ test(
     await motionLog.dispose();
     assert.equal(log.maxActive, 1);
     assert.equal(log.maxFlights, 6);
-    // Single edits and track changes now draw their own paths too.
     assert.equal(log.trails, log.edits.length);
     assert.equal(log.impacts, 100);
     const itemEdits = log.edits.filter(([, id]) => id?.startsWith('clip:'));
@@ -830,7 +821,6 @@ test(
       [30, false, 1.2],
     ] as const) {
       if (duration !== 0) {
-        // The preceding recorded mark acknowledges the previous revision.
         if (duration === null)
           await appendFile(file, '\n// Keep the same picture.\n');
         else await write(duration, card);
@@ -1163,7 +1153,6 @@ test(
         size: 1280,
       }),
     );
-    // Pause one staged still after native decoding but before commit.
     await page.evaluate(() => {
       const decode = HTMLImageElement.prototype.decode;
       HTMLImageElement.prototype.decode = async function () {
@@ -1361,8 +1350,6 @@ test('capped playback shows the SVG at frame 4 and omits off-grid overlays', asy
 });
 
 test('capped playback captures only the visible React frames in order', async (t) => {
-  // The Debian CI container runs as root. Chromium's graphics sandbox
-  // requires an unprivileged user. The macOS release tests the packaged renderer.
   if (process.platform === 'linux' && process.getuid?.() === 0)
     return t.skip('Sandboxed React graphics require a non-root user');
   const directory = await makeFixtureDirectory('live-graphic-');
@@ -1741,16 +1728,12 @@ test(
           });
           if (stillPlaying) beforeBoundary.push(request.frame);
         }
-        // A warm first window can make recent latency a poor estimate for
-        // the next chunk, which may need to render more expensive footage.
         if (windowsOnly && request.frame === 150) await delay(4_000);
         if (windowsOnly && request.frame === 450) {
           requestedFourth.open();
           await fourth.promise;
         }
         if (windowsOnly) {
-          // Force this part of the test through the short-window fallback,
-          // including when the server has already finished the full file.
           delete request.waitForFullMs;
           await route.continue({ postData: request }).catch(() => {});
           return;
@@ -1968,8 +1951,6 @@ test(
     fourth.open();
     assert.equal(await page.locator(liveVideo).count(), 0);
 
-    // Keep the full file hidden in SSE so the next speculative request has
-    // to discover it through the server response and stage it at the join.
     await page.waitForFunction(async () => {
       const snapshot = (await (await fetch('snapshot')).json()) as Snapshot;
       return Boolean(snapshot.lastGood?.full);
@@ -2648,7 +2629,6 @@ exec "$OPENCUT_TEST_FFMPEG" "$@"
     await one
       .locator('[data-item="clip:tone-clip"] .clip-waveform[data-ready]')
       .waitFor();
-    // The original canvas must paint without a zoom, scroll, or other redraw.
     assert.equal(await firstCanvas.getAttribute('data-ready'), '');
     assert.equal(waveformAttempts, 5);
     assert.deepEqual(waveformStatuses, [503, 503, 503, 200]);
@@ -2676,7 +2656,6 @@ exec "$OPENCUT_TEST_FFMPEG" "$@"
           ).data[3],
       );
     });
-    // Both the 330 Hz and 6 kHz tones should draw peaks, followed by silence.
     assert.equal(signal[0], 255);
     assert.equal(signal[1], 255);
     assert.equal(signal[2], 0);
@@ -2736,7 +2715,6 @@ exec "$OPENCUT_TEST_FFMPEG" "$@"
       await one.locator(liveFrame).getAttribute('data-generation'),
       String(initial.generation),
     );
-    // These requests bypass the first tab's image and waveform caches.
     for (const [path, mime] of [
       ['thumbnail/' + initial.generation + '/clip%3Apicture/1', 'image/jpeg'],
       [
@@ -2854,9 +2832,6 @@ exec "$OPENCUT_TEST_FFMPEG" "$@"
     assert.equal(full.candidate?.full?.start, 0);
 
     const reduced = await browser.newPage({ reducedMotion: 'reduce' });
-    // Buffer each real thumbnail independently of the animation's lifetime.
-    // A redraw may abort the browser request, but must not cancel the shared
-    // server decode while a direct sample probe can still join it.
     for (const viewer of [one, second, reduced]) {
       await viewer.route('**/thumbnail/*/*/*', async (route) => {
         const response = await route.fetch({ maxRedirects: 0 });
@@ -3212,7 +3187,6 @@ exec "$OPENCUT_TEST_FFMPEG" "$@"
           ],
           { encoding: 'buffer' },
         );
-        // All slots of the last video frame are blue, and the still is green.
         assert.equal(rgb.length, 3, label);
         assert.ok(
           rgb.every((value, index) =>
@@ -3264,7 +3238,6 @@ export default {
     await page.goto(url);
     await waitForFull();
     await page.locator(liveFrame).waitFor();
-    // Even a definition carrying the old opt-in comment is review-only.
     const snapshot = await page.evaluate(
       async () => (await (await fetch('snapshot')).json()).lastGood,
     );
@@ -3310,7 +3283,6 @@ export default {
           v.displayedFrame?.selection === 'clip:card',
       ),
     );
-    // The vertical line crosses the card, but only the ruler handle owns clicks.
     await page.locator('#timeline').focus();
     await page.keyboard.press('Escape');
     assert.equal(await card.getAttribute('data-selected'), null);

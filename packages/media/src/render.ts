@@ -179,7 +179,6 @@ export interface VisualTransition {
   layers: TransitionLayer[];
 }
 
-/** Composition surfaces are full-range RGB. Convert once before caching or delivery. */
 const deliveryColorFilter =
   `format=yuv420p,setparams=range=${pictureColor.colorRange}:colorspace=${pictureColor.colorSpace}:` +
   `color_primaries=${pictureColor.colorPrimaries}:color_trc=${pictureColor.colorTransfer}:chroma_location=${pictureColor.chromaLocation}`;
@@ -196,13 +195,10 @@ const deliveryColorArgs = [
   pictureColor.chromaLocation,
 ];
 export interface RenderControls {
-  /** Trim the finished composition on the project grid; end is exclusive. */
   range?: { startFrame: number; endFrame: number } | undefined;
-  /** Preview-only downscale of the finished canvas, never individual layers. */
   maxDimension?: number | undefined;
   codec?: RenderCodec | undefined;
   encoder?: RenderEncoder | undefined;
-  /** Resample the finished composition; source selection stays on the project grid. */
   outputFrameRate?: { numerator: number; denominator: number } | undefined;
   quality?: RenderQuality | undefined;
   resolution?: RenderResolution | undefined;
@@ -220,7 +216,6 @@ export interface RenderControls {
 }
 
 export interface VideoTimelineOptions extends RenderControls {
-  /** Preflight-verified picture on the exact output time grid. */
   pictureFrom?:
     | {
         path: string;
@@ -229,46 +224,32 @@ export interface VideoTimelineOptions extends RenderControls {
         timingHash: string;
       }
     | undefined;
-  /** Baseline whose whole audio stream has been verified against the timeline. */
   audioFrom?: { path: string; identity: string } | undefined;
-  /** Optionally coordinate delivery artifacts before committing the verified MP4. */
   publishOutput?:
     | ((
         result: VideoTimelineResult,
         publish: () => Promise<void>,
       ) => Promise<void>)
     | undefined;
-  /** Serialize build provenance in a custom MP4 format tag. */
   buildMetadata?: string;
-  /** Share an encoder check between planning and execution of the same render. */
   encoderProbe?: RenderEncoderProbe | undefined;
   pictureCache?: PictureCache | undefined;
-  /** Pinned 48 kHz stereo float mix, starting at project frame zero. */
   previewPcm?: string | undefined;
-  /** Session-owned, already verified preview sections in presentation order. */
   previewPictures?: readonly { path: string; frames: number }[] | undefined;
   previewAtSize?: boolean | undefined;
-  /** Reduce playback frames while keeping the exact project range duration. */
   previewFrameRateLimit?: RenderControls['outputFrameRate'];
-  /** Check a source's time grid before seeking past its lead-in for playback. */
   indexedPictureSeek?: boolean | undefined;
   reusePreviewPicture?: boolean | undefined;
   pictureVersion?: string | undefined;
-  /** Parent for private scratch on the destination filesystem. */
   scratchDirectory?: string;
-  /** Record a verified file before publication so a caller can reconcile a crash. */
   onVerifiedOutput?: (
     staged: string,
     encodedPicture?: ReturnType<typeof describeEncodedPicture>,
     inspectPicture?: () => Promise<ReturnType<typeof describeEncodedPicture>>,
   ) => Promise<void>;
-  /** Metadata already probed for this render invocation, indexed by resolved source path. */
   sourceMetadata?: ReadonlyMap<string, MediaMetadata>;
-  /** Identity associated with the compiled metadata, when the host supplies it. */
   boundSourceIdentity?: (sourcePath: string) => string | undefined;
-  /** Stage inputs on first decode. For a ranged preview, omit visual layers outside that range. */
   snapshotSource?: (sourcePath: string, stage?: string) => Promise<string>;
-  /** Allow a desktop host to do text shaping off its main thread. */
   rasterizeText?: typeof rasterizeTextLayer;
   renderGraphic?: (
     clip: Extract<VisualTimelineClip, { path: string }> & {
@@ -286,7 +267,6 @@ export interface VideoTimelineOptions extends RenderControls {
   visualClips?: VisualTimelineClip[];
   visualGroups?: readonly Shared.VisualGroup[];
   visualTransitions?: VisualTransition[];
-  /** Legacy sequential plan; supply either segments or visualClips. */
   segments?: Array<
     | { kind: 'gap'; frameCount: number }
     | {
@@ -500,7 +480,6 @@ function deliveryGeometry(options: VideoTimelineOptions, singleFrame = false) {
   }
 }
 
-/** Prepare filters and stage unique held frames when executing a render. */
 async function prepareTimeline(
   options: VideoTimelineOptions,
   mode: 'mp4' | 'png' | 'picture' = 'mp4',
@@ -780,8 +759,6 @@ async function prepareTimeline(
       options.pictureWorkers > 4)
   )
     failMedia('Use a picture cache and request 1–4 picture workers.');
-  // Lossless range sizes are unknown until encoding. Only one range can
-  // borrow the remaining scratch allowance until its writes are charged.
   const pictureWorkers = hasRenderWriteLimit()
     ? 1
     : Math.min(options.pictureWorkers ?? 1, rangeBudget?.workers ?? 1);
@@ -892,8 +869,6 @@ async function prepareTimeline(
           : cached;
       savedKey = pictureVersionKey(identityRanges);
     }
-    // A configured cache needs FFV1 only for misses, which core resolves.
-    // Uncached renders use it for staging layer transforms and bounded stacks.
     let requiresFfv1 = false;
     if (!cached) {
       requiresFfv1 =
@@ -942,8 +917,6 @@ async function prepareTimeline(
     const transformed = !!ramp || transformsLayer(clip);
     const first = Math.max(startFrame, clip.timelineStartFrame);
     const last = Math.min(endFrame, clip.timelineStartFrame + clip.frameCount);
-    // Direct callers also validate off-range clips. Keep their full source
-    // window for preflight, even though the overlay gate excludes them.
     const inRange = first < last;
     const layerStart = inRange ? first : clip.timelineStartFrame;
     const layerFrames = inRange ? last - first : clip.frameCount;
@@ -955,7 +928,6 @@ async function prepareTimeline(
         (source.kind === 'text' ||
           (source.kind === 'media' && !source.sampling) ||
           (source.kind === 'graphic' && source.still));
-      // Align graphics and animated titles to the preview grid. Blends require every project tick.
       const stride =
         (source.kind === 'graphic' ||
           (options.indexedPictureSeek && source.kind === 'text')) &&
@@ -1061,7 +1033,6 @@ async function prepareTimeline(
       checkRenderSignal(options.signal);
       if (warning) warnings.push(`Clip '${clip.clipId}': ${warning}`);
       if (!png) return;
-      // Let the text raster cache own the bytes between preparation and staging.
       const readRaster = async () => {
         const { png } = await rasterize(clip, transformed);
         if (!png)
@@ -1080,7 +1051,6 @@ async function prepareTimeline(
           signal: options.signal,
         });
       });
-      // Hold the static image from time zero and gate it to the clip interval.
       filters.push(
         `[${textInput}:v]format=rgba,settb=1/${numerator},setpts=0[${label}]`,
       );
@@ -1089,8 +1059,6 @@ async function prepareTimeline(
     const { graphic } = clip;
     if (graphic) {
       const { width, height, durationFrames } = graphic;
-      // Preserve authored CSS geometry and React timing. Reduce only the
-      // backing surface of ordinary pinned previews at integral pixel sizes.
       const density = Math.min(
         1,
         Math.max(outputWidth / width, outputHeight / height),
@@ -1174,7 +1142,6 @@ async function prepareTimeline(
           options.signal,
           !!clip.sourceWindow,
         );
-        // Preflight checks decoding and geometry without creating files.
         const path = scratch
           ? join(await scratch.open(), `freeze-${heldFrames.size}.png`)
           : `freeze-${heldFrames.size}.png`;
@@ -1206,7 +1173,6 @@ async function prepareTimeline(
     const displayWidth = region.width * physical.sar;
     const displayHeight = region.height;
     const stream = held ? 0 : video.index;
-    // Follow the same RGB conversion as the existing media pipeline.
     const matrix = held
       ? pictureInputMatrix({
           colorSpace: null,
@@ -1274,7 +1240,6 @@ async function prepareTimeline(
       clip,
     );
     if (sampling.seek && !args.includes('-copyts')) args.push('-copyts');
-    // Bound additional decoded surfaces across multi-input timelines.
     const largeDecode =
       parallelDecode &&
       inRange &&
@@ -1288,10 +1253,7 @@ async function prepareTimeline(
       '-i',
       inputPath,
     );
-    // Audio trims are measured from the original stream start.
     if (!held && !sampling.seek) inputs.set(clip.clipId, input);
-    // The output samples exact project ticks at an integer stride. For a
-    // layer covering the whole window, skip frames before scaling the source.
     const stride =
       !still && first === startFrame && last === endFrame ? playbackStride : 1;
     filters.push(
@@ -1304,7 +1266,6 @@ async function prepareTimeline(
         ((clip.opacity ?? 1) === 1 ? '' : `lut=a=val*${clip.opacity},`) +
         `${layerTiming(layerStart, stride)}[${label}]`,
     );
-    // A fitted still has identical pixels throughout its gated interval.
     return {
       x: geometry.x,
       y: geometry.y,
@@ -1331,8 +1292,6 @@ async function prepareTimeline(
     }),
   );
   let groupId: number | undefined;
-  // Save the fully composited backdrop before bringing in another batch of
-  // sources. RGB FFV1 preserves the canvas through subsequent blends and mattes.
   function stageBackdrop() {
     encoders.add('ffv1');
     const pass = {
@@ -1409,7 +1368,6 @@ async function prepareTimeline(
       compositor.beginGroup(requested.id, requested.style, clip.trackId);
     }
     const label = `layer${index}`;
-    // A transition can contribute even when its owner's base clip is off-range.
     const placement =
       !options.snapshotSource || overlapsRange(clip)
         ? await prepareLayer(clip, label, `layer-${index}`)
@@ -1440,8 +1398,6 @@ async function prepareTimeline(
   }
   compositor.finishGroup();
   const scale = `scale=${outputWidth}:${outputHeight}`;
-  // RGB has no chroma grid. Choose the 4:2:0 sample placement explicitly so
-  // FFmpeg cannot inherit different placements as the visible layers change.
   const toDeliveryColor =
     `${scale}:in_range=pc:out_range=${pictureColor.colorRange}:out_color_matrix=${pictureColor.colorSpace}` +
     `:out_chroma_loc=${pictureColor.chromaLocation},setsar=1,${deliveryColorFilter}`;
@@ -1458,8 +1414,6 @@ async function prepareTimeline(
   if (!pictureCache) estimate?.plan(costPlan, [], 1, geometry);
   let videoMap = '[video]';
   if (sections && scratch) {
-    // Ignore AAC padding at each join. Copy the video packets on the project
-    // clock and run the audio graph once for the requested range.
     const list = sections
       .map(({ path, frames }) => {
         if (/[\r\n]/.test(path)) failMedia('Invalid preview section path.');
@@ -1512,7 +1466,6 @@ async function prepareTimeline(
         );
     estimate?.plan(costPlan, planned, pictureWorkers, geometry);
     if (pictureVersion && encodedCache) {
-      // Scheduling changes must not invalidate an existing encoded picture ID.
       const key = pictureVersionKey(
         await planCachedPicture(pictureCache, undefined, false),
       );
@@ -1551,8 +1504,6 @@ async function prepareTimeline(
       }
     }
     if (!prepared.sourcePicture) {
-      // Child ranges use authored geometry. Each child applies its own
-      // preview scaling or composes at project size for delivery reuse.
       let selectInputs: ReturnType<typeof indexPictureInputs> | undefined;
       const segmentOptions = { ...options };
       delete segmentOptions.segments;
@@ -1573,7 +1524,6 @@ async function prepareTimeline(
             options,
             '.opencut-picture-',
             async (staging) => {
-              // Initialize once on the first cache miss, using the workers' shared cancellation signal.
               selectInputs ??= indexPictureInputs(
                 authoredVisuals,
                 authoredTransitions,
@@ -1637,8 +1587,6 @@ async function prepareTimeline(
           signal: options.signal,
         }),
       );
-      // Regenerate timestamps and duration on the exact project grid. Matroska
-      // rounds each packet duration to milliseconds, including the last frame.
       const offset = startFrame - planned[0]!.startFrame;
       const trim = reusePreviewPicture
         ? `trim=start_frame=${offset}:end_frame=${offset + rangeFrameCount},`
@@ -1705,8 +1653,6 @@ async function prepareTimeline(
   let audioMap = '[audio]';
   try {
     if (options.indexedPictureSeek && options.previewPcm) {
-      // Stereo float PCM has eight bytes per sample pair. Byte seeking
-      // avoids rounding fractional frame boundaries to milliseconds.
       const from = audioSampleAtFrame(startFrame, frameRate);
       const count = audioSampleAtFrame(endFrame, frameRate) - from;
       args.push(
@@ -1754,7 +1700,6 @@ async function prepareTimeline(
         warnings,
         readSource,
         openInput(clip, path) {
-          // A picture input with this clip ID still contains the original mix.
           const stagedAudio = clip.effects?.some(
             (effect) =>
               effect.enabled !== false &&
@@ -1829,8 +1774,6 @@ async function prepareTimeline(
           `1/${outputRate.numerator}`,
           ...deliveryColorArgs,
           '-bsf:v',
-          // VideoToolbox copies the chroma planes with the default location.
-          // Software encoders on older FFmpeg can omit the last packet duration.
           encoder!.selected === 'videotoolbox'
             ? `${codec}_metadata=chroma_sample_loc_type=1`
             : `setts=pts=PTS:dts=DTS:duration=${outputRate.denominator}`,
@@ -1848,7 +1791,6 @@ async function prepareTimeline(
   return prepared;
 }
 
-/** Compute the same range keys and encoder settings without staging any media. */
 export async function inspectTimelineRender(
   options: VideoTimelineOptions,
   inspection: TimelineInspection,
@@ -1900,7 +1842,6 @@ export async function checkRenderEncoders(
   }
 }
 
-/** Validate the composition and required encoders without populating the picture cache. */
 export async function validateVideoTimeline(options: VideoTimelineOptions) {
   const prepared = await prepareTimeline(options);
   await checkRenderEncoders(prepared.encoders, options.signal);
@@ -1957,7 +1898,6 @@ async function withRenderScratch<T>(
   }
 }
 
-/** Execute the shared headless pipeline and publish only a verified, complete file. */
 export function renderVideoTimeline(options: VideoTimelineOptions) {
   return withExportProgress(
     options.onProgress,
@@ -2195,7 +2135,6 @@ async function executeVideoTimeline(
             checkExternalSource(options.audioFrom, 'audio reuse');
           checkStagedOutput();
           checkRenderBudget();
-          // Same-filesystem rename replaces a complete file atomically.
           await rename(rendered, path);
         } else await link(rendered, path);
       } catch (cause) {
@@ -2218,7 +2157,6 @@ async function executeVideoTimeline(
   });
 }
 
-/** Reproduce the candidate mix with no picture inputs and compare it on the audio clock. */
 export async function preflightTimelineAudio(
   options: VideoTimelineOptions,
   approvedPath: string,
@@ -2332,7 +2270,6 @@ export async function inspectTimelineAudio(options: VideoTimelineOptions) {
   });
 }
 
-/** Analyze and verify a mix without composing or encoding picture. */
 export async function analyzeTimelineAudioMix(options: VideoTimelineOptions) {
   validateRenderOptions(options);
   const mix = options.professionalMix;
@@ -2365,7 +2302,6 @@ export async function analyzeTimelineAudioMix(options: VideoTimelineOptions) {
   });
 }
 
-/** Lossless frame output from the same RGB compositor used by video exports. */
 export async function renderTimelineFrame(options: VideoTimelineOptions) {
   return withRenderScratch(options, '.opencut-frame-', async (scratch) => {
     const prepared = await prepareTimeline(options, 'png', scratch);
@@ -2388,8 +2324,6 @@ export async function renderTimelineFrame(options: VideoTimelineOptions) {
       failMedia(
         'Frame verification failed: unexpected PNG dimensions or codec.',
       );
-    // Metadata reads the header. Decode the pixels before publishing so a
-    // truncated write with a valid header cannot pass verification.
     await png
       .raw()
       .toBuffer()

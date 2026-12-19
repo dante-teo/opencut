@@ -29,7 +29,6 @@ const span = z.object({
 const dependency = span.extend({
   id: z.string(),
   key: sha,
-  // Optional joins to render-plan layers; older evidence has only the layer key.
   assetId: z.string().optional(),
   graphicKey: sha.optional(),
   alignmentKey: sha.optional(),
@@ -227,9 +226,6 @@ export async function describeRevisionPlan(
         )
         .map((clip) => [clip, identity(clip.path)]),
     ]);
-  // Stateful bus filters can affect samples outside a member's clip range.
-  // Include audible routed inputs in the full-mix key, keeping ordinary
-  // clip changes local and preserving the key for projects without buses.
   const busInputs: string[] = [];
   const audio: Dependency[] = audioClips.flatMap((clip) => {
     const { clipId, frameCount, timelineStartFrame, path, trackId } = clip;
@@ -246,7 +242,6 @@ export async function describeRevisionPlan(
       clip,
       identity(path),
       clip.role === 'music' ? comparison : null,
-      // Unselected candidates can change the common gain for the selected bed.
       ...(comparison?.matchLoudness && trackId === comparison.selected
         ? [musicCandidatesKey]
         : []),
@@ -262,7 +257,6 @@ export async function describeRevisionPlan(
       },
     ];
   });
-  // Reactive mix keys include every source, including comparison candidates.
   if (
     [...visualClips, ...visualTransitions.flatMap(({ layers }) => layers)].some(
       ({ graphic }) => graphic?.audioAnalysis,
@@ -333,7 +327,6 @@ export async function describeRevisionPlan(
   };
 }
 
-/** Use the same bound graphic and audio dependencies as a normal render. */
 export async function inspectVideoRevision(
   video: CompiledVideo,
   output: string,
@@ -388,7 +381,6 @@ export function compareRevisionTimelines(
   };
 }
 
-/** Match encoded video and its presentation grid to a render report. */
 export function matchesRevisionPicture(
   picture: Awaited<ReturnType<typeof inspectEncodedPicture>>,
   evidence: RevisionEvidence,

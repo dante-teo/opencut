@@ -70,7 +70,6 @@ if [[ "$smoke" == 1 ]]; then
 elif [[ -n "$previous_archive" ]]; then
   local_formula "$previous_archive" "$previous_formula" > "$tap_formula"
 else
-  # Exercise the lifecycle for a first release using a synthetic older keg.
   sed -E 's/^  version .*/  version "0.0.0"/' "$work/opencut.rb" > "$tap_formula"
 fi
 git -C "$work/tap" init -q
@@ -96,10 +95,8 @@ test "$(realpath "$bin")" = "$(realpath "$prefix/bin/opencut")"
 "$bin" render smoke.video.ts -o final.mp4
 test "$(ffprobe -v error -select_streams v:0 -show_entries stream=nb_frames -of csv=p=0 final.mp4)" = 12
 
-# The EXIT trap also removes the smoke installation and temporary tap.
 if [[ "$smoke" == 1 ]]; then exit 0; fi
 
-# Exercise the documented SDK link in a project outside the installed keg.
 node_bin="$(brew --prefix node@24)/bin/node"
 mkdir -p "$work/sdk/node_modules/@opencut"
 ln -s "$prefix/libexec/node_modules/@opencut/sdk" "$work/sdk/node_modules/@opencut/sdk"

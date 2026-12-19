@@ -33,17 +33,14 @@ shutil.copyfile(result.speech, pathlib.Path(directory) / "speech.wav")
 async function meanVolumeDb(path: string, signal?: AbortSignal) {
   try {
     const { rmsDbfs } = await inspectMixFile(path, signal);
-    // The analyzer represents measured digital silence as null.
     return rmsDbfs ?? -Infinity;
   } catch (error) {
     checkRenderSignal(signal);
     if (!(error instanceof MediaError)) throw error;
-    // Optional level analysis must not invalidate technically sound stems.
     return NaN;
   }
 }
 
-/** Split a local mix with Bandit v2. The background is the sample-aligned residual. */
 export async function separateDialogue(
   file: string,
   outputDirectory: string,
@@ -82,7 +79,6 @@ export async function separateDialogue(
   let linkedDialogue = false;
   let linkedBackground = false;
   try {
-    // Normalize the first audio stream against the source clock before inference.
     await runMediaTool(
       'ffmpeg',
       [

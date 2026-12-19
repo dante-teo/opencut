@@ -1,4 +1,3 @@
-// Optical finish over the Three.js geometry pass. All distances use frame height.
 export const finish = `
 float hash(vec2 p){
  vec3 q=fract(p.xyx*vec3(.1031,.103,.0973));

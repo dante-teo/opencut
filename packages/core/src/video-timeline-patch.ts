@@ -381,7 +381,6 @@ function patchReport(
     fixed,
   );
   const affectedKeys = new Set(affected.map(itemKey));
-  // Show adjacent boundaries and anything playing through either side of an edit.
   const neighbors = original.filter(
     (item) =>
       !affectedKeys.has(itemKey(item)) &&
@@ -391,7 +390,6 @@ function patchReport(
           item.endFrame >= Math.min(before.startFrame, after.startFrame),
       ),
   );
-  // Bus tails and automatic mastering can propagate far beyond the edited clip.
   const changesMix = steps.some(
     ({ operation }) =>
       operation === 'audio-effects' || operation === 'bus-effects',
@@ -457,7 +455,6 @@ export async function patchVideoTimeline(
     }
   >();
   function bindNewMedia(plan: RenderPlan) {
-    // Keep the first binding so later trims can tell whether the clip's source changed.
     for (const { clipId, assetId, path, required } of plan.audioClips)
       if (!media.has(clipId))
         media.set(clipId, {
@@ -478,7 +475,6 @@ export async function patchVideoTimeline(
         ...track.clips.map((c) => c.id!),
       ]);
   const graph = definition.timing;
-  // Fixed marker chains and duration-derived boundaries cannot absorb a splice.
   const pinned = new Set<string>();
   if (graph)
     projectTiming(graph, (name, point) => {
@@ -521,8 +517,6 @@ export async function patchVideoTimeline(
     try {
       projection = projectTiming(graph);
     } catch (error) {
-      // A negative dependent time has no projectable range. Keep its last
-      // placement and let strict final resolution report the offending ID.
       if (!(error instanceof VideoDefinitionError)) throw error;
       return;
     }
@@ -575,8 +569,6 @@ export async function patchVideoTimeline(
       cue.end = relocate(cue.end, delta, rate);
       moved.push(cue.id);
     }
-    // Splice an insertion into the edge crossing the cut, not every
-    // descendant. A trim already changes the upstream duration.
     if (graph && !except) {
       const carried = new Set<string>();
       const author = authoredFrameRate(graph.authorRate);
@@ -590,8 +582,6 @@ export async function patchVideoTimeline(
           carried.add(name);
           return;
         }
-        // Preserve marker links and implicit duration edges. Only splice
-        // explicit clip edges not already moved by their predecessor.
         if (
           marker ||
           point.boundary === 'marker' ||
@@ -799,7 +789,6 @@ export async function patchVideoTimeline(
       needsNewAsset ||
       (clip.assetId && insertedAssets.has(clip.assetId) && !media.has(id))
     ) {
-      // Probe just the requested sources, not the intermediate timeline.
       for (const assetId of [
         clip.assetId,
         operation.operation === 'replace-source' ? operation.asset : undefined,
@@ -985,8 +974,6 @@ export async function patchVideoTimeline(
     item.sourceOut = operation.sourceOut ?? item.sourceOut;
     const nextEnd = clipTimelineEnd(clip);
 
-    // Only a duration-driven boundary can be rewritten. Retain explicit
-    // boundaries for the compiler to diagnose against the proposed clip.
     const entry = graph?.entries.find((entry) => entry.id === id);
     const constraint = entry && !('marker' in entry) ? entry : undefined;
     if (
@@ -1045,8 +1032,6 @@ export async function patchVideoTimeline(
     }
     result = await compileRevision();
   } catch (error) {
-    // Keep the compiler authoritative, including its exact rational overlap
-    // checks. Only timing validation failures have a projectable proposal.
     if (!(
       error instanceof VideoDefinitionError &&
       error.cause instanceof ProjectFormatError &&

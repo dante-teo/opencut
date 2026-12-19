@@ -296,7 +296,6 @@ pub struct Snapshot {
     pub error: Option<Failure>,
 }
 
-/// One immutable publication shared by snapshot and event subscribers.
 pub struct PublishedSnapshot {
     snapshot: Snapshot,
     json: OnceLock<serde_json::Result<Bytes>>,

@@ -18,7 +18,6 @@ function stagger(value: number) {
   return value;
 }
 
-/** Reserve part of a fixed cue for stagger. Even the last item finishes on time. */
 export function cueProgress(
   time: number,
   { start, end, easing = 'ease-out' }: Cue,
@@ -36,7 +35,6 @@ function items<T>(count: number, make: (i: number) => T) {
   return Array.from({ length: count }, (_, i) => make(i));
 }
 
-/** Entry poses for already shaped text units. Sample again earlier for echoes. */
 export function typeWave(
   time: number,
   count: number,
@@ -72,7 +70,6 @@ type Order = 'forward' | 'center' | 'reverse';
 function staggerRank(i: number, count: number, order: Order = 'forward') {
   if (count === 1) return 0;
   if (order === 'center') {
-    // An even group has two leaders at the same distance from the center.
     const center = (count - 1) / 2;
     return Math.floor(Math.abs(i - center)) / Math.max(1, Math.floor(center));
   }
@@ -80,7 +77,6 @@ function staggerRank(i: number, count: number, order: Order = 'forward') {
   return order === 'reverse' ? 1 - rank : rank;
 }
 
-/** Match items by stable index. Bow each route along its own normal. */
 export function reflow(
   time: number,
   count: number,
@@ -115,7 +111,6 @@ export function reflow(
   });
 }
 
-/** Stratified radial emission. No simulation, history or mutable random stream. */
 export function burst(
   time: number,
   count: number,
@@ -153,7 +148,6 @@ export function burst(
   });
 }
 
-/** A single accent with independent attack and release times. */
 export function pulse(time: number, start: number, peak: number, end: number) {
   return (
     cueProgress(time, { start, end: peak }) -
@@ -161,7 +155,6 @@ export function pulse(time: number, start: number, peak: number, end: number) {
   );
 }
 
-/** Finite spring displacement. Overshoot belongs on geometry, never on measured data. */
 export function spring(
   time: number,
   start: number,

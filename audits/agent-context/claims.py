@@ -1,5 +1,3 @@
-"""Read baseline statements and their classifications by repository path."""
-
 import argparse
 import csv
 import gzip
@@ -9,7 +7,7 @@ from pathlib import Path
 import subprocess
 
 here = Path(__file__).resolve().parent
-parser = argparse.ArgumentParser(description=__doc__)
+parser = argparse.ArgumentParser(description='Read baseline statements and their classifications by repository path.')
 parser.add_argument("path", help="Path in files.tsv")
 parser.add_argument("--installed-root", type=Path, help="Pinned modern-web-guidance folder, if inspecting that installation")
 parser.add_argument("--class", dest="category", choices=list("RMJENX"))

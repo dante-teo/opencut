@@ -23,8 +23,6 @@ export function resolveFixtureDirectory(
   if (isAbsolute(fromGenerated) || fromGenerated.split(sep)[0] === '..')
     throw invalid();
 
-  // Walk from the physical checkout so even a symlink at the generated root,
-  // or a dangling symlink on the way to a new directory, is rejected.
   let current = repository;
   for (const component of relative(repository, directory).split(sep)) {
     current = join(current, component);

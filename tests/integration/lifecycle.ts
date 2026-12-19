@@ -2,8 +2,6 @@ import type { ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
 
-// Subscribe and inspect retained state in one turn, including events that arrived
-// while the test was busy asserting the previous revision.
 export class Changes {
   private events = new EventEmitter();
   notify = () => {
@@ -41,7 +39,6 @@ export class Changes {
   }
 }
 
-// Completion is close (including drained pipes), not kill() or exit.
 export function observeChild(child: ChildProcess) {
   const changes = new Changes();
   let stderr = '';
@@ -107,7 +104,6 @@ export function observeChild(child: ChildProcess) {
       if (failure) throw failure;
       return outcome;
     },
-    // Only for detached engine fixtures with a private POSIX process group.
     async withOwnerPipe(run: () => Promise<void>) {
       let primary: { error: unknown } | undefined;
       try {
@@ -117,8 +113,6 @@ export function observeChild(child: ChildProcess) {
       }
       try {
         child.stdio[3]!.destroy();
-        // Let the engine reap its codecs on EOF before forcing the group
-        // down. Even after engine exit, a codec can still hold stderr open.
         if (!result) await close(2000).catch(() => undefined);
         if (!result && child.pid) {
           try {
@@ -162,8 +156,6 @@ export function observeChild(child: ChildProcess) {
   };
 }
 
-// A worker's marker is persistent; checking it also covers a write before
-// registration. The interval only samples state, never triggers cancellation.
 export async function cancelAtMarker<T>(
   path: string,
   work: Promise<T>,
@@ -201,7 +193,6 @@ export async function cancelAtMarker<T>(
         10_000,
       );
     } finally {
-      // A broken abort must fail, not be rescued by opening the fixture gate.
       if (!finished) {
         await release();
         await changes.until(
@@ -215,8 +206,6 @@ export async function cancelAtMarker<T>(
   return work;
 }
 
-// Substitute for an encoder that cannot finish until interrupted. The owning
-// test removes its unique marker directory in finally, including on failure.
 export const holdEncoder = `exec node -e 'const fs = require("node:fs");
 const held = setInterval(() => {
   if (!fs.existsSync(process.argv[1])) clearInterval(held);

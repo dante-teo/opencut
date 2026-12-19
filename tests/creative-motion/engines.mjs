@@ -1,7 +1,5 @@
-/* global window, document */
 import process from 'node:process';
 import console from 'node:console';
-// Standalone browser experiment. Neither engine runs inside OpenCut here.
 import { chromium } from 'playwright-core';
 import { resolve, join } from 'node:path';
 import { mkdir, writeFile } from 'node:fs/promises';

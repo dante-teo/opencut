@@ -335,7 +335,6 @@ it(
       const quietPath = join(dir, 'quiet.mp4');
       const wet = await inspect(0.4, 1, loudPath);
       const tail = await inspect(0.1, 1, quietPath);
-      // Between 50 and 65 ms after the dry clip ends only the final echo remains.
       function tailEnergy(path: string) {
         const pcm = execFileSync('ffmpeg', [...quietInput(path), ...monoPcm16]);
         let energy = 0;

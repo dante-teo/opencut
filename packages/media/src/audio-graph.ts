@@ -80,7 +80,6 @@ export interface AudioRenderClip {
   fadeOut?: RenderAudioFade;
   gainKeys?: { time: Rational; value: number }[];
   effects?: AudioEffect[];
-  /** Audio tracks require an audio stream; video clips may provide silence. */
   required: boolean;
   padAudio?: true;
 }
@@ -110,7 +109,6 @@ export function hasAudibleSamples(
 
 const centeredMono = 'pan=stereo|c0=0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1';
 
-/** Check a bounded source excerpt for sustained loss when summing two channels. */
 export async function centeredChannelWarnings(
   options: Pick<
     VideoTimelineOptions,
@@ -231,8 +229,6 @@ function mixCurve(keys: MixGainPoint[], offset = 0) {
   return `aeval='val(0)*pow(10,(${expr})/20)|val(1)*pow(10,(${expr})/20)':c=stereo`;
 }
 
-// Bus and music sums follow the longest input. The final sum follows
-// the leading silence track, which fixes the output to the project length.
 function mixInputs(labels: string[], duration: 'longest' | 'first') {
   return `${labels.join('')}amix=inputs=${labels.length}:duration=${duration}:normalize=0,`;
 }
@@ -264,8 +260,6 @@ function hasPcmStage(clip: AudioRenderClip) {
 
 function runChainKey(clip: AudioRenderClip) {
   return activeAudioChainKey(
-    // Pitch stays in the run key even at zero strength. Tone is handled
-    // separately, and the other measured effects never identify a run.
     clip.effects?.filter(
       (effect) =>
         effect.type === 'pitch' ||
@@ -631,8 +625,6 @@ export async function buildAudioGraph(
         path,
       ]);
     const speed = first.retiming ? seconds(first.retiming.speed) : 1;
-    // Keep one tempo filter across contiguous pieces. Only the run tail needs
-    // padding to drain the tempo window, and each atempo pass stays within 0.5–2.
     const tempo =
       speed === 1
         ? ''
@@ -652,8 +644,6 @@ export async function buildAudioGraph(
       `apad,atrim=start_sample=${sourceStart}:end_sample=${sourceEnd},asettb=1/48000,asetpts=N,` +
       tempo +
       fitDuration;
-    // Sum aligned source samples before the shared tempo window. This keeps
-    // both stems on one clock even when the clip changes playback speed.
     const sourceGraph = (numbers: number[]) => {
       if (!branches) return `[${numbers[0]}:${audio.index}]` + sourceFilter;
       const labels = branches.map((_, i) => `[stem${index}x${i}]`);
@@ -690,8 +680,6 @@ export async function buildAudioGraph(
         count * 32 + 8388608 > (roomControl.maxMemoryBytes ?? 1073741824)
       )
         failMedia('BUDGET: Declip exceeds the PCM memory or duration limit.');
-      // Timeline validation has no private render directory. Check the
-      // layout, clock and extent above, but leave PCM work to execution.
       if (roomControl.planningOnly) return;
       const budget = roomControl.declipBudget;
       const { output, report } = await processClipping(
@@ -813,8 +801,6 @@ export async function buildAudioGraph(
         roomControl.appliedEnhancementIds?.add(effect.id);
     };
     let prepare = sourceGraph;
-    // Measure each stage against the preceding stages. A PCM pass replaces
-    // its input, either a single stem or the entire recombined clip.
     const applyEffects = async (effects: AudioEffect[], stemIndex?: number) => {
       const stem = stemIndex === undefined ? undefined : branches![stemIndex]!;
       let chain = stem ? sourceFilter : '';
@@ -903,13 +889,10 @@ export async function buildAudioGraph(
         ),
       )
     ) {
-      // Independent atempo passes choose different waveform splice points.
-      // Require a shared tempo pass whenever both stems are audible.
       if (speed !== 1 && branches.length > 1)
         failMedia(
           'UNSUPPORTED: Retimed recombination with individual stem effects cannot guarantee phase alignment. Apply effects to the recombined clip or use normal speed.',
         );
-      // Stem effects run on the timeline clock before the common envelope.
       const labels = branches.map((_, i) => `[processed${index}x${i}]`);
       const chains: string[] = [];
       for (const [i, branch] of branches.entries()) {
@@ -963,8 +946,6 @@ export async function buildAudioGraph(
       const piece = pieces[0]!;
       filters.push(inputFilter + envelope(piece.clip) + ',' + delay);
     } else {
-      // Route each sample to its piece once, apply that piece's envelope, then
-      // join on the sample clock before mixing with other tracks.
       const labels = pieces.map((_, i) => `[run${index}p${i}]`);
       const boundaries = pieces.slice(1).map((piece) => piece.start - start);
       filters.push(
@@ -1017,8 +998,6 @@ export async function buildAudioGraph(
     } else route(first, directLabel);
   }
   if (isolate) failMedia('Dialogue clip contains no renderable audio.');
-  // Only internal ordinals enter the graph. Preserve the full timeline so
-  // tails and compressor state are identical for range and full renders.
   let ordinal = 0;
   for (const { labels, target, effects } of buses.values()) {
     const id = ordinal++;
@@ -1041,8 +1020,6 @@ export async function buildAudioGraph(
         failMedia(
           'INVALID_REQUEST: An ambience return must start with an active delay or reverb.',
         );
-      // Both legacy ambience filters include unity dry. Cancel that copy before
-      // downstream return processing, retaining the complete delayed signal.
       filters.push(
         mixInputs(labels, 'longest') + `asplit=2[roomIn${id}][roomDry${id}]`,
         `[roomIn${id}]` +
@@ -1089,8 +1066,6 @@ export async function buildAudioGraph(
       bedFilters.length &&
       evidence.duckingCurve.some((point) => point.db < 0)
     ) {
-      // Use one bounded linear-gain stream, avoiding a filter expression whose
-      // size grows with the number of vocal transitions.
       const gain = applyVocalDucking(
         new Float32Array(totalSamples * 2).fill(1),
         evidence.duckingCurve,
@@ -1174,8 +1149,6 @@ export async function buildAudioGraph(
       peakMethod: '4x windowed-sinc estimate before delivery limiter',
     });
   }
-  // Stable linear gains, independent of the number of active sources. Match the
-  // existing composer limiter, including latency compensation for sync markers.
   filters.push(
     mixInputs(audioLabels, 'first') +
       trimFilter +
@@ -1216,7 +1189,6 @@ type ResolvedVocalRoute = {
   send?: { busId: string; gainDb: number } | undefined;
 };
 
-// Inspect the unprocessed clip or one verified stem, before gain, bus and master.
 export async function detectClipDamage(
   source: AudioRenderClip,
   frameRate: VideoTimelineOptions['frameRate'],

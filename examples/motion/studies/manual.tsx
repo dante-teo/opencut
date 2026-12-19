@@ -1,7 +1,6 @@
 import { useGraphicRandom } from '@opencut/graphics/react';
 import { Poster, Letter, Tile, useShot, indices } from './Art';
 
-// Matched-design control using only the pre-existing graphics API.
 function progress(time: number, start: number, end: number, delay = 0) {
   return Math.max(
     0,

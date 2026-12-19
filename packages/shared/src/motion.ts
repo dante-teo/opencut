@@ -56,7 +56,6 @@ function bezierProgress(
 ) {
   let lo = 0;
   let hi = 1;
-  // A bounded bisection also handles a flat derivative on the x curve.
   for (let iteration = 0; iteration < 30; iteration++) {
     const mid = (lo + hi) / 2;
     if (cubic(x1, x2, mid) < t) lo = mid;
@@ -94,7 +93,6 @@ function springProgress({ mass, stiffness, damping }: Spring, seconds: number) {
   );
 }
 
-/** Easing in normalized segment time. Spring motion starts at rest. */
 export function ease(t: number, easing: MotionEasing = 'linear'): number {
   if (t <= 0 || t >= 1) return unit(t);
   switch (easing) {
@@ -109,8 +107,6 @@ export function ease(t: number, easing: MotionEasing = 'linear'): number {
   }
   if (easing.type === 'cubic-bezier') return bezierProgress(easing, t);
   const end = springProgress(easing, easing.duration);
-  // Spread the finite-horizon correction over the segment so the last key
-  // is exact without clamping interior overshoot or jumping at the seam.
   return springProgress(easing, easing.duration * t) + (1 - end) * t;
 }
 
@@ -156,7 +152,6 @@ export function interpolate(
   return progress < 0 ? from : to;
 }
 
-/** Repeat or reflect time with an exact origin and a well-defined loop seam. */
 export function cycleTime(time: number, { mode, duration }: MotionCycle) {
   if (!(duration > 0)) throw new RangeError('Cycle duration must be positive.');
   const period = mode === 'loop' ? duration : duration * 2;
@@ -164,7 +159,6 @@ export function cycleTime(time: number, { mode, duration }: MotionCycle) {
   return phase <= duration ? phase : period - phase;
 }
 
-/** A sequence interval is start-inclusive and end-exclusive. */
 export function sequenceTime(time: number, start: number, duration: number) {
   const local = time - start;
   return local >= 0 && local < duration ? local : undefined;
@@ -174,7 +168,6 @@ export function staggerTime(time: number, index: number, interval: number) {
   return time - index * interval;
 }
 
-/** Evaluate a previously validated, strictly ordered, nonempty key list. */
 export function sampleMotion(channel: MotionChannel, time: number) {
   const { keys, delay = 0, speed = 1, cycle, before, after } = channel;
   let sample = (time - delay) * speed;
@@ -206,8 +199,6 @@ export function linearToSrgb(value: number) {
     : 1.055 * value ** (1 / 2.4) - 0.055;
 }
 
-// Hex inputs have only 256 possible channel values. Keep full precision
-// through premultiplication and round only when writing the result.
 const linearBytes = Float64Array.from({ length: 256 }, (_, i) =>
   srgbToLinear(i / 255),
 );
@@ -226,7 +217,6 @@ function hexChannel(value: number) {
   return hexBytes[Math.round(unit(value) * 255)] ?? 'NaN';
 }
 
-/** Blend #RRGGBB and #RRGGBBAA in premultiplied linear-light sRGB. */
 export function interpolateColor(from: string, to: string, progress: number) {
   const a = packedRgba(from);
   const b = packedRgba(to);
@@ -244,7 +234,6 @@ export function interpolateColor(from: string, to: string, progress: number) {
   return result + hexChannel(alpha);
 }
 
-/** Stateless variation keyed by a seed and a stable item ID. */
 export function seededVariation(seed: number, id: string) {
   let hash = (2166136261 ^ seed) >>> 0;
   for (let i = 0; i < id.length; i++)

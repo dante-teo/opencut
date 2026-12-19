@@ -1,5 +1,3 @@
-"""Local MediaPipe observations and conservative shot-local track association."""
-
 from contextlib import ExitStack
 import math
 from pathlib import Path
@@ -63,7 +61,6 @@ def mp_image(rgb):
 
 
 def face_mask_owner(face, people, shape):
-    """Recover a face association only when one visible silhouette owns it."""
     oval = polygon(shape, face[list(FACE_OVAL)]) != 0
     if np.count_nonzero(oval) < 24:
         return None
@@ -126,8 +123,6 @@ class Detector:
             box = mask_box(mask)
             if box is None or np.prod(box[2:] - box[:2]) < 450:
                 continue
-            # Restrict a pose's mask to its largest connected visible component.
-            # Secondary nearby pose masks remain separate and are protected at render time.
             count, components, stats, _ = cv2.connectedComponentsWithStats((mask > 75).astype(np.uint8))
             if count > 2:
                 major = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
@@ -163,8 +158,6 @@ class Detector:
         if not people and len(orphan_faces) == 1:
             full_labels = self.labels(rgb)
             face = orphan_faces[0]
-            # Face-only framing is safe when the semantic model supplies a single
-            # connected person and there is only one face detection.
             count, components = cv2.connectedComponents((full_labels != 0).astype(np.uint8))
             x, y = np.rint(face[1]).astype(int)
             component = int(components[y, x])
@@ -193,7 +186,6 @@ class Detector:
 
 
 def active_picture(rgb):
-    """Identify symmetrical black padding around a visible image."""
     height, width = rgb.shape[:2]
     bright = np.max(rgb, axis=2) > 9
 
@@ -219,14 +211,12 @@ def active_picture(rgb):
 
 
 def detect_active_picture(detector, source, rgb, bounds):
-    """Retry detection inside confirmed black padding."""
     if active_picture(rgb) != bounds:
         return None
     return detect_picture_region(detector, source, rgb.shape[:2], bounds)
 
 
 def detect_picture_region(detector, source, shape, bounds):
-    """Map regional detections onto the full analysis grid."""
     left, top, right, bottom = bounds
     height, width = shape
     source_h, source_w = source.shape[:2]
@@ -256,7 +246,6 @@ def detect_picture_region(detector, source, shape, bounds):
 
 
 def supplement_wide_people(detector, source, shape, people):
-    """Look for a missed person across a wide frame while keeping primary detections."""
     height, width = shape
     split = width // 2
     overlap_pixels = round(width * .055)
@@ -290,7 +279,6 @@ def center(person):
 
 
 def merged_person_masks(people):
-    """Overlapping pose masks may be duplicate observations of one person."""
     cores = [person["mask"] > 150 for person in people if "mask" in person]
     amounts = [int(np.count_nonzero(core)) for core in cores]
     return any(
@@ -376,7 +364,6 @@ class Tracker:
 
 
 def region_observations(person):
-    """Report availability independently for each anatomical region."""
     face, pose, parts = person["face"], person["body"], person["parts"]
     h, w = parts.shape
 
@@ -424,8 +411,6 @@ def region_observations(person):
 
 
 def analysis_size(width, height):
-    # MediaPipe's float pose masks need aligned dimensions for numpy_view.
-    # Keep the published grid and subsequent source mappings on that raster.
     scale = min(1, ANALYSIS_SIDE / max(width, height))
     return tuple(max(4, 4 * round(dimension * scale / 4)) for dimension in (width, height))
 

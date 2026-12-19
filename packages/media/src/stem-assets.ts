@@ -24,15 +24,12 @@ const hash = (value: unknown) =>
 const stemId = (source: string, model: string, role: string) =>
   `${role}-${hash([algorithm, source, model, role]).slice(0, 32)}`;
 
-/** Resolve possible provider IDs from the original alone, even while bypassed. */
 export function possibleStemIds(sourceSha256: string) {
   return Object.values(stemModels).flatMap((model) =>
     roles.map((role) => stemId(sourceSha256, model.sha256, role)),
   );
 }
 
-// Look for a common integer lag in the differentiated signal. A periodic or
-// weak correlation cannot establish delay and must not move the source clock.
 async function alignment(
   mix: Buffer,
   voice: Buffer,
@@ -297,9 +294,7 @@ export async function separateStems(job: StemJob) {
         const current = await lstat(file);
         if (current.dev === staged.dev && current.ino === staged.ino)
           await unlink(file);
-      } catch {
-        /* Leave missing or replaced entries alone. */
-      }
+      } catch {}
     }
     const directory =
       owned && (await lstat(destination).catch(() => undefined));

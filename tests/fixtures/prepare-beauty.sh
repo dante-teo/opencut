@@ -13,7 +13,6 @@ fixture() {
   printf '%s  %s\n' "$digest" "$file" | shasum -a 256 -c
 }
 
-# Attribution and source terms are in tests/fixtures/README.md.
 fixture squat.webm \
   https://upload.wikimedia.org/wikipedia/commons/5/5c/Squat_-_exercise_demonstration_video.webm \
   2440985661c3533a4ce78472b0f4577dbdf023aff3f8f9a225bbb5ff8071b1e9

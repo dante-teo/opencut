@@ -240,7 +240,6 @@ export type Project = z.infer<typeof snapshotSchema>;
 export type ProjectMetadata = Project['metadata'];
 
 export interface ProjectIssue {
-  /** JSON pointer into the input document, or an empty string for the root. */
   path: string;
   code: string;
   message: string;
@@ -418,8 +417,6 @@ function collectSemanticIssues(
       );
       return;
     }
-    // For a positive duration the larger cross product bounds its numerator.
-    // If both components already fit, reducing the fraction cannot overflow.
     if (
       !cue.words?.length &&
       (cue.start.denominator === cue.end.denominator ||
@@ -732,7 +729,6 @@ function collectSemanticIssues(
               'Fade gain endpoints must form a continuous envelope within the clip.',
             );
           } else if (release) {
-            // The release start is used as a clip-relative edit boundary.
             try {
               subtractTimes(duration, release.duration);
             } catch (error) {
@@ -811,12 +807,10 @@ function collectSemanticIssues(
   return issues;
 }
 
-/** Pure data validation. No media, filesystem or tool access occurs here. */
 export function validateProject(value: unknown): ProjectValidationResult {
   return validateSnapshot(value, false);
 }
 
-/** Validate authored layout before the compiler has probed the source files. */
 export function validateDeclaredProject(
   value: unknown,
 ): ProjectValidationResult {

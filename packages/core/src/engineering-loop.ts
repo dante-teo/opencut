@@ -159,7 +159,6 @@ export async function runEngineeringLoop<S, R>(
   external?: AbortSignal,
   started = performance.now(),
 ) {
-  // A caller may reuse or mutate its request while preflight is awaiting I/O.
   limits = { ...limits };
   const keys = [
     'maxIterations',
@@ -282,7 +281,6 @@ export async function runEngineeringLoop<S, R>(
     )
       throw new EngineeringBudgetError('memory');
     context.retain(estimate.historyBytes);
-    // Keep the in-memory history allocation out of every subsequent child budget.
     context.reserve(0, estimate.historyBytes);
     await check();
     const original = structuredClone(await driver.baseline(context));
@@ -415,14 +413,12 @@ export async function runEngineeringLoop<S, R>(
           context,
         ),
       );
-      // Preserve provenance if cancellation or input verification fails after rendering.
       active.evidence = { ...evidence, verified: false };
       await check();
       if (evidence.id !== proposal.candidateId || !evidence.revisionId)
         throw new Error('Candidate identity mismatch.');
       const expectedSources = [...original.sourceIds].sort();
       const actualSources = [...evidence.sourceIds].sort();
-      // Preserve the rejected render's provenance without admitting it to ranking.
       if (
         actualSources.length !== expectedSources.length ||
         actualSources.some((id, index) => id !== expectedSources[index])
@@ -446,9 +442,6 @@ export async function runEngineeringLoop<S, R>(
         break;
       }
       candidates.push(evidence);
-      // The comparison contract permits sixteen challengers plus the baseline.
-      // Only a winning challenger advances the loop, so the incumbent is always
-      // the preceding candidate. Keep older evidence and decisions in history.
       const submitted = candidates.slice(-16);
       let decision: EngineeringSelection;
       try {
@@ -565,21 +558,16 @@ export async function runEngineeringLoop<S, R>(
         throw new Error('Selection returned inconsistent evidence.');
       }
       if (decision.evaluationsById) {
-        // Preserve the evidence used for each earlier decision. Later comparisons
-        // may pair the baseline with a different challenger.
         if (!initialMeasurementsRequired && original.evaluation == null) {
           original.evaluation = structuredClone(
             decision.evaluationsById[original.id],
           );
         }
-        // Once ranking uses measured evidence, later rounds must supply it too.
         initialMeasurementsRequired = true;
         evidence.evaluation = structuredClone(
           decision.evaluationsById[evidence.id],
         );
       }
-      // Keep each measurement on its evidence record. Repeating all earlier
-      // evaluations in every decision would consume quadratic history space.
       delete decision.evaluationsById;
       active.selection = decision;
       active.comparisonId = decision.comparisonId;
@@ -611,7 +599,6 @@ export async function runEngineeringLoop<S, R>(
     }
     await check();
   } catch (error) {
-    // Synchronous measurement can cross the deadline before the timer runs.
     const cause = signal.aborted
       ? signal.reason
       : performance.now() >= deadline

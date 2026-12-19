@@ -188,7 +188,6 @@ test('T48 invalidation follows dependencies, skips unused work and repairs damag
     await build();
     assert.deepEqual(materialized(), ['soundtrack:2']);
     assert.equal((await entries(cacheDirectory)).length, 9);
-    // Timestamp-only changes leave the content-addressed recipe keys intact.
     const original = await stat(source);
     const earlier = new Date('2000-01-01T00:00:00Z');
     await utimes(source, original.atime, earlier);
@@ -201,7 +200,6 @@ test('T48 invalidation follows dependencies, skips unused work and repairs damag
     await build();
     assert.deepEqual(materialized(), []);
     assert.equal((await entries(cacheDirectory)).length, 9);
-    // Replace the media at the same path. All descendants must be rebuilt.
     await copyFile(join(fixtureDirectory, 'video-long.mp4'), source);
     await build();
     assert.equal(materialized().length, 7);

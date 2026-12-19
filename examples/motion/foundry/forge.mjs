@@ -1,4 +1,3 @@
-// Run from this folder in the pnpm checkout. Share the adapter's Three.js version.
 import { createRequire } from 'node:module';
 import { writeFileSync } from 'node:fs';
 import { pathToFileURL, URL } from 'node:url';
@@ -68,7 +67,6 @@ const ease = (t, a, b) => {
   const u = Math.min(1, Math.max(0, (t - a) / (b - a)));
   return u * u * (3 - 2 * u);
 };
-// Batch each rigid part by material, keeping repeated assemblies instanced in the GLB.
 let parts = new Map();
 function put(geo, m, x = 0, y = 0, z = 0, a = 0) {
   const shape = geo.index ? geo.toNonIndexed() : geo;
@@ -140,7 +138,6 @@ function bolt(x, y, z, r = 0.06) {
   disc(black, x, y, z, r * 1.5, 0.018, 8);
   disc(nickel, x, y, z + 0.018, r, 0.05, 6);
 }
-// Recessed stator and illuminated service channels.
 disc(black, 0, 0, -2, 22, 0.45, 64);
 for (const [r, z, w, m] of [
   [1.25, -0.15, 0.12, mint],
@@ -185,7 +182,6 @@ for (const x of [7.54, 9.62, 11.94]) {
   bolt(x, -0.93, 1.39);
 }
 repeat(scene, 16, finish(), 0, Math.PI / 16);
-// Twelve planetary pinions. The sun gear has 96 teeth and each pinion has 16.
 const gear = group(scene, 'sun');
 hoop(iron, 3.17, 0.52, 0.23);
 hoop(nickel, 3.27, 0.68, 0.067);
@@ -244,7 +240,6 @@ repeat(scene, 12, finish(), 4.025, Math.PI / 12).forEach((g, i) => {
   g.name = 'pinion' + i;
   spin(g, (t) => -6 * drive(t) + Math.PI / 16);
 });
-// Sliding armor sleds, paired piston rods, warning bars and service hatches.
 for (const s of [-1, 1]) {
   const y = s * 0.48;
   put(
@@ -302,7 +297,6 @@ box(black, 2.18, 0, 1.857, 0.37, 0.68, 0.025);
 for (let j = -1; j <= 1; j++)
   box(yellow, 2.18, 0.2 * j, 1.877, 0.37, 0.1, 0.021, 0.42);
 box(amber, 1.917, 0, 1.734, 0.045, 0.58, 0.19);
-// Service marks, latch pins and laminated edges.
 for (const s of [-1, 1]) {
   box(iron, 3.61, 0.318 * s, 1.84, 0.94, 0.019, 0.018);
   for (let i = 0; i < 14; i++)
@@ -336,7 +330,6 @@ for (let i = 0; i < 12; i++) {
     0,
   ]);
 }
-// Turbine blades around a telescoping luminous spindle.
 const rotor = group(scene, 'rotor');
 plate(iron, 1.78, 0, 0.59, 0.81, 0.186, 0.17, 0.031, 0.42);
 box(mint, 1.73, 0, 0.68, 0.57, 0.036, 0.032, 0.42);
@@ -375,7 +368,6 @@ const ignition = group(scene, 'arc');
 put(new T.SphereGeometry(0.442, 32, 20), white, 0, 0, 0);
 ignition.add(finish());
 move(ignition, (t) => [0, 0, 0.22 + 1.12 * ease(t, 6.54, 6.85)]);
-// Outer buttresses.
 plate(dark, 10.8, 0, 1.6, 5.4, 2.2, 1.65, 0.13);
 plate(iron, 10.6, 0, 2.41, 4.54, 1.88, 0.27);
 plate(ivory, 9.36, 0, 2.62, 1.78, 1.67, 0.28);
@@ -399,7 +391,6 @@ for (const s of [-1, 1]) {
   }
 }
 repeat(scene, 12, finish());
-// Keep independent joints, collapse static children into indexed multi-material meshes.
 const shared = new Map();
 function batch(parent) {
   const family = parent.name.replace(/[0-9]+$/, '');

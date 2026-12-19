@@ -37,7 +37,6 @@ function audioInputKey(
 ) {
   const { runs, loudnessClips } = audioReuseDependencies(plan);
   const clips = [...runs.flat(), ...loudnessClips];
-  // An approved master has no binding to the external neural model bytes.
   const enabled = new Set<string>();
   for (const clip of clips) {
     for (const effect of [
@@ -155,7 +154,6 @@ export async function inspectVideoAudioReuse(
   }
 }
 
-/** Check the audio before the delivery compilation can materialize picture recipes. */
 export async function preflightVideoAudioReuse(
   file: string,
   output: string,

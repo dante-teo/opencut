@@ -86,7 +86,6 @@ async function* artifacts(root: string, signal?: AbortSignal) {
   }
 }
 
-/** Discover authored references even when media are missing, without materializing builds. */
 export async function inspectVideoDependencies(
   file: string,
   options: Options = {},
@@ -146,7 +145,6 @@ export async function inspectVideoDependencies(
       if (module !== path)
         add(module, 'package-dependency', ownerPath(path), false);
   } else {
-    // Runtime hooks miss erased type imports and inactive literal branches.
     for (const module of imports) {
       if (!(await ifPresent(stat(module)))) continue;
       for (const { specifier } of await scanPackageImports(module, signal)) {
@@ -215,7 +213,6 @@ export async function inspectVideoDependencies(
       )
         continue;
       try {
-        // Use the graphics compiler's own local TSX, CSS and asset resolution.
         await compileGraphic(
           id,
           asset,
@@ -314,8 +311,6 @@ export async function inspectVideoDependencies(
         });
         if (entry) matches.push(entry);
       }
-      // A generic receipt does not name its format. An ambiguous payload is
-      // only classified if it was independently identified by build history.
       if (matches.length === 1) {
         for (const { name, role, identity, sha256 } of matches[0]!.artifacts) {
           const artifact = join(directory, name);
@@ -331,7 +326,6 @@ export async function inspectVideoDependencies(
     }
   }
 
-  // Merge symlink aliases while retaining all references and authored paths.
   const files = new Map<
     string,
     {
@@ -513,7 +507,6 @@ async function resolveLegacyInput(path: string, signal?: AbortSignal) {
       if (!pathMissing(error) || dirname(ancestor) === ancestor) return;
       continue;
     }
-    // Stop at a dangling or unreadable link. Its target could be a cache input.
     const physical = await realpath(ancestor).catch(() => undefined);
     if (physical)
       return {
@@ -704,7 +697,6 @@ async function planRecipeCleanup(
   const incompleteReceipts = receiptDiagnostics
     .filter(({ status }) => status === 'blocking')
     .map(({ path }) => path);
-  // A timeline can use cache media as an ordinary input, including via an alias.
   const unreadableBuildInputs: string[] = [];
   for (const [path, receipts] of recordedInputs) {
     signal?.throwIfAborted();
@@ -971,7 +963,6 @@ export async function applyVideoCleanup(
         if (error) skipped.push({ path, reason: error });
         else moved.push({ path, bytes });
       }
-      // Keep the original asset set even when the second inspection has no hits.
       const affected = new Set(
         plan.eligible.flatMap(
           ({ rebuild }) => rebuild?.chains.map(({ assetId }) => assetId) ?? [],

@@ -59,9 +59,6 @@ export function masterGain(
   );
 }
 
-// Offline linked lookahead uses future samples without delaying the timeline.
-// A reverse pass bounds attack slope, then a forward pass smooths release.
-// Independent oversampled metering decides whether intersample peaks need a retry.
 export function renderMasterPcm(
   input: Float32Array,
   rate: number,
@@ -129,10 +126,6 @@ export interface MasterTrial<T> {
   delivery: T;
 }
 
-/** Each trial is rendered from the same immutable full-length premaster.
- * The caller meters the float render and its independently decoded encode.
- * Pinned settings always get exactly one trial, including after a codec change.
- */
 export async function solveMaster<T>(
   input: Float32Array,
   rate: number,
@@ -245,14 +238,12 @@ export async function solveMaster<T>(
       report.pcm.clippedSamples ||
       report.decoded.clippedSamples
     ) {
-      // Reserve the measured overshoot plus a small margin for the next AAC encode.
       const correction = Math.max(excess, 0.05) + 0.15;
       ceiling = Math.max(-20, ceiling - correction);
       gainDb -= correction;
     } else if (loss > 0) {
       gainDb = Math.min(gainDb, ceiling - premaster.truePeakDbtp!);
     } else {
-      // Center the two loudness readings in the tolerance window.
       gainDb += (Math.min(...errors) + Math.max(...errors)) / 2;
     }
     gainDb = Math.max(

@@ -167,8 +167,6 @@ fn process_output<T>(
     let value = match consume(&mut output) {
         Ok(value) => value,
         Err(error) => {
-            // Reap before closing the pipe. Closing it first lets a blocked
-            // writer report EPIPE and obscure the reader's actual failure.
             owned_codec::stop();
             owned_codec::wait()?;
             return Err(error);
@@ -209,8 +207,6 @@ fn run() -> Result<()> {
 }
 
 fn execute(request: Request) -> Result<()> {
-    // Read exactly one bounded plan. The same pipe remains open so
-    // its EOF can cancel the running job.
     let picture_plan = if matches!(request.job, Job::RenderPicture) {
         Some(picture_render::read_plan(io::stdin().lock())?)
     } else {
@@ -260,7 +256,6 @@ fn execute(request: Request) -> Result<()> {
                 } else {
                     "packet=stream_index,size,data_hash:stream=index,codec_name"
                 };
-                // Keep stream tags and unrelated side data out of compact records.
                 let command = probe_records_command(
                     limit,
                     path,
@@ -431,8 +426,6 @@ fn execute(request: Request) -> Result<()> {
         }
         Job::CountVideo { path } => {
             let mut command = media_tool("ffprobe", limit);
-            // Frame-threaded decoding holds extra pictures in memory.
-            // Keep the decoder default for unbudgeted or smaller jobs.
             if limit.is_some_and(|bytes| bytes >= 1 << 30) {
                 let threads =
                     std::thread::available_parallelism().map_or(1, |cpus| cpus.get().min(4));

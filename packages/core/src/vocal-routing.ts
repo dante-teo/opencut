@@ -13,7 +13,6 @@ export type VocalRoute<Effect = unknown> = {
   send?: { busId: string; gainDb: number } | undefined;
 };
 
-/** Each path identifies one audible timeline occurrence, after stem replacement. */
 export type VocalPath = {
   clipId: string;
   trackId: string;
@@ -35,7 +34,6 @@ function bounded(value: number, low: number, high: number, path: string) {
   return value;
 }
 
-/** Resolve ownership against verified render inputs. No source or project mutation. */
 export function resolveVocalRoutes<Effect>(
   routes: readonly VocalRoute<Effect>[],
   paths: readonly VocalPath[],
@@ -62,8 +60,6 @@ export function resolveVocalRoutes<Effect>(
     }
     for (const id of visiting) checked.add(id);
   }
-  // A replacement owns the original occurrence even when its individual
-  // components are routed separately or left on their authored paths.
   const occurrences = new Map<string, Set<string | undefined>>();
   for (const path of paths) {
     const components =

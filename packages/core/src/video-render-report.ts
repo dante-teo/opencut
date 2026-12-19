@@ -170,7 +170,6 @@ export async function checkDeliveryReportDestination(
 
 type DeliveryResult = { path: string; outputFingerprint?: FileFingerprint };
 
-/** Commit the verified MP4 after its matching report is ready to publish. */
 export type PublishVideoDelivery = <Result extends DeliveryResult>(
   result: Result,
   publishVideo: () => Promise<void>,
@@ -227,8 +226,6 @@ export async function withVideoDeliveryReport<T extends DeliveryResult>(
       );
 
     try {
-      // On Unix, a fixed per-user location keeps the lease shared even
-      // when renders use different recipe caches or temporary directories.
       const uid = process.getuid?.();
       const locks = join(
         uid === undefined ? tmpdir() : '/tmp',

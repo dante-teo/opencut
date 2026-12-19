@@ -42,7 +42,6 @@ function evictionOrder(
     });
 }
 
-/** The private disk cache is optional. An invalid record becomes a cache miss. */
 export async function openAudioAnalysisRecord(
   directory: string | undefined,
   key: string,

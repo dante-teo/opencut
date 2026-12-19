@@ -87,8 +87,6 @@ function close(actual: Buffer, expected: Buffer, label: string): void {
   for (let i = 0; i < actual.length; i++)
     error += Math.abs(actual[i]! - expected[i]!);
   assert.ok(
-    // T26 composes in RGB before tagged BT.709 H.264. The additional chroma
-    // conversion allows <6/255 versus the directly decoded source reference.
     error / actual.length < 6,
     `${label}: mean pixel error ${error / actual.length}`,
   );
@@ -163,7 +161,6 @@ test('exports a 3:4 4K60 MP4 with the same audio packets as the project-size pre
   assert.equal(audio(delivery.path), audio(preview.path));
 });
 
-// Independently probe and decode every output.
 test('native T10 saved timeline rendering', async (t) => {
   requireTool('ffmpeg');
   requireTool('ffprobe');
@@ -230,8 +227,6 @@ test('native T10 saved timeline rendering', async (t) => {
             frame(decoded, n).every((v) => v <= 2),
             `Gap frame ${n}`,
           );
-        // At matching rates compare directly to independently decoded original source
-        // frame indices: in=7, exclusive out=47, split at output frame 18.
         const medium = pixels(join(generated, 'video-medium.mp4'), fit);
         for (const n of [5, 17, 18, 44])
           close(

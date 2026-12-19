@@ -66,7 +66,6 @@ export interface VideoRenderBuild extends VideoBuild {
   readonly render: Readonly<VideoRenderConfiguration>;
 }
 
-/** Protect the definition and every declared source, including unused assets. */
 export async function protectRenderInputs(
   video: CompiledVideo,
   output: string,
@@ -93,7 +92,6 @@ export async function protectRenderInputs(
   }
 }
 
-/** Render one compiled revision using the shared media engine. */
 export function renderCompiledVideo(
   video: CompiledVideo,
   output: string,
@@ -149,7 +147,6 @@ async function executeCompiledRender(
     candidate: musicComparison.selected,
     matchLoudness: musicComparison.matchLoudness,
   };
-  // Record the controls the shared renderer receives, including runtime callers.
   const { range, maxDimension }: RenderControls = settings;
   const { encoder, pictureVersion, audioComparison } = settings;
   const { outputSize, outputFrameRate } = settings;
@@ -397,7 +394,6 @@ async function executeCompiledRender(
   );
 }
 
-/** Compile and render in the calling process. Subprocesses are scoped to this call. */
 export async function renderVideo(
   file: string,
   output: string,

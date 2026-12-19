@@ -35,11 +35,9 @@ interface RenderSourceOptions extends GraphicAudioControls {
   graphicSampling?: GraphicSamplingStats;
   scratch?: string | undefined;
   pictureCacheDirectory?: string | undefined;
-  /** The caller owns private snapshots for every source in this plan. */
   pinnedPlan?: BoundPlan;
 }
 
-/** Keep decoded sources stable for the lifetime of a render or preview. */
 export async function withRenderSources<T>(
   video: CompiledVideo,
   signal: AbortSignal | undefined,
@@ -101,8 +99,6 @@ export async function withRenderSources<T>(
       if (!identity)
         throw new Error(`No compiled source identity for '${path}'.`);
       const extension = extname(path);
-      // Different suffixes can select different demuxers. Only share a private
-      // snapshot when both the compiled file identity and suffix match.
       const key = JSON.stringify([identity, extension]);
       const shared = byIdentity.get(key);
       const check = () => {
@@ -143,7 +139,6 @@ export async function withRenderSources<T>(
           verify(path, identity);
     }
 
-    // Keep the renderer's range pruning enabled when a source is already pinned.
     const sourceSnapshot = pinnedPlan
       ? async (path: string) => path
       : snapshotSource;
@@ -343,7 +338,6 @@ export function bindGraphicFrames(
     }
   };
   const frame: RenderGraphic = (...args) => {
-    // Picture ranges share one browser surface, which accepts one frame at a time.
     const next = pending.then(() => capture(...args));
     pending = next.then(
       () => undefined,

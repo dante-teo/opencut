@@ -31,7 +31,6 @@ static inline BOOL supports(NSString *effect) {
     return NO;
 }
 
-// Callers check hardware support before querying scales or creating configurations.
 API_AVAILABLE(macos(15.4))
 static inline NSArray<NSNumber *> *scales(NSString *effect, int width, int height) {
     if (@available(macOS 26.0, *)) {

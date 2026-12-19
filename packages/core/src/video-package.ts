@@ -45,9 +45,7 @@ import { checkGraphicAudio } from './graphic-audio.js';
 import { compileVideoGraphics } from './video-graphics.js';
 
 export interface VideoPackageOptions {
-  /** Common ancestor of the definition and all local files. Defaults to its directory. */
   root?: string;
-  /** Additional authoring resources, relative to root (for example, files read with fs). */
   resources?: readonly string[];
   params?: unknown;
   signal?: AbortSignal;
@@ -64,7 +62,6 @@ export async function verifyVideoPackage(
   return { directory: root, entry, manifest };
 }
 
-/** Package one resolved composition alongside its editable source tree. */
 export async function packageVideo(
   file: string,
   output: string,
@@ -109,7 +106,6 @@ export async function packageVideo(
     dependencies.set(relative, { bytes: info.size, identity });
     return `project/${relative}`;
   };
-  // Capture the file identity before the dynamic definition can read it.
   const sources = new Map<string, string | null>();
   const extra = resources.map((path) => {
     if (!path || isAbsolute(path) || path.includes(':'))
@@ -166,7 +162,6 @@ export async function packageVideo(
     pending.add(target);
   };
   for (const edge of imports) await collect(edge);
-  // Sets iterate over items added during traversal, so each module is scanned once.
   for (const path of pending) {
     for (const edge of await scanPackageImports(path, signal)) {
       if (!traced.has(JSON.stringify([edge.parent, edge.specifier])))
@@ -174,7 +169,6 @@ export async function packageVideo(
     }
   }
   const definition = parseVideoDefinition(value);
-  // Freeze the local choice so a package cannot silently switch models.
   for (const asset of Object.values(definition.assets ?? {})) {
     if (asset.kind === 'graphic') continue;
     for (const step of asset.recipe ?? [])

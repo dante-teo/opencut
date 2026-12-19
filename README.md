@@ -186,7 +186,8 @@ the `.video.ts` file and the browser updates on save.
 ## Build from source
 
 Install Node.js 24.12+ within the 24.x series, pnpm 11.20.0, and Rust and
-Cargo 1.85+. On macOS, install Xcode or Apple’s Command Line Tools for Xcode
+Cargo 1.85+. For `pnpm lint`, install Python 3.10 or newer and ensure
+`python3` is on your PATH. On macOS, install Xcode or Apple’s Command Line Tools for Xcode
 for native helpers. VideoToolbox AI workers require the macOS 26 SDK.
 Install FFmpeg and ffprobe for rendered previews and video export.
 

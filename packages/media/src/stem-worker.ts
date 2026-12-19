@@ -1,4 +1,3 @@
-// The supervisor owns all media I/O. The worker receives and returns only interleaved float PCM.
 export const stemModels = {
   'bandit-v2': {
     domain: 'speech',

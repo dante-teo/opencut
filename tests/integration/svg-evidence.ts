@@ -13,8 +13,6 @@ export function comparePose(
     largePixelFraction: 0.04,
   });
   assert.ok(result.passed, JSON.stringify(result.metrics));
-  // Sparse strokes can disappear in a global average. On moving channels
-  // require the decoded pose to be closer to the target than the prior seek.
   if (adjacent) {
     assert.equal(adjacent.length, reference.length);
     let correct = 0,
@@ -28,7 +26,6 @@ export function comparePose(
   }
   return result.metrics;
 }
-// White flash below the yellow rail, away from the actor and antialiased rim.
 export function contactFrame(frames: Map<number, Buffer>) {
   for (const [index, rgb] of frames) {
     let white = 0;
@@ -56,8 +53,6 @@ export function measureCue(
     );
   return { visual, audio };
 }
-// Half-design-pixel bars have a three-device-pixel period at 3x. A scaled
-// one-pixel-period bitmap has no alternating signal at this frequency.
 export function combContrast(rgb: Buffer, width: number, x: number, y: number) {
   const phases = [0, 1, 2].map((phase) => {
     let total = 0;
@@ -68,7 +63,6 @@ export function combContrast(rgb: Buffer, width: number, x: number, y: number) {
   return Math.max(...phases) - Math.min(...phases);
 }
 
-// The first half second contains only the 48 kHz music bed, before contact.
 export function assertBedTone(samples: Float32Array, hz: number) {
   const amplitude = (frequency: number) => {
     let sin = 0,

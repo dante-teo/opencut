@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Measure playable reviews, incremental picture work and full exports for independent revisions."""
 
 import argparse
 import base64
@@ -39,7 +38,6 @@ def write_json(path, value):
 
 
 def graphic_portrait():
-    # A textured 512px illustration exercises image transfer and readiness.
     side = 512
     noise = random.Random(58)
     pixels = bytearray()
@@ -124,7 +122,6 @@ export default function Graphic({ card }) {
     }
     baseline = directory / "baseline.video.ts"
     baseline.write_text("export default " + json.dumps(definition) + ";\n", encoding="utf-8")
-    # Independent revisions of the same seed, never cumulative edits.
     revisions = {}
     for name in ("insertDialogue", "shortenProp", "replaceOutro"):
         revised = deepcopy(definition)
@@ -231,7 +228,6 @@ def benchmark(directory, args, project):
             continue
         review_marks = marks if name == "musicOnly" else None
         if name in revisions:
-            # Duration changes may not have automatic same-grid review ranges.
             start, end = {"insertDialogue": (1.5, 3), "shortenProp": (1.5, 3.25),
                           "replaceOutro": (4, 6)}[name]
             review_marks = directory / f"{name}-marks.json"
@@ -350,7 +346,6 @@ export default function Transition() {
                                  16 * 1024**3, 12 * 1024**3)
             if row["exitCode"]:
                 raise RuntimeError((folder / (label + ".stderr")).read_text()[-6000:])
-            # Scope scratch also includes stage directories adjacent to outputs.
             events = [json.loads(line) for line in (folder / (label + ".stderr")).read_text().splitlines()
                       if line.startswith("{")]
             row["stageWork"] = [
@@ -386,7 +381,6 @@ export default function Transition() {
                     "--encoder", args.encoder, "--quality", args.quality,
                 ])
                 row[state]["sampleFrameHashes"] = samples(out)
-                # Warm the browser raster cache while still composing and encoding the whole clip.
                 shutil.rmtree(cache / "picture-v1", ignore_errors=True)
             pngs = sorted(cache.glob("graphics-v1/*/media.png"))
             row["transparentPngHashes"] = [
@@ -409,7 +403,7 @@ export default function Transition() {
 
 def main():
     global CLI
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description='Measure playable reviews, incremental picture work and full exports for independent revisions.')
     parser.add_argument("--cli", type=Path, default=CLI[1])
     parser.add_argument("--source-revision", help="Git commit of a CLI built from a source archive.")
     parser.add_argument("--runs", type=int, default=3)

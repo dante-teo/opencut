@@ -236,7 +236,6 @@ function selectRanges(before: Inspected, after: Inspected, marks?: Mark[]) {
         endFrame + pad,
       );
       const first = Math.max(0, startFrame - pad);
-      // Leave one frame of margin when converting to a different export grid.
       const step = Math.floor((29 * rate.numerator) / rate.denominator);
       const selections: ReviewSelection[] = [];
       if (last <= first || !step) return selections;
@@ -382,7 +381,6 @@ for (const candidate of data.candidates) {
 </script></html>`;
 }
 
-/** Produce bounded, in-motion comparisons and publish the complete package together. */
 export async function reviewVideoRevisions(
   baseline: ReviewVersion,
   candidates: ReviewVersion[],
@@ -567,7 +565,6 @@ export async function reviewVideoRevisions(
   });
 }
 
-/** Use exact seconds so non-integer frame boundaries round-trip through --marks. */
 export function semanticReviewMarks(
   report: ReturnType<
     typeof import('./semantic-revision.js').compareSemanticRevisions

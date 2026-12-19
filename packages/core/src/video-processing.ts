@@ -67,7 +67,6 @@ export interface RecipeCachePlan {
 }
 
 export interface RecipePlanStep {
-  /** Captured during planning from the same inputs used to derive the cache key. */
   rebuildEvidence?: import('./video-closeout.js').RebuildEvidence;
   assetId: string;
   step: number;
@@ -257,7 +256,6 @@ async function processRecipe(
   delivery = false,
 ) {
   const { assetId, steps } = inspection;
-  // Collect every active declaration before a cache miss can end traversal.
   if (plan?.rebuildStages) {
     for (const [step, { parameters, format }] of steps.entries()) {
       if (parameters.type === 'beauty' && !isActiveBeautyStep(parameters))
@@ -280,8 +278,6 @@ async function processRecipe(
     }
   }
   let current = input;
-  // A partial final packet affects ffprobe's average, but not the cadence of
-  // an interpolation result or subsequent steps that preserve its frame rate.
   let declaredCadence: number | null = null;
   let dependency = await sourceDigest(input);
   for (const [index, { parameters }] of steps.entries()) {
@@ -290,8 +286,6 @@ async function processRecipe(
     try {
       signal.throwIfAborted();
       assertCurrent(current);
-      // Old derived-media manifests predate the color and timing fields
-      // needed by VideoToolbox. Refresh those inputs before planning the step.
       const enhancement = isEnhancementStep(parameters) ? parameters : null;
       const swift = enhancement?.backend === 'swiftvr';
       const protectDetail = delivery && parameters.type === 'superResolution';
@@ -432,8 +426,6 @@ async function processRecipe(
                 },
               },
               toolVersions,
-              // A worker fingerprint alone cannot establish availability of
-              // VideoToolbox capabilities or the bound beauty analysis.
               externalDependencies: analysis
                 ? ['beauty-analysis', 'beauty-worker']
                 : enhancement

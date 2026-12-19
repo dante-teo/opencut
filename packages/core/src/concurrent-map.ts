@@ -1,4 +1,3 @@
-/** Preserve input order and drain admitted work before reporting the earliest failed input. */
 export async function concurrentMap<T, R>(
   items: readonly T[],
   limit: number,

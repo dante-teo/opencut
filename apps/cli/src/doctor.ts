@@ -26,7 +26,6 @@ const installHint =
   'Install FFmpeg and ffprobe on PATH. Use an FFmpeg build with libx264 and AAC for default MP4 exports.';
 
 async function inspectExecutable(tool: 'ffmpeg' | 'ffprobe') {
-  // An empty or relative PATH component is relative to the caller's directory.
   for (const directory of (process.env.PATH ?? '/usr/bin:/bin').split(
     delimiter,
   )) {

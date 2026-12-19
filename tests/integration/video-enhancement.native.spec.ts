@@ -808,7 +808,6 @@ test('implicit super-resolution backends survive packaging and match explicit ca
     const pinned = (await inspectVideoRecipes(entry)).recipes[0]!.steps[0]!
       .parameters;
     assert.deepEqual(pinned, implicit);
-    // Cache fingerprints use the JSON representation, including key order.
     assert.equal(JSON.stringify(implicit), JSON.stringify(pinned));
   }
 });

@@ -18,8 +18,6 @@ type GraphicWork = {
 type Reporter = (event: RenderProgress) => void;
 export const estimates = new WeakMap<Reporter, ExportEstimate>();
 
-// Cost units are relative priors, never seconds. Calibrate against elapsed
-// wall time across all workers. Capture is serialized, composition can fan out.
 export class ExportEstimate {
   private jobs = new Map<number, Job>();
   private graphics = new Map<string, GraphicWork>();
@@ -53,7 +51,7 @@ export class ExportEstimate {
         done: 0,
         cost: length * (segment.action === 'copy' ? 0.05 : 1),
       });
-      this.encoding += length * 0.05; // final join and mux
+      this.encoding += length * 0.05;
     }
   }
   startSegment(start: number) {
@@ -114,8 +112,6 @@ export class ExportEstimate {
         range.startFrame <= range.endFrame &&
         (i === 0 || ranges[i - 1]!.endFrame <= range.startFrame),
     );
-    // Visit intersecting ranges in authored clip order so floating-point
-    // additions remain identical to the exhaustive calculation.
     for (const clip of clips) {
       const start = clip.timelineStartFrame;
       const end = start + clip.frameCount;
@@ -144,8 +140,6 @@ export class ExportEstimate {
         active: false,
       });
     }
-    // Transition layers can repeat a clip ID. Match the first authored clip
-    // just as capture's previous linear lookup did.
     const frameCounts = new Map<string, number>();
     for (const c of clips) {
       if (!frameCounts.has(c.clipId)) frameCounts.set(c.clipId, c.frameCount);
@@ -167,8 +161,6 @@ export class ExportEstimate {
         frameCount: frameCounts.get(c.clipId)!,
       });
     }
-    // Reused ranges only credit graphics. Keep every occurrence of a matching
-    // ID, including transition layers, in authored order.
     this.clips = this.graphics.size
       ? clips.filter((clip) => this.graphics.has(clip.clipId))
       : [];
@@ -215,7 +207,6 @@ export class ExportEstimate {
     this.graphicSnapshot = undefined;
     this.pictureSnapshot = undefined;
     if (g.browser && !cached && !this.browserObserved) {
-      // Start sampling the shared renderer separately from the cheap opening.
       this.browserObserved = true;
       this.mode = '';
     }
@@ -224,8 +215,6 @@ export class ExportEstimate {
       g.done + (g.units * frames) / (g.browser ? g.frameCount : 1),
     );
   }
-  // Reuse the summary until picture work changes. Encoding, verification,
-  // heartbeats and intermediate writes can all report the same picture state.
   private pictureProgress() {
     return (this.pictureSnapshot ??= this.summarizePicture());
   }
@@ -290,7 +279,6 @@ export class ExportEstimate {
   observe(e: RenderProgress, time: number, idle: number) {
     const stage = e.stage;
     const ready = stage === 'ready';
-    // A child render's percentage describes only its temporary segment.
     const segment = this.revisionSegment;
     if (segment && e.overall?.percent != null) {
       const done = Math.max(
@@ -362,7 +350,6 @@ export class ExportEstimate {
         : stage?.startsWith('audio')
           ? 'audio'
           : 'picture';
-    // Reset on phase changes or cache jumps. A hit is not a throughput sample.
     if (this.mode !== mode || reused !== this.reused || !known) {
       this.mode = mode;
       this.reused = reused;

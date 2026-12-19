@@ -5,7 +5,6 @@ import { findMediaEntry, mediaCacheMissReason } from './video-media-cache.js';
 type Range = TimelinePlan['ranges'][number];
 type Decision = { status: 'reuse' | 'rebuild'; reason: string };
 
-/** A repeated miss will be produced by its first occurrence in this render. */
 export function decideRange(
   { key, pending }: Range,
   reuseSaved: boolean,

@@ -1,5 +1,3 @@
-"""Synthetic beauty checks. Run through video-beauty.native.spec.ts."""
-
 from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
@@ -246,8 +244,6 @@ class BeautyEffects(unittest.TestCase):
         self.assertEqual(result["faceSlim"], (0, "region-not-visible"))
         self.assertLess(field.dy[20, 90], 0)
         self.assertEqual(field.dy[65, 90], 0)
-        # A connected foreground crossing the crown must not become part of
-        # the whole-head warp.
         cv2.line(person, (90, 36), (90, 0), 255, 5)
         self.assertIsNone(pose_head_contour(person, pose))
 
@@ -392,7 +388,6 @@ class BeautyEffects(unittest.TestCase):
         source_lengths = np.linalg.norm(np.diff(joints, axis=0), axis=1)
         changed_lengths = np.linalg.norm(np.diff(result, axis=0), axis=1)
         self.assertTrue(np.all(changed_lengths > source_lengths))
-        # The projected centerline may miss a narrow arm edge by a pixel.
         _, elbow, wrist = joints
         for fraction in (.20, .35):
             x, y = np.rint(elbow + fraction * (wrist - elbow)).astype(int)
@@ -843,7 +838,6 @@ class BeautyEffects(unittest.TestCase):
         self.assertIsNone(ground_anchor(matte, pose, 25, 27, [29, 31]))
 
     def test_visible_result_requires_sustained_substantial_effect(self):
-        # These measurements describe a 640-pixel-wide review image.
         def result(weaker=(), missing=(), width=640, missing_other=False):
             response = VisibleResult(width)
             effect = {"id": "look"}
@@ -1190,7 +1184,6 @@ class BeautyEffects(unittest.TestCase):
         np.testing.assert_array_equal(result[20, 43], image[20, 43])
         np.testing.assert_array_equal(result[22, 43], image[22, 43])
         np.testing.assert_array_equal(result[~moved], image[~moved])
-        # The root enters a formerly opaque pixel as the crown contracts.
         image[22, 50] = [72, 48, 35]
         original_alpha[22, 50] = .65
         warped_alpha = cv2.remap(original_alpha, x, y, cv2.INTER_LINEAR)

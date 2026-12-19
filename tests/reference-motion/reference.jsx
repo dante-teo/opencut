@@ -581,7 +581,6 @@ function RelayVector() {
   const [handle] = useState(() => delayRender('Load Relay vector animation'));
   function draw() {
     const i = cursor.current;
-    // Trim and speed are in composition frames. The vector clock is 24 fps.
     const source = i < 150 ? i + 24 : 72 + (i - 150) * 1.5;
     animation.current.goToAndStop((source * 24) / 30, true);
   }

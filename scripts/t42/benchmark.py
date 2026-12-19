@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""T42 isolated benchmark. Generates its own inputs; never takes user media."""
 import argparse
 import hashlib
 import json
@@ -53,7 +52,6 @@ def fixture(path, w, h, fps, seconds, *, cut=True):
     source = f"testsrc2=s={w}x{h}:r={fps}:d={seconds}"
     graph = f"[0:v][1:v]{motion}"
     if cut and seconds > 1:
-        # An abrupt orientation and palette change in the second shot.
         graph = (f"[0:v]split[p][q];[p]trim=end={seconds / 2},setpts=PTS-STARTPTS[a];"
                  f"[q]trim=start={seconds / 2},setpts=PTS-STARTPTS,hflip,hue=h=100[b];"
                  f"[a][b]concat=n=2:v=1:a=0[v];[v][1:v]{motion}")
@@ -65,7 +63,6 @@ def compare(reference, result, *, held_out=None):
     select = ""
     if held_out is not None:
         cut_frame, output_frames = held_out
-        # Omit the midpoint at the known cut and the final held frame.
         select = (f"select='mod(n,2)*not(eq(n,{cut_frame * 2 - 1}))"
                   f"*lt(n,{output_frames - 1})',setpts=N/TB,")
     graph = f"[0:v]{select}format=yuv420p,split[a][b];[1:v]{select}format=yuv420p,split[c][d];[a][c]psnr[p];[b][d]ssim[s]"
@@ -280,8 +277,6 @@ def enhancement_cases(out, work, save, resources):
             verify_sample(row, sample, reference, fps * seconds)
             save(row)
 
-            # Measure the offline scaler at its native 4x. The follow-up converts
-            # this output to UHD and evaluates quality against the same reference.
             cut = fps * seconds // 2 if seconds > 1 else 0
             save(video_toolbox(work, "video-super-resolution", source, geometry, scale=4, cut=cut))
             if resources is not None and scale == 3:
@@ -356,7 +351,7 @@ def native_follow_up(out, work, save):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description='T42 isolated benchmark. Generates its own inputs; never takes user media.')
     parser.add_argument("label", help="New name below tests/fixtures/generated")
     parser.add_argument("--sdk", default=os.environ.get("SDKROOT"), help="macOS 26+ SDK path")
     parser.add_argument("--upscayl-resources", type=Path,
@@ -380,7 +375,6 @@ def main():
 
 
 def target_hardware_status(system):
-    # Apple's model identifiers for the 13-inch and 15-inch M4 MacBook Air.
     if system["model"] in ("Mac16,12", "Mac16,13") and system["memory"]["installedBytes"] == 16 * 2**30:
         return "current-run"
     return "untested"

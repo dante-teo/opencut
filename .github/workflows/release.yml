@@ -38,10 +38,10 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_${{ inputs.runner == 'macos-15' && '26.3' || '26.6' }}.app/Contents/Developer
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version-file: .node-version
       - name: Check release ref
@@ -63,13 +63,12 @@ jobs:
           brew install ffmpeg
           rustup toolchain install stable --profile minimal --component clippy --component rustfmt
           rustup override set stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           cache-bin: false
           key: mac-${{ inputs.runner || 'macos-26' }}
       - name: Build the CLI and Apple Silicon workers
         run: |
-          # Packaging reads offline Cargo metadata for the entire workspace.
           cargo fetch --locked --target aarch64-apple-darwin
           pnpm build
           test -x packages/media/dist/video-interpolate
@@ -96,7 +95,6 @@ jobs:
           pnpm test:fixtures
           pnpm exec vitest run
           pnpm exec vitest run --mode e2e
-          # Conformance runs its specs separately with isolated fixtures and measurements.
           node --import tsx scripts/test-media-remainder.ts
           node --import tsx scripts/conformance.ts
       - name: Package once
@@ -114,7 +112,7 @@ jobs:
           bash scripts/release/test-brew.sh dist/release/opencut-cli-*.tgz dist/release/opencut.rb
           cd dist/release
           shasum -a 256 -c SHA256SUMS
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: github.event_name == 'workflow_dispatch'
         with:
           name: distribution
@@ -126,7 +124,6 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.publish
     needs: prepare
     runs-on: ubuntu-latest
-    # Allow 20 minutes for Linux validation plus 10 minutes of queue time.
     timeout-minutes: 30
     env:
       GH_REPO: ${{ github.repository }}
@@ -159,7 +156,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: distribution
           path: distribution

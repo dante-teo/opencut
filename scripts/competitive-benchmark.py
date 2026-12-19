@@ -1,4 +1,3 @@
-"""Paired synthetic six-cut delivery benchmark. See docs/COMPETITIVE.md."""
 import argparse
 import hashlib
 import json
@@ -30,8 +29,6 @@ def output(*args):
 
 def inputs(root, width, height):
     size = dict(width=width, height=height)
-    # Each shot lights a different sixth of the top band. Even two otherwise
-    # identical shots differ across enough pixels to exceed the MAE limit.
     markers = ["drawbox=w=iw:h=ih/4:color=black:t=fill"]
     for i in range(6):
         markers.append(f"drawbox=x=iw*{i}/6:w=iw/6:h=ih/4:color=white:t=fill:"
@@ -62,7 +59,7 @@ def disk_bytes(work):
                 try:
                     size += (Path(folder)/name).stat().st_size
                 except FileNotFoundError:
-                    pass  # published or deleted between listing and stat
+                    pass
     return size
 
 

@@ -14,5 +14,4 @@ function rejectRetries(suite: Readonly<RunnerTestSuite>) {
   }
 }
 
-// eslint-disable-next-line no-empty-pattern -- Vitest parses fixture parameters and requires destructuring.
 beforeAll(({}, suite) => rejectRetries(suite));

@@ -40,7 +40,6 @@ export function graphicFrameSamples(
       center + BigInt((2 * i + 1 - blur.samples) * blur.shutterAngle);
     if (tick < 0n) continue;
     const subframe = rationalTime(tick * projectScale, denominator);
-    // Shorten the exposure at a cut so it never reads across the placement.
     if (compareTimes(subframe, origin) < 0 || compareTimes(subframe, end) >= 0)
       continue;
     samples.push(clipSourceTime(mapping, subframe));
@@ -48,7 +47,6 @@ export function graphicFrameSamples(
   return samples.length ? samples : [clipSourceTime(mapping, time)];
 }
 
-/** Reuse only when the entire shutter exposure lies inside one declared hold. */
 export function declaredGraphicHold(
   graphic: GraphicLayer,
   samples: readonly (number | RationalTime)[],
@@ -56,7 +54,6 @@ export function declaredGraphicHold(
 ) {
   if (!graphic.staticRanges || graphic.audioAnalysis || graphic.mediaFrames)
     return;
-  // Hold boundaries are integer source frames. Convert each exposure sample once.
   let first = Infinity;
   let last = -Infinity;
   for (const sample of samples) {

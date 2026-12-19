@@ -2,10 +2,8 @@ import { useLayoutEffect, type RefObject } from 'react';
 import { createScope, createTimeline, engine, type Timeline } from 'animejs';
 import { useGraphicContext } from './react.js';
 
-// OpenCut samples the JavaScript engine. Browser paint never advances its clock.
 engine.useDefaultMainLoop = false;
 
-/** Build one paused timeline after the component commits and resources load. */
 export function useGraphicTimeline<T extends HTMLElement | SVGSVGElement>(
   root: RefObject<T | null>,
   build: (timeline: Timeline, element: T) => (() => void) | void,
@@ -23,7 +21,6 @@ export function useGraphicTimeline<T extends HTMLElement | SVGSVGElement>(
     animation.prepare.push(() => {
       if (unmounted) return;
       scope = createScope({ root: element, defaults: { autoplay: false } });
-      // Let Anime.js leave its scope before propagating author errors.
       const failure = scope.execute(() => {
         try {
           const timeline = createTimeline({ autoplay: false });

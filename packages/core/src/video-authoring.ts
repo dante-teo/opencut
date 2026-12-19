@@ -18,7 +18,6 @@ export interface VideoParameters {
 }
 const parametersSchema = z.record(z.string(), z.json());
 
-/** Zod builders for the strict parameter shape of a TypeScript definition. */
 export const videoParams = z;
 
 export function defineVideo(definition: VideoDefinition): VideoDefinition;
@@ -50,7 +49,6 @@ export function validateVideoParameters(value: unknown) {
   try {
     const result = parametersSchema.safeParse(value);
     if (!result.success) throw invalidParameters(result.error);
-    // The author schema must see every input key, including keys ignored by JSON validation.
     return value as VideoParameters;
   } catch (error) {
     if (error instanceof VideoDefinitionError) throw error;

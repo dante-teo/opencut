@@ -206,7 +206,6 @@ export {
 } from './video-authoring-result.js';
 export type { VideoParameters } from './video-authoring.js';
 
-/** Qualify a local ID with its placement scopes for clips, transitions, or cues. */
 export function videoId(scope: string, ...parts: string[]) {
   return [scope, ...parts]
     .map((part) => {
@@ -262,7 +261,6 @@ export function parseVideoDefinition(value: unknown) {
   return definition;
 }
 
-/** Each span becomes an independently keyed layer with the original source clock. */
 function expandGraphicPropSpans(
   definition: z.output<typeof videoDefinitionSchema>,
 ) {

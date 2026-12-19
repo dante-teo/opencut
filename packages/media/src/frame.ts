@@ -33,9 +33,6 @@ export async function extractFrame(
   const media = await probeMedia(file, signal);
   const { video } = media;
   if (!video) failMedia('Media has no video stream to extract.');
-  // -ss is relative to the input start; a stream's duration is only its length.
-  // Use its end in that same time base, or fall back to the reported media duration
-  // when stream timing is incomplete. Unknown bounds are checked by decoding.
   const endSeconds =
     video.durationSeconds !== null &&
     video.startTimeSeconds !== null &&
@@ -55,7 +52,6 @@ export async function extractFrame(
       'error',
       '-nostdin',
       '-ss',
-      // FFmpeg rejects exponential notation; its time base is microseconds.
       timestampSeconds.toFixed(6),
       '-i',
       media.path,
@@ -85,7 +81,6 @@ export async function extractFrame(
     const staged = join(directory, 'frame.png');
     await writeFile(staged, png, { flag: 'wx', signal });
     signal?.throwIfAborted();
-    // Publish the completed file exclusively, including when the path is a symlink.
     await link(staged, path);
   } catch (error) {
     signal?.throwIfAborted();
@@ -108,7 +103,6 @@ export async function extractFrame(
   };
 }
 
-/** Read integer presentation timestamps around a seek point on the input clock. */
 export async function readVideoPresentationTicks(
   path: string,
   streamIndex: number,
@@ -191,7 +185,6 @@ function nextEmbeddedSample(previous: ExactSourceTime, time: ExactSourceTime) {
   return delta > 0n && delta * 4n <= previous.denominator * time.denominator;
 }
 
-/** Reuse immutable browser resources within one render of pinned media. */
 export function createEmbeddedMediaSampler() {
   const completed = new LRUCache<string, string>({
     max: 128,
@@ -296,8 +289,6 @@ export function createEmbeddedMediaSampler() {
       completed.set(key, value);
       return value;
     })();
-    // Separate cancellation domains may use completed samples, but each
-    // active decode stays owned by the request that can cancel it.
     if (!inflight) pending.set(key, { signal, resource });
     try {
       return await resource;
@@ -307,7 +298,6 @@ export function createEmbeddedMediaSampler() {
   };
 }
 
-/** Decode the frame covering a media timestamp using the same selection as project freeze. */
 export async function decodeStillFrame(
   source: MediaMetadata,
   timestamp: number | ExactSourceTime,
@@ -330,16 +320,12 @@ export async function decodeStillFrame(
     seconds >= (source.durationSeconds ?? Infinity)
   )
     failMedia('Frame is outside source bounds.');
-  // Probe from the preceding seek point through the target, retaining VFR PTS.
-  // Interval end is absolute: a relative duration would start at the seek point.
   const origin = source.startTimeSeconds ?? 0;
   const originMicros = Math.round(origin * 1_000_000);
   const target = origin + seconds;
   const timeBase = videoTimeBase(video);
   if (!timeBase) failMedia('Video time base is unavailable for cached frames.');
   const { numerator, denominator } = timeBase;
-  // ffprobe reports the container start in AV_TIME_BASE (microseconds).
-  // Compare exact project times to integer PTS without rounding either side.
   let seekFrom = Math.floor(target * 1_000_000);
   let limit: { left: bigint; right: bigint } | undefined;
   if (exact) {
@@ -349,7 +335,6 @@ export async function decodeStillFrame(
       left: BigInt(numerator) * exact.denominator * 1_000_000n,
       right: targetMicros * BigInt(denominator),
     };
-    // Integer division truncates toward zero. Seek no later than the target.
     const floor =
       targetMicros < 0n
         ? targetMicros - (exact.denominator - 1n)
@@ -376,8 +361,6 @@ export async function decodeStillFrame(
     return covering;
   };
   let presentationTicks = await coveringTick(seekFrom / 1_000_000);
-  // Some demuxers land after a requested timestamp inside a VFR gap.
-  // Only widen the seek when the initial probe did not see a predecessor.
   for (let preroll = 1_000_000; presentationTicks === undefined; preroll *= 2) {
     const from = seekFrom - preroll;
     if (from <= originMicros || !Number.isSafeInteger(from)) {
@@ -389,7 +372,6 @@ export async function decodeStillFrame(
   if (presentationTicks === undefined)
     failMedia('No frame covers the requested source time.');
   const presentation = (presentationTicks * numerator) / denominator;
-  // Seek just before the chosen PTS so microsecond rounding cannot skip it.
   const seek = Math.max(0, presentation - origin - 0.000001);
   const matrix = pictureInputMatrix(video);
   const fullWidth = `min(${maxDimension ?? 3840},iw*sar)`;

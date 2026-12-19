@@ -12,8 +12,6 @@ const graph = [
   ),
 ].join(';');
 
-// Keep channels separate through the filters. Summing to mono before measuring
-// would erase opposite-polarity material. Only aggregate statistics leave FFmpeg.
 export async function inspectMixFile(path: string, signal?: AbortSignal) {
   const loudness = await measureAudioLoudness(path, signal);
   let log = '';

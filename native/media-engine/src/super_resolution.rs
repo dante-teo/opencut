@@ -85,8 +85,6 @@ fn select_expression(ranges: &[Range<u64>]) -> String {
 }
 
 fn clearly_softened(frame: &[u8], width: usize, height: usize) -> bool {
-    // Each row holds the Lanczos and AI luma side by side at source resolution.
-    // Evaluate overlapping regions so an intact edge elsewhere cannot mask loss.
     let stride = width * 2;
     let tile = 24.min(width - 2).min(height - 2);
     let step = (tile / 2).max(1);
@@ -258,8 +256,6 @@ mod tests {
     const WIDTH: usize = 96;
     const HEIGHT: usize = 64;
 
-    // Fine dark eyebrow strokes. Stronger nearby hair edges are intentionally
-    // unchanged, so a whole-frame score could hide the local loss.
     fn eyebrow_frame(softened: bool) -> Vec<u8> {
         let mut frame = Vec::new();
         for y in 0..HEIGHT {

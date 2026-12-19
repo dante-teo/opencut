@@ -18,7 +18,6 @@ use std::{
 
 pub type Inputs = HashMap<PathBuf, Option<String>>;
 
-/// The same stamp used to bind sources to a render in the Node adapter.
 pub fn identity(path: &Path) -> Option<String> {
     let file = fs::metadata(path).ok()?;
     if !file.is_file() {
@@ -53,8 +52,6 @@ struct Pending {
     stopped: bool,
 }
 
-/// A scoped filesystem watcher. Only its worker opens directory subscriptions
-/// or probes file metadata. Callers keep authority over revision publication.
 pub struct FileWatch {
     pending: Arc<Mutex<Pending>>,
     wake: SyncSender<Hint>,
@@ -450,7 +447,6 @@ mod tests {
             }
         })
         .unwrap();
-        // On assertion failure disconnect the gate before joining the worker.
         struct Cleanup(FileWatch);
         impl Drop for Cleanup {
             fn drop(&mut self) {
@@ -460,7 +456,6 @@ mod tests {
         let mut cleanup = Cleanup(watch);
         let release = gate;
         let watch = &mut cleanup.0;
-        // Replace atomically: truncate + write can produce two distinct stamps.
         let save = |text: &str| {
             let pending = root.path().join("pending");
             fs::write(&pending, text).unwrap();

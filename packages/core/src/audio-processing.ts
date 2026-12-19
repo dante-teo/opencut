@@ -480,8 +480,6 @@ export function resolveAudioStage(input: AudioStage) {
   };
 }
 
-// Stage IDs share a namespace with authored entities. Only explicitly
-// identified audio and video clips may be addressed by a processing stage.
 export function audioEntityIds(
   { tracks, assets = {}, id }: ParsedVideoDefinition,
   videoId = id,
@@ -525,7 +523,6 @@ export function isEffectStage(stage: AudioStage): stage is EffectStage {
 
 export function stageEffect({ type, settings, id }: EffectStage): AudioEffect {
   if (type === 'effect') return { ...settings, id };
-  // These three effects have required fields specific to their type.
   if (type === 'pitch') return { ...settings, type: 'pitch', id };
   if (type === 'tone') return { ...settings, type: 'tone', id };
   if (type === 'denoise') return { ...settings, type: 'denoise', id };

@@ -1,4 +1,3 @@
-/** Own the signal handlers for the lifetime of one foreground command. */
 export async function withCommandCancellation(
   run: (signal: AbortSignal) => Promise<void>,
 ): Promise<void> {
@@ -9,7 +8,6 @@ export async function withCommandCancellation(
     process.off('SIGTERM', cancel);
   };
   const cancel = (signal: NodeJS.Signals) => {
-    // A second signal can force termination while the first unwinds cleanup.
     removeHandlers();
     exitCode = signal === 'SIGINT' ? 130 : 143;
     controller.abort();

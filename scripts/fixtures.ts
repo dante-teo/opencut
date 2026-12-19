@@ -21,14 +21,12 @@ function generateArgs(fixture: Fixture): string[] {
   ];
   if (fixture.video) {
     const { width, height, frameRate } = fixture.video;
-    // Moving patterns plus a top-left white flash at the start of every second.
     const source = `testsrc2=size=${width}x${height}:rate=${frameRate ?? 1}`;
     const flash =
       ",drawbox=x=0:y=0:w=32:h=32:color=white:t=fill:enable='lt(mod(t,1),0.1)'";
     args.push('-f', 'lavfi', '-i', source + (frameRate ? flash : ''));
   }
   if (fixture.audio) {
-    // Pulses align with the visual flashes in the video fixtures.
     const tone = `sine=frequency=${fixture.toneHz}:sample_rate=${fixture.audio.sampleRate}`;
     const pulse = fixture.video
       ? ",volume='if(lt(mod(t,1),0.1),1,0)':eval=frame"
@@ -94,7 +92,6 @@ async function validate(): Promise<void> {
 async function generate(): Promise<void> {
   requireTool('ffmpeg');
   requireTool('ffprobe');
-  // Exclusive creation refuses existing directories and symlinks, protecting files.
   try {
     await mkdir(output);
   } catch (error) {
@@ -112,7 +109,6 @@ async function generate(): Promise<void> {
     }
     await validate();
   } catch (error) {
-    // Only remove the directory exclusively created by this invocation.
     await rm(output, { recursive: true, force: true });
     throw error;
   }

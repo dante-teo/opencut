@@ -25,7 +25,6 @@ export interface PitchCurveEdit {
   value?: unknown;
 }
 
-/** Mutate only a private copy. The caller validates the complete result before committing. */
 export function editPitchCurves(
   original: readonly PitchCurve[],
   edits: readonly PitchCurveEdit[],
@@ -200,7 +199,6 @@ export function validatePitchCurves(
   }
 }
 
-/** Keep authored coordinates intact. Only the active intersection is clipped. */
 export function resolvePitchCurves(
   curves: readonly PitchCurve[],
   timelineStart: number,

@@ -17,8 +17,6 @@ const model = join(
   revision,
 );
 
-// Check the distribution in the worker's isolated interpreter without loading
-// MLX, allocating GPU memory, or importing the model.
 function hasPinnedRuntime() {
   try {
     const installed = execFileSync(
@@ -82,8 +80,6 @@ export async function swiftVRVersion(signal: AbortSignal) {
   ];
 }
 
-// Limit work on small sources and avoid shrinking existing HD detail. The
-// model pads each axis to 32 internally. Only the final resize uses Lanczos.
 export function swiftVRCanvas(
   width: number,
   height: number,

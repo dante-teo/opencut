@@ -91,7 +91,6 @@ console.log('completed');
 `,
       ),
     ]);
-    // The external deadline also catches a CPU-bound script blocking the SDK host.
     const { stdout, stderr } = await run(process.execPath, [script], {
       cwd: directory,
       timeout: 8_000,

@@ -32,7 +32,6 @@ export default function Garden() {
   const lean = 10 * Math.sin(t / 9) + 20 * pulse(t, 9, 14, 29);
   const top = 350 - 150 * grow + 4 * Math.sin(t / 6) + 12 * press;
   const yaw = 0.36 * Math.sin(t / 11) * (1 - progress * 0.6);
-  // Project a rotating ring of petals around the face. Keep light fixed in screen space.
   const petals = range(9)
     .map((i) => {
       const a =

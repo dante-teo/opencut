@@ -6,7 +6,6 @@ export interface GraphicTiming {
   durationFrames: number;
   frameRate: { numerator: number; denominator: number };
   seconds: number;
-  /** Runtime samples this exact source time only for opt-in graphics. */
   exactSourceTime?: { numerator: number; denominator: number } | undefined;
   width: number;
   height: number;
@@ -26,12 +25,10 @@ export function useGraphicContext() {
   return value;
 }
 
-/** Source-local timing on the project frame grid, independent of output FPS. */
 export function useGraphicTiming(): GraphicTiming {
   return useGraphicContext().timing;
 }
 
-/** An exact source clock in seconds, independent of requested output FPS. */
 export function useGraphicExactTiming() {
   const { exactSourceTime } = useGraphicTiming();
   if (!exactSourceTime)
@@ -47,7 +44,6 @@ export function useGraphicFrame() {
   return useGraphicTiming().frame;
 }
 
-/** Register capture work synchronously from a layout effect for this request. */
 export function useGraphicReadiness() {
   const { readiness } = useGraphicContext();
   return (ready: Promise<unknown>) => {
@@ -55,12 +51,10 @@ export function useGraphicReadiness() {
   };
 }
 
-/** Immutable local resource mapping for the current asset. */
 export function useGraphicResources() {
   return useGraphicContext().resources as Readonly<Record<string, string>>;
 }
 
-/** Return the captured data URL of a declared image, font, or JSON file. */
 export function useGraphicResource(id: string) {
   const { resources } = useGraphicContext();
   if (!Object.hasOwn(resources, id))
@@ -68,7 +62,6 @@ export function useGraphicResource(id: string) {
   return resources[id]!;
 }
 
-/** Read a declared JSON resource. Keep returned values immutable. */
 export function useGraphicData(id: string): unknown {
   const resource = useGraphicResource(id);
   const prefix = 'data:application/json;base64,';
@@ -80,14 +73,12 @@ export function useGraphicData(id: string): unknown {
   return JSON.parse(new TextDecoder().decode(bytes));
 }
 
-/** Smoothly interpolate from 0 to 1 across a source-frame interval. */
 export function graphicProgress(frame: number, start: number, end: number) {
   if (end <= start) return frame >= end ? 1 : 0;
   const t = Math.max(0, Math.min(1, (frame - start) / (end - start)));
   return t * t * (3 - 2 * t);
 }
 
-/** A repeatable 0–1 sample for a stable author-provided identifier. */
 export function useGraphicRandom() {
   const { animation } = useGraphicContext();
   if (!animation)
@@ -95,7 +86,6 @@ export function useGraphicRandom() {
   return (id: string) => seededVariation(animation.seed, id);
 }
 
-/** Use the same returned ID in an SVG definition and its fragment references. */
 export function useGraphicSvgId() {
   return 'opencut-' + useId().replace(/[^a-zA-Z0-9_-]/g, '-');
 }

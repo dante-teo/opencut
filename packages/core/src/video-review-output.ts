@@ -16,7 +16,6 @@ export async function writeReviewIndex(
   await writeFile(join(directory, 'index.html'), html, { signal });
 }
 
-/** Reserve a new review directory while preparing its contents on the same filesystem. */
 export async function publishReview<T extends object>(
   output: string,
   prefix: string,

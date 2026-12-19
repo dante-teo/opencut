@@ -1,5 +1,3 @@
-"""Source-motion diagnostics for constant, applied beauty controls."""
-
 import cv2
 import numpy as np
 
@@ -21,7 +19,6 @@ def constant_controls(intervals, start, end):
 
 
 def motion_input(db, frame, shot, targets, original, edited, occupied):
-    """Use a bounded raster to retain point correspondences over long clips."""
     height, width = occupied.shape
     scale = min(1., 384 / max(height, width))
     size = (max(4, round(width * scale)), max(4, round(height * scale)))

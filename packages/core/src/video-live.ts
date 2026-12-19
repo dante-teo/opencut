@@ -1,5 +1,4 @@
 import { indexById } from '@opencut/shared';
-/** Internal bridge between the local preview service and the existing renderer. */
 import { resolve, dirname } from 'node:path';
 import { nativeKernels } from '@opencut/media/native-kernels';
 import { resolveTransition } from './transitions.js';
@@ -123,7 +122,6 @@ export function liveTimeline(
   const timeline = listValidatedTimeline(project);
   const frame = (time: Parameters<typeof frameAtOrAfter>[0]) =>
     frameAtOrAfter(time, frameRate);
-  // The authored and compiled clip arrays have the same track/clip traversal.
   const explicit = new Set(
     definition.tracks.flatMap(({ clips }) =>
       clips.flatMap(({ id }) => (id ? [id] : [])),
@@ -255,8 +253,6 @@ export function liveTimeline(
   };
 }
 
-// Only for a muted drag proxy. The authoritative revision (including audio,
-// exact cuts and every clip ID) still gates all committed frames and playback.
 export function scrubPictureKey(
   plan: Awaited<
     ReturnType<import('./video-compiler.js').CompiledVideo['resolveRender']>

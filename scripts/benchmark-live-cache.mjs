@@ -1,4 +1,3 @@
-/* global window, document */
 import assert from 'node:assert/strict';
 import process from 'node:process';
 import console from 'node:console';
@@ -240,8 +239,6 @@ try {
         cpu,
         tree.reduce((a, r) => a + r[3], 0),
       );
-      // A file watcher may evaluate a save again before the full join.
-      // Measure the first invalidation as well as the final ready generation.
       if (s.cache?.generation > previousGeneration)
         changed = Math.max(changed, s.cache.misses);
       const pct = s.cache?.percent;
@@ -393,8 +390,6 @@ try {
     const state = await (await globalThis.fetch(statusUrl)).json();
     assert.equal(state.playbackReady, true);
     assert.equal(state.cache.activeWorkers, 0);
-    // Burst of saves while the player is moving. Only the last is required
-    // to finish. A stale ready response must never satisfy the final check.
     for (const [index, label] of ['Third', 'Fourth', 'Fifth'].entries()) {
       await save(label, 0.4, 180, 0.05);
       await delay(350);

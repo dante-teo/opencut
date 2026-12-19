@@ -10,7 +10,6 @@ export const pictureColor = Object.freeze({
   chromaLocation: 'center',
 } as const);
 
-/** Use a scale-filter name understood by every supported FFmpeg version. */
 export function pictureInputMatrix({
   colorSpace,
   width,

@@ -64,7 +64,6 @@ it('aborts an in-flight checkpoint stream without reporting an unreadable model'
   const checkpoint = join(folder, 'checkpoint-multi.ckpt');
   await mkdir(folder, { recursive: true });
   await writeFile(checkpoint, '');
-  // A sparse file reaches the hash step without downloading the checkpoint.
   await truncate(checkpoint, 446_680_129);
 
   const controller = new AbortController();

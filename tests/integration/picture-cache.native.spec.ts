@@ -517,7 +517,6 @@ test('CLI picture cache reuses shifted 60 fps picture and preserves caption and 
     await writeEdit(70, { fade: 6 });
     assert.deepEqual(misses(cached('transition').pictureRanges), [[82, 88]]);
 
-    // Compare decoded samples, not container bytes or cache metadata.
     const compareClean = (name: string) => {
       const incremental = cached(name);
       const clean = render(`${name}-clean`, []);
@@ -671,7 +670,6 @@ test('late export seeks preserve fractional frame boundaries and the original au
     'aac',
     source,
   ]);
-  // Same input bytes under a non-indexed extension force sequential decoding.
   const sequential = join(directory, 'reference.mkv');
   await copyFile(source, sequential);
   const render = (path: string, name: string) => {

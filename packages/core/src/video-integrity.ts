@@ -21,7 +21,6 @@ export async function readOutputFingerprint(
     return ifPresent(fingerprintFile(path, signal));
 }
 
-/** Keep inspection useful when a published path can no longer be verified. */
 export function inspectOutputFingerprint(path: string, signal?: AbortSignal) {
   return readOutputFingerprint(path, signal).catch(() => {
     signal?.throwIfAborted();
@@ -94,7 +93,6 @@ function isDatabaseBusy(error: unknown) {
   );
 }
 
-// A rollback-mode write lease is released by the OS on process exit.
 export async function fileLease(
   path: string,
   signal?: AbortSignal,

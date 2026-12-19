@@ -9,8 +9,6 @@ const source = '../../tests/fixtures/generated/reference-motion/assets/';
 const captions = JSON.parse(
   await readFile(new URL('./field-captions.json', import.meta.url), 'utf8'),
 );
-// Only generator-owned expressions are emitted as code. Caption text and
-// other data always use JSON escaping, even when they look like a binding.
 class Expression {
   constructor(code) {
     this.code = code;
@@ -115,8 +113,6 @@ const video = (name, durationFrames, assets, tracks, extra = {}) => ({
   ...extra,
 });
 
-// Keep the authored word timings in the example. Derive all the repeated
-// caption groups there so the standalone file can be edited and retimed.
 const captionCode = `
   type Caption = { zh: string; words: [number, number, string][] };
   const captions: Caption[] = ${JSON.stringify(captions)};

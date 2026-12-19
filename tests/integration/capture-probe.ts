@@ -1,7 +1,5 @@
 import type { Browser, BrowserType } from 'playwright-core';
 
-// Observe the fixture's console message inside renderOpenCutGraphic, not the
-// progress notification that precedes rasterization. Keep Chromium offline.
 export function probeCapture(
   browserType: BrowserType,
   entered: () => void,

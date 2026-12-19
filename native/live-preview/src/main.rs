@@ -129,8 +129,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let mut on_term = signal(SignalKind::terminate())?;
     let mut on_int = signal(SignalKind::interrupt())?;
     let (owner_closed, owner) = oneshot::channel();
-    // A separate thread avoids blocking Tokio shutdown if SIGTERM arrives while
-    // the Node owner still holds its end of the pipe open.
     std::thread::Builder::new()
         .name("opencut-preview-owner".into())
         .spawn(move || {

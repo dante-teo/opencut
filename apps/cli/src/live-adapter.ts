@@ -31,8 +31,6 @@ const [options, outputDirectory] = process.argv.slice(2);
 if (!options || !outputDirectory)
   throw new Error('Live Preview adapter requires an owner.');
 const config = JSON.parse(options) as LiveOptions;
-// The compiler also canonicalizes media paths. Use the same root for snapshots
-// and for checking their ownership, including under a symlinked TMPDIR.
 const directory = await realpath(outputDirectory);
 const runtime = join(directory, 'adapter');
 const sources = join(runtime, 'sources');
@@ -355,7 +353,6 @@ async function execute(command: Command, signal: AbortSignal) {
       [...sourceMetadata].map(([file]) => [file, video.sourceIdentity(file)]),
     ]);
     verifyInputs(handle);
-    // Pixel-exact scenes and motion-blur surfaces keep their authored dimensions.
     const quick = !plan.visualClips.some(
       ({ graphic }) =>
         graphic?.sampling === 'exact' || graphic?.motionBlur !== undefined,
@@ -424,8 +421,6 @@ async function execute(command: Command, signal: AbortSignal) {
     const hit = await disk.restore(key, output);
     if (hit) return { ...settings, ...hit, restored: true };
   }
-  // A whole-picture remix or a single window already has the exact
-  // requested duration. Multi-part joins need a shared cadence.
   const pictures = command.pictures;
   const playbackControls = {
     previewPcm:

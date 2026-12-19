@@ -239,7 +239,6 @@ describe('video timeline executor safety', () => {
       expect(graph).toContain('atrim=start_sample=4805:end_sample=20821');
       expect(graph).toContain('volume=0.25,adelay=3203S:all=1');
       if (faded) {
-        // Round the absolute fade boundaries before subtracting the clip start.
         expect(graph).toContain(
           'asettb=1/48000,asetpts=N,afade=t=in:ss=0:ns=6407:c=tri:silence=0:unity=1,afade=t=out:ss=14415:ns=1601:c=tri:silence=0:unity=1,volume=0.25',
         );
@@ -985,8 +984,6 @@ it('rejects HEVC dimensions that libx265 cannot encode during preflight', async 
   expect(runMediaTool).not.toHaveBeenCalled();
 });
 
-// Range trimming must happen after sampling, composition and mixing, so edits,
-// fractional boundaries and limiter state keep the same meaning as full export.
 it('preflights exact preview range length and downscales the finished canvas', async () => {
   vi.mocked(runMediaTool).mockResolvedValue(
     Buffer.from(' V..... libx264 H.264\n A..... aac AAC'),
@@ -997,8 +994,6 @@ it('preflights exact preview range length and downscales the finished canvas', a
     maxDimension: 64,
   });
   expect(summary).toMatchObject({ width: 64, height: 36, frameCount: 7 });
-  // Preflight runs only the encoder query. Execution's filter graph is exercised
-  // by native CLI tests; invalid range controls must fail before any subprocess.
 });
 
 it.each([

@@ -31,7 +31,6 @@ async function read(path: string) {
   }
 }
 
-/** Three-way source review. Never imports the definition or modifies a Git index. */
 export async function mergeVideoSource(
   file: string,
   other: { branch: string } | { base: string; incoming: string },

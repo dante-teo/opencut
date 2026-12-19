@@ -1,6 +1,5 @@
 import { availableParallelism } from 'node:os';
 
-// Both Vitest run and node --test reserve one CPU by default.
 export function fileWorkers(
   kind: 'source' | 'built',
   cpus = availableParallelism(),

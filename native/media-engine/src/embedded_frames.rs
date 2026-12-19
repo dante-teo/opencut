@@ -89,7 +89,6 @@ fn window(request: &SampleRequest, limit: Option<u32>) -> Option<Window> {
     let mut ticks =
         process_output(probe, |frames| covering_window(frames, clock.covering_tick)).ok()?;
     let guard = ticks.pop()?;
-    // The next observed tick is the exclusive end of the cache's coverage.
     if ticks.len() < 2 {
         return None;
     }
@@ -131,8 +130,6 @@ fn window(request: &SampleRequest, limit: Option<u32>) -> Option<Window> {
             "pipe:1",
         ])
         .stderr(Stdio::null());
-    // A speculative window can reach a bad frame beyond the current request.
-    // If it cannot be verified, the caller decodes just the requested frame.
     let frames = process_output(codec, |pngs| read_frames(pngs, ticks)).ok()?;
     Some(Window { guard, frames })
 }

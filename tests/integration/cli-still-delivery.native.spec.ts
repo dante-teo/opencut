@@ -19,7 +19,6 @@ function cli(args: string[], status = 0) {
   return JSON.parse(result.stdout);
 }
 
-// Generated with Little CMS using the Display P3 primaries, D65 white and sRGB TRC.
 const displayP3 = Buffer.from(
   `AAACRGxjbXMEQAAAbW50clJHQiBYWVogB+oADAAGAAwAJgAZYWNzcEFQUEwAAAAAAAAAAAAAAAAA
 AAAAAAAAAAAAAAAAAPbWAAEAAAAA0y1sY21zAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
@@ -61,7 +60,6 @@ test('plans a Display P3 still and reviews the original and the selected deliver
   const first = path('first & photo.jpg');
   const plain = await readFile(first);
   assert.equal(plain.readUInt16BE(0), 0xffd8);
-  // Store the profile in two APP2 chunks, deliberately written out of order.
   function segment(sequence: number, bytes: Buffer) {
     const tag = Buffer.concat([
       Buffer.from('ICC_PROFILE\0'),

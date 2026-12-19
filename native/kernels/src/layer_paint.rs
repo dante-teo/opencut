@@ -120,8 +120,6 @@ pub fn layer_readback_bounds(
             (layer.layer_width * sin.abs() + layer.layer_height * cos.abs()) / 2.,
         )
     };
-    // Enclose the entire rotated clip, including antialiased edges. Round
-    // outward to even pixels and intersect with the original canvas.
     let edges = |center: f64, min: f64, max: f64, radius: f64, extent: u32| {
         let start = ((center + min - radius - 2.) / 2.).floor() * 2.;
         let end = ((center + max + radius + 2.) / 2.).ceil() * 2.;
@@ -142,8 +140,6 @@ pub fn layer_readback_bounds(
     )
 }
 
-// Keep drawing on the same Skia canvas as the compatibility backend so
-// edge coverage, alpha quantization and sampling use the same operators.
 struct Canvas {
     env: Env,
     context: JsObject,

@@ -29,7 +29,6 @@ export interface MediaStream {
   nominalFrameRateRatio?: string | null;
   hasHdrMetadata?: boolean;
   pixelFormat: string | null;
-  /** Display geometry; optional for callers supplying legacy metadata. */
   sampleAspectRatio?: number;
   colorSpace?: string | null;
   colorRange?: string | null;
@@ -45,7 +44,6 @@ export interface MediaStream {
 }
 
 export interface MediaMetadata {
-  /** Embedded still-image profile, independent of decoder stream color tags. */
   imageIcc?: ImageIcc;
   path: string;
   formatName: string | null;
@@ -207,7 +205,6 @@ function audioSourceOrigin(source: MediaMetadata): number {
   );
 }
 
-/** Convert OpenCut source time to an FFmpeg input seek from the container start. */
 export function audioSourceSeek(
   source: MediaMetadata,
   seconds: number,

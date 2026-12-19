@@ -433,7 +433,6 @@ test(
       'yuv420p',
       source,
     ]);
-    // Keep the fixture cheap to encode while exceeding the per-render disk limit.
     const renderBudget = 4 * 1024 * 1024;
     await truncate(source, renderBudget * 2);
     const file = join(directory, 'edit.video.ts');
@@ -456,7 +455,6 @@ test(
       const reply = await replyTo(op);
       assert.equal(reply.event, 'done', reply.message);
     }
-    // Changing the authored path cannot affect the already-resolved revision.
     await rm(source);
     for (const [op, start, end, extension] of [
       ['frame', 9, 10, 'png'],

@@ -475,7 +475,6 @@ export async function auditDelivery(file: string, options: AuditOptions) {
     for (const issue of await reviewSpeech(audioReview, at, signal, decoded)) {
       const { classification, start, end, id } = issue;
       const unavailable = classification === 'unavailable';
-      // Include every frame touched by a sub-frame dip.
       const a = nearest(start),
         b = nearest(end);
       const first = Math.max(0, Math.min(n - 1, at(a) > start ? a - 1 : a));

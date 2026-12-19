@@ -18,13 +18,11 @@ import {
 
 type Cues = NonNullable<VideoDefinition['subtitles']>['cues'];
 
-/** Timeline-local content. Assets, fonts, canvas and mix belong to the host. */
 export type VideoSequence = Pick<
   VideoDefinition,
   'tracks' | 'markers' | 'transitions' | 'visualGroups'
 > & { cues?: Cues };
 
-/** Expand a sequence into ordinary authoring data before compilation. */
 export function placeSequence(
   sequence: VideoSequence,
   {
@@ -38,7 +36,6 @@ export function placeSequence(
     muted = false,
   }: {
     scope: string;
-    /** Host assets distinguish stills from timed media on mixed video tracks. */
     assets?: VideoDefinition['assets'];
     at: number;
     frameRate: VideoDefinition['canvas']['frameRate'];
@@ -103,8 +100,6 @@ export function placeSequence(
     return qualify(id);
   };
 
-  // structuredClone preserves references. A shared motion preset or subtitle
-  // word array may be used by several placements in the same sequence.
   const converted = new WeakSet<object>();
   const retimeKey = (key: { time: RationalTime }) => {
     if (converted.has(key)) return;
@@ -152,8 +147,6 @@ export function placeSequence(
           track.type === 'image' ||
           isStillAsset(assets?.[clip.asset])
         ) {
-          // A still's source range expresses its display length. Keep its
-          // in point fixed and scale only the interval, including when nested.
           const start = source(clip.sourceIn ?? 0);
           const span = subtractTimes(source(clip.sourceOut), start);
           clip.sourceOut = addTimes(start, scale(span));

@@ -39,8 +39,6 @@ mod unix {
             return Err(io::Error::last_os_error());
         }
         let [read, write] = descriptors.map(|fd| unsafe { OwnedFd::from_raw_fd(fd) });
-        // Never let stdio remapping or the owner descriptor alias either end.
-        // The parent retains these duplicates only until the children start.
         let reserve = |fd: OwnedFd| {
             let reserved = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 4) };
             if reserved == -1 {
@@ -53,8 +51,6 @@ mod unix {
     }
 
     fn attach_timing(command: &mut Command, fd: OwnedFd) {
-        // FD 3 is the timing stream in these two children. The same number
-        // belongs to the owner pipe in the parent and is close-on-exec there.
         unsafe {
             command.pre_exec(move || {
                 if libc::dup2(fd.as_raw_fd(), 3) == -1 {

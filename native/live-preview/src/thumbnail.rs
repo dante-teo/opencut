@@ -28,8 +28,6 @@ pub struct ThumbnailIndexes(Mutex<VecDeque<SourceIndex>>);
 
 impl ThumbnailIndexes {
     fn windows(&self, source: &ThumbnailSource) -> Windows {
-        // This private path names one immutable source for all revisions
-        // that still hold a lease on it.
         let mut entries = self.0.lock().unwrap();
         if let Some(index) = entries
             .iter()
@@ -124,8 +122,6 @@ async fn covering_frame(
     let end = clock.target_micros.saturating_add(1_000_001);
     let mut frames = probe_covering(job, source, start, end, target).await?;
     if frames.covering.is_none() && start.is_some() {
-        // A seek within a VFR gap can land on the next keyframe. Inspect from
-        // the input head when the near probe returned no covering tick.
         frames = probe_covering(job, source, None, end, target).await?;
     }
     if frames.ordered.len() >= 2 {
@@ -138,8 +134,6 @@ async fn covering_frame(
 }
 
 fn cached_covering(ticks: &[i64], target: i64) -> Option<i64> {
-    // The last observed tick is the exclusive guard. Without another
-    // observed timestamp, the probe cannot establish coverage after it.
     if target >= *ticks.last()? {
         return None;
     }
@@ -228,7 +222,6 @@ async fn decode_jpeg(
     seek: i64,
     tick: Option<i64>,
 ) -> Reply {
-    // Accept only the pinned path and stream supplied by the compiler.
     let mut command = Command::new("ffmpeg");
     command.args([
         "-v",

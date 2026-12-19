@@ -94,7 +94,6 @@ function echo(taps: readonly { timeMs: number; gain: number }[]) {
   return `aecho=1:1:${delays}:${gains}`;
 }
 
-// A seeded, damped impulse response keeps offline and range renders repeatable.
 function roomReverb(id: string, decayMs: number, mix: number) {
   const samples = decayMs * 48;
   const preDelayMs = 12;
@@ -107,7 +106,6 @@ function roomReverb(id: string, decayMs: number, mix: number) {
   ].join(';');
 }
 
-// Labels must be unique across all clip runs and buses in one filter graph.
 export function createEffectChain() {
   let ordinal = 0;
   return (effects: AudioEffect[] | undefined, count: number) => {
@@ -173,7 +171,6 @@ export function createEffectChain() {
             );
           break;
         case 'noise-reduction':
-          // Drain two 600-sample hops at 48 kHz, including partial final blocks.
           filters.push(
             'apad=pad_len=1800',
             `afftdn=nr=${effect.reductionDb}:nf=${effect.floorDb ?? -50}:tn=${effect.adaptive === false ? 0 : 1}:gs=5:nl=average`,
@@ -189,7 +186,6 @@ export function createEffectChain() {
             timeMs: (i + 1) * timeMs,
             gain: mix * feedback ** i,
           }));
-          // FFmpeg rejects zero-gain taps, including repeats after zero feedback.
           filters.push(echo(taps.filter((tap) => tap.gain > 0)), trim);
           break;
         }

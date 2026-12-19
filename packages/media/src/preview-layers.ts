@@ -40,7 +40,6 @@ type Layers = Pick<
   | 'segments'
 >;
 
-/** Child ranges need authored positions even when this preview is scaled. */
 export function previewLayers(
   options: Layers,
   outputWidth: number,

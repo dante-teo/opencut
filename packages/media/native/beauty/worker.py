@@ -1,5 +1,3 @@
-"""OpenCut's headless CPU beauty worker. This process never fetches models or media."""
-
 from collections import deque
 from fractions import Fraction
 import json
@@ -68,8 +66,6 @@ def frames(container, stream, request):
             raise ValueError("Beauty supports at most 24 hours of source video.")
         if pending is not None:
             pts, seconds, _, rgb = pending
-            # Presentation intervals come from consecutive PTS. With B-frames,
-            # the packet duration can refer to a different decode-order slot.
             yield pts, seconds, frame.pts - pts, rgb
         pending = frame.pts, elapsed, frame.duration, decode_picture(frame, request)
     if pending is not None:
@@ -321,8 +317,6 @@ def save_background_context(db, request, detector, analysis_size, budget, shot):
     if len(references) < 3:
         raise ValueError("Too few background observations were recovered from the matched context shot.")
     if len(references) > 80:
-        # Keep time-distributed observations and prioritize ones that expose
-        # parts of the wall or floor covered throughout the excerpt.
         target = np.zeros(analysis_size[::-1], np.float32)
         for (occupied,) in db.execute("SELECT occupied FROM frames ORDER BY frame"):
             target += (unpack(occupied) > 26)
@@ -370,7 +364,6 @@ def read_background_context(db, output_size, budget):
 
 
 def read_shot_witnesses(db, request, shot, current_frame, limit):
-    """Read a bounded set of actual background observations across one shot."""
     from analysis import unpack
 
     low = db.execute(
@@ -411,14 +404,12 @@ def read_shot_witnesses(db, request, shot, current_frame, limit):
                         witnesses.append((seconds, image, occupied))
                         break
             except av.FFmpegError:
-                # Nonseekable or unusually long GOPs still use local observations.
                 continue
     return witnesses
 
 
 
 def recover_pose_sample(pose, before, after, fraction, mask):
-    """Repair a one-frame landmark dropout only when both sides corroborate it."""
     upper = [11, 12]
     hips = [23, 24]
     torso = upper + hips
@@ -441,8 +432,6 @@ def recover_pose_sample(pose, before, after, fraction, mask):
         support[inside] = mask[y[inside], x[inside]] >= 150
         return support
 
-    # When the detector's weak current sample is close to the interpolated
-    # motion and falls on observed foreground, keep its actual position.
     current = pose[:, :2]
     weak = pose[:, 2] < .55
     current_agrees = np.linalg.norm(current - estimate, axis=1) <= .25 * span
@@ -450,9 +439,6 @@ def recover_pose_sample(pose, before, after, fraction, mask):
     estimate[corroborated] = current[corroborated]
     supported = observed(estimate)
 
-    # A real side-on pose must remain side-on in the result. Repair a collapse
-    # only when the surrounding shoulder axes agree and the original image
-    # mask independently supports both predicted joints.
     shoulder_axis = before[11, :2] - before[12, :2]
     other_axis = after[11, :2] - after[12, :2]
     aligned = np.dot(shoulder_axis, other_axis) > .85 * spans[0] * spans[1]
@@ -539,7 +525,6 @@ def stabilized_person(db, index, shot, track, seconds, shape, amount):
         weight = amount / max(1, total)
         mask = np.rint(np.clip(mask + mask_delta * weight * ((mask > 38) & (mask < 225)), 0, 255)).astype(np.uint8)
         if face_delta is not None:
-            # Keep eye landmarks at the observed frame so blinks are never averaged open.
             for end in (33, 133, 362, 263):
                 distance = np.linalg.norm(face - face[end], axis=1)
                 face_delta[distance < np.linalg.norm(face[234] - face[454]) * .18] = 0
@@ -560,7 +545,6 @@ def stabilized_person(db, index, shot, track, seconds, shape, amount):
 
 
 def recover_leg_sample(pose, mask, missing, before, after, fraction):
-    """Repair one ankle chain only when the same visible shoe supports the estimate."""
     chain = LEG_CHAINS[missing]
     shin = np.linalg.norm(pose[chain[0], :2] - pose[chain[1], :2])
     if shin < 12:
@@ -651,7 +635,6 @@ def arm_observations(db, shot, track, seconds, size, amount, neighbors):
 
 
 def head_observations(db, index, shot, track, seconds, size, amount):
-    """Collect bounded, same-track silhouettes for a missed head observation."""
     width, height = size
     scale = min(1.0, 960 / max(width, height))
     dims = (round(width * scale), round(height * scale))
@@ -782,8 +765,6 @@ def render(request):
         it = iter(frames(source, stream, request))
         current = next(it, None)
         future = deque()
-        # Stay within a small fraction of the declared memory budget. Large
-        # rasters retain the existing adjacent-frame fallback.
         pixels = size[0] * size[1]
         memory_share = request["maxMemory"] // 20
         reserve = min(16 * 1024 * 1024, memory_share)
@@ -797,8 +778,6 @@ def render(request):
         wider_context = bool(shape_shots)
         background_context = read_background_context(db, size, request["maxMemory"]) if pixels <= 1_000_000 else []
         witness_limit = min(24, min(32 * 1024 * 1024, memory_share) // (pixels * 4)) if wider_context else 0
-        # High-resolution leg edits can use observations elsewhere in the
-        # same shot without retaining another window of consecutive frames.
         high_res_leg_shots = {
             effect["target"]["shotId"] for effect in effects
             if GEOMETRY_SET.intersection(effect["parameters"].keys() | (effect.get("keyframes") or {}).keys()) == {"legLength"}
@@ -810,8 +789,6 @@ def render(request):
         history_samples, history_seconds = (2 if pixels >= 4_000_000 else 3), .75
         lookahead = primary_lookahead
         if wider_context:
-            # Include older same-shot observations without changing the
-            # short-window observations used for contour or motion tracking.
             slots = min(40 * 1024 * 1024, memory_share) // (pixels * 4)
             extra = max(0, slots - primary_lookahead - history_samples)
             history_samples += min(5, extra // 3)
@@ -901,7 +878,6 @@ def render(request):
                         other = np.maximum(other, unpack(mask))
                     other = cv2.resize(other, size, interpolation=cv2.INTER_LINEAR) > 70
                     protect = protection(alpha.shape, effect["protectedRegions"], seconds)
-                    # Protect foreground skin or accessories covering the estimated face.
                     if face is not None:
                         oval = polygon(alpha.shape, face[list(FACE_OVAL)]) > 0
                         protect |= oval & np.isin(parts, (2, 4, 5))
@@ -986,7 +962,6 @@ def render(request):
 
 
 def audio_spans(container, stream, tolerance):
-    """Group contiguous decoded samples without relying on packet boundaries."""
     start = None
     count = rate = 0
     end = None
@@ -1005,8 +980,6 @@ def audio_spans(container, stream, tolerance):
             start, count, rate = time, 0, frame.sample_rate
         samples = frame.samples
         if end is not None:
-            # Some decoders emit a full final block after the presented
-            # samples end. Count only samples inside the stream duration.
             remaining = round((end - start) * rate) - count
             samples = min(samples, remaining)
         if samples <= 0:
@@ -1081,7 +1054,6 @@ def runtime_versions():
 def preflight():
     from mediapipe.tasks.python.core import mediapipe_c_bindings
 
-    # The pinned wheel loads its native dependencies lazily when a task starts.
     mediapipe_c_bindings.load_raw_library()
     return runtime_versions()
 

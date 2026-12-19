@@ -128,7 +128,6 @@ function cacheFileStatus(path: string) {
   return ifPresent(lstat(path, { bigint: true }));
 }
 
-/** A damaged receipt cannot authorize recursively removing an entry. */
 async function discardMediaDirectory(
   path: string,
   owned: ReadonlySet<string>,
@@ -346,7 +345,6 @@ export async function materializeMediaEntry(
   }
 }
 
-/** Find validated media without publishing or removing anything. */
 export async function findMediaEntry(
   directory: string,
   key: string,
@@ -370,7 +368,6 @@ export async function findMediaEntry(
 
   const staging = mediaStageDirectory(directory, key);
   if (!(await ifPresent(lstat(staging)))?.isDirectory()) return published();
-  // A process may have stopped after writing a valid receipt but before publishing.
   const attempts = await readdir(staging).catch((error: unknown) => {
     if (!missing(error)) throw error;
     return [];
@@ -388,7 +385,6 @@ export async function findMediaEntry(
       );
       if (entry && (await hasOnlyMediaArtifacts(attempt, entry))) return entry;
     })().catch(async (error: unknown) => {
-      // An inspector can race a writer moving the attempt to its final location.
       if (signal?.aborted || (await ifPresent(lstat(attempt)))) throw error;
     });
     if (entry) return { directory: attempt, entry };
@@ -402,7 +398,6 @@ export async function mediaCacheMissReason(directory: string, key: string) {
     : ('entry-missing' as const);
 }
 
-/** Version 1 records the primary payload and optionally its interpolation samples. */
 export async function readMediaEntry(
   target: string,
   key: string,
@@ -515,7 +510,6 @@ export async function readMediaEntry(
     const info = await lstat(payload, { bigint: true });
     const identity = fileIdentity(info);
     if (!identity || info.size !== BigInt(expected.bytes)) return;
-    // Only reuse a hash after reading the receipt and checking the same identity again.
     const known = fingerprints?.get(payload);
     const verified =
       known?.identity === identity && known.sha256 === expected.sha256

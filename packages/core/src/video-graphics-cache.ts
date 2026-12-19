@@ -7,7 +7,6 @@ import { materializeMediaEntry } from './video-media-cache.js';
 
 export function graphicsFrameCache(directory: string) {
   const root = resolve(directory, 'graphics-v1');
-  // Bound new persistent sample data written by a single render.
   let remaining = 256 * 1024 * 1024;
   let created: Promise<unknown> | undefined;
   return async (

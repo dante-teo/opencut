@@ -5,7 +5,6 @@ export interface GraphicFrameSession {
   dispose(): Promise<void> | void;
 }
 
-/** The host owns the scope, resources, request clock, and lifetime. */
 export type GraphicFrameAdapter = (input: {
   host: HTMLElement;
   frame: GraphicFrame;

@@ -12,8 +12,6 @@ async function firstPictureTimestamp(
   signal?: AbortSignal,
 ) {
   try {
-    // Use the same decoder and input seek as the compositor. A packet's DTS
-    // can precede the target even when the first decoded picture's PTS does not.
     const result = await runMediaTool(
       'ffmpeg',
       [
@@ -61,7 +59,6 @@ async function firstPictureTimestamp(
         denominator: BigInt(timeBase[2]!),
       };
   } catch {
-    // If the probe is inconclusive, the normal sequential path owns decoding errors.
     checkRenderSignal(signal);
   }
 }
@@ -69,15 +66,10 @@ async function firstPictureTimestamp(
 type DecodeWindow = Parameters<typeof schedulePictureDecode>[0];
 type Sampling = NonNullable<PictureDecoderInput['sampling']>;
 
-/** Resolve the filter and input seek together so inline and transformed layers
- * use the same source clock. Single frames and transformed inputs can also
- * use direct seeking when a timestamp check isn't required. */
 export function createPictureSampler(
   policy: 'verify' | 'late-cuts' | 'sequential',
   signal?: AbortSignal,
 ) {
-  // Repeated cuts and parallel cache ranges can ask about the same keyframe.
-  // Share the decoder probe within this render, including its in-flight work.
   const probes = new Map<string, ReturnType<typeof firstPictureTimestamp>>();
   function probe(path: string, stream: number, seek: number) {
     const key = JSON.stringify([path, stream, seek]);
@@ -99,8 +91,6 @@ export function createPictureSampler(
     const fallback = { filter: sequential };
     if (indexed === undefined) return fallback;
     const rate = window.clock;
-    // Ordinary exports amortize the two decoder probes on cuts at least
-    // ten seconds into a source. Cached ranges and live playback always verify.
     const verify =
       policy === 'verify' ||
       (policy === 'late-cuts' &&
@@ -110,13 +100,9 @@ export function createPictureSampler(
       seek: { seconds: seekSeconds, fallbackFilter: sequential },
     };
     if (!verify) return directSeek ? candidate : fallback;
-    // Sequential sampling rebases the first decoded frame. An indexed decode
-    // uses the original PTS, so both clocks must share an actual zero origin.
     checkRenderSignal(signal);
     if ((await probe(path, stream, 0))?.pts !== 0n) return fallback;
     const first = await probe(path, stream, seekSeconds);
-    // round=up must place the first decoded picture strictly before the first
-    // requested project tick. This retains its predecessor across VFR gaps.
     if (!first || first.pts <= 0n) return fallback;
     const beforeTarget =
       first.pts * first.numerator * BigInt(rate.numerator) <=

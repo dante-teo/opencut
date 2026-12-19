@@ -205,7 +205,6 @@ export const graphicSceneSchema = z.strictObject({
 });
 
 export function checkGraphicScene(value: unknown) {
-  // Check depth and work before the recursive schema reads the tree.
   const pending: { item: unknown; depth: number }[] = [
     { item: value, depth: 0 },
   ];

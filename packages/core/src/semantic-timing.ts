@@ -38,7 +38,6 @@ type Placement = {
   speed?: RationalTime;
 };
 
-// Ignore presentation fields, including authoring-only font references.
 const cueTimingSchema = subtitleTrackSchema.shape.cues.element
   .pick({ id: true, start: true, end: true, text: true, words: true })
   .strip();
@@ -56,7 +55,6 @@ function lookup<T extends { id: string }>(kind: string, entries: readonly T[]) {
   };
 }
 
-/** Resolve the current edit's cues and events into ordinary definition fields. Numbers are frames. */
 export function createTiming({
   frameRate,
   cues = [],
@@ -96,7 +94,6 @@ export function createTiming({
     };
   }
 
-  /** Map an observed source point through the current trim, placement and constant speed. */
   function sourceEvent(clip: Placement, point: Position) {
     const source = time(point);
     const from = time(clip.sourceIn ?? 0);
@@ -114,7 +111,6 @@ export function createTiming({
     );
   }
 
-  /** First displayed frame at or after a boundary. Shared cuts always snap identically. */
   function frame(point: Position) {
     const position = nativeKernels().framePosition(time(point), rate);
     if (!position.safe) failDefinition('Unsafe frame position.');
@@ -194,7 +190,6 @@ type SpeechWarning =
       retainedFrame: number;
     };
 
-/** Re-evaluate persistent bindings against one recording, producing named delivery markers. */
 export function retargetSpeech({
   frameRate,
   at = 0,

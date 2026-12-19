@@ -35,7 +35,6 @@ export function resolveSourceWindow(
   return window;
 }
 
-/** Decode to full-range RGB first so odd coordinates are exact with subsampled sources. */
 export function sourceWindowFilter(window: SourceWindow, matrix: string) {
   return `scale=in_color_matrix=${matrix},format=rgba,crop=${window.width}:${window.height}:${window.x}:${window.y}:exact=1`;
 }

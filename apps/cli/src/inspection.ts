@@ -155,7 +155,6 @@ export async function runInspectionCommand(
   const size = values.size === undefined ? undefined : integer('size');
   if (size !== undefined && (size < 64 || size > 1920))
     failUsage('--size must be between 64 and 1920.');
-  // Validate required ranges before file access, like other CLI argument errors.
   const range =
     command === 'preview clip'
       ? { startFrame: integer('from'), endFrame: integer('to') }

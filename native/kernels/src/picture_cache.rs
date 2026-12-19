@@ -30,8 +30,6 @@ pub struct PictureCachePlaylist {
     pub ranges: Vec<CachedRange>,
 }
 
-// Match the existing six-decimal playlist representation, including its
-// rule for exact half ties in the underlying binary floating point value.
 fn duration_text(duration: f64) -> String {
     let bits = duration.to_bits();
     let exponent = ((bits >> 52) & 0x7ff) as i32 - 1023 - 52;

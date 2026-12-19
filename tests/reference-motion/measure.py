@@ -1,5 +1,3 @@
-"""Run and measure the pinned OpenCut public workflows in private fixture directories."""
-
 import argparse
 import json
 import os

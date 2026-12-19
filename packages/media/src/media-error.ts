@@ -17,7 +17,6 @@ export function checkRenderSignal(signal?: AbortSignal): void {
   if (signal?.aborted) throw new RenderCancelledError();
 }
 
-/** Inspect the cause first, then aggregate members in reverse order. */
 export function findErrorCause<T extends Error>(
   error: unknown,
   matches: (error: Error) => error is T,

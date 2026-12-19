@@ -12,8 +12,6 @@ import {
 } from 'node:fs/promises';
 import { join } from 'node:path';
 
-// One atomic record per section. Eviction can never remove session media,
-// since a hit is copied to a new private file before the service admits it.
 const header = 40;
 const maximum = 32 * 1024 ** 2;
 const digest = (key: string, data: Uint8Array) =>
@@ -101,7 +99,6 @@ export function liveDisk(directory: string, limit: number) {
         await rename(temp, join(directory, key + '.section'));
         await trim();
       } catch {
-        // A full, unavailable or read-only cache cannot prevent playback.
         await rm(temp, { force: true }).catch(() => {});
       }
     },

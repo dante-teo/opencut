@@ -62,7 +62,6 @@ export function pictureInspector(
     reason: string;
     metrics: PictureMetrics;
   }[] = [];
-  // Bound the report even for pathological alternating white/black video.
   let omitted = 0;
   function record(span: (typeof spans)[number]) {
     if (spans.length < 4096) spans.push(span);
@@ -113,8 +112,6 @@ export function pictureInspector(
   };
 }
 
-// Stream one low-resolution raster per presentation, retaining only the
-// previous picture and runs of findings. Never collect FFmpeg stdout.
 export async function auditPicture(
   index: Mp4FrameIndex,
   boundaries: Set<number>,

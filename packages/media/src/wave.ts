@@ -1,7 +1,5 @@
 type WaveFormat = 'float' | 'pcm16' | 'float-scratch';
 
-/** PCM and IEEE float WAVs. Published float assets include a fact chunk,
- * while internal scratch files use a 44-byte header. */
 export function waveLayout(
   frames: number,
   channels = 2,

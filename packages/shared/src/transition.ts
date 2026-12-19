@@ -17,7 +17,6 @@ export interface TransitionRamp {
   style?: TransitionStyle | undefined;
 }
 
-/** Both endpoints are sampled: the last frame of the half-open window is fully resolved. */
 export function transitionProgress(frame: number, ramp: TransitionRamp) {
   const progress = Math.max(
     0,
@@ -35,7 +34,6 @@ export function transitionOpacity(frame: number, ramp: TransitionRamp) {
   return ramp.direction === 'in' ? progress : 1 - progress;
 }
 
-/** Spatial placement and visible region of one fitted composition layer. */
 export function transitionLayerGeometry(
   progress: number,
   ramp: TransitionRamp,

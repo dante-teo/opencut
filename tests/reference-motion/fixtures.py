@@ -1,5 +1,3 @@
-"""Prepare the shared source media under the ignored generated fixture root."""
-
 from contextlib import contextmanager
 import hashlib
 import json
@@ -37,8 +35,6 @@ def sha256(file):
 
 @contextmanager
 def staged(name):
-    # Publish only complete files. A concurrent producer can win the link,
-    # but cannot overwrite our input or remove another writer's partial file.
     with TemporaryDirectory(dir=OUT.parent) as scratch:
         partial = Path(scratch) / name
         yield partial
@@ -147,7 +143,6 @@ def lottie():
 
 
 def glb():
-    # Shared indexed box geometry. Each face has its own normal for hard edges.
     positions, normals, indices = [], [], []
     faces = [
         ((1, 0, 0), (0, 1, 0), (0, 0, 1)),

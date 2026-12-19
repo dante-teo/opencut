@@ -312,7 +312,6 @@ test(
         assert.ok(metrics.passed, JSON.stringify(metrics));
       }
       assert.deepEqual(pixel(active, 10, 150), pixel(gap, 10, 150));
-      // The chart’s second progress pixel is filled at source frame 55 but not source frame 12.
       assert.ok(pixel(active, 218, 163)[1]! > 175);
       assert.ok(pixel(raw('early.png'), 218, 163)[1]! < 80);
       assert.ok(pixel(gap, 218, 163)[1]! < 100);
@@ -358,7 +357,6 @@ test(
       await writeFile(at('palette.ts'), "export const ink = '#f7fffa';");
       for (const name of ['card.css', 'emoji.ttf', 'icon.png']) {
         const previous = await readFile(at(name));
-        // These inputs are content-fingerprinted before rendering reads them.
         await writeFile(at(name), Buffer.concat([previous, Buffer.from(' ')]));
         assert.notEqual(
           (await compileVideo(source)).build?.graphics?.card,

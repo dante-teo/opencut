@@ -30,7 +30,6 @@ const remap = placement.extend({
 });
 export type TimeRemap = z.input<typeof remap>;
 
-/** Local output frames mapped to absolute source positions. The final point is exclusive. */
 export function timeRemap(input: TimeRemap) {
   const { id, asset, at, frameRate, points, muted } = remap.parse(input);
   const rate = authoredFrameRate(frameRate);
@@ -70,7 +69,6 @@ const ramp = placement.extend({
 });
 export type SpeedRamp = z.input<typeof ramp>;
 
-/** Integrate a linear speed ramp at frame boundaries using integer arithmetic. */
 export function speedRamp(input: SpeedRamp) {
   const {
     sourceIn,
@@ -83,8 +81,6 @@ export function speedRamp(input: SpeedRamp) {
   if (steps > duration)
     throw new RangeError('Choose at most one step per frame.');
   const rate = authoredFrameRate(base.frameRate);
-  // Integrate v(t) over local frames. Both endpoint speeds share one
-  // denominator so fractional positions are rounded only by the sampler.
   const frames = BigInt(duration);
   const start = BigInt(a.numerator) * BigInt(b.denominator);
   const end = BigInt(b.numerator) * BigInt(a.denominator);

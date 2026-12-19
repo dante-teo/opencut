@@ -281,7 +281,6 @@ export function referenceMasterTarget(
     !finite(baseline.truePeakDbtp)
   )
     return null;
-  // Restrict the proposal to a uniform gain. No limiting or dynamic reshaping.
   let ceiling = -1;
   let lower = Math.max(-40, baseline.integratedLufs - 2);
   let upper = Math.min(-8, baseline.integratedLufs + 2);

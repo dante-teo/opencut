@@ -41,8 +41,6 @@ impl MediaAdmission {
     }
 
     pub fn try_full_playback(&self) -> Option<OwnedRwLockWriteGuard<()>> {
-        // A speculative render yields to actual clip codec demand. The adapter
-        // still has its normal lane for interactive frames and short playback.
         if self.clips_requested() {
             return None;
         }
@@ -99,7 +97,6 @@ impl ClipDecodes {
             ClipPreviewSource::Thumbnail(..) => (&self.thumbnails, 12, 8),
             ClipPreviewSource::Waveform(..) => (&self.waveforms, 5, 5),
         };
-        // Include index waiters in shutdown even when no process is running.
         let admitted = self.jobs.try_read().map_err(|_| Failure::Cancelled)?;
         let shutdown = self.stopping.subscribe();
         if *shutdown.borrow() || *cancelled.borrow() {
@@ -177,7 +174,6 @@ impl DecodeJob<'_> {
     where
         Read: Future<Output = io::Result<T>>,
     {
-        // Waiters on a shared presentation index are not codec jobs yet.
         let slots = self.slots;
         let _slot = self
             .until(slots.acquire())
@@ -192,8 +188,6 @@ impl DecodeJob<'_> {
         #[cfg(target_os = "linux")]
         {
             let owner = std::process::id() as libc::pid_t;
-            // The runtime drives normal cleanup. The kernel also stops the
-            // decoder if the service itself is killed before it can drain.
             unsafe {
                 command.pre_exec(move || {
                     if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
@@ -228,7 +222,6 @@ impl DecodeJob<'_> {
             .await
             .and_then(|result| result);
         if result.is_err() && child.id().is_some() {
-            // The group belongs to this job and the leader has yet to be reaped.
             unsafe { libc::kill(-group, libc::SIGKILL) };
             let _ = child.wait().await;
         }

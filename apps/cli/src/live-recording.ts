@@ -139,7 +139,6 @@ async function recordBrowser(
     const time = metadata.timestamp * 1000;
     const { frames, displayedAt } = capture;
     frames.push({ time, data });
-    // Keep a short window while waiting for the browser acknowledgment.
     const cutoff = displayedAt ?? time - 2_000;
     while (frames[0] && frames[0].time < cutoff) frames.shift();
   });

@@ -59,7 +59,6 @@ type Published = {
   pictureKey?: string;
 };
 
-/** Watch only inputs of the selected definition, retaining one playable revision. */
 export async function watchVideo(file: string, options: VideoWatchOptions) {
   const path = resolve(file);
   if (!isVideoDefinitionPath(path))
@@ -136,7 +135,6 @@ export async function watchVideo(file: string, options: VideoWatchOptions) {
     active?.abort();
     clearTimeout(debounce);
     const next = ++generation;
-    // Let truncate/rewrite and rename-based saves settle before executing code.
     debounce = setTimeout(() => {
       work = work.then(async () => {
         if (closing || next !== generation) return;
@@ -169,7 +167,6 @@ export async function watchVideo(file: string, options: VideoWatchOptions) {
 
   function isCurrent(next: number, inputs: Map<string, VideoInput>) {
     if (closing || next !== generation) return false;
-    // A write can land between polls, including after the encoder finishes.
     const changed = refreshInputs();
     if (
       changed ||
@@ -210,7 +207,6 @@ export async function watchVideo(file: string, options: VideoWatchOptions) {
         ...(override && {
           resolveMusicSelection(music) {
             if (!music) {
-              // Clear the interactive choice without restoring the startup override.
               resolvedOverride = {};
               return;
             }
@@ -265,7 +261,6 @@ export async function watchVideo(file: string, options: VideoWatchOptions) {
 
       const hash = createHash('sha256').update(JSON.stringify(video.project));
       const { musicComparison, ...mixProject } = video.project;
-      // Music audition controls leave the editable dialogue mix draft in place.
       const mixHash = musicComparison
         ? createHash('sha256').update(JSON.stringify(mixProject))
         : undefined;
@@ -287,8 +282,6 @@ export async function watchVideo(file: string, options: VideoWatchOptions) {
       const plan = await compiledExecutionPlan(video);
       if (!isCurrent(next, inputs)) return;
 
-      // The bound paths identify immutable media copies. Edits that leave
-      // the composition unchanged can publish a new revision with the same MP4.
       const renderKey = createHash('sha256')
         .update(JSON.stringify([plan, settings, comparison]))
         .digest('hex');
@@ -401,7 +394,6 @@ export async function watchVideo(file: string, options: VideoWatchOptions) {
       probes.delete(snapshot);
       unused.push(snapshot);
     }
-    // Remove entries before yielding so a subsequent build cannot reuse them.
     await Promise.all(unused.map((path) => rm(path, { force: true }))).catch(
       (error: unknown) =>
         process.emitWarning(
@@ -430,7 +422,6 @@ export async function watchVideo(file: string, options: VideoWatchOptions) {
   options.signal?.addEventListener('abort', abort, { once: true });
   if (options.signal?.aborted) await close();
   else schedule();
-  // Keep media snapshots alive if a newer revision arrives during export.
   async function withCurrent<T>(
     generation: number,
     run: (video: CompiledVideo) => Promise<T>,

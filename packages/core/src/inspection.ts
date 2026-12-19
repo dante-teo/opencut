@@ -131,7 +131,6 @@ export const previewSheetSchema = previewBase.extend({
     }),
   ),
 });
-/** A detached view of the compiled snapshot. */
 export function inspectProject(project: Project, path: string) {
   const snapshot = requireProject(project);
   const { durationFrames, frameRate } = snapshot.settings;
@@ -145,7 +144,6 @@ export function inspectProject(project: Project, path: string) {
   };
 }
 
-/** Point inspection uses the exact evaluator consumed by the Project viewer. */
 export function inspectTimeline(project: Project, path: string, frame: number) {
   return timelineInspection(
     project,

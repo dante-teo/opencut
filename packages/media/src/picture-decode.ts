@@ -27,7 +27,6 @@ export const schedulePictureDecode: ScheduleDecode = (request) => {
   if (still)
     return { sequential: 'trim=end_frame=1', seekSeconds: 0, sourceFirst };
   if (retiming) {
-    // Two nanoseconds cover PTS rounding and truncation of the source origin.
     const frameNs = `(1000000000*${denominator}/${numerator})`;
     const origin = retiming.localSourceOriginNs ?? retiming.sourceOriginNs;
     const start =
@@ -61,7 +60,6 @@ export interface PictureDecoderInput {
   matrix: string;
   window?: SourceWindow;
   visibleRegion?: SourceWindow;
-  /** Project-frame sampling and range filters. Still images need neither. */
   sampling?: {
     filter: string;
     seek?: { seconds: number; fallbackFilter: string };

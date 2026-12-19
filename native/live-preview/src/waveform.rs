@@ -4,7 +4,6 @@ use crate::{
 };
 use tokio::{io::AsyncReadExt, process::Command};
 
-// Preserve audible frequencies before reducing the samples to display peaks.
 const SAMPLE_RATE: usize = 48_000;
 const BINS: usize = 768;
 
@@ -35,7 +34,6 @@ pub async fn decode(
         .arg(format!("0:{}", source.stream))
         .arg("-t")
         .arg(format!("{duration:.9}"))
-        // Pad a late stream start against the post-seek clock.
         .arg("-af")
         .arg(format!("aresample={SAMPLE_RATE}:async=1:first_pts=0"))
         .args(["-ac", "2", "-f", "s16le", "pipe:1"]);
@@ -55,14 +53,12 @@ pub async fn decode(
             carry = frames.remainder().len();
             for frame in frames.take(total - sample) {
                 let bin = sample * peaks.len() / total;
-                // Compare channels independently so opposite polarity does not cancel.
                 let left = i16::from_le_bytes([frame[0], frame[1]]).unsigned_abs();
                 let right = i16::from_le_bytes([frame[2], frame[3]]).unsigned_abs();
                 let amplitude = (left.max(right).div_ceil(128)).min(255) as u8;
                 peaks[bin] = peaks[bin].max(amplitude);
                 sample += 1;
             }
-            // Preserve partial stereo samples across reads and drain FFmpeg to EOF.
             buffer.copy_within(len - carry..len, 0);
         }
         Ok(peaks)

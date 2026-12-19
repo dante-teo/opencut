@@ -58,12 +58,10 @@ export const timingReportSchema = timingGraphSchema.extend({
   ),
 });
 
-/** Resolve exact boundaries first; markers live on the delivery grid. */
 export function resolveTiming(input: TimingGraph) {
   return evaluateTiming(input, false);
 }
 
-/** Project even contradictory durations while assembling a patch. Never publish without strict resolution. */
 export function projectTiming(
   input: TimingGraph,
   visitBoundary?: BoundaryVisitor,
@@ -123,8 +121,6 @@ function evaluateTiming(
       },
     );
   }
-  // Each boundary has at most one predecessor. Walk to a known value,
-  // then evaluate the path in reverse without consuming the JS call stack.
   const values = new Map<string, RationalTime>();
   for (const root of nodes.keys()) {
     if (values.has(root)) continue;

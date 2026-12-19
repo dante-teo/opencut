@@ -29,8 +29,6 @@ import { createProject } from './project.js';
 import type { CompiledVideo } from './video-compiler.js';
 import { hashJson } from './video-integrity.js';
 
-// Substitute the bundler only. Follow an entry -> module -> helper chain via
-// the real compiler capture callback, as well as declared resources.
 vi.mock('@opencut/graphics/renderer', () => ({
   compileReactGraphic: async (
     entry: string,
@@ -272,7 +270,6 @@ it('includes overlap, both handles, clipped shutter and unknown sample footprint
   const a = graphic('a', 0),
     b = graphic('b', 10),
     c = graphic('c', 20);
-  // Reserve two source frames past the cut and before the incoming clip.
   a.graphic.durationFrames = b.graphic.durationFrames = 12;
   b.sourceStartFrame = 2;
   const overlay = { ...graphic('overlay', 6), frameCount: 8 };

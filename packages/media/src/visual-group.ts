@@ -24,7 +24,6 @@ export interface PictureClock {
   denominator: number;
 }
 
-/** Flatten one isolated subtree and merge it into the current program backdrop. */
 function compositeGroup(
   filters: string[],
   { style, backdrop, content, matte, id }: GroupSurfaces,
@@ -83,7 +82,6 @@ function compositeGroup(
     overlay(background, name('styled'), name('output'), x, y);
     return name('output');
   }
-  // Backdrop operators need a full-canvas straight-alpha foreground.
   filters.push(transparentGroupSurface(name('pad'), width, height, clock));
   overlay(name('pad'), name('styled'), name('aligned'), x, y);
   foreground = name('aligned');
@@ -204,7 +202,6 @@ export function legacyPictureCompositor(
     },
     overlay,
     blendTransition(label: string, from: number, to: number) {
-      // Blend weighted premultiplied color and alpha before overlaying the pair.
       filters.push(
         `[${label}out]format=gbrap,premultiply=inplace=1[${label}a]`,
         `[${label}in]format=gbrap,premultiply=inplace=1[${label}b]`,

@@ -1,5 +1,3 @@
-"""Run independent checks against the decoded comparison videos."""
-
 import argparse
 import hashlib
 import json
@@ -184,7 +182,7 @@ def sheet(path, target, indices):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description='Run independent checks against the decoded comparison videos.')
     parser.add_argument("--opencut", type=Path, default=BASE/"installed-outputs")
     parser.add_argument("scenes", nargs="*", metavar="SCENE",
                         help="defaults to all base scenes; request waterline-alt or signal-alt after rendering the alternate variants")

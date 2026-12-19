@@ -113,7 +113,6 @@ it.each([
 it.each([0, 1])(
   'propagates remainder CLI status %i',
   (status) => {
-    // Stay under the checkout so both Node processes can resolve tsx with empty PATH.
     const cwd = mkdtempSync(resolve('.runner-'));
     try {
       const dir = resolve(cwd, 'tests/integration');

@@ -24,7 +24,6 @@ type VideoCommand =
   | 'recipes inspect'
   | 'recipes validate';
 
-/** Route console output from trusted TypeScript to stderr during CLI compilation. */
 export function loadVideo(
   file: string,
   options: Parameters<typeof Video.compileVideo>[1],
@@ -80,7 +79,6 @@ export function runVideoCommand(
   const progress =
     command === 'render'
       ? (event: RenderProgress) => {
-          // Keep immediate preflight errors as a single JSON record.
           if (values.json && event.stage === 'preparation' && !event.heartbeat)
             return;
           writeRenderProgress(event, values.json);

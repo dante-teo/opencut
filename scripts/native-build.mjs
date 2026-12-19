@@ -19,7 +19,6 @@ function run(command, args) {
     throw new Error(`${command} failed (${result.signal ?? result.status}).`);
 }
 
-// A running worker keeps its original executable until its job completes.
 function publish(output, build) {
   const staged = `${output}.${process.pid}.build`;
   try {

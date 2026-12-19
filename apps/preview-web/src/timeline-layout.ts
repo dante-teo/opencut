@@ -157,7 +157,6 @@ export function adjacentBoundary(
   return frames[direction === 1 ? index : index - 1] ?? frame;
 }
 
-// Cycle through the displayed frame in track order, including virtualized rows.
 export function adjacentSelection(
   version: Version,
   frame: number,
@@ -172,7 +171,6 @@ export function adjacentSelection(
   return items[index]!.id;
 }
 
-// Include offscreen tracks, but never pending ghosts, labels or media URLs.
 export function frameContext(version: Version, frame: number) {
   const { timeline, revision, generation } = version;
   const items = timeline.tracks.flatMap((track) =>

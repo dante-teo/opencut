@@ -16,7 +16,6 @@ export async function readBoundedFile(
     const stat = await handle.stat();
     if (!stat.isFile() || stat.size > options.maxBytes)
       throw options.invalidFile();
-    // One extra byte distinguishes growth from an exact-size read.
     const bytes = await readFilePrefix(handle, stat.size + 1, options.signal);
     if (
       bytes.length !== stat.size ||

@@ -160,9 +160,7 @@ export async function runBeautyWorker(
       },
       writesFile: !!request,
       stage: 'running beauty ' + command,
-      onDiagnostics() {
-        // MediaPipe's optional delegate warnings are diagnostic on success.
-      },
+      onDiagnostics() {},
       onStdout(chunk) {
         line += chunk.toString('utf8');
         const lines = line.split('\n');

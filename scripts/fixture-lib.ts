@@ -50,7 +50,6 @@ export function runTool(tool: string, args: string[]): string {
       cause: result.error,
     });
   }
-  // Callers use error-level logging; ffprobe can report decode errors yet exit 0.
   if (result.status !== 0 || result.stderr.trim() !== '') {
     const reason =
       result.stderr.trim() ||

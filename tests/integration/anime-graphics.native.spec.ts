@@ -367,8 +367,6 @@ test(
       );
 
       const controller = new AbortController();
-      // Let Chromium dispatch the routed font request before blocking its
-      // main thread. Cancel from Node once the composition has entered the loop.
       onFontRequest = () =>
         setTimeout(
           () => controller.abort(new Error('Cancelled stuck composition')),
@@ -490,7 +488,6 @@ test('motion trim and split preserve clamped spring samples and whole transition
     ) => evaluateTimeline(video.project, time(frame)).visualClips[0]!.visual;
     assert.equal(sample(video, 9).opacity, 1);
     assert.equal(sample(video, 9).scale, 4);
-    // The spring falls back into range later. Clamping the cut key alone would change that fall.
     assert(sample(video, 19).opacity! < 0.9);
     for (let frame = 0; frame < 30; frame++) {
       const expected = sample(video, frame);

@@ -35,7 +35,6 @@ type EstimateInputs = {
   savePicture: boolean;
 };
 
-/** Estimate overlapping allocations from an inspected snapshot. No filesystem access. */
 export function estimateStorage({
   plan,
   timeline,

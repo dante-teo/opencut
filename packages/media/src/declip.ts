@@ -69,7 +69,6 @@ export interface DeclipContext {
   sourceStartSample: number;
   channels: 1 | 2;
   stride: 1 | 2;
-  /** Linear scale introduced by the graph's mono-to-stereo conversion. */
   inputScale?: number | undefined;
   signal?: AbortSignal | undefined;
   maxRegions?: number | undefined;
@@ -107,8 +106,6 @@ export function cropClipping(
   return { ...report, regions, repairedSamples, unresolvedSamples };
 }
 
-// The caller owns the private render directory and its cleanup. Charge the
-// entire known extent before creating the file, including the WAV header.
 export async function writeDeclipPcm(pcm: Float32Array, control: RoomControl) {
   const layout = waveLayout(pcm.length / 2, 2, 48000, 'float-scratch');
   const bytes = layout.fileBytes;
@@ -143,9 +140,6 @@ export async function writeDeclipPcm(pcm: Float32Array, control: RoomControl) {
   return path;
 }
 
-// Fit x[n+1] - 2x[n] + x[n-1] = -k*x[n] on intact samples.
-// For locally sinusoidal material k = 2 - 2*cos(angular frequency).
-// Blend predictions from both sides and reject inconsistent extrapolations.
 function predict(
   at: (i: number) => number,
   start: number,
@@ -222,8 +216,6 @@ function predict(
     }
     if (mismatch > peak * (0.1 + 0.15 * sensitivity)) return;
   } else {
-    // Hermite interpolation is bounded to short, smooth gaps where a single
-    // frequency is a poor fit. Reject steps and straight-edged trapezoids.
     if (
       width < 2 ||
       width > 32 ||

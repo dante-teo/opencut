@@ -58,7 +58,6 @@ export async function prepareRevisionOutput(input: string, output: string) {
   };
 }
 
-/** Recompute operations against both inputs; never execute data supplied by a patch. */
 export async function restoreRevision(
   before: RevisionSnapshot,
   after: RevisionSnapshot,

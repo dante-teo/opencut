@@ -6,7 +6,6 @@ const linear = Float32Array.from({ length: 256 }, (_, i) =>
   srgbToLinear(i / 255),
 );
 
-/** Accumulate one transparent subframe at a time in premultiplied linear sRGB. */
 export async function exposeGraphic(
   width: number,
   height: number,

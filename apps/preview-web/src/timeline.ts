@@ -280,12 +280,8 @@ export class TimelineView {
       const head = x(frame);
       this.head.style.left = this.handle.style.left = head + 'px';
       if (follow && this.pointer === null) {
-        // draw() refreshes these on scroll and resize. Reading geometry
-        // after moving the playhead forces layout on every video frame.
         const visible = this.viewportWidth - label;
         const offset = head - this.scrollLeft - label;
-        // Leave room ahead of the playhead and redraw the virtualized clips
-        // once per page instead of on every video frame.
         if (visible > 0 && (offset < 0 || offset > visible * 0.85))
           this.viewport.scrollLeft = Math.max(0, head - label - visible * 0.2);
       }

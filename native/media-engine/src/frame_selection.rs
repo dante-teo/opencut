@@ -47,7 +47,6 @@ pub fn tiles(request: Tiles, limit: Option<u32>) -> Result<()> {
         return Err("Invalid MP4 tile batch.".into());
     }
     let select = selection(&frames);
-    // FFmpeg also expands percent signs in the parent directory as patterns.
     let pattern = directory
         .to_str()
         .ok_or("Tile directory must be UTF-8.")?
@@ -118,7 +117,6 @@ fn selection(frames: &[u32]) -> String {
             }
         }
     }
-    // Keep parser depth logarithmic and evaluate only the branch containing n.
     let mut output = String::new();
     expression(&ranges, &mut output);
     output

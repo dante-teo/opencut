@@ -11,7 +11,6 @@ import {
 } from './media-frame-index.js';
 import type { Mp4FrameIndex } from './media-frame-index.js';
 
-/** Assemble only already-composited frames; sharp never renders project layers. */
 export async function renderContactSheet(
   options: VideoTimelineOptions,
   frames: number[],
@@ -133,7 +132,6 @@ async function assembleContactSheet(
     const rows = Math.ceil(frames.length / columns);
     const width = columns * cellWidth;
     const height = rows * (tileHeight + labelHeight);
-    // Numeric labels only: no project text or user-supplied SVG is interpreted.
     const labels = frames
       .map(({ frame, seconds }, index) => {
         const x = (index % columns) * cellWidth + 4;

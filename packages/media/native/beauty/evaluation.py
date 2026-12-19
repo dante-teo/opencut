@@ -1,5 +1,3 @@
-"""Matched working-frame evidence for an already rendered beauty recipe."""
-
 from itertools import islice, zip_longest
 import json
 from pathlib import Path
@@ -59,7 +57,6 @@ def evidence_regions(db, frame, targets, scale, width, height):
 
 
 def applied_targets(intervals, start, end):
-    """Use each frame's effective controls to identify the people allowed to change."""
     active = [set() for _ in range(end - start)]
     for effect in intervals:
         if effect["status"] not in {"applied", "attenuated"}:
@@ -73,7 +70,6 @@ def applied_targets(intervals, start, end):
 
 
 def protected_people(db, frame, shot, active, size):
-    """Return independently observed cores of people without an active edit."""
     for track, packed in db.execute("SELECT track, mask FROM people WHERE frame = ?", (frame,)):
         if (shot, track) in active:
             continue

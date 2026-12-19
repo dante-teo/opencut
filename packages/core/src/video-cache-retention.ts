@@ -7,8 +7,6 @@ import { videoRecipeCacheDirectory } from './video-processing.js';
 const defaultCacheLimit = 20 * 1024 ** 3;
 
 function loadSqlite() {
-  // Node 24.12 emits this warning while loading SQLite. The cache lease can
-  // load it before a command has written its JSON diagnostic to stderr.
   const emitWarning = process.emitWarning;
   process.emitWarning = (warning: string | Error, ...args: unknown[]) => {
     if (

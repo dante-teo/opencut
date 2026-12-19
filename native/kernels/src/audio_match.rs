@@ -21,8 +21,6 @@ fn sum_and_squares(samples: &[f32]) -> (f64, f64) {
     })
 }
 
-/// Cross-correlate every whole-sample alignment. Use fixed-size reference
-/// blocks so the FFT working set depends on the search width, not the passage.
 fn cross_products(reference: &[f32], delivered: &[f32], shifts: usize) -> Vec<f64> {
     let block = 16_384.min(reference.len());
     let size = (block + shifts - 1).next_power_of_two().max(2);
@@ -98,7 +96,6 @@ pub fn match_audio_samples(
         reference_rms,
         max_candidate_rms: 0.,
     };
-    // Nearly silent audio cannot establish a waveform match.
     const MIN_RMS: f64 = 0.001;
     if reference_rms < MIN_RMS {
         return Ok(result);
@@ -133,8 +130,6 @@ pub fn match_audio_samples(
             squares += after * after - before * before;
         }
     }
-    // Normalize roundoff from the FFT and energy sums so an exact match
-    // can meet the supported correlation threshold of 1.
     if result.correlation.is_some_and(|score| score >= 1. - 1e-12) {
         result.correlation = Some(1.);
     }

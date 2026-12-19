@@ -35,7 +35,6 @@ export const skinOptionsSchema = z.strictObject({
   makeupProtect: strength.optional(),
 });
 
-/** Convert percentage controls into fields for a single tracked effect. */
 export function beauty(
   controls: z.input<typeof beautyParameterSchema> &
     z.input<typeof skinOptionsSchema>,

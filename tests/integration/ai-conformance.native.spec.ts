@@ -364,8 +364,6 @@ test(
       finalRender.warnings?.filter((warning) =>
         warning.includes('after the texture check'),
       ) ?? [];
-    // Preview uses the authored model. A delivery fallback deliberately
-    // changes the source picture, while the two final renders still match.
     const comparison = textureWarnings.length
       ? undefined
       : assertFramesMatch(
@@ -408,8 +406,6 @@ test(
       { code: 'ENOENT' },
     );
 
-    // Simulate a worker/model version update within the CLI process. The real backend
-    // still runs inference. This avoids replacing the shared native executable.
     const media = pathToFileURL(resolve('packages/media/dist/index.js')).href;
     const module = `export * from ${JSON.stringify(media)};
     import { enhancementBackendVersion as original } from ${JSON.stringify(media)};

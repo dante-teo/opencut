@@ -9,7 +9,6 @@ import {
 } from './time.js';
 import type { FrameRate, RationalTime } from './time.js';
 
-/** FFprobe and saved source bounds have microsecond precision. */
 export function exceedsSourceDuration(
   end: RationalTime,
   duration: number | RationalTime,
@@ -49,7 +48,6 @@ export function clipSpeed(
 
 const zero = { numerator: 0, denominator: 1 };
 
-/** Keep intermediate clock arithmetic exact even when it exceeds JSON precision. */
 function mapPosition(
   time: RationalTime,
   from: RationalTime,
@@ -84,7 +82,6 @@ export function clipSourcePosition(
   );
 }
 
-/** Convert to the decoder's nanosecond clock after exact source mapping. */
 export function sourceOriginNanoseconds(
   clip: ClipTiming,
   timelineTime: RationalTime = zero,
@@ -97,7 +94,6 @@ export function sourceOriginNanoseconds(
   );
 }
 
-/** Sample a source on the project frame grid, including exact speed and trim. */
 export function sampleClipSourceFrame(
   clip: ClipTiming,
   timelineFrame: number,
@@ -122,7 +118,6 @@ export function clipSourceTime(
   return rationalTime(numerator, denominator);
 }
 
-/** Device sampling can approximate positions too precise for a JSON fraction. */
 export function sampleClipSourceTime(
   clip: ClipTiming,
   timelineTime: RationalTime,
@@ -142,7 +137,6 @@ export function sampleClipSourceTime(
   }
 }
 
-/** Parse a decimal multiplier or a numerator/denominator ratio without floating-point rounding. */
 export function parseClipSpeed(value: string): ClipSpeed {
   const input = value.trim();
   const ratio = /^(\d+)\/(\d+)$/.exec(input);

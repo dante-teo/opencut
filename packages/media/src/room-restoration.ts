@@ -42,8 +42,6 @@ export function isRoomEffect(effect: AudioEffect): effect is RoomEffect {
   return effect.type === 'echo-reduction' || effect.type === 'dereverb';
 }
 
-// Local FFT for zero-padded linear autocorrelation. The existing filter graph
-// has no primitive for estimating a range of sample-accurate echo lags.
 function transform(real: Float64Array, imag: Float64Array, inverse: boolean) {
   const size = real.length;
   for (let i = 1, j = 0; i < size; i++) {
@@ -164,8 +162,6 @@ function estimateEcho(
     ambiguous || value === null || Math.sign(slope) !== Math.sign(sums[lag]!)
       ? 0
       : clamp((peak - 0.055) / 0.19) * clamp((peak - competitor) / 0.09);
-  // Invert r = a/(1+a²) for a single delayed copy. Regularization and a
-  // bounded finite inverse prevent unstable feedback on uncertain material.
   const r = Math.min(0.47, peak);
   const gain =
     Math.sign(slope) *
@@ -296,8 +292,6 @@ function diffuseFilter(
   strength: number,
   count: number,
 ) {
-  // Symmetric three-tap low band and complementary high band. The same gain
-  // envelopes control both channels. Compensate the one-sample FIR delay.
   const mask = (band: 'low' | 'high') =>
     tails
       .map(({ start, end, ...weights }) => {

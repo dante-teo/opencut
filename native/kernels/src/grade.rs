@@ -74,7 +74,6 @@ fn grade_pixels(pixels: &mut [u8], grade: ColorGrade) {
         }
         let (before, after) = (&curve[stop - 1], &curve[stop]);
         let t = (value - before.input) / (after.input - before.input);
-        // Uint8ClampedArray rounds a half to the nearest even byte.
         *sample =
             ((before.output + (after.output - before.output) * t) * 255.).round_ties_even() as u8;
     }
@@ -84,7 +83,6 @@ fn grade_pixels(pixels: &mut [u8], grade: ColorGrade) {
     let adjust = |value, luma| {
         let saturated = luma + (value - luma) * grade.saturation;
         let contrasted: f64 = (saturated - 0.5) * grade.contrast + 0.5;
-        // JavaScript Math.round rounds a positive half upward.
         lut[(contrasted.clamp(0., 1.) * 1023.).round() as usize]
     };
     for pixel in pixels.chunks_exact_mut(4) {

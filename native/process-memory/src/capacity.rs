@@ -26,8 +26,6 @@ pub fn host_render_resources(
 
 fn render_resources(memory: u64, parallelism: u32, apple_silicon: bool) -> RenderResources {
     let parallelism = parallelism.max(1);
-    // A small container must still leave memory for the runtime, other
-    // processes and allocations that codec RSS does not include.
     let minimum = (256 * MIB).min(memory / 2);
     let ceiling = if apple_silicon { 8 * GIB } else { 4 * GIB };
     let native_budget_bytes = (memory / 4).max(minimum).clamp(1, ceiling);
@@ -56,7 +54,6 @@ fn linux_memory_limit() -> Option<u64> {
 
 #[cfg(target_os = "linux")]
 fn mount_path(value: &str) -> std::path::PathBuf {
-    // The kernel escapes these bytes in mountinfo path fields.
     value
         .replace(r"\040", " ")
         .replace(r"\011", "\t")

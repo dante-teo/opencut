@@ -1,4 +1,3 @@
-// Exercise the shared pixel pipe without loading a VideoToolbox model.
 #include "../../packages/media/native/pixel-transfer.h"
 #include <assert.h>
 #include <math.h>
@@ -8,7 +7,6 @@
 
 int main(void) {
     @autoreleasepool {
-        // Cover every half-float bit pattern, a partial strip and row padding.
         const size_t width = 257, height = 65, components = width * height * 4;
         const OSType format = kCVPixelFormatType_64RGBAHalf;
         NSDictionary *attributes = @{ (__bridge NSString *)kCVPixelBufferBytesPerRowAlignmentKey: @256 };
@@ -40,7 +38,6 @@ int main(void) {
             _Float16 *row = (_Float16 *)(base + y * stride);
             for (size_t x = 0; x < width * 4; x++) {
                 uint8_t expected = (uint8_t)lrintf(fminf(1, fmaxf(0, row[x])) * 255);
-                // vImage defines every NaN as black; finite values must match exactly.
                 assert(actual[y * width * 4 + x] == (isnan(row[x]) ? 0 : expected));
             }
         }

@@ -170,7 +170,6 @@ impl Adapter {
             .await
             .is_err()
         {
-            // The adapter has its own group. Native jobs also receive owner-pipe EOF.
             unsafe { libc::killpg(self.pid as libc::pid_t, libc::SIGKILL) };
             let _ = self.child.wait().await;
         }

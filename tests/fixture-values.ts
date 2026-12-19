@@ -1,4 +1,3 @@
-// Keep the original representation, including deliberately invalid rates.
 export function fraction(numerator: number, denominator = 1) {
   return { numerator, denominator };
 }

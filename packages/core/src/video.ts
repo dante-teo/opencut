@@ -1,4 +1,3 @@
-/** Node entrypoint for definition workflows. */
 export * from './sdk.js';
 export { isVideoDefinitionPath } from './video-definition.js';
 export { preflightVideoAudioReuse } from './video-audio-reuse.js';

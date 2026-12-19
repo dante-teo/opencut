@@ -18,7 +18,6 @@ export function sourceIdentity(path: string) {
   }
 }
 
-/** Require the pathname to have the same identity, including an expected absence. */
 export function assertSourceIdentity(
   path: string,
   identity: string | null,
@@ -29,7 +28,6 @@ export function assertSourceIdentity(
     throw new SourceChangedError(path, stage, identity, observed);
 }
 
-/** Unlike a watched path, a render input must have a recorded, present file. */
 export function requireSourceIdentity(
   path: string,
   identity: string | null | undefined,
@@ -40,7 +38,6 @@ export function requireSourceIdentity(
   return identity;
 }
 
-/** Keep the caller's private copy stable across edits of the source path. */
 export async function copyVerifiedSource(
   path: string,
   identity: string,
@@ -120,7 +117,6 @@ export function findSourceChange(error: unknown) {
   return findErrorCause(error, (cause) => cause instanceof SourceChangedError);
 }
 
-/** Hash through a single descriptor and require its identity to stay stable. */
 export async function fingerprintSourceFile(
   path: string,
   signal?: AbortSignal,
@@ -128,8 +124,6 @@ export async function fingerprintSourceFile(
   followSymlink = false,
 ) {
   signal?.throwIfAborted();
-  // The descriptor can follow an intentional source symlink. Both the
-  // descriptor and its path must still refer to the same revision afterward.
   const file = await open(
     path,
     constants.O_RDONLY |

@@ -386,8 +386,6 @@ pub fn visible_source_region(input: SourceRegionInput) -> Option<PixelRect> {
         ..
     } = placement;
     let pixels = u64::from(source_width) * u64::from(source_height);
-    // Qualify the one-to-one path first. Even source coordinates and a guard
-    // keep 4:2:0 chroma placement and the visible RGB boundary intact.
     if pixels <= 3840 * 2160
         || pixels > 8192 * 4320
         || source_width % 2 != 0

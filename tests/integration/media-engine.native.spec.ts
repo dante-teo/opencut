@@ -297,7 +297,7 @@ async function awaitCondition<T>(label: string, check: () => T | Promise<T>) {
 
 test(
   'raw picture codecs flush on data EOF and stop when their owner pipe closes',
-  { timeout: 40_000 }, // Three bounded conditions plus owner/group shutdown.
+  { timeout: 40_000 },
   async (t) => {
     const directory = await testDirectory(t, 'picture-codec-');
     const marker = join(directory, 'flushed');

@@ -161,7 +161,6 @@ export function openGraphicsRenderer() {
             ...(readMedia && { mediaFrames: await readMedia() }),
           },
           signal,
-          // This immutable layer key includes its effective props and surface.
           bundle.template ? graphic.key : undefined,
           density,
         );
@@ -183,7 +182,6 @@ export function openGraphicsRenderer() {
   };
 }
 
-/** Keep the authored surface and transforms independent of the backing raster. */
 export function providerSurface(
   graphic: GraphicLayer,
   projectWidth: number,

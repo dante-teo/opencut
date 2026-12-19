@@ -72,7 +72,6 @@ export async function compileStaticSvg(
   if (bytes.length > 4 * 1024 * 1024)
     throw new Error('Static SVG files are limited to 4 MiB.');
   const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  // Reject document-level declarations before handing input to the parser.
   if (/<!DOCTYPE|<!ENTITY/i.test(source))
     throw new Error('Static SVG cannot contain a DTD or entity declaration.');
   const doc = new DOMParser({ onError: onErrorStopParsing }).parseFromString(
@@ -236,7 +235,6 @@ export async function rasterizeStaticSvg(
   return png;
 }
 
-// Fontconfig initializes process-wide. Keep the selected fonts private to the native worker.
 async function rasterizeSvgWithFonts(
   bundle: StaticSvgBundle,
   signal?: AbortSignal,

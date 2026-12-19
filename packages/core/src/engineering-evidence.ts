@@ -11,7 +11,6 @@ import type {
 
 export const engineeringVersion = 'engineering-4';
 
-// Metric order is part of the serialized finding ID.
 function metric(
   method: Pick<EngineeringMetric, 'method' | 'methodVersion' | 'uncertainty'>,
   name: string,
@@ -55,8 +54,6 @@ export function measureEngineeringNoise(
     if (block.rmsDbfs < -75 || block.detail < 0.12) return false;
     const range = { startSample: block.sample, endSample: block.sample + 4800 };
     if (pcm) {
-      // A sinusoid satisfies x[n-1] + x[n+1] = 2 cos(w) x[n].
-      // Reject highly predictable tonal runs before inferring broadband noise.
       const from = (range.startSample - scope.startSample) * 2;
       const to = (range.endSample - scope.startSample) * 2;
       let totalPower = 0,
@@ -729,9 +726,6 @@ export function engineeringEvidence(
   return { measure, cover, finish };
 }
 
-// A gain change can move an already clipped waveform below full scale.
-// Require a sustained flat extremum with steep, opposing shoulders. A flat
-// DC offset, a square-wave step and a rounded sinusoidal peak are weak evidence.
 function measureAttenuatedPlateaus(
   pcm: Float32Array,
   scope: EngineeringInterval,

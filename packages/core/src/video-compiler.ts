@@ -102,7 +102,6 @@ const revisions = new WeakMap<
   }
 >();
 
-/** Borrow the compiled revision's plan inside OpenCut. Public callers get their own copy. */
 export async function compiledExecutionPlan(
   video: CompiledVideo,
 ): Promise<ExecutionPlan> {
@@ -144,7 +143,6 @@ const epoch = '1970-01-01T00:00:00.000Z';
 export interface CompiledVideo {
   readonly path: string;
   readonly build?: VideoBuild;
-  /** A deeply frozen project snapshot. */
   readonly project: Project;
   readonly definition: ParsedVideoDefinition;
   readonly frameCount: number;
@@ -157,9 +155,7 @@ export interface CompiledVideo {
     signal?: AbortSignal,
     delivery?: boolean,
   ): Promise<CompiledVideo>;
-  /** Media identity recorded before probing, keyed by the bound source path. */
   sourceIdentity(path: string): string | undefined;
-  /** Original media binding before recipe processing. */
   originalSource(
     assetId: string,
   ): { path: string; identity: string } | undefined;
@@ -362,7 +358,6 @@ export async function compileDefinition(
         `DUPLICATE_ROUTE: Multiple replacements for '${clip.clipId}'.`,
       );
     routed.add(clip.clipId);
-    // A stem effect must be between its separator and the first clip stage.
     const firstClipStage = stages.findIndex(
       (item, index) =>
         index !== position &&
@@ -471,7 +466,6 @@ export async function compileDefinition(
       mode: stage.settings.mode ?? 'both',
       inputs,
     };
-    // An active vocal mix checks overlap on the aligned sample clock below.
     if (alignedMix) continue;
     for (const other of clips) {
       if (
@@ -582,8 +576,6 @@ export async function compileDefinition(
           end: Math.min(at(renderPlan.frameCount), end),
         };
       });
-      // A copied original or stem can have a different file identity. Compare
-      // its verified content only when the aligned intervals actually overlap.
       const contentDigest = async (file: string) => {
         const identity = sourceIdentities.get(file);
         if (!identity)
@@ -741,8 +733,6 @@ export async function compileDefinition(
       return structuredClone(executionPlan);
     },
   });
-  // A watched revision deliberately keeps working with its private bindings
-  // after a save. Foreground revisions also retain the authored aliases.
   const sourceAliases: SourceAlias[] = [];
   if (!options.inputs && !options.pinnedSources) {
     for (const { id, file } of project.assets) {
@@ -1155,7 +1145,6 @@ async function loadFonts(
   };
 }
 
-/** Resolve IDs in authoring order, counting only identical anonymous tracks. */
 export function trackIdResolver() {
   const occurrences = new Map<string, number>();
   return (track: AuthoredTrack) => {

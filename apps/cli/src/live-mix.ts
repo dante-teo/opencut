@@ -16,8 +16,6 @@ type Mix = {
   prepare: (signal: AbortSignal) => Promise<void>;
 };
 
-// One private stereo float mix per session. The scheduler drains both
-// render lanes before resolving a revision, so select can retire the old file.
 export function liveMix(directory: string, maxTemporaryBytes: number) {
   let current: Mix | undefined;
   return {
@@ -48,7 +46,6 @@ export function liveMix(directory: string, maxTemporaryBytes: number) {
       }
       if (!eligible) return;
       const path = current?.path ?? join(directory, randomUUID() + '.f32le');
-      // Keep completed work but always prepare from the latest pinned sources.
       current = {
         key,
         path,
@@ -67,7 +64,6 @@ export function liveMix(directory: string, maxTemporaryBytes: number) {
     ) {
       const mix = current;
       if (!mix || mix.key !== key) return;
-      // Never delay first paint or the short opener for a long mix.
       if (!mix.ready && allowStart) {
         mix.ready = withDefaultRenderBudget(signal, () => mix.prepare(signal), {
           maxTemporaryBytes,
@@ -76,7 +72,6 @@ export function liveMix(directory: string, maxTemporaryBytes: number) {
           .catch(async () => {
             await rm(mix.path, { force: true }).catch(() => {});
             if (signal.aborted) mix.ready = undefined;
-            // The ordinary audio graph remains available on failure.
             return undefined;
           });
       }

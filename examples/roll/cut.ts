@@ -1,6 +1,6 @@
 import type { VideoDefinition } from '@opencut/sdk';
 
-const cues = { impact: 42 }; // timeline frame at 30 fps
+const cues = { impact: 42 };
 export function cut({ impact } = cues): VideoDefinition {
   const at = 12,
     sourceIn = 6,

@@ -152,7 +152,6 @@ function editsFor(before: Timeline, { timeline, diff, generation }: Version) {
       if (!next.markers.has(id)) add(id, 'removed', [marker], []);
   }
   if (diff.settings) add('project', 'settings', [], []);
-  // Only consecutive clip additions from a single save travel together.
   if (
     diff.items.some(({ kind }) => kind !== 'added') ||
     diff.splits.length ||
@@ -305,7 +304,6 @@ export class TimelineMotion {
         this.active = true;
         this.report();
         const animations = stage.getAnimations({ subtree: true });
-        // A backlog speeds up playback without merging or cutting any effect.
         const rate =
           edit.flight !== undefined
             ? 1
@@ -409,7 +407,6 @@ export class TimelineMotion {
       );
       return { node, rect, start: placement.start, end: placement.end };
     };
-    // Outgoing proxies stay detached until a join or removal needs them.
     const before = edit.before.map(proxy);
     const after = edit.after.map(proxy);
     for (const { node } of after) stage.append(node);

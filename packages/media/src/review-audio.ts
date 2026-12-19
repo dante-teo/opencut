@@ -3,7 +3,6 @@ import { writeReviewAudio } from './media-engine.js';
 import { accountRenderFile } from './render-budget.js';
 import type { VideoTimelineOptions } from './render.js';
 
-/** Audition source audio on the same sample clock as the export mixer. */
 export async function renderReviewAudio(
   options: Pick<VideoTimelineOptions, 'audioClips' | 'frameRate' | 'signal'> &
     Required<Pick<VideoTimelineOptions, 'sourceMetadata'>> & {

@@ -219,7 +219,6 @@ async function inspectProbedPicture(
   };
 }
 
-/** Inspect packet boundaries and codec initialization data on a constant frame grid. */
 export async function inspectPicturePackets(
   file: string,
   signal?: AbortSignal,
@@ -242,7 +241,6 @@ export async function inspectPicturePackets(
   };
 }
 
-/** Bind encoded packet payloads and timestamps to an export without exposing packet data. */
 export async function inspectEncodedPicture(
   file: string,
   signal?: AbortSignal,
@@ -252,7 +250,6 @@ export async function inspectEncodedPicture(
   );
 }
 
-/** Verify the packet stream of an already probed, pinned delivery. */
 export async function inspectProbedEncodedPicture(
   media: MediaMetadata,
   signal?: AbortSignal,
@@ -305,7 +302,6 @@ export function verifyMuxedPictureTiming(
   }
 }
 
-/** Only allow independently decodable accesses that also partition presentation order. */
 export async function randomAccessFrames(
   path: string,
   picture: PicturePackets,
@@ -346,7 +342,6 @@ export interface ReviewClipOptions {
   onProgress?: ((event: RenderProgress) => void) | undefined;
 }
 
-/** Bake labels with the bundled fonts so no optional FFmpeg text filter is needed. */
 export async function renderReviewClip(options: ReviewClipOptions) {
   const {
     source,

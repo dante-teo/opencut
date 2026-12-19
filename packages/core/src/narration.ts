@@ -22,7 +22,6 @@ export type NarrationSegment = z.input<typeof segmentSchema>;
 type AudioTrack = Extract<VideoDefinition['tracks'][number], { type: 'audio' }>;
 type Cue = NonNullable<VideoDefinition['subtitles']>['cues'][number];
 
-/** Build audio assets, audio clips and subtitle cues from the same recording manifest. */
 export function buildNarration(segments: readonly NarrationSegment[]) {
   const assets: Record<string, { kind: 'audio'; path: string }> = {};
   const clips: AudioTrack['clips'] = [];
