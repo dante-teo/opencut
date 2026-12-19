@@ -1,4 +1,21 @@
-import { cliEntry as entry } from './cli-entry.js';
+import { writeJson, writeVideo } from './write-fixture.js';
+import { fraction, testCanvas, testTrack } from '../fixture-values.js';
+import {
+  h264Aac,
+  lavfi,
+  quietFfmpeg,
+  rgbPipe,
+  probeVideo,
+  quietInput,
+} from './media-args.js';
+import {
+  cliEntry as entry,
+  invokeCli,
+  cachedDelivery,
+  fastSoftware,
+  recipeDependencies,
+  renderTo,
+} from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
@@ -18,7 +35,11 @@ import {
   planPictureRevision,
   renderPictureRevision,
 } from '../../packages/core/dist/video-picture-revision.js';
-import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
+import {
+  testDirectory,
+  makeFixtureDirectory,
+  fixtureDirectory,
+} from '../fixture-paths.js';
 import { runTool } from '../../scripts/fixture-lib.js';
 
 const large = process.env.OPENCUT_HAT_FIXTURE_4K === '1';
@@ -40,7 +61,6 @@ test('source comparison preserves the cut through a trimmed source at fractional
     );
     return;
   }
-  await mkdir(fixtureDirectory, { recursive: true });
   const directory = await testDirectory(t, 'source-review-clock-');
   const edit = join(directory, 'edit.video.ts');
   const delivery = join(directory, 'delivery.mp4');
@@ -50,50 +70,36 @@ test('source comparison preserves the cut through a trimmed source at fractional
   runTool('ffmpeg', [
     '-v',
     'error',
-    '-f',
-    'lavfi',
-    '-i',
-    'color=blue:s=64x48:r=30:d=1.8',
+    ...lavfi('color=blue:s=64x48:r=30:d=1.8'),
     '-vf',
     "drawbox=w=iw:h=ih:c=red:t=fill:enable='between(n,12,23)',drawbox=w=iw:h=ih:c=lime:t=fill:enable='gte(n,24)'",
     '-c:v',
     'libx264',
     join(directory, 'source.mp4'),
   ]);
-  await writeFile(
-    edit,
-    'export default ' +
-      JSON.stringify({
-        canvas: { width: 64, height: 48, frameRate: 30, durationFrames: 44 },
-        assets: {
-          source: {
-            kind: 'video',
-            path: 'source.mp4',
-            recipe: [{ type: 'trim', start: 0.4, end: 1.6 }],
-          },
-        },
-        tracks: [
-          {
-            type: 'video',
-            clips: [
-              {
-                id: 'shot',
-                asset: 'source',
-                at: { numerator: 1, denominator: 6 },
-                sourceOut: 19,
-                speed: { numerator: 1, denominator: 2 },
-              },
-            ],
-          },
-        ],
+  await writeVideo(edit, {
+    canvas: testCanvas(64, 48, 30, 44),
+    assets: {
+      source: {
+        kind: 'video',
+        path: 'source.mp4',
+        recipe: [{ type: 'trim', start: 0.4, end: 1.6 }],
+      },
+    },
+    tracks: [
+      testTrack('video', {
+        id: 'shot',
+        asset: 'source',
+        at: fraction(1, 6),
+        sourceOut: 19,
+        speed: fraction(1, 2),
       }),
-  );
+    ],
+  });
   const invoke = (args: string[]) => {
-    const result = spawnSync(
-      process.execPath,
-      [entry, ...args, '--recipe-cache', cache, '--json'],
-      { encoding: 'utf8', timeout: 30_000 },
-    );
+    const result = invokeCli([...args, '--recipe-cache', cache, '--json'], {
+      timeout: 30_000,
+    });
     assert.equal(
       result.status,
       0,
@@ -104,15 +110,9 @@ test('source comparison preserves the cut through a trimmed source at fractional
   await writeFile(
     report,
     invoke([
-      'render',
-      edit,
-      '--output',
-      delivery,
+      ...renderTo(edit, delivery),
       '--revision-evidence',
-      '--quality',
-      'fast',
-      '--encoder',
-      'software',
+      ...fastSoftware,
     ]),
   );
   const result = JSON.parse(
@@ -134,23 +134,16 @@ test('source comparison preserves the cut through a trimmed source at fractional
   );
   assert.equal(result.mapping.status, 'verified');
   assert.deepEqual(result.sourceTime, {
-    original: { numerator: 2, denominator: 5 },
-    processed: { numerator: 0, denominator: 1 },
+    original: fraction(2, 5),
+    processed: fraction(0),
   });
   const colors: Record<string, string> = {};
   for (const panel of ['original.mp4', 'processed.mp4', 'delivered.mp4']) {
     const decoded = spawnSync('ffmpeg', [
-      '-v',
-      'error',
-      '-i',
-      join(review, panel),
+      ...quietInput(join(review, panel)),
       '-vf',
       'crop=2:2:(iw-2)/2:ih-2',
-      '-pix_fmt',
-      'rgb24',
-      '-f',
-      'rawvideo',
-      'pipe:1',
+      ...rgbPipe,
     ]);
     assert.equal(decoded.status, 0, decoded.stderr.toString());
     const frames = decoded.stdout;
@@ -174,7 +167,6 @@ test('source comparison preserves the cut through a trimmed source at fractional
 });
 
 test('React prop spans reuse later coded picture and keep audio in sync', async (t) => {
-  await mkdir(fixtureDirectory, { recursive: true });
   const directory = await testDirectory(t, 'react-title-splice-');
   const path = (file: string) => join(directory, file);
   const edit = path('edit.video.ts');
@@ -188,56 +180,34 @@ test('React prop spans reuse later coded picture and keep audio in sync', async 
     }`,
     );
   const write = (title: string) =>
-    writeFile(
-      edit,
-      'export default ' +
-        JSON.stringify({
-          canvas: {
-            width: 108,
-            height: 64,
-            frameRate: 30,
-            durationFrames: 360,
-          },
-          assets: {
-            title: {
-              kind: 'graphic',
-              renderer: 'react',
-              path: 'title.tsx',
-              durationFrames: 360,
-              staticRanges: [span(0, 304), span(304, 360)],
-              props: { title: 'After the opening' },
-            },
-            tone: { kind: 'audio', path: 'tone.wav' },
-          },
-          tracks: [
-            {
-              type: 'video',
-              clips: [
-                {
-                  id: 'title-placement',
-                  asset: 'title',
-                  at: 0,
-                  sourceOut: 360,
-                  propSpans: [{ ...span(0, 304), props: { title } }],
-                },
-              ],
-            },
-            {
-              type: 'audio',
-              clips: [{ asset: 'tone', at: 0, sourceOut: 360 }],
-            },
-          ],
-        }),
-    );
-  const render = (args: string[], expected = 0) => {
-    const result = spawnSync(
-      process.execPath,
-      [entry, 'render', edit, ...args, '--json'],
-      {
-        encoding: 'utf8',
-        timeout: 90_000,
+    writeVideo(edit, {
+      canvas: testCanvas(108, 64, 30, 360),
+      assets: {
+        title: {
+          kind: 'graphic',
+          renderer: 'react',
+          path: 'title.tsx',
+          durationFrames: 360,
+          staticRanges: [span(0, 304), span(304, 360)],
+          props: { title: 'After the opening' },
+        },
+        tone: { kind: 'audio', path: 'tone.wav' },
       },
-    );
+      tracks: [
+        testTrack('video', {
+          id: 'title-placement',
+          asset: 'title',
+          at: 0,
+          sourceOut: 360,
+          propSpans: [{ ...span(0, 304), props: { title } }],
+        }),
+        testTrack('audio', { asset: 'tone', at: 0, sourceOut: 360 }),
+      ],
+    });
+  const render = (args: string[], expected = 0) => {
+    const result = invokeCli(['render', edit, ...args, '--json'], {
+      timeout: 90_000,
+    });
     assert.equal(
       result.status,
       expected,
@@ -248,10 +218,7 @@ test('React prop spans reuse later coded picture and keep audio in sync', async 
   runTool('ffmpeg', [
     '-v',
     'error',
-    '-f',
-    'lavfi',
-    '-i',
-    'sine=frequency=440:duration=12',
+    ...lavfi('sine=frequency=440:duration=12'),
     path('tone.wav'),
   ]);
   await component('#222');
@@ -283,10 +250,7 @@ test('React prop spans reuse later coded picture and keep audio in sync', async 
   assert.deepEqual(result.verification.joins, [330]);
   const hashes = (file: string) =>
     runTool('ffmpeg', [
-      '-v',
-      'error',
-      '-i',
-      file,
+      ...quietInput(file),
       '-an',
       '-vf',
       'select=eq(n\\,0)+eq(n\\,340)',
@@ -320,35 +284,20 @@ test('React prop spans reuse later coded picture and keep audio in sync', async 
 });
 
 test('HEVC revision moves a closed packet range past a 1.8 second insert', async (t) => {
-  await mkdir(fixtureDirectory, { recursive: true });
   const directory = await testDirectory(t, 'ripple-revision-');
   const path = (file: string) => join(directory, file);
   runTool('ffmpeg', [
     '-v',
     'error',
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=s=108x192:r=60:d=6',
-    '-f',
-    'lavfi',
-    '-i',
-    'sine=frequency=440:duration=6',
-    '-c:v',
-    'libx264',
-    '-c:a',
-    'aac',
+    ...lavfi('testsrc2=s=108x192:r=60:d=6'),
+    ...lavfi('sine=frequency=440:duration=6'),
+    ...h264Aac,
     path('source.mp4'),
   ]);
   const run = (...args: string[]) => {
-    const result = spawnSync(
-      process.execPath,
-      [entry, 'render', ...args, '--json'],
-      {
-        encoding: 'utf8',
-        timeout: 60_000,
-      },
-    );
+    const result = invokeCli(['render', ...args, '--json'], {
+      timeout: 60_000,
+    });
     assert.equal(
       result.status,
       0,
@@ -381,45 +330,36 @@ test('HEVC revision moves a closed packet range past a 1.8 second insert', async
   const baseline = path('baseline.mp4');
   const output = path('revision.mp4');
   const write = (inserted: number) =>
-    writeFile(
-      edit,
-      'export default ' +
-        JSON.stringify({
-          canvas: {
-            width: 108,
-            height: 192,
-            frameRate: 60,
-            durationFrames: 240 + inserted,
-          },
-          assets: { camera: { kind: 'video', path: 'source.mp4' } },
-          tracks: [
+    writeVideo(edit, {
+      canvas: testCanvas(108, 192, 60, 240 + inserted),
+      assets: { camera: { kind: 'video', path: 'source.mp4' } },
+      tracks: [
+        {
+          type: 'video',
+          clips: [
+            { id: 'opening', asset: 'camera', at: 0, sourceOut: 120 },
+            ...(inserted
+              ? [
+                  {
+                    id: 'reaction',
+                    asset: 'camera',
+                    at: 120,
+                    sourceIn: 240,
+                    sourceOut: 240 + inserted,
+                  },
+                ]
+              : []),
             {
-              type: 'video',
-              clips: [
-                { id: 'opening', asset: 'camera', at: 0, sourceOut: 120 },
-                ...(inserted
-                  ? [
-                      {
-                        id: 'reaction',
-                        asset: 'camera',
-                        at: 120,
-                        sourceIn: 240,
-                        sourceOut: 240 + inserted,
-                      },
-                    ]
-                  : []),
-                {
-                  id: 'closing',
-                  asset: 'camera',
-                  at: 120 + inserted,
-                  sourceIn: 120,
-                  sourceOut: 240,
-                },
-              ],
+              id: 'closing',
+              asset: 'camera',
+              at: 120 + inserted,
+              sourceIn: 120,
+              sourceOut: 240,
             },
           ],
-        }),
-    );
+        },
+      ],
+    });
   await write(0);
   run(
     edit,
@@ -468,8 +408,7 @@ test('HEVC revision moves a closed packet range past a 1.8 second insert', async
 });
 
 test('a changed picture revision stage cannot be published after verification', async (t) => {
-  await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(join(fixtureDirectory, 'revision-stage-'));
+  const directory = await makeFixtureDirectory('revision-stage-');
   const scratchRoot = await mkdtemp(
     join(fixtureDirectory, 'revision-scratch-'),
   );
@@ -485,38 +424,24 @@ test('a changed picture revision stage cannot be published after verification', 
   const baseline = join(directory, 'approved.mp4');
   const output = join(directory, 'revision.mp4');
   const write = (content: string) =>
-    writeFile(
-      edit,
-      'export default ' +
-        JSON.stringify({
-          canvas: { width: 96, height: 64, frameRate: 24, durationFrames: 72 },
-          tracks: [
-            {
-              type: 'text',
-              clips: [{ at: 0, duration: 12, text: { content } }],
-            },
-          ],
-        }),
-    );
+    writeVideo(edit, {
+      canvas: testCanvas(96, 64, 24, 72),
+      tracks: [testTrack('text', { at: 0, duration: 12, text: { content } })],
+    });
   await write('Opening');
-  const render = spawnSync(
-    process.execPath,
+  const render = invokeCli(
     [
-      entry,
       'render',
       edit,
       '-o',
       baseline,
       '--revision-evidence',
-      '--quality',
-      'fast',
-      '--encoder',
-      'software',
+      ...fastSoftware,
       '--keyframe-interval',
       '12',
       '--json',
     ],
-    { encoding: 'utf8', timeout: 30_000 },
+    { timeout: 30_000 },
   );
   assert.equal(render.status, 0, render.stderr || render.stdout);
   const { revisionEvidence, outputFingerprint } = JSON.parse(render.stdout);
@@ -564,10 +489,7 @@ test('a changed picture revision stage cannot be published after verification', 
 });
 
 test('local revision reports timestamp failures and produces a reusable fallback', async (t) => {
-  await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(
-    join(fixtureDirectory, "step cards' revision-"),
-  );
+  const directory = await makeFixtureDirectory("step cards' revision-");
   t.after(() => rm(directory, { recursive: true, force: true }));
   const path = (file: string) => join(directory, file);
   const baseline = path('approved.mp4');
@@ -576,11 +498,7 @@ test('local revision reports timestamp failures and produces a reusable fallback
   const source = path('source.mp4');
   const draft = path('edit.video.ts');
   const runRender = (args: string[], status = 0, env = process.env) => {
-    const result = spawnSync(process.execPath, [entry, 'render', ...args], {
-      encoding: 'utf8',
-      env,
-      timeout: 60_000,
-    });
+    const result = invokeCli(['render', ...args], { env, timeout: 60_000 });
     assert.equal(result.status, status, result.error?.message || result.stderr);
     return result;
   };
@@ -589,33 +507,27 @@ test('local revision reports timestamp failures and produces a reusable fallback
   runTool('ffmpeg', [
     '-v',
     'error',
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=s=108x192:r=60:d=0.6',
+    ...lavfi('testsrc2=s=108x192:r=60:d=0.6'),
     '-c:v',
     'libx264',
     source,
   ]);
   const definition = {
-    canvas: { width: 108, height: 192, frameRate: 60, durationFrames: 36 },
+    canvas: testCanvas(108, 192, 60, 36),
     assets: { picture: { kind: 'video', path: 'source.mp4' } },
     tracks: [
       { type: 'video', clips: [{ asset: 'picture', at: 0, sourceOut: 36 }] },
     ],
   };
-  const stepCard = {
-    type: 'text',
-    clips: [{ at: 14, duration: 5, text: { content: 'Prep', fontSize: 20 } }],
-  };
+  const stepCard = testTrack('text', {
+    at: 14,
+    duration: 5,
+    text: { content: 'Prep', fontSize: 20 },
+  });
   const write = (
     tracks: unknown[],
     assets: Record<string, unknown> = definition.assets,
-  ) =>
-    writeFile(
-      draft,
-      'export default ' + JSON.stringify({ ...definition, assets, tracks }),
-    );
+  ) => writeVideo(draft, { ...definition, assets, tracks });
   await write(definition.tracks);
   const approved = render([
     draft,
@@ -632,7 +544,7 @@ test('local revision reports timestamp failures and produces a reusable fallback
     '44100',
     '--no-subtitles',
   ]);
-  await writeFile(report, JSON.stringify(approved));
+  await writeJson(report, approved);
   await write([...definition.tracks, stepCard]);
 
   const args = [
@@ -789,7 +701,7 @@ process.stdout.write(output);
   assert.equal(result.encoder.settings.keyframeInterval, 12);
   assert.equal(result.metadata.audio.sampleRate, 44100);
   const fallbackReport = path('revised.render.json');
-  await writeFile(fallbackReport, JSON.stringify(result));
+  await writeJson(fallbackReport, result);
   const next = render([
     draft,
     '--picture-from',
@@ -828,10 +740,7 @@ process.stdout.write(output);
   runTool('ffmpeg', [
     '-v',
     'error',
-    '-f',
-    'lavfi',
-    '-i',
-    'sine=f=440:r=44100:d=0.6',
+    ...lavfi('sine=f=440:r=44100:d=0.6'),
     path('mix.wav'),
   ]);
   await write(
@@ -843,10 +752,7 @@ process.stdout.write(output);
   );
   const firstPacket = JSON.parse(
     runTool('ffprobe', [
-      '-v',
-      'error',
-      '-select_streams',
-      'v:0',
+      ...probeVideo,
       '-read_intervals',
       '%+#1',
       '-show_packets',
@@ -895,8 +801,7 @@ test(
   'locate, compare, replace and splice the take at 9.2 seconds',
   { timeout: 900_000 },
   async () => {
-    await mkdir(fixtureDirectory, { recursive: true });
-    const directory = await mkdtemp(join(fixtureDirectory, 'hat-revision-'));
+    const directory = await makeFixtureDirectory('hat-revision-');
     const path = (file: string) => join(directory, file);
     const cache = path('recipes');
     function opencut(args: string[], status = 0, readOnly = false) {
@@ -927,7 +832,7 @@ test(
       );
     }
     function ffmpeg(...args: string[]) {
-      runTool('ffmpeg', ['-v', 'error', '-nostdin', '-n', ...args]);
+      runTool('ffmpeg', [...quietFfmpeg, '-n', ...args]);
     }
     const draft = (name: string, definition: unknown) =>
       writeFile(
@@ -950,10 +855,7 @@ test(
         ['sharp', `smptebars=s=${dimensions}:r=60:d=4`],
       ])
         ffmpeg(
-          '-f',
-          'lavfi',
-          '-i',
-          source!,
+          ...lavfi(source!),
           '-c:v',
           'libx264',
           '-preset',
@@ -962,14 +864,11 @@ test(
           '2',
           path(name + '.mp4'),
         );
-      ffmpeg('-f', 'lavfi', '-i', 'sine=f=375:r=48000:d=30', path('music.wav'));
+      ffmpeg(...lavfi('sine=f=375:r=48000:d=30'), path('music.wav'));
       ffmpeg(
         '-i',
         path('sharp.mp4'),
-        '-f',
-        'lavfi',
-        '-i',
-        'sine=f=120:r=48000:d=4',
+        ...lavfi('sine=f=120:r=48000:d=4'),
         '-map',
         '0:v:0',
         '-map',
@@ -986,7 +885,7 @@ test(
         'export default () => <svg width="108" height="192"><circle cx="30" cy="30" r="10" fill="red" /></svg>;\n',
       );
       const definition = {
-        canvas: { width, height, frameRate: 60, durationFrames: 1730 },
+        canvas: testCanvas(width, height, 60, 1730),
         assets: {
           plate: { kind: 'video', path: 'plate.mp4' },
           soft: {
@@ -1006,56 +905,50 @@ test(
           },
         },
         tracks: [
-          {
-            id: 'shots',
-            type: 'video',
-            clips: [
-              { id: 'opening', asset: 'plate', at: 0, sourceOut: 552 },
-              {
-                id: 'hat',
-                asset: 'soft',
-                at: 552,
-                sourceIn: 75,
-                sourceOut: 155,
-                visual: {
-                  fit: 'cover',
-                  crop: { left: 0.02, right: 0.02, top: 0, bottom: 0 },
-                },
+          testTrack(
+            { id: 'shots', type: 'video' },
+            { id: 'opening', asset: 'plate', at: 0, sourceOut: 552 },
+            {
+              id: 'hat',
+              asset: 'soft',
+              at: 552,
+              sourceIn: 75,
+              sourceOut: 155,
+              visual: {
+                fit: 'cover',
+                crop: { left: 0.02, right: 0.02, top: 0, bottom: 0 },
               },
-              {
-                id: 'closing',
-                asset: 'plate',
-                at: 632,
-                sourceIn: 632,
-                sourceOut: 1730,
-              },
-            ],
-          },
-          {
-            id: 'overlay',
-            type: 'video',
-            clips: [{ id: 'spark', asset: 'sparkle', at: 90, sourceOut: 24 }],
-          },
-          {
-            id: 'soundtrack',
-            type: 'audio',
-            audioRole: 'music',
-            clips: [{ id: 'bed', asset: 'music', at: 12, sourceOut: 1718 }],
-          },
+            },
+            {
+              id: 'closing',
+              asset: 'plate',
+              at: 632,
+              sourceIn: 632,
+              sourceOut: 1730,
+            },
+          ),
+          testTrack(
+            { id: 'overlay', type: 'video' },
+            { id: 'spark', asset: 'sparkle', at: 90, sourceOut: 24 },
+          ),
+          testTrack(
+            { id: 'soundtrack', type: 'audio', audioRole: 'music' },
+            { id: 'bed', asset: 'music', at: 12, sourceOut: 1718 },
+          ),
         ],
         subtitles: {
           style: { fontSize: 14 },
           cues: [
             {
               id: 'note',
-              start: { numerator: 6, denominator: 1 },
-              end: { numerator: 7, denominator: 1 },
+              start: fraction(6),
+              end: fraction(7),
               text: 'Original caption',
             },
             {
               id: 'other-caption',
-              start: { numerator: 2, denominator: 1 },
-              end: { numerator: 3, denominator: 1 },
+              start: fraction(2),
+              end: fraction(3),
               text: 'Unedited caption',
             },
           ],
@@ -1079,10 +972,7 @@ test(
       assert.equal(metadata.frame, 552);
       assert.equal(metadata.mode, 'metadata-only');
       assert.equal(metadata.visualClips[0].assetId, 'soft');
-      assert.deepEqual(metadata.visualClips[0].sourceTime, {
-        numerator: 5,
-        denominator: 4,
-      });
+      assert.deepEqual(metadata.visualClips[0].sourceTime, fraction(5, 4));
       assert.deepEqual(
         await readdir(directory),
         [
@@ -1121,16 +1011,10 @@ test(
         '--revision-evidence',
       ];
       const started = performance.now();
-      const original = opencut([
-        'render',
-        baseline,
-        '--output',
-        mp4,
-        ...renderArgs,
-      ]);
+      const original = opencut([...renderTo(baseline, mp4), ...renderArgs]);
       const baselineSeconds = (performance.now() - started) / 1000;
       assert.equal(original.frameCount, 1730);
-      await writeFile(report, JSON.stringify(original));
+      await writeJson(report, original);
       const review = opencut([
         'review',
         mp4,
@@ -1159,14 +1043,11 @@ test(
 
       if (!large) {
         const mapping = path('source-mapping.json');
-        await writeFile(
-          mapping,
-          JSON.stringify({
-            clipId: 'hat',
-            projectStartFrame: 552,
-            deliveryStartFrame: 552,
-          }),
-        );
+        await writeJson(mapping, {
+          clipId: 'hat',
+          projectStartFrame: 552,
+          deliveryStartFrame: 552,
+        });
         const args = [
           'review',
           mp4,
@@ -1195,20 +1076,17 @@ test(
         audio?: 'mute',
       ) => {
         const file = path('take-patch.json');
-        await writeFile(
-          file,
-          JSON.stringify({
-            operations: [
-              {
-                operation: 'replace-source',
-                id: 'hat',
-                asset,
-                sourceIn,
-                ...(audio && { audio }),
-              },
-            ],
-          }),
-        );
+        await writeJson(file, {
+          operations: [
+            {
+              operation: 'replace-source',
+              id: 'hat',
+              asset,
+              sourceIn,
+              ...(audio && { audio }),
+            },
+          ],
+        });
         return opencut(
           [
             'timeline',
@@ -1244,10 +1122,7 @@ test(
         mp4,
         '--render-report',
         renderReport,
-        '--output',
-        output,
-        '--recipe-cache',
-        cache,
+        ...cachedDelivery(output, cache),
       ];
       const delivery = path('revised.mp4');
       const preflight = opencut(
@@ -1262,25 +1137,22 @@ test(
       ]);
       if (!large) {
         const chained = path('replace-then-trim.json');
-        await writeFile(
-          chained,
-          JSON.stringify({
-            operations: [
-              {
-                operation: 'replace-source',
-                id: 'hat',
-                asset: 'plate',
-                sourceIn: 220,
-              },
-              {
-                operation: 'trim',
-                id: 'hat',
-                sourceOut: 320,
-                placement: 'ripple',
-              },
-            ],
-          }),
-        );
+        await writeJson(chained, {
+          operations: [
+            {
+              operation: 'replace-source',
+              id: 'hat',
+              asset: 'plate',
+              sourceIn: 220,
+            },
+            {
+              operation: 'trim',
+              id: 'hat',
+              sourceOut: 320,
+              placement: 'ripple',
+            },
+          ],
+        });
         const dryRun = opencut([
           'timeline',
           'patch',
@@ -1307,13 +1179,9 @@ test(
       );
       assert.equal(result.verification.completeDecode, true);
       const revisionReport = path('revised.render.json');
-      await writeFile(revisionReport, JSON.stringify(result));
+      await writeJson(revisionReport, result);
       const inventory = opencut([
-        'inspect',
-        'dependencies',
-        revised,
-        '--recipe-cache',
-        cache,
+        ...recipeDependencies(revised, cache),
         '--render-report',
         revisionReport,
       ]);
@@ -1335,7 +1203,7 @@ test(
       assert.equal(crop.samples.length, 6);
       if (!large) {
         const deliveryReport = path('revised.render.json');
-        await writeFile(deliveryReport, JSON.stringify(result));
+        await writeJson(deliveryReport, result);
         const sheet = opencut([
           'preview',
           'contact-sheet',
@@ -1369,10 +1237,7 @@ test(
 
       function decoded(file: string, frames: number[]) {
         return runTool('ffmpeg', [
-          '-v',
-          'error',
-          '-i',
-          file,
+          ...quietInput(file),
           '-an',
           '-vf',
           'select=' +
@@ -1397,14 +1262,11 @@ test(
 
       const caption = path('caption.video.ts');
       const captionEdit = path('caption-patch.json');
-      await writeFile(
-        captionEdit,
-        JSON.stringify({
-          operations: [
-            { operation: 'caption', id: 'note', text: 'Corrected caption' },
-          ],
-        }),
-      );
+      await writeJson(captionEdit, {
+        operations: [
+          { operation: 'caption', id: 'note', text: 'Corrected caption' },
+        ],
+      });
       opencut([
         'timeline',
         'patch',
@@ -1428,7 +1290,7 @@ test(
         // Simulate a different font fallback for an otherwise unchanged cue.
         layer.rasterKey = (layer.rasterKey[0] === '0' ? '1' : '0').repeat(64);
         const staleReport = path('different-font.render.json');
-        await writeFile(staleReport, JSON.stringify(stale));
+        await writeJson(staleReport, stale);
         const fontPreflight = opencut([
           ...revise(caption, path('font.mp4'), staleReport),
           '--preflight',
@@ -1469,20 +1331,17 @@ test(
         assert.equal(changedMix.verification.completeDecode, true);
       }
       const blockedReport = path('incompatible.render.json');
-      await writeFile(
-        blockedReport,
-        JSON.stringify({
-          ...original,
-          revisionEvidence: {
-            ...original.revisionEvidence,
-            settings: {
-              ...original.revisionEvidence.settings,
-              encoder: 'software',
-              keyframeInterval: 240,
-            },
+      await writeJson(blockedReport, {
+        ...original,
+        revisionEvidence: {
+          ...original.revisionEvidence,
+          settings: {
+            ...original.revisionEvidence.settings,
+            encoder: 'software',
+            keyframeInterval: 240,
           },
-        }),
-      );
+        },
+      });
       const rejectedAt = performance.now();
       const blocked = opencut(
         [...revise(revised, path('unsafe.mp4'), blockedReport), '--preflight'],

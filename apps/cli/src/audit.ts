@@ -11,20 +11,18 @@ import { readParams, optionalJsonReader } from './json-argument.js';
 import { loadVideo } from './video.js';
 import { parseProcessingControls } from './recipe-options.js';
 import { readMixControls } from './mix-options.js';
-import { UsageError } from './usage.js';
+import { failUsage } from './usage.js';
 
 export function runAudit(file: string, values: CommandOptions) {
   return withCommandCancellation(async (signal) => {
     const { definition, json } = values;
     if (!file.toLowerCase().endsWith('.mp4'))
-      throw new UsageError('Choose an MP4 delivery.');
+      failUsage('Choose an MP4 delivery.');
     if (!definition && (values['source-mapping'] || values.params))
-      throw new UsageError(
-        'Source mapping and parameters require --definition.',
-      );
+      failUsage('Source mapping and parameters require --definition.');
     const read = optionalJsonReader(values, signal);
     function invalidOption(error: unknown): never {
-      throw new UsageError(String(error), { cause: error });
+      failUsage(String(error), { cause: error });
     }
     const checks = await read('audit-options', auditOptionsSchema).catch(
       invalidOption,
@@ -71,7 +69,7 @@ export function runAudit(file: string, values: CommandOptions) {
         );
       },
     }).catch((e) => {
-      if (e instanceof RangeError) throw new UsageError(e.message);
+      if (e instanceof RangeError) failUsage(e.message);
       throw e;
     });
     const { status } = result;

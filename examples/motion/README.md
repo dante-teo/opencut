@@ -71,3 +71,17 @@ opencut package examples/motion/relay.video.ts --root . -o relay-bundle
 Use the [graphics reference](../../docs/GRAPHICS.md) for the authoring
 contract. Run `python3 tests/reference-motion/compare.py --help` for the decoded
 comparison checks.
+
+### Regenerate the comparison examples
+
+From the repository root, run `pnpm exec node tests/reference-motion/examples.mjs`.
+This overwrites the Field Notes, Prism, Waterline and Signal definitions and
+both `*-alt.params.json` files in this directory. Copy a definition before
+experimenting if you want to keep your edits.
+
+For changes that should survive regeneration, edit the
+[scene generator](../../tests/reference-motion/examples.mjs),
+[Field Notes captions](../../tests/reference-motion/field-captions.json) or
+[Waterline chart](../../tests/reference-motion/station-chart.ts).
+The chart helper builds both the default and alternate readings. Review
+`git diff -- examples/motion` after regenerating to catch unintended changes.

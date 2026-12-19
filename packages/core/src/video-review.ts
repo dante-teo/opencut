@@ -3,22 +3,14 @@ import { publishReview } from './video-review-output.js';
 import { mkdir, mkdtemp, rename, rmdir, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
-import {
-  inspectEncodedPicture,
-  MediaError,
-  renderReviewClip,
-  SourceChangedError,
-  type RenderControls,
-  type RenderProgress,
-  type RenderQuality,
-} from '@opencut/media';
+import * as Media from '@opencut/media';
 import { compareRevisionTimelines } from './video-revision.js';
 import type { RevisionTimeline } from './video-revision.js';
 import { previewVideo } from './video-preview.js';
 import type { CompiledVideo } from './video-compiler.js';
 import { parseSubtitleTime } from './subtitle-formats.js';
 import { compareTimes, frameTime, type FrameRate } from './time.js';
-import { videoInputIdentity } from './video-input.js';
+import { assertSourceIdentity, videoInputIdentity } from './video-input.js';
 
 const time = z.union([z.string().min(1), z.number().finite().nonnegative()]);
 const named = z.string().trim().min(1).max(100);
@@ -69,20 +61,20 @@ export interface ReviewVersion {
   exportIdentity?: string;
 }
 interface ReviewOptions extends Pick<
-  RenderControls,
+  Media.RenderControls,
   'audioBitrateKbps' | 'audioChannels' | 'audioSampleRate'
 > {
   output: string;
   marks?: Mark[] | undefined;
   notes?: z.infer<typeof reviewNotesSchema> | undefined;
-  quality: RenderQuality;
+  quality: Media.RenderQuality;
   musicLoudness: 'matched' | 'authored';
   maxDimension: number;
   audioMixCacheDirectory?: string | undefined;
   audioComparison?: 'before' | 'after' | undefined;
   burnSubtitles?: boolean | undefined;
   signal?: AbortSignal | undefined;
-  onProgress?: (progress: RenderProgress) => void;
+  onProgress?: (progress: Media.RenderProgress) => void;
 }
 type Inspected = ReviewVersion & {
   frameRate: FrameRate;
@@ -102,7 +94,7 @@ function resolveTimes(value: Mark | z.infer<typeof times>, rate: FrameRate) {
   const start = asTime(value.start);
   const end = asTime(value.end);
   if (compareTimes(start, end) >= 0)
-    throw new MediaError(
+    throw new Media.MediaError(
       'A review mark needs an end time after its start time.',
     );
   const index = (
@@ -132,22 +124,21 @@ async function inspectVersion(
   }
   const identity = videoInputIdentity(version.path);
   if (version.exportIdentity && version.exportIdentity !== identity)
-    throw new SourceChangedError(
+    throw new Media.SourceChangedError(
       version.path,
       'review export inspection',
       version.exportIdentity,
     );
   if (!identity)
-    throw new MediaError(`Cannot read review MP4 '${version.path}'.`);
-  const { metadata, frameCount } = await inspectEncodedPicture(
+    throw new Media.MediaError(`Cannot read review MP4 '${version.path}'.`);
+  const { metadata, frameCount } = await Media.inspectEncodedPicture(
     version.path,
     signal,
   );
   const [numerator, denominator] = metadata.frameRateRatio
     .split('/')
     .map(Number) as [number, number];
-  if (identity !== videoInputIdentity(version.path))
-    throw new SourceChangedError(version.path, 'review inspection', identity);
+  assertSourceIdentity(version.path, identity, 'review inspection');
   return {
     ...version,
     width: metadata.width,
@@ -211,7 +202,7 @@ function selectRanges(before: Inspected, after: Inspected, marks?: Mark[]) {
           ranges: [],
         };
   if (!marks?.length && (!before.timeline || !after.timeline))
-    throw new MediaError(
+    throw new Media.MediaError(
       'Supply --marks when either version lacks compatible timeline evidence.',
     );
   const selected =
@@ -277,7 +268,7 @@ function selectRanges(before: Inspected, after: Inspected, marks?: Mark[]) {
         range.endFrame <= range.startFrame ||
         seconds(range.endFrame - range.startFrame, version.frameRate) > 30
       )
-        throw new MediaError(
+        throw new Media.MediaError(
           `Review mark '${name}' must select up to 30 seconds inside '${version.label}'.`,
         );
     }
@@ -405,11 +396,11 @@ export async function reviewVideoRevisions(
   const marks = options.marks;
   const names = new Set(marks?.map(({ name }) => name));
   if (marks && names.size !== marks.length)
-    throw new MediaError('Review mark names must be unique.');
+    throw new Media.MediaError('Review mark names must be unique.');
   for (const mark of marks ?? [])
     for (const id of Object.keys(mark.candidates ?? {}))
       if (!after.some((version) => version.id === id))
-        throw new MediaError(
+        throw new Media.MediaError(
           `Review mark '${mark.name}' names unknown version '${id}'.`,
         );
   const comparisons = after.map((version) =>
@@ -422,9 +413,11 @@ export async function reviewVideoRevisions(
         selected.some(({ name }) => range === name),
       )
     )
-      throw new MediaError(`Review note names unknown range '${range}'.`);
+      throw new Media.MediaError(`Review note names unknown range '${range}'.`);
     if (version && ![before, ...after].some(({ id }) => id === version))
-      throw new MediaError(`Review note names unknown version '${version}'.`);
+      throw new Media.MediaError(
+        `Review note names unknown version '${version}'.`,
+      );
     if (timestamp !== undefined) asTime(timestamp);
   }
   const output = resolve(options.output);
@@ -443,7 +436,7 @@ export async function reviewVideoRevisions(
       const preview = version.video
         ? await previewVideo(version.video).clip(range, raw, options)
         : undefined;
-      await renderReviewClip({
+      await Media.renderReviewClip({
         source: preview?.path ?? version.path,
         output: join(folder, file),
         width,
@@ -459,14 +452,11 @@ export async function reviewVideoRevisions(
         frameRate: version.frameRate,
         onProgress: options.onProgress,
       });
-      if (
-        version.identity &&
-        version.identity !== videoInputIdentity(version.path)
-      )
-        throw new SourceChangedError(
+      if (version.identity)
+        assertSourceIdentity(
           version.path,
-          'rendering review selection',
           version.identity,
+          'rendering review selection',
         );
       await rename(join(folder, file), join(stage, file));
       await rm(folder, { recursive: true });

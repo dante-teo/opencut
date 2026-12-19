@@ -9,30 +9,9 @@ import {
   frameTime,
 } from '@opencut/core';
 import type { FrameRate, RationalTime } from '@opencut/core';
-import {
-  compileCachedVideo,
-  contactTimelineSchema,
-  deliveryReportPath,
-  describeProjectContactTimeline,
-  evenlySpacedFrames,
-  inspectVideoRevision,
-  parseSubtitleTime,
-  readSubtitleFile,
-  serializeSubtitles,
-  parseSubtitles,
-  revisionEvidenceSchema,
-} from '@opencut/core/video';
+import * as Video from '@opencut/core/video';
 import type { ContactTimeline } from '@opencut/core/video';
-import {
-  ifPresent,
-  compareAudioPackets,
-  compareExportFrames,
-  ExportFrameDecodeError,
-  findSourceChange,
-  readMp4FrameIndex,
-  verifyDecodedAudio,
-  scanPicture,
-} from '@opencut/media';
+import * as Media from '@opencut/media';
 import type { Mp4FrameIndex } from '@opencut/media';
 import type { CommandOptions } from './commands.js';
 import {
@@ -76,7 +55,7 @@ const verdict = (passed: boolean): Check => ({
 
 function checkFailure(error: unknown, signal: AbortSignal): Check {
   signal.throwIfAborted();
-  if (findSourceChange(error)) throw error;
+  if (Media.findSourceChange(error)) throw error;
   return {
     status: 'failed',
     message: error instanceof Error ? error.message : String(error),
@@ -95,7 +74,7 @@ async function checkAudio(
       audio: undefined,
     };
   try {
-    const audio = await compareAudioPackets(
+    const audio = await Media.compareAudioPackets(
       resolve(master),
       delivered,
       signal,
@@ -179,7 +158,7 @@ async function publishVerification<T extends Record<string, Check>>(
   }
 }
 
-type Cue = ReturnType<typeof parseSubtitles>[number];
+type Cue = ReturnType<typeof Video.parseSubtitles>[number];
 
 function cueMismatch(expected: Cue | undefined, actual: Cue | undefined) {
   if (!expected) return 'extra';
@@ -206,10 +185,10 @@ async function checkSubtitleFile(
         'Supply a matching full-timeline render report with caption text.',
     };
   try {
-    const { format, cues } = await readSubtitleFile(file, signal);
+    const { format, cues } = await Video.readSubtitleFile(file, signal);
     // Round with the same rules as subtitles export, including sub-ms cues.
-    const expected = parseSubtitles(
-      serializeSubtitles(
+    const expected = Video.parseSubtitles(
+      Video.serializeSubtitles(
         timeline.captions.map((c) => ({ ...c, text: c.text! })),
         format,
       ),
@@ -251,7 +230,7 @@ async function checkPictureScan(
   const [start = 0, end = delivered.ticks.length] =
     range === 'all' ? [] : range.split(':').map(Number);
   try {
-    const result = await scanPicture(delivered, start, end, signal);
+    const result = await Media.scanPicture(delivered, start, end, signal);
     const check: Check = {
       status: result.total ? 'review-required' : 'passed',
     };
@@ -281,7 +260,7 @@ function lumaTolerance(flag: string, input: string | undefined) {
 }
 
 // Reports may include extra fields alongside the two frame-rate components.
-const reportFrameRate = contactTimelineSchema.shape.frameRate.strip();
+const reportFrameRate = Video.contactTimelineSchema.shape.frameRate.strip();
 
 function exportedBoundaries(
   report: Record<string, unknown>,
@@ -336,7 +315,7 @@ async function recoverTimelineEvidence(
   output: string,
   signal: AbortSignal,
 ) {
-  const evidence = revisionEvidenceSchema.safeParse(
+  const evidence = Video.revisionEvidenceSchema.safeParse(
     report.revisionEvidence,
   ).data;
   if (!evidence)
@@ -344,7 +323,7 @@ async function recoverTimelineEvidence(
   try {
     const params = await readParams(options.params, signal);
     const video = await withDefinitionConsole(() =>
-      compileCachedVideo(definition, {
+      Video.compileCachedVideo(definition, {
         params,
         processing: parseProcessingControls(options),
         quality: evidence.settings.quality,
@@ -352,7 +331,7 @@ async function recoverTimelineEvidence(
         signal,
       }),
     );
-    const { timeline, checkInputs } = await inspectVideoRevision(
+    const { timeline, checkInputs } = await Video.inspectVideoRevision(
       video,
       join(dirname(output), 'verification-plan.mp4'),
       evidence.settings,
@@ -369,7 +348,7 @@ async function recoverTimelineEvidence(
     checkInputs();
     return {
       status: 'verified',
-      timeline: describeProjectContactTimeline(
+      timeline: Video.describeProjectContactTimeline(
         video.project,
         video.definition.assets,
         video.recipes,
@@ -594,7 +573,7 @@ export async function runExportVerification(
   const timestamps = (flag: 'timestamps' | 'boundary-timestamps') =>
     values[flag]?.split(',').map((value) => {
       try {
-        return parseSubtitleTime(value.trim());
+        return Video.parseSubtitleTime(value.trim());
       } catch {
         throw new UsageError(
           `Invalid --${flag} time '${value}'. Use seconds, a fraction or clock time.`,
@@ -613,7 +592,7 @@ export async function runExportVerification(
     );
   const audioMaster = values['audio-master'];
   await withCommandCancellation(async (signal) => {
-    if (await ifPresent(lstat(output)))
+    if (await Media.ifPresent(lstat(output)))
       throw new UsageError('Verification requires a new report directory.');
     const audioManifest = values['audio-checks'];
     const decodedChecks =
@@ -627,7 +606,12 @@ export async function runExportVerification(
       const [packets, decoded] = await Promise.all([
         checkAudio(audioMaster, exportPath, signal),
         decodedChecks &&
-          verifyDecodedAudio(exportPath, decodedChecks, signal, pictureEnd),
+          Media.verifyDecodedAudio(
+            exportPath,
+            decodedChecks,
+            signal,
+            pictureEnd,
+          ),
       ]);
       const { audio, ...checks } = packets;
       return {
@@ -649,16 +633,16 @@ export async function runExportVerification(
         },
       };
     }
-    const previewRead = readMp4FrameIndex(previewPath, signal);
+    const previewRead = Media.readMp4FrameIndex(previewPath, signal);
     const [previewIndex, exportIndex] = await Promise.allSettled([
       previewRead,
       exportPath === previewPath
         ? previewRead
-        : readMp4FrameIndex(exportPath, signal),
+        : Media.readMp4FrameIndex(exportPath, signal),
     ]);
     const reportPath =
       values['render-report'] ??
-      (values.definition ? deliveryReportPath(exportPath) : undefined);
+      (values.definition ? Video.deliveryReportPath(exportPath) : undefined);
     const inputs = {
       preview:
         previewIndex.status === 'fulfilled'
@@ -716,7 +700,7 @@ export async function runExportVerification(
     const reportedTimeline =
       renderReport?.contactTimeline === undefined
         ? undefined
-        : contactTimelineSchema.parse(renderReport.contactTimeline);
+        : Video.contactTimelineSchema.parse(renderReport.contactTimeline);
     const recovered =
       values.definition && renderReport
         ? await recoverTimelineEvidence(
@@ -760,12 +744,12 @@ export async function runExportVerification(
     }
     const defaults = () =>
       sharedPreviewLength < length
-        ? evenlySpacedFrames(
+        ? Video.evenlySpacedFrames(
             0,
             sharedPreviewLength,
             Math.min(8, sharedPreviewLength),
           ).map((frame) => sample(previewTime.at(frame)))
-        : evenlySpacedFrames(0, length, Math.min(8, length));
+        : Video.evenlySpacedFrames(0, length, Math.min(8, length));
     const sampleRequests = new Map<number, number[]>();
     for (const time of requestedTimes ?? []) {
       const frame = sample(time);
@@ -898,7 +882,7 @@ export async function runExportVerification(
       'opencut-verify-',
       async (scratch) => {
         let visualFailure: Check | undefined;
-        const picture = await compareExportFrames(
+        const picture = await Media.compareExportFrames(
           preview,
           delivered,
           orderedFrames,
@@ -916,7 +900,7 @@ export async function runExportVerification(
           },
         ).catch((error: unknown) => {
           const failure = checkFailure(error, signal);
-          if (error instanceof ExportFrameDecodeError)
+          if (error instanceof Media.ExportFrameDecodeError)
             inputs[error.input] = failure;
           else visualFailure = failure;
           return undefined;

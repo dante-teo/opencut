@@ -1,15 +1,23 @@
-import { cliEntry as entry } from './cli-entry.js';
+import { writeJson, writeVideo } from './write-fixture.js';
+import { fraction, testTrack } from '../fixture-values.js';
+import {
+  h264Aac,
+  lavfi,
+  firstAudioInput,
+  probeVideo,
+  quietInput,
+} from './media-args.js';
+import { invokeCli, fastSoftware } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { runTool } from '../../scripts/fixture-lib.js';
-import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
+import { testDirectory } from '../fixture-paths.js';
 
 test('a caption revision ships a fresh delivery report and carries forward exact audio and timecoded review', async (t) => {
-  await mkdir(fixtureDirectory, { recursive: true });
   const directory = await testDirectory(t, 'delivery-review-');
   const path = (name: string) => join(directory, name);
   const definition = path('edit.video.ts');
@@ -21,10 +29,7 @@ test('a caption revision ships a fresh delivery report and carries forward exact
   const review = path('review');
 
   function run(args: string[], status = 0) {
-    const result = spawnSync(process.execPath, [entry, ...args], {
-      encoding: 'utf8',
-      timeout: 60_000,
-    });
+    const result = invokeCli(args, { timeout: 60_000 });
     assert.equal(
       result.status,
       status,
@@ -34,36 +39,27 @@ test('a caption revision ships a fresh delivery report and carries forward exact
   }
   const json = (args: string[]) => JSON.parse(run([...args, '--json']).stdout);
   async function edit(caption: string) {
-    await writeFile(
-      definition,
-      'export default ' +
-        JSON.stringify({
-          canvas: {
-            width: 160,
-            height: 96,
-            frameRate: 30,
-            durationFrames: 120,
+    await writeVideo(definition, {
+      canvas: {
+        width: 160,
+        height: 96,
+        frameRate: 30,
+        durationFrames: 120,
+      },
+      assets: { voice: { kind: 'audio', path: 'voice.wav' } },
+      tracks: [testTrack('audio', { asset: 'voice', at: 0, sourceOut: 120 })],
+      subtitles: {
+        style: { fontSize: 16 },
+        cues: [
+          {
+            id: 'note',
+            start: fraction(2),
+            end: fraction(5, 2),
+            text: caption,
           },
-          assets: { voice: { kind: 'audio', path: 'voice.wav' } },
-          tracks: [
-            {
-              type: 'audio',
-              clips: [{ asset: 'voice', at: 0, sourceOut: 120 }],
-            },
-          ],
-          subtitles: {
-            style: { fontSize: 16 },
-            cues: [
-              {
-                id: 'note',
-                start: { numerator: 2, denominator: 1 },
-                end: { numerator: 5, denominator: 2 },
-                text: caption,
-              },
-            ],
-          },
-        }),
-    );
+        ],
+      },
+    });
   }
   function render(output: string, interval: string, ...args: string[]) {
     return run([
@@ -84,10 +80,7 @@ test('a caption revision ships a fresh delivery report and carries forward exact
   runTool('ffmpeg', [
     '-v',
     'error',
-    '-f',
-    'lavfi',
-    '-i',
-    'sine=f=440:r=48000:d=4',
+    ...lavfi('sine=f=440:r=48000:d=4'),
     path('voice.wav'),
   ]);
   await edit('First subtitle');
@@ -101,13 +94,10 @@ test('a caption revision ships a fresh delivery report and carries forward exact
 
   const fullBaseline = path('single-gop.mp4');
   render(fullBaseline, '120');
-  await writeFile(
-    marks,
-    JSON.stringify([
-      { name: 'Opening', start: '0:00', end: '0:01' },
-      { name: 'Caption', start: 2, end: '0:02.500' },
-    ]),
-  );
+  await writeJson(marks, [
+    { name: 'Opening', start: '0:00', end: '0:01' },
+    { name: 'Caption', start: 2, end: '0:02.500' },
+  ]);
   const manifest = json([
     'review',
     'export',
@@ -170,24 +160,21 @@ test('a caption revision ships a fresh delivery report and carries forward exact
     checkpoint: 'Caption',
     text: 'Handoff is clear.',
   };
-  await writeFile(
-    notes,
-    JSON.stringify({
-      version: 1,
-      exportFingerprint: manifest.exportFingerprint,
-      notes: [
-        { ...baseNote, reviewed: 'viewing' },
-        { ...baseNote, reviewed: 'listening' },
-        {
-          ...baseNote,
-          start: 0,
-          end: 1,
-          checkpoint: 'Opening',
-          reviewed: 'both',
-        },
-      ],
-    }),
-  );
+  await writeJson(notes, {
+    version: 1,
+    exportFingerprint: manifest.exportFingerprint,
+    notes: [
+      { ...baseNote, reviewed: 'viewing' },
+      { ...baseNote, reviewed: 'listening' },
+      {
+        ...baseNote,
+        start: 0,
+        end: 1,
+        checkpoint: 'Opening',
+        reviewed: 'both',
+      },
+    ],
+  });
   const read = ['review', 'notes', baseline, '--notes', notes];
   assert.equal(json(read).notes.length, 3);
   const compared = json([...read, '--against', next]);
@@ -223,14 +210,8 @@ test('a caption revision ships a fresh delivery report and carries forward exact
 
   const differentAudio = path('different-audio.mp4');
   runTool('ffmpeg', [
-    '-v',
-    'error',
-    '-i',
-    baseline,
-    '-f',
-    'lavfi',
-    '-i',
-    'sine=f=550:r=48000:d=4',
+    ...quietInput(baseline),
+    ...lavfi('sine=f=550:r=48000:d=4'),
     '-map',
     '0:v:0',
     '-map',
@@ -241,7 +222,7 @@ test('a caption revision ships a fresh delivery report and carries forward exact
     'aac',
     differentAudio,
   ]);
-  await writeFile(differentAudio + '.render.json', JSON.stringify(approved));
+  await writeJson(differentAudio + '.render.json', approved);
   const listenAgain = json([...read, '--against', differentAudio]);
   assert.equal(listenAgain.notes[1].audio, 'needs-listening');
   assert.equal(listenAgain.notes[1].status, 'needs-review');
@@ -339,7 +320,6 @@ test('a caption revision ships a fresh delivery report and carries forward exact
 });
 
 test('dialogue review follows a trimmed camera, processed voice and ducked delivery without changing remix picture', async (t) => {
-  await mkdir(fixtureDirectory, { recursive: true });
   const directory = await testDirectory(t, 'dialogue-export-review-');
   const path = (name: string) => join(directory, name);
   const definition = path('dialogue.video.ts');
@@ -355,8 +335,7 @@ test('dialogue review follows a trimmed camera, processed voice and ducked deliv
     definition,
   ];
   function run(...args: string[]) {
-    const result = spawnSync(process.execPath, [entry, ...args, '--json'], {
-      encoding: 'utf8',
+    const result = invokeCli([...args, '--json'], {
       timeout: 60_000,
       env: { ...process.env, XDG_CACHE_HOME: path('cache') },
     });
@@ -368,18 +347,9 @@ test('dialogue review follows a trimmed camera, processed voice and ducked deliv
   runTool('ffmpeg', [
     '-v',
     'error',
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=s=96x64:r=30:d=5',
-    '-f',
-    'lavfi',
-    '-i',
-    voice,
-    '-c:v',
-    'libx264',
-    '-c:a',
-    'aac',
+    ...lavfi('testsrc2=s=96x64:r=30:d=5'),
+    ...lavfi(voice),
+    ...h264Aac,
     camera,
   ]);
   runTool('ffmpeg', [
@@ -387,10 +357,7 @@ test('dialogue review follows a trimmed camera, processed voice and ducked deliv
     'error',
     '-ss',
     '1',
-    '-i',
-    camera,
-    '-map',
-    '0:a:0',
+    ...firstAudioInput(camera),
     '-t',
     '4',
     '-af',
@@ -400,10 +367,7 @@ test('dialogue review follows a trimmed camera, processed voice and ducked deliv
   runTool('ffmpeg', [
     '-v',
     'error',
-    '-f',
-    'lavfi',
-    '-i',
-    'sine=f=220:r=48000:d=4',
+    ...lavfi('sine=f=220:r=48000:d=4'),
     path('bed.wav'),
   ]);
   const project: import('@opencut/core/video').VideoDefinition = {
@@ -428,12 +392,10 @@ test('dialogue review follows a trimmed camera, processed voice and ducked deliv
           },
         ],
       },
-      {
-        type: 'audio',
-        id: 'voice',
-        audioRole: 'dialogue',
-        clips: [{ id: 'clean-take', asset: 'clean', at: 0, sourceOut: 120 }],
-      },
+      testTrack(
+        { type: 'audio', id: 'voice', audioRole: 'dialogue' },
+        { id: 'clean-take', asset: 'clean', at: 0, sourceOut: 120 },
+      ),
       {
         type: 'audio',
         id: 'music',
@@ -448,14 +410,14 @@ test('dialogue review follows a trimmed camera, processed voice and ducked deliv
         {
           id: 'question',
           text: 'Does it hurt?',
-          start: { numerator: 11, denominator: 10 },
-          end: { numerator: 8, denominator: 5 },
+          start: fraction(11, 10),
+          end: fraction(8, 5),
         },
         {
           id: 'reply',
           text: 'Only for a moment.',
-          start: { numerator: 19, denominator: 10 },
-          end: { numerator: 16, denominator: 5 },
+          start: fraction(19, 10),
+          end: fraction(16, 5),
         },
       ],
     },
@@ -464,24 +426,11 @@ test('dialogue review follows a trimmed camera, processed voice and ducked deliv
       ducking: { depthDb: 15, attackMs: 80, holdMs: 100, releaseMs: 200 },
     },
   };
-  const writeDefinition = () =>
-    writeFile(definition, 'export default ' + JSON.stringify(project));
+  const writeDefinition = () => writeVideo(definition, project);
   await writeDefinition();
-  const rendered = run(
-    'render',
-    definition,
-    '-o',
-    exportPath,
-    '--quality',
-    'fast',
-    '--encoder',
-    'software',
-  );
+  const rendered = run('render', definition, '-o', exportPath, ...fastSoftware);
   const marks = path('marks.json');
-  await writeFile(
-    marks,
-    JSON.stringify([{ name: 'Question and reply', start: 1, end: 3.85 }]),
-  );
+  await writeJson(marks, [{ name: 'Question and reply', start: 1, end: 3.85 }]);
   const manifest = run(...reviewCommand, '--marks', marks, '-o', review);
   assert.deepEqual(manifest.exportFingerprint, rendered.outputFingerprint);
   assert.deepEqual(
@@ -512,10 +461,7 @@ test('dialogue review follows a trimmed camera, processed voice and ducked deliv
       'error',
       '-ss',
       String(start),
-      '-i',
-      file,
-      '-map',
-      '0:a:0',
+      ...firstAudioInput(file),
       '-t',
       '0.08',
       '-ac',
@@ -549,15 +495,12 @@ test('dialogue review follows a trimmed camera, processed voice and ducked deliv
   assert.ok(tone(exportPath, 3.68, 220) > 2 * tone(exportPath, 2.85, 220));
 
   const mapping = path('mapping.json');
-  await writeFile(
-    mapping,
-    JSON.stringify({
-      clipId: 'camera-take',
-      projectStartFrame: 0,
-      deliveryStartFrame: 0,
-      dialogueClipId: 'clean-take',
-    }),
-  );
+  await writeJson(mapping, {
+    clipId: 'camera-take',
+    projectStartFrame: 0,
+    deliveryStartFrame: 0,
+    dialogueClipId: 'clean-take',
+  });
   const explicit = run(
     ...reviewCommand,
     '--source-mapping',
@@ -689,10 +632,7 @@ test('dialogue review follows a trimmed camera, processed voice and ducked deliv
   run('remix', definition, '--picture-from', exportPath, '-o', remixed);
   function picturePackets(file: string) {
     return runTool('ffprobe', [
-      '-v',
-      'error',
-      '-select_streams',
-      'v:0',
+      ...probeVideo,
       '-show_packets',
       '-show_data_hash',
       'sha256',

@@ -9,7 +9,7 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import manifest from '../package.json' with { type: 'json' };
-import { checkRenderSignal, MediaError } from './process.js';
+import { checkRenderSignal, MediaError, failMedia } from './process.js';
 
 const requiredVersion = '0.0.3';
 const model = {
@@ -117,7 +117,7 @@ export async function installDialogueModel(signal?: AbortSignal) {
   const status = await inspectModel(path);
   if (status === 'verified') return;
   if (status !== 'missing')
-    throw new MediaError(
+    failMedia(
       'The existing Bandit v2 checkpoint could not be verified. Inspect or remove it before installing.',
     );
   const directory = dirname(path);
@@ -131,9 +131,7 @@ export async function installDialogueModel(signal?: AbortSignal) {
       signal: download,
     });
     if (!response.ok || !response.body)
-      throw new MediaError(
-        'Bandit v2 download failed (HTTP ' + response.status + ').',
-      );
+      failMedia('Bandit v2 download failed (HTTP ' + response.status + ').');
     const candidate = join(work, 'checkpoint');
     const hash = createHash('sha256');
     let size = 0;
@@ -154,7 +152,7 @@ export async function installDialogueModel(signal?: AbortSignal) {
       { signal: download },
     );
     if (size !== model.sizeBytes || hash.digest('hex') !== model.sha256)
-      throw new MediaError('Bandit v2 checkpoint SHA-256 verification failed.');
+      failMedia('Bandit v2 checkpoint SHA-256 verification failed.');
     signal?.throwIfAborted();
     try {
       await link(candidate, path);

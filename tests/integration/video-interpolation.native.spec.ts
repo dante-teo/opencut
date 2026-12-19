@@ -1,14 +1,8 @@
-import { cliEntry as cli } from './cli-entry.js';
+import { lavfi, firstAudioInput, probeVideo } from './media-args.js';
+import { cliEntry as cli, cachedDelivery } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import {
-  access,
-  mkdir,
-  readFile,
-  readdir,
-  rm,
-  writeFile,
-} from 'node:fs/promises';
+import { access, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { arch, platform, release } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -27,7 +21,7 @@ import {
   type VideoProcessingProgress,
   type VideoRecipe,
 } from '@opencut/sdk';
-import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
+import { testDirectory } from '../fixture-paths.js';
 import { verifyGuestFrameProcessors } from '../../apps/cli/src/frame-processor-probe.js';
 import type { FrameProcessorProbe } from '../../apps/cli/src/system.js';
 
@@ -90,11 +84,7 @@ test('the VideoToolbox guest probe interpolates a sample without a report path',
   assert.equal(processor.status, 'reported-supported');
 });
 
-async function scratch(t: TestContext) {
-  await mkdir(fixtureDirectory, { recursive: true });
-  const dir = await testDirectory(t, 't49-test-');
-  return dir;
-}
+const scratch = (t: TestContext) => testDirectory(t, 't49-test-');
 
 async function ffmpeg(...args: string[]) {
   return (
@@ -136,10 +126,7 @@ test('render plan maps original picture time through trims on both sides of inte
   const dir = await fixture(t);
   if (!dir) return;
   await ffmpeg(
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=s=360x640:r=24:d=2',
+    ...lavfi('testsrc2=s=360x640:r=24:d=2'),
     ...lossless,
     join(dir, 'input.mov'),
   );
@@ -212,10 +199,7 @@ async function frameHashes(path: string, stream = '0:v:0') {
 
 function audioHash(path: string) {
   return ffmpeg(
-    '-i',
-    path,
-    '-map',
-    '0:a:0',
+    ...firstAudioInput(path),
     '-c:a',
     'pcm_f32le',
     '-f',
@@ -226,10 +210,7 @@ function audioHash(path: string) {
 
 async function packets(path: string) {
   const { stdout } = await exec('ffprobe', [
-    '-v',
-    'error',
-    '-select_streams',
-    'v:0',
+    ...probeVideo,
     '-show_entries',
     'packet=pts_time,duration_time',
     '-of',
@@ -282,10 +263,7 @@ async function cacheFiles(directory: string) {
 test('T49 rejects invalid effective rates and unordered scene boundaries during inspection', async (t) => {
   const dir = await scratch(t);
   await ffmpeg(
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=s=640x360:r=24:d=1',
+    ...lavfi('testsrc2=s=640x360:r=24:d=1'),
     ...lossless,
     join(dir, 'src.mov'),
   );
@@ -329,10 +307,7 @@ test('T54 resolves preview and final interpolation separately and reuses equival
     return;
   }
   await ffmpeg(
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=s=640x360:r=24:d=0.5',
+    ...lavfi('testsrc2=s=640x360:r=24:d=0.5'),
     '-vf',
     tagged,
     ...lossless,
@@ -383,10 +358,7 @@ test('T54 resolves preview and final interpolation separately and reuses equival
 
   const replacement = join(dir, 'replacement.mov');
   await ffmpeg(
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=s=640x360:r=24:d=0.5',
+    ...lavfi('testsrc2=s=640x360:r=24:d=0.5'),
     '-vf',
     `hflip,${tagged}`,
     ...lossless,
@@ -457,20 +429,11 @@ test('T49 24→48 synthesizes frames, protects cuts and preserves pixels, tags a
   if (!dir) return;
   const source = join(dir, 'two-shots.mov');
   await ffmpeg(
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=s=640x360:r=24:d=0.5',
-    '-f',
-    'lavfi',
-    '-i',
-    'color=white:s=640x360:r=24:d=0.5',
+    ...lavfi('testsrc2=s=640x360:r=24:d=0.5'),
+    ...lavfi('color=white:s=640x360:r=24:d=0.5'),
     '-itsoffset',
     '0.125',
-    '-f',
-    'lavfi',
-    '-i',
-    'sine=frequency=440:sample_rate=48000:duration=0.75',
+    ...lavfi('sine=frequency=440:sample_rate=48000:duration=0.75'),
     '-filter_complex',
     `[0:v][1:v]concat=n=2:v=1:a=0,${tagged}[v]`,
     '-map',
@@ -493,15 +456,7 @@ test('T49 24→48 synthesizes frames, protects cuts and preserves pixels, tags a
   ] as const) {
     const { stderr } = await exec(
       process.execPath,
-      [
-        cli,
-        'render',
-        file,
-        '--output',
-        join(dir, output),
-        '--recipe-cache',
-        cache,
-      ],
+      [cli, 'render', file, ...cachedDelivery(join(dir, output), cache)],
       { timeout: 30_000 },
     );
     assert.match(stderr, status);
@@ -561,10 +516,7 @@ test('T49 24→48 synthesizes frames, protects cuts and preserves pixels, tags a
       'render',
       'plan',
       file,
-      '--output',
-      join(dir, 'planned.mp4'),
-      '--recipe-cache',
-      cacheDirectory,
+      ...cachedDelivery(join(dir, 'planned.mp4'), cacheDirectory),
       '--source-samples',
       '--json',
     ]);
@@ -617,14 +569,7 @@ test('T49 30→60 works with portrait VFR timestamps and explicit cuts, and trim
   if (!dir) return;
   const cache = join(dir, 'cache');
   const cfr = join(dir, 'portrait-cfr.mov');
-  await ffmpeg(
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=s=360x480:r=30:d=0.4',
-    ...lossless,
-    cfr,
-  );
+  await ffmpeg(...lavfi('testsrc2=s=360x480:r=30:d=0.4'), ...lossless, cfr);
   const cfrFile = await writeDefinition(
     dir,
     definition(
@@ -675,14 +620,8 @@ test('T49 30→60 works with portrait VFR timestamps and explicit cuts, and trim
 
   const source = join(dir, 'portrait.mov');
   await ffmpeg(
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=s=360x640:r=30:d=0.4',
-    '-f',
-    'lavfi',
-    '-i',
-    'sine=frequency=440:sample_rate=48000:duration=0.4',
+    ...lavfi('testsrc2=s=360x640:r=30:d=0.4'),
+    ...lavfi('sine=frequency=440:sample_rate=48000:duration=0.4'),
     '-vf',
     `setpts='if(lt(N,4),N,N+2)',${tagged}`,
     '-c:a',
@@ -749,14 +688,8 @@ test('T49 preserves a picture offset between target ticks and keeps early audio 
   if (!dir) return;
   const source = join(dir, 'late-picture.mov');
   await ffmpeg(
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=s=640x360:r=24:d=0.5',
-    '-f',
-    'lavfi',
-    '-i',
-    'sine=frequency=440:sample_rate=48000:duration=0.5',
+    ...lavfi('testsrc2=s=640x360:r=24:d=0.5'),
+    ...lavfi('sine=frequency=440:sample_rate=48000:duration=0.5'),
     '-vf',
     'settb=1/24000,setpts=PTS+3001',
     '-enc_time_base:v',
@@ -800,22 +733,13 @@ test('T49 rebases retained picture and audio when an earlier track is discarded'
   if (!dir) return;
   const source = join(dir, 'multitrack.mov');
   await ffmpeg(
-    '-f',
-    'lavfi',
-    '-i',
-    'color=black:s=320x180:r=24:d=1',
+    ...lavfi('color=black:s=320x180:r=24:d=1'),
     '-itsoffset',
     '0.125',
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=s=640x360:r=24:d=1',
+    ...lavfi('testsrc2=s=640x360:r=24:d=1'),
     '-itsoffset',
     '0.25',
-    '-f',
-    'lavfi',
-    '-i',
-    'sine=frequency=440:sample_rate=48000:duration=0.5',
+    ...lavfi('sine=frequency=440:sample_rate=48000:duration=0.5'),
     '-map',
     '0:v',
     '-map',
@@ -874,14 +798,7 @@ test('T49 chains interpolation at the declared cadence after a partial final fra
   const dir = await fixture(t);
   if (!dir) return;
   const source = join(dir, 'short.mov');
-  await ffmpeg(
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=s=640x360:r=25:d=0.24',
-    ...lossless,
-    source,
-  );
+  await ffmpeg(...lavfi('testsrc2=s=640x360:r=25:d=0.24'), ...lossless, source);
   const file = await writeDefinition(
     dir,
     definition(
@@ -939,14 +856,8 @@ test('T49 preserves short audio when the input declares only picture duration', 
   if (!dir) return;
   const source = join(dir, 'short-audio.avi');
   await ffmpeg(
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=s=640x360:r=24:d=1',
-    '-f',
-    'lavfi',
-    '-i',
-    'sine=frequency=440:sample_rate=48000:duration=0.25',
+    ...lavfi('testsrc2=s=640x360:r=24:d=1'),
+    ...lavfi('sine=frequency=440:sample_rate=48000:duration=0.25'),
     ...lossless,
     '-c:a',
     'pcm_s16le',
@@ -976,10 +887,7 @@ test('T49 limits and cancellation leave no published output and allow a clean re
   const dir = await fixture(t);
   if (!dir) return;
   await ffmpeg(
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=s=640x360:r=24:d=1',
+    ...lavfi('testsrc2=s=640x360:r=24:d=1'),
     ...lossless,
     join(dir, 'src.mov'),
   );
@@ -1023,10 +931,7 @@ test('T49 limits and cancellation leave no published output and allow a clean re
   assert.equal((await cacheFiles(cacheDirectory)).length, 1);
 
   await ffmpeg(
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=s=640x360:r=24:d=1',
+    ...lavfi('testsrc2=s=640x360:r=24:d=1'),
     ...lossless,
     '-vf',
     'setparams=range=pc',

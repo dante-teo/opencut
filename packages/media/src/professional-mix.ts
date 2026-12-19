@@ -1,8 +1,7 @@
 import { masterAudioMix, renderAudioFile } from './audio-mastering.js';
 import {
   fingerprintSourceFile,
-  sourceIdentity,
-  SourceChangedError,
+  assertSourceIdentity,
 } from './source-integrity.js';
 import type { AudioMixReport } from './audio-mastering.js';
 import { localEnhancer } from './deepfilter.js';
@@ -30,7 +29,7 @@ import { audioSourceDuration, probeMedia } from './probe.js';
 import type { MediaMetadata } from './probe.js';
 import {
   checkRenderSignal,
-  MediaError,
+  failMedia,
   runMediaTool,
   sourceFileStamp,
 } from './process.js';
@@ -422,7 +421,7 @@ async function stageDialogue(
         effect.strength !== 0,
     );
     if (ai && neural)
-      throw new MediaError(
+      failMedia(
         'Choose either a denoise stage or professional mix AI enhancement for the same dialogue.',
       );
     const placement = crossfades.get(clip.clipId)!;
@@ -435,14 +434,7 @@ async function stageDialogue(
       options.boundSourceIdentity?.(clip.path) ??
       (await sourceFileStamp(clip.path));
     const bound = await (options.snapshotSource?.(clip.path) ?? clip.path);
-    const observed = sourceIdentity(clip.path);
-    if (observed !== stamp)
-      throw new SourceChangedError(
-        clip.path,
-        'dialogue analysis',
-        stamp,
-        observed,
-      );
+    assertSourceIdentity(clip.path, stamp, 'dialogue analysis');
     const source = sources.get(clip.clipId)!;
     const run = runs.get(clip.clipId);
     const key = digest([
@@ -545,7 +537,7 @@ async function stageDialogue(
           !info.audio.durationSeconds ||
           info.audio.durationSeconds * 48000 < samples - 1
         )
-          throw new MediaError(
+          failMedia(
             'DeepFilterNet returned audio outside the original sample grid.',
           );
       }
@@ -629,9 +621,7 @@ async function stageDialogue(
             gainAt,
           );
     if (staged.gain.some(({ sample }) => sample > length))
-      throw new MediaError(
-        `Mix automation for '${clip.clipId}' extends beyond its clip.`,
-      );
+      failMedia(`Mix automation for '${clip.clipId}' extends beyond its clip.`);
   }
   const music =
     mix.automation?.music ??
@@ -646,7 +636,7 @@ async function stageDialogue(
       baseSamples,
     );
   if (music.some(({ sample }) => sample > baseSamples))
-    throw new MediaError('Music automation extends beyond the project.');
+    failMedia('Music automation extends beyond the project.');
   return { dialogue, music, warnings };
 }
 

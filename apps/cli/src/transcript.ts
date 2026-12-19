@@ -5,30 +5,12 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import {
-  applyTranscriptTimings,
-  fingerprintFile,
-  matchesFingerprint,
-  parseSubtitleTime,
-  serializeSubtitles,
-  speechBackendResultSchema,
-  transcriptCues,
-  transcriptSchema,
-  validateTranscriptWindows,
-} from '@opencut/core/video';
+import * as Video from '@opencut/core/video';
 import type { Transcript } from '@opencut/core/video';
-import {
-  publishNewText,
-  audioSourceDuration,
-  audioSourceSeek,
-  MediaError,
-  probeMedia,
-  runMediaTool,
-  sourceIdentity,
-} from '@opencut/media';
+import * as Media from '@opencut/media';
 import { withCommandCancellation } from './cancellation.js';
 import { readJsonArgument } from './json-argument.js';
-import { UsageError } from './usage.js';
+import { failUsage } from './usage.js';
 import type { CommandOptions } from './commands.js';
 
 const exec = promisify(execFile);
@@ -95,7 +77,7 @@ function publishTranscript(
   content: string,
   signal: AbortSignal,
 ) {
-  return publishNewText(output, content, {
+  return Media.publishNewText(output, content, {
     prefix: 'opencut-transcript-',
     signal,
   });
@@ -104,12 +86,10 @@ function publishTranscript(
 function clockOption(name: string, value: string | undefined) {
   if (value === undefined) return undefined;
   try {
-    const time = parseSubtitleTime(value);
+    const time = Video.parseSubtitleTime(value);
     return time.numerator / time.denominator;
   } catch {
-    throw new UsageError(
-      `--${name} requires source-relative seconds or a clock time.`,
-    );
+    failUsage(`--${name} requires source-relative seconds or a clock time.`);
   }
 }
 
@@ -122,22 +102,22 @@ export async function runTranscript(
   const exporting = command === 'transcript export';
   const output = values.output && resolve(values.output);
   if (!output || !(exporting ? /\.(srt|vtt)$/i : /\.json$/i).test(output))
-    throw new UsageError(
+    failUsage(
       exporting
         ? 'Choose --output <new.srt|new.vtt>.'
         : 'Choose --output <new.json>.',
     );
   if (align && !values.transcript)
-    throw new UsageError('Supply the edited JSON using --transcript.');
+    failUsage('Supply the edited JSON using --transcript.');
   await withCommandCancellation(async (signal) => {
     if (exporting) {
-      const input = transcriptSchema.parse(
+      const input = Video.transcriptSchema.parse(
         await readJsonArgument('transcript', file, signal),
       );
-      const cues = transcriptCues(input);
+      const cues = Video.transcriptCues(input);
       await publishTranscript(
         output,
-        serializeSubtitles(
+        Video.serializeSubtitles(
           cues,
           output.toLowerCase().endsWith('.srt') ? 'srt' : 'vtt',
         ),
@@ -156,29 +136,29 @@ export async function runTranscript(
         : null;
     const ready = await inspectSpeechRuntime();
     if (!ready.runtime || !(align ? ready.alignerModel : ready.asrModel))
-      throw new MediaError(
+      throw new Media.MediaError(
         'Local speech model or runtime is unavailable. ' + hint,
       );
     const path = resolve(file);
     const [fingerprint, media] = await Promise.all([
-      fingerprintFile(path, signal, 'checking speech source', true),
-      probeMedia(path, signal),
+      Video.fingerprintFile(path, signal, 'checking speech source', true),
+      Media.probeMedia(path, signal),
     ]);
-    const available = audioSourceDuration(media);
+    const available = Media.audioSourceDuration(media);
     if (!available || !media.audio)
-      throw new MediaError(
+      throw new Media.MediaError(
         'Choose local media with a readable audio stream and a known duration.',
       );
     const original = align
-      ? transcriptSchema.parse(
+      ? Video.transcriptSchema.parse(
           await readJsonArgument('transcript', values.transcript!, signal),
         )
       : undefined;
     if (
       original &&
-      !matchesFingerprint(fingerprint, original.source.fingerprint)
+      !Video.matchesFingerprint(fingerprint, original.source.fingerprint)
     )
-      throw new MediaError(
+      throw new Media.MediaError(
         'The input audio differs from the transcript source. Supply the original file or its byte-identical copy.',
       );
     const start =
@@ -186,7 +166,7 @@ export async function runTranscript(
     const end =
       original?.interval.end ?? clockOption('end', values.end) ?? available;
     if (end <= start || end > available + 0.000001 || end - start > 80000)
-      throw new MediaError(
+      throw new Media.MediaError(
         'Select a positive interval within the source audio, up to 80,000 seconds.',
       );
     const transcript: Transcript = original ?? {
@@ -213,7 +193,7 @@ export async function runTranscript(
         });
       }
     }
-    validateTranscriptWindows(transcript);
+    Video.validateTranscriptWindows(transcript);
     if (align)
       for (const segment of transcript.segments) {
         const selected = language ?? segment.language;
@@ -223,14 +203,14 @@ export async function runTranscript(
             !('alignmentLanguages' in ready) ||
             !ready.alignmentLanguages.includes(selected))
         )
-          throw new MediaError(
+          throw new Media.MediaError(
             `Select a supported --language for segment '${segment.id}'. Supported: ${'alignmentLanguages' in ready ? ready.alignmentLanguages.join(', ') : 'see opencut doctor --json'}.`,
           );
       }
     const stage = await mkdtemp(join(tmpdir(), 'opencut-speech-'));
     try {
       const audio = join(stage, 'source.wav');
-      await runMediaTool(
+      await Media.runMediaTool(
         'ffmpeg',
         [
           '-v',
@@ -238,7 +218,7 @@ export async function runTranscript(
           '-nostdin',
           '-n',
           '-ss',
-          audioSourceSeek(media, start).toFixed(6),
+          Media.audioSourceSeek(media, start).toFixed(6),
           '-i',
           path,
           '-t',
@@ -285,28 +265,28 @@ export async function runTranscript(
             error && typeof error === 'object' && 'stderr' in error
               ? String(error.stderr)
               : '';
-          throw new MediaError(
+          throw new Media.MediaError(
             'Local Qwen speech processing failed. ' +
               (stderr.trim().split('\n').at(-1) || String(error)),
             { cause: error },
           );
         },
       );
-      const results = speechBackendResultSchema.parse(
+      const results = Video.speechBackendResultSchema.parse(
         JSON.parse(response.stdout),
       );
       if (results.length !== transcript.segments.length)
-        throw new MediaError(
+        throw new Media.MediaError(
           'Speech backend returned an incomplete set of segments.',
         );
       transcript.segments = transcript.segments.map((segment, i) =>
-        applyTranscriptTimings(segment, results[i]!, align),
+        Video.applyTranscriptTimings(segment, results[i]!, align),
       );
-      if (sourceIdentity(path) !== fingerprint.identity)
-        throw new MediaError(
+      if (Media.sourceIdentity(path) !== fingerprint.identity)
+        throw new Media.MediaError(
           'Source changed during speech processing. Rerun with stable media.',
         );
-      const result = transcriptSchema.parse(transcript);
+      const result = Video.transcriptSchema.parse(transcript);
       await publishTranscript(output, formatJson(result) + '\n', signal);
       console.log(
         values.json

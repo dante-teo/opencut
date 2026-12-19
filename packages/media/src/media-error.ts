@@ -2,6 +2,10 @@ export class MediaError extends Error {
   override name = 'MediaError';
 }
 
+export function failMedia(message: string, options?: ErrorOptions): never {
+  throw new MediaError(message, options);
+}
+
 export class RenderCancelledError extends MediaError {
   override name = 'RenderCancelledError';
   constructor() {

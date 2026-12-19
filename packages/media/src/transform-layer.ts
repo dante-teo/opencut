@@ -5,20 +5,7 @@ import { rm, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { pipeline } from 'node:stream/promises';
 import type { Canvas, Image, SKRSContext2D } from '@napi-rs/canvas';
-import {
-  clampVisualValue,
-  drawMediaLayer,
-  transformTextLayer,
-  transitionLayerGeometry,
-  transitionProgress,
-  visualGeometry,
-  visualDefaults,
-  type KeyframeTime,
-  type VisualAnimation,
-  type VisualTransform,
-  type ColorGrade,
-  type TransitionRamp,
-} from '@opencut/shared';
+import * as Shared from '@opencut/shared';
 import { quietFfmpeg, checkRenderSignal, MediaError } from './process.js';
 import {
   accountRenderBytes,
@@ -45,14 +32,14 @@ type TransformSource =
 export interface TransformLayerOptions {
   width: number;
   height: number;
-  rate: KeyframeTime;
+  rate: Shared.KeyframeTime;
   startFrame: number;
   stride?: number;
   frameCount: number;
-  visual: VisualTransform;
-  animation?: VisualAnimation;
-  ramp?: TransitionRamp;
-  grade?: ColorGrade;
+  visual: Shared.VisualTransform;
+  animation?: Shared.VisualAnimation;
+  ramp?: Shared.TransitionRamp;
+  grade?: Shared.ColorGrade;
   source: TransformSource;
   readback?: { x: number; y: number; width: number; height: number };
   signal?: AbortSignal | undefined;
@@ -63,26 +50,29 @@ export function transformedMediaReadback(
   width: number,
   height: number,
   aspect: number,
-  visual: VisualTransform,
-  animation: VisualAnimation | undefined,
+  visual: Shared.VisualTransform,
+  animation: Shared.VisualAnimation | undefined,
 ) {
   const bounds = nativeKernels().layerReadbackBounds;
   if (!animation)
     return bounds(
       width,
       height,
-      visualGeometry(width, height, aspect, 1, visual),
+      Shared.visualGeometry(width, height, aspect, 1, visual),
     );
   const { keyframes } = animation;
   const range = (property: 'x' | 'y' | 'scale') => {
     const keys = keyframes[property];
-    const fallback = visual[property] ?? visualDefaults[property];
+    const fallback = visual[property] ?? Shared.visualDefaults[property];
     if (!keys?.length) return [fallback, fallback] as const;
     let min = Infinity;
     let max = -Infinity;
     for (const key of keys) {
       if (typeof key.easing !== 'string') return;
-      const value = clampVisualValue(property, key.curveValue ?? key.value);
+      const value = Shared.clampVisualValue(
+        property,
+        key.curveValue ?? key.value,
+      );
       min = Math.min(min, value);
       max = Math.max(max, value);
     }
@@ -94,7 +84,7 @@ export function transformedMediaReadback(
   // Springs and custom Beziers can overshoot positions or scale. Keep the
   // full canvas unless those channels are bounded by their endpoints.
   if (!x || !y || !scale) return;
-  const geometry = visualGeometry(
+  const geometry = Shared.visualGeometry(
     width,
     height,
     aspect,
@@ -244,7 +234,7 @@ export async function stageTransformLayer(
 
 function transitionTransform(
   ctx: SKRSContext2D,
-  ramp: TransitionRamp,
+  ramp: Shared.TransitionRamp,
   progress: number,
   width: number,
   height: number,
@@ -252,7 +242,7 @@ function transitionTransform(
   const style = ramp.style;
   if (!style) return;
   const incoming = ramp.direction === 'in';
-  const { x, y, scale } = transitionLayerGeometry(
+  const { x, y, scale } = Shared.transitionLayerGeometry(
     progress,
     ramp,
     width,
@@ -273,7 +263,7 @@ function transitionTransform(
 function finishTransition(
   ctx: SKRSContext2D,
   frame: number,
-  ramp: TransitionRamp,
+  ramp: Shared.TransitionRamp,
   width: number,
   height: number,
 ) {
@@ -283,8 +273,8 @@ function finishTransition(
     (style?.kind === 'slide' && ramp.direction === 'in')
   )
     return;
-  const progress = transitionProgress(frame, ramp);
-  const { alpha, clip } = transitionLayerGeometry(
+  const progress = Shared.transitionProgress(frame, ramp);
+  const { alpha, clip } = Shared.transitionLayerGeometry(
     progress,
     ramp,
     width,
@@ -465,7 +455,7 @@ async function writeTransformLayer(
       const aspect = source.kind === 'graphic' ? source.aspect : media?.aspect;
       const placement =
         input && aspect !== undefined
-          ? visualGeometry(
+          ? Shared.visualGeometry(
               width,
               height,
               aspect,
@@ -487,7 +477,7 @@ async function writeTransformLayer(
           : placement;
       const ramp = options.ramp;
       if (paint) {
-        const progress = ramp ? transitionProgress(frameIndex, ramp) : 0;
+        const progress = ramp ? Shared.transitionProgress(frameIndex, ramp) : 0;
         const style = ramp?.style;
         const incoming = ramp?.direction === 'in';
         const radius =
@@ -511,7 +501,7 @@ async function writeTransformLayer(
           }),
           ...(ramp && {
             transition: {
-              ...transitionLayerGeometry(progress, ramp, width, height),
+              ...Shared.transitionLayerGeometry(progress, ramp, width, height),
               ...(radius > 0 && { blur: `blur(${radius}px)` }),
               ...(style?.kind === 'dip-to-color' &&
                 !incoming && { color: style.color }),
@@ -528,17 +518,17 @@ async function writeTransformLayer(
           transitionTransform(
             ctx,
             ramp,
-            transitionProgress(frameIndex, ramp),
+            Shared.transitionProgress(frameIndex, ramp),
             width,
             height,
           );
         if (text && raster) {
           ctx.save();
-          transformTextLayer(ctx, width, height, sampled);
+          Shared.transformTextLayer(ctx, width, height, sampled);
           ctx.drawImage(raster, text.x, text.y);
           ctx.restore();
         } else if (input && geometry?.visible)
-          drawMediaLayer(ctx, input, geometry);
+          Shared.drawMediaLayer(ctx, input, geometry);
         ctx.restore();
         if (ramp) finishTransition(ctx, frameIndex, ramp, width, height);
       }

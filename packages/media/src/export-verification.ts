@@ -13,6 +13,7 @@ import {
   checkRenderSignal,
   localFile,
   MediaError,
+  failMedia,
   sourceFileStamp,
 } from './process.js';
 
@@ -71,9 +72,7 @@ export async function compareAudioPackets(
   );
   for (const [index, path] of paths.entries()) {
     if ((await sourceFileStamp(path)) !== stamps[index])
-      throw new MediaError(
-        `Audio source '${path}' changed while verifying packets.`,
-      );
+      failMedia(`Audio source '${path}' changed while verifying packets.`);
   }
   return { approvedMaster: approved, ...result };
 }
@@ -163,7 +162,7 @@ export async function compareExportFrames(
     ) ||
     !increasingFrameIndices(frames, delivered.ticks.length)
   )
-    throw new MediaError(
+    failMedia(
       'Choose increasing export frame indices paired with approved preview frames.',
     );
   const { width, height } = tileDimensions(preview, size);
@@ -259,7 +258,7 @@ export async function compareExportFrames(
       const previous = boundaryMetrics.get(frame - 1);
       const current = boundaryMetrics.get(frame);
       if (!previous || !current)
-        throw new MediaError(
+        failMedia(
           `Boundary frame ${frame} needs samples immediately before and at the boundary.`,
         );
       const first = previous.regions;

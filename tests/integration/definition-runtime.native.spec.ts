@@ -1,3 +1,5 @@
+import { renderTo } from './cli-entry.js';
+import { writeVideo } from './write-fixture.js';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { observeChild } from './lifecycle.js';
@@ -45,10 +47,7 @@ test('a TypeScript definition renders without loading Electron, sessions or the 
         '--import',
         'data:text/javascript,' + encodeURIComponent(guard),
         entry,
-        'render',
-        source,
-        '--output',
-        output,
+        ...renderTo(source, output),
         '--json',
       ],
       { encoding: 'utf8', cwd: directory, timeout: 30_000 },
@@ -80,9 +79,9 @@ test(
     try {
       const sidecar = join(directory, 'captions.vtt');
       const captionSource = join(directory, 'captioned.video.ts');
-      await writeFile(
+      await writeVideo(
         captionSource,
-        `export default ${JSON.stringify({
+        {
           canvas: { width: 160, height: 90, frameRate: 24, durationFrames: 24 },
           tracks: [],
           subtitles: {
@@ -96,7 +95,8 @@ test(
               },
             ],
           },
-        })};\n`,
+        },
+        ';\n',
       );
       const captions = run(
         'subtitles',
@@ -112,14 +112,14 @@ test(
 
       const sentinel = Buffer.from('existing delivery');
       await writeFile(output, sentinel);
-      const attempt = run('render', source, '--output', output);
+      const attempt = run(...renderTo(source, output));
       assert.equal(attempt.status, 1, attempt.stderr);
       assert.match(attempt.stderr, /Refusing to overwrite/);
       assert.deepEqual(await readFile(output), sentinel);
 
       const child = spawn(
         process.execPath,
-        [entry, 'render', source, '--output', output, '--overwrite', '--json'],
+        [entry, ...renderTo(source, output), '--overwrite', '--json'],
         {
           stdio: ['ignore', 'ignore', 'pipe'],
         },
@@ -143,10 +143,7 @@ test(
       ]);
 
       const recovered = run(
-        'render',
-        source,
-        '--output',
-        output,
+        ...renderTo(source, output),
         '--overwrite',
         '--quality',
         'fast',
@@ -185,22 +182,20 @@ test('explicit overwrite refuses a declared but unused media input', async () =>
   try {
     await copyFile(join(fixtureDirectory, 'video-short.mp4'), asset);
     const before = await readFile(asset);
-    await writeFile(
+    await writeVideo(
       source,
-      `export default ${JSON.stringify({
+      {
         canvas: { width: 160, height: 90, frameRate: 24, durationFrames: 24 },
         tracks: [],
         assets: { unused: { path: 'unused.mp4', kind: 'video' } },
-      })};\n`,
+      },
+      ';\n',
     );
     const result = spawnSync(
       process.execPath,
       [
         resolve('apps/cli/dist/index.js'),
-        'render',
-        source,
-        '--output',
-        asset,
+        ...renderTo(source, asset),
         '--overwrite',
       ],
       { encoding: 'utf8', timeout: 30_000 },

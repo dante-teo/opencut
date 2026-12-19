@@ -1,3 +1,4 @@
+import { fraction } from '../../../tests/fixture-values.js';
 import { describe, expect, it } from 'vitest';
 import { createProject, frameTime } from './index.js';
 import { planProjectRender } from './render-plan.js';
@@ -9,7 +10,7 @@ function example(): Project {
     settings: {
       width: 320,
       height: 180,
-      frameRate: { numerator: 30000, denominator: 1001 },
+      frameRate: fraction(30000, 1001),
     },
   });
   project.assets = [
@@ -23,7 +24,7 @@ function example(): Project {
   project.tracks = [{ id: 'video', name: 'Video', type: 'video' }];
   return project;
 }
-const at = (n: number) => frameTime(n, { numerator: 30000, denominator: 1001 });
+const at = (n: number) => frameTime(n, fraction(30000, 1001));
 function clip(
   project: Project,
   id: string,
@@ -110,7 +111,7 @@ describe('pure project render planning', () => {
       expect(plan.visualClips[0]).toMatchObject({
         timelineStartFrame,
         frameCount,
-        retiming: { speed: { numerator: 1, denominator: 1 }, sourceOriginNs },
+        retiming: { speed: fraction(1), sourceOriginNs },
       });
       expect(plan.audioClips[0]?.retiming?.[field]).toEqual(
         project.clips[0]![field],
@@ -141,8 +142,7 @@ describe('pure project render planning', () => {
   it('shares a tempo run only when adjacent media pieces keep the same mapping', () => {
     const split = clip(example(), 'a', 0, 15, 17);
     clip(split, 'b', 8, 17, 45);
-    for (const piece of split.clips)
-      piece.speed = { numerator: 1, denominator: 4 };
+    for (const piece of split.clips) piece.speed = fraction(1, 4);
     split.clips[1]!.muted = true;
     const plan = planProjectRender(split);
     expect(plan.audioClips.map(({ tempoRunId }) => tempoRunId)).toEqual([
@@ -213,7 +213,7 @@ describe('pure project render planning', () => {
         required: false,
       },
     ]);
-    project.clips[1]!.sourceIn = { numerator: 1, denominator: 1000 };
+    project.clips[1]!.sourceIn = fraction(1, 1000);
     expect(
       planProjectRender(project).audioClips[0]?.retiming?.sourceIn,
     ).toEqual(project.clips[1]!.sourceIn);
@@ -231,9 +231,9 @@ describe('pure project render planning', () => {
     { width: 321 },
     { height: 1 },
     { width: 3842 },
-    { frameRate: { numerator: 121, denominator: 1 } },
-    { frameRate: { numerator: 1, denominator: 2 } },
-    { frameRate: { numerator: 2147483648, denominator: 2147483647 } },
+    { frameRate: fraction(121) },
+    { frameRate: fraction(1, 2) },
+    { frameRate: fraction(2147483648, 2147483647) },
   ])('rejects unsupported settings %j', (settings) => {
     const project = clip(example(), 'a', 0, 0, 30);
     Object.assign(project.settings, settings);
@@ -252,10 +252,7 @@ describe('pure project render planning', () => {
 
   it('reduces equivalent rational frame rates before FFmpeg compilation', () => {
     const project = clip(example(), 'a', 0, 0, 30);
-    project.settings.frameRate = { numerator: 60000, denominator: 2002 };
-    expect(planProjectRender(project).frameRate).toEqual({
-      numerator: 30000,
-      denominator: 1001,
-    });
+    project.settings.frameRate = fraction(60000, 2002);
+    expect(planProjectRender(project).frameRate).toEqual(fraction(30000, 1001));
   });
 });

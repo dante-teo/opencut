@@ -1,3 +1,6 @@
+import { writeVideo } from './write-fixture.js';
+import { testCanvas, testTrack } from '../fixture-values.js';
+import { lavfi, quietFfmpeg, firstAudioInput } from './media-args.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -16,15 +19,13 @@ import { withRenderBudget } from '../../packages/media/dist/index.js';
 import { fixtureDirectory } from '../fixture-paths.js';
 
 function ffmpeg(args: string[]) {
-  return execFileSync(
-    'ffmpeg',
-    ['-v', 'error', '-nostdin', '-xerror', ...args],
-    { maxBuffer: 16 * 1024 * 1024 },
-  );
+  return execFileSync('ffmpeg', [...quietFfmpeg, '-xerror', ...args], {
+    maxBuffer: 16 * 1024 * 1024,
+  });
 }
 
 function makeAudio(path: string, source: string, codec: string) {
-  ffmpeg(['-f', 'lavfi', '-i', source, '-c:a', codec, path]);
+  ffmpeg([...lavfi(source), '-c:a', codec, path]);
 }
 
 function channelTone(
@@ -103,33 +104,27 @@ test(
         .update(await readFile(dialogue))
         .digest('hex');
       const definition: VideoDefinition = {
-        canvas: { width: 160, height: 90, frameRate: 30, durationFrames: 180 },
+        canvas: testCanvas(160, 90, 30, 180),
         assets: {
           take: { path: 'session.flac', kind: 'audio' },
           bed: { path: 'bed.wav', kind: 'audio' },
           fx: { path: 'effects.wav', kind: 'audio' },
         },
         tracks: [
-          {
-            type: 'audio',
-            id: 'voice',
-            audioRole: 'dialogue',
-            clips: [{ id: 'speaker', asset: 'take', at: 30, sourceOut: 60 }],
-          },
-          {
-            type: 'audio',
-            id: 'voiceB',
-            audioRole: 'dialogue',
-            clips: [
-              {
-                id: 'reply',
-                asset: 'take',
-                at: 90,
-                sourceIn: 36,
-                sourceOut: 60,
-              },
-            ],
-          },
+          testTrack(
+            { type: 'audio', id: 'voice', audioRole: 'dialogue' },
+            { id: 'speaker', asset: 'take', at: 30, sourceOut: 60 },
+          ),
+          testTrack(
+            { type: 'audio', id: 'voiceB', audioRole: 'dialogue' },
+            {
+              id: 'reply',
+              asset: 'take',
+              at: 90,
+              sourceIn: 36,
+              sourceOut: 60,
+            },
+          ),
           {
             type: 'audio',
             id: 'music',
@@ -144,12 +139,10 @@ test(
             volume: 0.15,
             clips: [{ asset: 'bed', at: 0, sourceOut: 180 }],
           },
-          {
-            type: 'audio',
-            id: 'effect',
-            audioRole: 'other',
-            clips: [{ asset: 'fx', at: 0, sourceOut: 180 }],
-          },
+          testTrack(
+            { type: 'audio', id: 'effect', audioRole: 'other' },
+            { asset: 'fx', at: 0, sourceOut: 180 },
+          ),
         ],
         professionalMix: {
           preset: 'natural-cinematic',
@@ -158,7 +151,7 @@ test(
           delivery: { preset: 'web', truePeakDbtp: -1.5 },
         },
       };
-      await writeFile(file, 'export default ' + JSON.stringify(definition));
+      await writeVideo(file, definition);
       const video = await compileVideo(file);
       const path = join(directory, 'after.mp4');
       const after = await renderCompiledVideo(video, path);
@@ -274,18 +267,14 @@ test(
       const at = 7900;
       const file = join(directory, 'sync.video.ts');
       const definition: VideoDefinition = {
-        canvas: { width: 64, height: 36, frameRate, durationFrames: at + 96 },
+        canvas: testCanvas(64, 36, frameRate, at + 96),
         assets: { take: { path: 'sync.wav', kind: 'audio' } },
         tracks: [
-          {
-            type: 'audio',
-            id: 'dial',
-            audioRole: 'dialogue',
-            clips: [
-              { id: 'first-marker', asset: 'take', at: 0, sourceOut: 39 },
-              { id: 'last-marker', asset: 'take', at, sourceOut: 39 },
-            ],
-          },
+          testTrack(
+            { type: 'audio', id: 'dial', audioRole: 'dialogue' },
+            { id: 'first-marker', asset: 'take', at: 0, sourceOut: 39 },
+            { id: 'last-marker', asset: 'take', at, sourceOut: 39 },
+          ),
         ],
         professionalMix: {
           preset: 'clear-voiceover',
@@ -293,7 +282,7 @@ test(
           delivery: { preset: 'broadcast' },
         },
       };
-      await writeFile(file, 'export default ' + JSON.stringify(definition));
+      await writeVideo(file, definition);
       const path = join(directory, 'sync.mp4');
       const result = await renderVideo(file, path, { quality: 'fast' });
       const late = (at * frameRate.denominator) / frameRate.numerator;
@@ -376,7 +365,7 @@ test(
         crossfadeMs: 200,
       } satisfies VideoDefinition['professionalMix'];
       const definition: VideoDefinition = {
-        canvas: { width: 64, height: 36, frameRate: 30, durationFrames: 60 },
+        canvas: testCanvas(64, 36, 30, 60),
         assets: {
           a: { path: 'a.wav', kind: 'audio' },
           b: { path: 'b.wav', kind: 'audio' },
@@ -393,7 +382,7 @@ test(
         ],
         professionalMix: mix,
       };
-      await writeFile(file, 'export default ' + JSON.stringify(definition));
+      await writeVideo(file, definition);
       const withFade = (await renderVideo(file, join(directory, 'with.mp4')))
         .path;
       const withoutFade = (
@@ -431,7 +420,7 @@ test(
       const time = (numerator: number) => ({ numerator, denominator: 120 });
       const speed = { numerator: 1, denominator: 4 };
       const definition: VideoDefinition = {
-        canvas: { width: 64, height: 36, frameRate: 30, durationFrames: 30 },
+        canvas: testCanvas(64, 36, 30, 30),
         assets: { voice: { path: 'voice.wav', kind: 'audio' } },
         tracks: [
           {
@@ -459,13 +448,10 @@ test(
       };
       const render = async (name: string) => {
         const file = join(directory, name + '.video.ts');
-        await writeFile(file, 'export default ' + JSON.stringify(definition));
+        await writeVideo(file, definition);
         const result = await renderVideo(file, join(directory, name + '.mp4'));
         return ffmpeg([
-          '-i',
-          result.path,
-          '-map',
-          '0:a:0',
+          ...firstAudioInput(result.path),
           '-ac',
           '1',
           '-f',
@@ -537,7 +523,7 @@ test(
       );
       const file = join(directory, 'limited.video.ts');
       const definition: VideoDefinition = {
-        canvas: { width: 64, height: 36, frameRate: 30, durationFrames: 15 },
+        canvas: testCanvas(64, 36, 30, 15),
         assets: { voice: { path: 'voice.wav', kind: 'audio' } },
         tracks: [
           {
@@ -548,7 +534,7 @@ test(
         ],
         professionalMix: { preset: 'natural-cinematic', ai: 'deepfilternet' },
       };
-      await writeFile(file, 'export default ' + JSON.stringify(definition));
+      await writeVideo(file, definition);
       const video = await compileVideo(file);
       await assert.rejects(
         withRenderBudget(

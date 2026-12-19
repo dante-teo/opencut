@@ -1,3 +1,4 @@
+import { fraction } from '../fixture-values.js';
 import { it, expect } from 'vitest';
 import { speedRamp, timeRemap } from '@opencut/sdk';
 const base = { id: 'ramp', at: 0, asset: 'source', frameRate: 24 };
@@ -5,22 +6,19 @@ const ramp = {
   ...base,
   duration: 24,
   sourceIn: 0,
-  startSpeed: { numerator: 1, denominator: 2 },
-  endSpeed: { numerator: 3, denominator: 2 },
+  startSpeed: fraction(1, 2),
+  endSpeed: fraction(3, 2),
   steps: 4,
 };
 
 it('integrates speed at exact NTSC boundaries and rejects unsupported mappings', () => {
   const clips = speedRamp({
     ...ramp,
-    frameRate: { numerator: 30000, denominator: 1001 },
+    frameRate: fraction(30000, 1001),
   });
   expect(clips.map((c) => c.at)).toEqual([0, 6, 12, 18]);
-  expect(clips[0]!.speed).toEqual({ numerator: 5, denominator: 8 });
-  expect(clips.at(-1)!.sourceOut).toEqual({
-    numerator: 1001,
-    denominator: 1250,
-  });
+  expect(clips[0]!.speed).toEqual(fraction(5, 8));
+  expect(clips.at(-1)!.sourceOut).toEqual(fraction(1001, 1250));
   for (const [i, c] of clips.slice(1).entries())
     expect(c.sourceIn).toEqual(clips[i]!.sourceOut);
   for (const [frame, source] of [
@@ -55,21 +53,21 @@ it('keeps exact source offsets across uneven steps of a slowing ramp', () => {
   });
   // At frame 2 the speed has fallen from 1.5 to 1.1. The first two
   // frames consume 2.6 source frames, so the join is at 14.6 / 24 s.
-  const joinTime = { numerator: 73, denominator: 120 };
+  const joinTime = fraction(73, 120);
   expect(clips).toMatchObject([
     {
       at: 7,
       muted: false,
-      sourceIn: { numerator: 1, denominator: 2 },
+      sourceIn: fraction(1, 2),
       sourceOut: joinTime,
-      speed: { numerator: 13, denominator: 10 },
+      speed: fraction(13, 10),
     },
     {
       at: 9,
       muted: false,
       sourceIn: joinTime,
-      sourceOut: { numerator: 17, denominator: 24 },
-      speed: { numerator: 4, denominator: 5 },
+      sourceOut: fraction(17, 24),
+      speed: fraction(4, 5),
     },
   ]);
 });

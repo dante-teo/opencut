@@ -15,6 +15,29 @@ The foundation supports `capabilities`, `inspect` and `revise`. Discovery reads 
 
 `available` means the reported probe succeeded. `unavailable` means a resource was missing or inaccessible. `incompatible` means the observed identity or version failed a check. `unverified` means more evidence is needed. The `denoise` stage uses the local DeepFilterNet speech model.
 
+### Trace an audio finding to the source
+
+Run `opencut audio analyze lesson.video.ts --request analyze.json --json`. For a clip named `note`, this request checks pitch from 0.25 to 1.25 seconds on the timeline.
+
+```json
+{
+  "version": 1,
+  "scope": {
+    "kind": "clip",
+    "id": "note",
+    "startSample": 12000,
+    "endSample": 60000
+  },
+  "categories": ["pitch"]
+}
+```
+
+Use each finding’s `startSample` and `endSample` to locate it on the timeline. Both are measured from timeline zero at 48 kHz, even when the request starts later. The end sample is exclusive.
+
+To find the corresponding audio in the original recording, match each `sourceRanges[].sourceId` to `sources[].sha256`. For example, at 30 fps a normal-speed clip placed at frame 6 and trimmed to start at source frame 15 has a nine-frame offset. With no route delay, add 14,400 samples to both timeline boundaries. A finding starting at sample 12,000 begins at sample 26,400 in the recording.
+
+A finding can span several sources. Retimed clips can appear in `entities` without a corresponding source range. Use the timeline boundaries to review those clips.
+
 ### Audio verification
 
 Run `opencut audio verify lesson.video.ts --request verify.json --json` or use the [SDK verification example](SDK.md#verify-audio-deliveries). Verification is read-only. Keep the definition, parameters, source files and requested timeline interval fixed. Live Preview remains a review surface.

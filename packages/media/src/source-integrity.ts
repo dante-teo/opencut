@@ -29,6 +29,17 @@ export function assertSourceIdentity(
     throw new SourceChangedError(path, stage, identity, observed);
 }
 
+/** Unlike a watched path, a render input must have a recorded, present file. */
+export function requireSourceIdentity(
+  path: string,
+  identity: string | null | undefined,
+  stage: string,
+) {
+  if (!identity) throw new SourceChangedError(path, stage, identity ?? null);
+  assertSourceIdentity(path, identity, stage);
+  return identity;
+}
+
 /** Keep the caller's private copy stable across edits of the source path. */
 export async function copyVerifiedSource(
   path: string,

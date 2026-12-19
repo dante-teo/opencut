@@ -3,7 +3,7 @@ import { createOutputScratch } from './output-scratch.js';
 import { link, lstat, rm } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
 import { renderTimelineFrame, type VideoTimelineOptions } from './render.js';
-import { checkRenderSignal, MediaError } from './process.js';
+import { checkRenderSignal, failMedia } from './process.js';
 import {
   decodeMp4Tiles,
   increasingFrameIndices,
@@ -21,9 +21,7 @@ export async function renderContactSheet(
     options.overwrite ||
     frames.some((frame) => frame < 0 || frame >= options.frameCount)
   )
-    throw new MediaError(
-      'Contact sheets require in-range frames and a new .png output.',
-    );
+    failMedia('Contact sheets require in-range frames and a new .png output.');
   const size = options.maxDimension ?? 320;
   return assembleContactSheet(
     options.output,
@@ -63,9 +61,7 @@ export async function renderMp4ContactSheet(
   signal?: AbortSignal,
 ) {
   if (!increasingFrameIndices(frames, index.ticks.length))
-    throw new MediaError(
-      'Use unique, increasing MP4 frame indices within the video.',
-    );
+    failMedia('Use unique, increasing MP4 frame indices within the video.');
   const { width, height } = tileDimensions(index, size);
   const { numerator, denominator } = index.timeBase;
   return assembleContactSheet(
@@ -100,22 +96,22 @@ async function assembleContactSheet(
     columns > frames.length ||
     frames.some(({ frame }) => !Number.isSafeInteger(frame) || frame < 0)
   )
-    throw new MediaError(
+    failMedia(
       'Contact sheets require 1–16 in-range frame indices and 1–sample-count columns.',
     );
   if (extname(output).toLowerCase() !== '.png')
-    throw new MediaError('Contact sheets require a new .png output.');
+    failMedia('Contact sheets require a new .png output.');
   if (!Number.isSafeInteger(size) || size < 64 || size > 640)
-    throw new MediaError('Contact-sheet tile size must be between 64 and 640.');
+    failMedia('Contact-sheet tile size must be between 64 and 640.');
   const path = resolve(output);
   if (await ifPresent(lstat(path)))
-    throw new MediaError(`Refusing to overwrite existing output '${path}'.`);
+    failMedia(`Refusing to overwrite existing output '${path}'.`);
   checkRenderSignal(signal);
   const temporary = await createOutputScratch(
     dirname(path),
     'opencut-sheet-',
   ).catch((cause: unknown) => {
-    throw new MediaError(
+    failMedia(
       'Cannot create contact sheet; use a new .png path in an existing writable directory.',
       { cause },
     );
@@ -159,7 +155,7 @@ async function assembleContactSheet(
       .toFile(rendered);
     checkRenderSignal(signal);
     await link(rendered, path).catch((cause: unknown) => {
-      throw new MediaError(
+      failMedia(
         `Cannot publish contact sheet '${path}'; use a new path in a writable directory.`,
         { cause },
       );

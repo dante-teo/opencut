@@ -1,5 +1,15 @@
 import { z } from 'zod';
-import { mkdir, open, statfs } from 'node:fs/promises';
+import {
+  mkdir,
+  open,
+  statfs,
+  lstat,
+  link,
+  mkdtemp,
+  readFile,
+  writeFile,
+  rm,
+} from 'node:fs/promises';
 import {
   closeSync,
   constants,
@@ -29,10 +39,41 @@ const verificationCaptures = new WeakMap<
   }
 >();
 import {
+  waveLayout,
+  denoiseScratch,
   comparisonCopy,
   comparisonSpectrum,
   decodeComparisonReference,
   decodeQualityAsset,
+  meterEngineeringPcm,
+  pitchNotes,
+  renderDeliveryMaster,
+  renderProfessionalPremaster,
+  separateStems,
+  stemModels,
+  type StemManifest,
+  inspectRoom,
+  renderRoomScope,
+  roomVersion,
+  probeMedia,
+  type RoomEffect,
+  type RoomReport,
+  type DenoiseReport,
+  accountRenderBytes,
+  detectClipDamage,
+  cropClipping,
+  declipVersion,
+  resolveDeclip,
+  type DeclipReport,
+  measureEnhancement,
+  enhancementLevelKeys,
+  analyzePitch,
+  pitchVersion,
+  audioSampleAtFrame,
+  discoverAudioBackends,
+  planAudioSamples,
+  withRenderBudget,
+  type AudioCapability,
 } from '@opencut/media';
 import {
   comparisonEvidence,
@@ -42,15 +83,20 @@ import {
   type ComparisonInput,
   type ComparisonReading,
 } from './comparison-evidence.js';
-import type { QualityEvaluation } from '@opencut/shared';
 import {
   emptyQuality,
+  qualityUnits,
   evaluateQualityWindows,
   qualityVersion,
 } from './quality-evaluation.js';
-import type { EngineeringFinding, QualityRequest } from '@opencut/shared';
 import { pitchSettings } from './audio.js';
-import { engineeringCategories } from '@opencut/shared';
+import {
+  type QualityEvaluation,
+  type EngineeringFinding,
+  type QualityRequest,
+  engineeringCategories,
+  errorMessage,
+} from '@opencut/shared';
 import {
   denoiseLayoutIssue,
   planRecommendation,
@@ -65,49 +111,14 @@ import {
   measureEngineeringDelivery,
   measureEngineeringPitch,
   measureEngineeringRoles,
+  measureEngineeringRoom,
   rememberEngineering,
 } from './engineering-evidence.js';
-import {
-  meterEngineeringPcm,
-  pitchNotes,
-  renderDeliveryMaster,
-  renderProfessionalPremaster,
-} from '@opencut/media';
-import {
-  lstat,
-  link,
-  mkdtemp,
-  readFile,
-  writeFile,
-  rm,
-} from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import {
-  separateStems,
-  stemModels,
-  type StemManifest,
-  inspectRoom,
-  renderRoomScope,
-  roomVersion,
-  probeMedia,
-  type RoomReport,
-  type DenoiseReport,
-  accountRenderBytes,
-} from '@opencut/media';
-import {
-  detectClipDamage,
-  cropClipping,
-  declipVersion,
-  resolveDeclip,
-  type DeclipReport,
-  measureEnhancement,
-  enhancementLevelKeys,
-  analyzePitch,
-  pitchVersion,
-} from '@opencut/media';
-import {
+  audioEntityIds,
   effectiveMaster,
   masterRequestSchema,
   pitchRequestSchema,
@@ -115,22 +126,6 @@ import {
   clippingRequestSchema,
   roomRequestSchema,
   roomRenderRequestSchema,
-} from './audio-processing.js';
-import {
-  audioSampleAtFrame,
-  discoverAudioBackends,
-  planAudioSamples,
-  withRenderBudget,
-  type AudioCapability,
-} from '@opencut/media';
-import { compileCachedVideo } from './video-files.js';
-import { parseVideoDefinition } from './video-definition.js';
-import {
-  compileRevisionDefinition,
-  prepareRevisionOutput,
-} from './video-revision-output.js';
-import { fingerprintFile, hashJson } from './video-integrity.js';
-import {
   audioRequestSchema,
   audioRevisionSchema,
   curveRevisionSchema,
@@ -139,6 +134,13 @@ import {
   resolveAudioStage,
   type AudioScope,
 } from './audio-processing.js';
+import { compileCachedVideo } from './video-files.js';
+import { parseVideoDefinition } from './video-definition.js';
+import {
+  compileRevisionDefinition,
+  prepareRevisionOutput,
+} from './video-revision-output.js';
+import { fingerprintFile, hashJson, ifPresent } from './video-integrity.js';
 
 export interface AudioOperationOptions {
   /** Supplied by the authorized host independently of project and media data. */
@@ -199,6 +201,23 @@ class AudioFailure extends Error {
 function failure(code: string, field: string, message: string): never {
   throw new AudioFailure(code, field, message);
 }
+type AudioRejection = (field: string, message: string) => never;
+const invalidRequest: AudioRejection = failure.bind(null, 'INVALID_REQUEST');
+const staleInput: AudioRejection = failure.bind(null, 'STALE_INPUT');
+const overBudget: AudioRejection = failure.bind(null, 'BUDGET');
+const processingFailed: AudioRejection = failure.bind(
+  null,
+  'PROCESSING_FAILED',
+);
+
+function copyAudioContext(result: AudioResult, report: AudioResult) {
+  result.revisionId = report.revisionId;
+  result.scope = report.scope;
+  result.sources = report.sources;
+  result.stages = report.stages;
+  result.backends = report.backends;
+}
+
 function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical);
   if (value && typeof value === 'object')
@@ -242,11 +261,7 @@ async function checkEngineeringDestination(
   required: number,
   context: EngineeringContext,
 ) {
-  const existing = await lstat(path).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== 'ENOENT') throw error;
-    return null;
-  });
-  if (existing)
+  if (await ifPresent(lstat(path)))
     failure('COLLISION', 'output', 'Choose a new engineering directory.');
   const disk = await statfs(dirname(path), { bigint: true });
   if (
@@ -284,8 +299,7 @@ function resolveAudioLimits(
     maxThreads: request.limits?.maxThreads ?? defaultAudioLimits.maxThreads,
   };
   if (limits.maxTimeMs > 2147483647)
-    failure(
-      'INVALID_REQUEST',
+    invalidRequest(
       'limits.maxTimeMs',
       'Maximum supported timer is 2147483647 ms.',
     );
@@ -304,7 +318,7 @@ function audioDeadline(
   const check = () => {
     signal.throwIfAborted();
     if (deadline.signal.aborted || remaining() <= 0)
-      failure('BUDGET', 'limits.maxTimeMs', message);
+      overBudget('limits.maxTimeMs', message);
   };
   check();
   const timer = setTimeout(() => deadline.abort(), remaining());
@@ -416,15 +430,14 @@ async function runQualityEvaluation(
         16 * 1024 * 1024 >
         limits.maxMemoryBytes
     )
-      failure(
-        'BUDGET',
+      overBudget(
         'limits.maxMemoryBytes',
         'Split the quality scope into shorter windows to fit the decoded PCM budget.',
       );
     const meterBytes = bytes * 2 * domains;
-    if (meterBytes + 2 * (bytes + 56) > limits.maxTempBytes)
-      failure(
-        'BUDGET',
+    const renderBytes = waveLayout(count).fileBytes;
+    if (meterBytes + 2 * renderBytes > limits.maxTempBytes)
+      overBudget(
         'limits.maxTempBytes',
         'Insufficient scratch space for independent rendering and metering.',
       );
@@ -445,8 +458,8 @@ async function runQualityEvaluation(
             ...limits,
             maxTempBytes:
               side === 'baseline'
-                ? limits.maxTempBytes - meterBytes - (bytes + 56)
-                : limits.maxTempBytes - bytes - 56,
+                ? limits.maxTempBytes - meterBytes - renderBytes
+                : limits.maxTempBytes - renderBytes,
             maxMemoryBytes: limits.maxMemoryBytes - reserved,
             maxTimeMs: remaining(),
           },
@@ -456,8 +469,7 @@ async function runQualityEvaluation(
       baseline.usage.hashedBytes += render.usage.hashedBytes;
       if (render.status === 'complete') return render;
       const issue = render.diagnostics[0];
-      if (issue?.code === 'BUDGET')
-        failure('BUDGET', issue.path, issue.message);
+      if (issue?.code === 'BUDGET') overBudget(issue.path, issue.message);
       evaluation.failures.push({
         code: issue?.code === 'STALE_INPUT' ? 'STALE_INPUT' : 'PARTIAL_OUTPUT',
         message:
@@ -481,8 +493,7 @@ async function runQualityEvaluation(
         };
         const previous = revisions.get(id);
         if (previous && identity(previous) !== identity(revision))
-          failure(
-            'STALE_INPUT',
+          staleInput(
             'comparison',
             'Render provenance changed during comparison replay.',
           );
@@ -501,7 +512,7 @@ async function runQualityEvaluation(
     const scratch = folder;
     await withRenderBudget(
       {
-        maxTemporaryBytes: limits.maxTempBytes - 2 * (bytes + 56),
+        maxTemporaryBytes: limits.maxTempBytes - 2 * renderBytes,
         maxNativeBytes: limits.maxMemoryBytes - reserved,
         measureTemporaryBytes: true,
       },
@@ -598,7 +609,7 @@ async function runComparison(
   result: AudioResult,
 ) {
   if (options.output !== undefined)
-    failure('INVALID_REQUEST', 'output', 'Comparison is read-only.');
+    invalidRequest('output', 'Comparison is read-only.');
   checkReferenceAuthorization(raw);
   const parsed = comparisonSchema.parse(raw);
   const { candidates, baseline, reference, constraints, ...shared } = parsed;
@@ -608,8 +619,7 @@ async function runComparison(
     candidates.length > 16 ||
     new Set(all.map((item) => item.id)).size !== all.length
   )
-    failure(
-      'INVALID_REQUEST',
+    invalidRequest(
       'candidates',
       'Supply 1–16 candidates with distinct IDs including the unchanged baseline.',
     );
@@ -630,11 +640,7 @@ async function runComparison(
       /^[a-z][a-z0-9+.-]*:|^[/\\]{2}/i.test(asset.path) ||
       asset.path.includes('\0')
     )
-      failure(
-        'INVALID_REQUEST',
-        field,
-        'Only local regular files are supported.',
-      );
+      invalidRequest(field, 'Only local regular files are supported.');
     const path = resolve(asset.path);
     const stat = await lstat(path).catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT' || error.code === 'ENOTDIR')
@@ -650,11 +656,7 @@ async function runComparison(
     const data = await fingerprintFile(path, combined);
     result.usage.hashedBytes += data.bytes;
     if (data.sha256 !== asset.sha256)
-      failure(
-        'STALE_INPUT',
-        field,
-        'Audio content does not match its requested SHA-256.',
-      );
+      staleInput(field, 'Audio content does not match its requested SHA-256.');
     check();
     return path;
   };
@@ -708,8 +710,7 @@ async function runComparison(
                 previous.endSample !== end ||
                 previous.reading.integratedLufs !== reading.integratedLufs)
             )
-              failure(
-                'STALE_INPUT',
+              staleInput(
                 'baseline',
                 'Baseline range or measured loudness changed between evaluations.',
               );
@@ -728,22 +729,14 @@ async function runComparison(
         );
       }
       if (evaluations.length === 1) {
-        result.revisionId = report.revisionId;
-        result.scope = report.scope;
-        result.sources = report.sources;
-        result.stages = report.stages;
-        result.backends = report.backends;
+        copyAudioContext(result, report);
         result.warnings = report.warnings;
       } else if (
         result.revisionId !== report.revisionId ||
         identity(result.scope) !== identity(report.scope) ||
         identity(result.sources) !== identity(report.sources)
       )
-        failure(
-          'STALE_INPUT',
-          'baseline',
-          'Baseline context changed between evaluations.',
-        );
+        staleInput('baseline', 'Baseline context changed between evaluations.');
     }
     check();
     folder = await mkdtemp(join(tmpdir(), '.opencut-compare-'));
@@ -751,8 +744,7 @@ async function runComparison(
     const measure = async (pcm: Float32Array) => {
       check();
       if (pcm.byteLength > maxTempBytes)
-        failure(
-          'BUDGET',
+        overBudget(
           'limits.maxTempBytes',
           'Insufficient scratch space for comparison metering.',
         );
@@ -779,8 +771,7 @@ async function runComparison(
             const path = await verify(asset, 'pcm.path');
             const count = input.endSample - input.startSample;
             if (count * 8 * 4 + 16777216 > maxMemoryBytes)
-              failure(
-                'BUDGET',
+              overBudget(
                 'limits.maxMemoryBytes',
                 'Comparison copies exceed the decoded memory budget.',
               );
@@ -809,8 +800,7 @@ async function runComparison(
             Math.floor((maxMemoryBytes - 16777216) / 4),
           );
           if (allowance <= 0)
-            failure(
-              'BUDGET',
+            overBudget(
               'limits',
               'Insufficient resources for reference analysis.',
             );
@@ -997,31 +987,6 @@ const qualityCandidate = z.strictObject({
   delivery: qualityAsset.optional(),
   renderReport: qualityAsset,
 });
-const qualityUnits: Record<string, string> = {
-  durationSamples: 'samples',
-  pictureSyncSamples: 'samples',
-  offsetSamples: 'samples',
-  channelIntegrity: 'ratio',
-  stereoCorrelation: 'ratio',
-  clippedSamples: 'count',
-  flatSamples: 'count',
-  dynamics: 'dB',
-  spectralLoss: 'dB',
-  transientLoss: 'dB',
-  worstActiveLoss: 'dB',
-  lostActiveFraction: 'ratio',
-  waveformResidual: 'ratio',
-  distortionResidual: 'ratio',
-  worstActiveResidual: 'ratio',
-  maximumJump: 'ratio',
-  worstTruthRegression: 'ratio',
-  quietResidual: 'dBFS',
-  truthError: 'ratio',
-  speechIntelligibility: 'ratio',
-  integratedLufs: 'LUFS',
-  truePeakDbtp: 'dBTP',
-  loudnessRangeLu: 'LU',
-};
 const qualitySchema = audioRequestSchema
   .extend({
     baseline: qualityCandidate,
@@ -1047,7 +1012,8 @@ const qualitySchema = audioRequestSchema
           .refine(
             (rule) =>
               Object.hasOwn(qualityUnits, rule.metric) &&
-              qualityUnits[rule.metric] === rule.unit,
+              qualityUnits[rule.metric as keyof typeof qualityUnits] ===
+                rule.unit,
             'Choose a declared quality metric and its exact unit.',
           ),
       )
@@ -1091,6 +1057,13 @@ const comparisonSchema = audioRequestSchema
       r.candidates.length + 1,
     'Choose distinct baseline and candidate IDs.',
   );
+type VerifiedComparison = AudioResult &
+  Awaited<ReturnType<typeof comparisonEvidence>> & {
+    comparisonId: string;
+    evaluations: Parameters<typeof comparisonEvidence>[1];
+    reference: ReturnType<typeof referenceEvidence> | null;
+  };
+
 const selectionSchema = audioRequestSchema.extend({
   comparison: z
     .object({
@@ -1130,7 +1103,7 @@ async function runSelection(
   result: AudioResult,
 ): Promise<AudioResult> {
   if (options.output !== undefined)
-    failure('INVALID_REQUEST', 'output', 'Selection is read-only.');
+    invalidRequest('output', 'Selection is read-only.');
   const { comparison, priorities, minimumImprovement } = input;
   const replay = comparison.replayRequest;
   if (
@@ -1139,8 +1112,7 @@ async function runSelection(
     (input.scope !== undefined &&
       identity(input.scope) !== identity(replay.scope ?? null))
   ) {
-    failure(
-      'STALE_INPUT',
+    staleInput(
       'comparison',
       'Select the unchanged baseline and the same comparison scope.',
     );
@@ -1153,8 +1125,7 @@ async function runSelection(
     ...new Map(constraints.map((rule) => [identity(rule), rule])).values(),
   ];
   if (unique.length > 64)
-    failure(
-      'INVALID_REQUEST',
+    invalidRequest(
       'constraints',
       'Choose at most 64 distinct combined constraints.',
     );
@@ -1167,8 +1138,7 @@ async function runSelection(
   ] as const) {
     const limit = input.limits?.[key] ?? defaultAudioLimits[key];
     if ((replay.limits?.[key] ?? defaultAudioLimits[key]) > limit)
-      failure(
-        'BUDGET',
+      overBudget(
         `limits.${key}`,
         'Comparison replay exceeds the selection budget. Recompare within the requested limits.',
       );
@@ -1188,12 +1158,7 @@ async function runSelection(
     result.usage.hashedBytes = fresh.usage.hashedBytes;
   }
   signal.throwIfAborted();
-  const verified = fresh as AudioResult &
-    Awaited<ReturnType<typeof comparisonEvidence>> & {
-      comparisonId: string;
-      evaluations: Parameters<typeof comparisonEvidence>[1];
-      reference: ReturnType<typeof referenceEvidence> | null;
-    };
+  const verified = fresh as VerifiedComparison;
   if (
     fresh.status !== 'complete' ||
     verified.comparisonId !== comparison.comparisonId ||
@@ -1203,8 +1168,7 @@ async function runSelection(
       e.failures.some((issue) => issue.code === 'STALE_INPUT'),
     )
   ) {
-    failure(
-      'STALE_INPUT',
+    staleInput(
       'comparison',
       'Comparison identity or render provenance changed. Run compare again.',
     );
@@ -1220,8 +1184,7 @@ async function runSelection(
       !Object.hasOwn(comparison, key) ||
       identity(comparison[key]) !== identity(verified[key])
     )
-      failure(
-        'STALE_INPUT',
+      staleInput(
         `comparison.${key}`,
         'Submitted evidence differs from the verified comparison.',
       );
@@ -1389,8 +1352,7 @@ async function verifyEngineeringFiles(
     const actual = await fingerprintFile(file.path, context.signal).catch(
       (error: NodeJS.ErrnoException) => {
         if (error.code === 'ENOENT' || error.code === 'ENOTDIR')
-          failure(
-            'STALE_INPUT',
+          staleInput(
             file.path,
             'Engineering input disappeared during processing.',
           );
@@ -1399,11 +1361,7 @@ async function verifyEngineeringFiles(
     );
     ledger.usage.hashedBytes += actual.bytes;
     if (actual.sha256 !== file.sha256)
-      failure(
-        'STALE_INPUT',
-        file.path,
-        'Engineering input changed during processing.',
-      );
+      staleInput(file.path, 'Engineering input changed during processing.');
   }
   context.remaining();
 }
@@ -1486,8 +1444,7 @@ async function prepareEngineeringRun(
   ledger: AudioResult,
 ) {
   if (!options.definition?.trim() || !options.output?.trim())
-    failure(
-      'INVALID_REQUEST',
+    invalidRequest(
       'output',
       'Choose a definition and a new engineering directory.',
     );
@@ -1511,8 +1468,7 @@ async function prepareEngineeringRun(
     checkReferenceAuthorization(request);
     const path = request.reference.path;
     if (/^[a-z][a-z0-9+.-]*:|^[/\\]{2}/i.test(path) || path.includes('\0'))
-      failure(
-        'INVALID_REQUEST',
+      invalidRequest(
         'reference.path',
         'Only local regular files are supported.',
       );
@@ -1548,8 +1504,7 @@ async function prepareEngineeringRun(
     ledger,
   );
   if (measured.revisionId !== expectedRevisionId || !measured.analysisId)
-    failure(
-      'STALE_INPUT',
+    staleInput(
       'expectedRevisionId',
       'A current verified analysis is required.',
     );
@@ -1573,7 +1528,7 @@ async function prepareEngineeringRun(
     !recommendation.analysisId ||
     identity(measured.sources) !== identity(recommendation.sources)
   )
-    failure('STALE_INPUT', 'sources', 'Recommendation inputs changed.');
+    staleInput('sources', 'Recommendation inputs changed.');
   await verifyEngineeringFiles(files, context, ledger);
   const proposal =
     recommendation.proposal == null
@@ -1907,9 +1862,10 @@ async function estimateEngineeringRun(
   );
   const reportBytes = Math.max(65536, metadataBytes * 2);
   const historyBytes = (count + 1) * (reportBytes * 2 + 131072);
-  const baselineBytes = pcmBytes + 56 + reportBytes;
+  const waveBytes = waveLayout(samples).fileBytes;
+  const baselineBytes = waveBytes + reportBytes;
   const candidateBytes = baselineBytes + Math.max(65536, definitionBytes * 2);
-  const workingBytes = 4 * pcmBytes + 112;
+  const workingBytes = 2 * (pcmBytes + waveBytes);
   // The loop reserves history separately for the entire run.
   const memoryBytes = 16777216 + 6 * pcmBytes;
   const required = historyBytes + baselineBytes + candidateBytes + workingBytes;
@@ -1960,11 +1916,7 @@ async function captureEngineeringRender(
     rendered.length !== expected.length ||
     rendered.some((hash, index) => hash !== expected[index])
   )
-    failure(
-      'STALE_INPUT',
-      'sources',
-      'A render changed the original source set.',
-    );
+    staleInput('sources', 'A render changed the original source set.');
   run.files.push(asset.pcm, asset.renderReport);
   return {
     id,
@@ -2061,12 +2013,7 @@ async function compareEngineeringRenders(
     ledger.usage.hashedBytes += fresh.usage.hashedBytes;
   }
   context.remaining();
-  const verified = fresh as AudioResult &
-    Awaited<ReturnType<typeof comparisonEvidence>> & {
-      comparisonId: string;
-      evaluations: Parameters<typeof comparisonEvidence>[1];
-      reference: ReturnType<typeof referenceEvidence> | null;
-    };
+  const verified = fresh as VerifiedComparison;
   if (
     fresh.status !== 'complete' ||
     !verified.comparisonId ||
@@ -2330,8 +2277,7 @@ async function runEngineer(
               .update(text)
               .digest('hex')
         )
-          failure(
-            'STALE_INPUT',
+          staleInput(
             definition,
             'Published engineering definition differs from the validated revision.',
           );
@@ -2378,6 +2324,21 @@ const separationSchema = audioRequestSchema.extend({
   backend: z.enum(['bandit-v2', 'htdemucs']),
   authorizeDerived: z.literal(true),
 });
+function checkSeparationDomain(
+  {
+    domain,
+    backend,
+  }: Pick<z.infer<typeof separationSchema>, 'domain' | 'backend'>,
+  path: string,
+) {
+  if ((domain === 'speech') !== (backend === 'bandit-v2'))
+    failure(
+      'UNSUPPORTED_DOMAIN',
+      path,
+      'Use bandit-v2 for speech and htdemucs for singing.',
+    );
+}
+
 const stageTypes = [
   'effect',
   'echo-reduction',
@@ -2392,26 +2353,21 @@ const stageTypes = [
   'master',
 ];
 
-function floatWave(pcm: Float32Array) {
-  const data = Buffer.alloc(56 + pcm.byteLength);
-  data.write('RIFF', 0);
-  data.writeUInt32LE(data.length - 8, 4);
-  data.write('WAVE', 8);
-  data.write('fmt ', 12);
-  data.writeUInt32LE(16, 16);
-  data.writeUInt16LE(3, 20);
-  data.writeUInt16LE(2, 22);
-  data.writeUInt32LE(48000, 24);
-  data.writeUInt32LE(384000, 28);
-  data.writeUInt16LE(8, 32);
-  data.writeUInt16LE(32, 34);
-  data.write('fact', 36);
-  data.writeUInt32LE(4, 40);
-  data.writeUInt32LE(pcm.length / 2, 44);
-  data.write('data', 48);
-  data.writeUInt32LE(pcm.byteLength, 52);
-  for (let i = 0; i < pcm.length; i++) data.writeFloatLE(pcm[i]!, 56 + i * 4);
-  return data;
+function roomMeasurements(
+  pcm: Float32Array,
+  start: number,
+  prefix: 'analysis' | 'enhance',
+  signal: AbortSignal,
+  settings?: z.infer<typeof roomRequestSchema>,
+) {
+  const measure = (effect: RoomEffect, name: string) => {
+    signal.throwIfAborted();
+    return inspectRoom(pcm, effect, start, prefix + name, true, signal).report;
+  };
+  return [
+    measure({ type: 'echo-reduction', ...settings?.echo }, 'Echo'),
+    measure({ type: 'dereverb', ...settings?.dereverb }, 'Diffuse'),
+  ];
 }
 
 export async function runAudioOperation(
@@ -2468,10 +2424,9 @@ export async function runAudioOperation(
         started,
         result,
       );
-    const recommendation =
-      operation === 'recommend'
-        ? recommendationSchema.parse(rawRequest)
-        : undefined;
+    const requestFor = <T>(name: string, schema: z.ZodType<T>) =>
+      operation === name ? schema.parse(rawRequest) : undefined;
+    const recommendation = requestFor('recommend', recommendationSchema);
     const analyze = recommendation
       ? analysisSchema.parse({
           version: recommendation.version,
@@ -2482,9 +2437,7 @@ export async function runAudioOperation(
           categories: recommendation.categories,
           pitchTarget: recommendation.pitchTarget,
         })
-      : operation === 'analyze'
-        ? analysisSchema.parse(rawRequest)
-        : undefined;
+      : requestFor('analyze', analysisSchema);
     if (analyze)
       Object.assign(result, {
         analysisId: null,
@@ -2495,53 +2448,26 @@ export async function runAudioOperation(
           reason: 'Analysis did not complete.',
         })),
       });
-    const master =
-      operation === 'master'
-        ? masterRequestSchema.parse(rawRequest)
-        : undefined;
-    const pitch =
-      operation === 'pitch' ? pitchRequestSchema.parse(rawRequest) : undefined;
-    const enhance =
-      operation === 'enhance'
-        ? enhancementRequestSchema.parse(rawRequest)
-        : undefined;
+    const master = requestFor('master', masterRequestSchema);
+    const pitch = requestFor('pitch', pitchRequestSchema);
+    const enhance = requestFor('enhance', enhancementRequestSchema);
     if (enhance?.isolation) {
       if (enhance.scope.kind !== 'clip')
-        failure(
-          'INVALID_REQUEST',
-          'isolation',
-          'Isolation requires the original clip.',
-        );
-      if (
-        (enhance.isolation.domain === 'speech') !==
-        (enhance.isolation.backend === 'bandit-v2')
-      )
-        failure(
-          'UNSUPPORTED_DOMAIN',
-          'isolation.backend',
-          'Use bandit-v2 for speech and htdemucs for singing.',
-        );
+        invalidRequest('isolation', 'Isolation requires the original clip.');
+      checkSeparationDomain(enhance.isolation, 'isolation.backend');
     }
-    const clipping =
-      operation === 'clipping'
-        ? clippingRequestSchema.parse(rawRequest)
-        : undefined;
-    const room =
-      operation === 'room' ? roomRequestSchema.parse(rawRequest) : undefined;
-    const render =
-      operation === 'render'
-        ? roomRenderRequestSchema.parse(rawRequest)
-        : undefined;
-    const separate =
-      operation === 'separate' ? separationSchema.parse(rawRequest) : undefined;
-    if (String(operation) === 'verify') {
+    const clipping = requestFor('clipping', clippingRequestSchema);
+    const room = requestFor('room', roomRequestSchema);
+    const render = requestFor('render', roomRenderRequestSchema);
+    const separate = requestFor('separate', separationSchema);
+    if (operation === 'verify') {
       const candidate = factoryCandidate(options.factoryCandidate);
       Object.assign(
         result,
         verificationOutcome(candidate, 'incomplete', false, false, []),
       );
       if (options.output !== undefined)
-        failure('INVALID_REQUEST', 'output', 'Verification is read-only.');
+        invalidRequest('output', 'Verification is read-only.');
       const request = z
         .object({
           version: z.literal(1),
@@ -2554,11 +2480,7 @@ export async function runAudioOperation(
         .strict()
         .parse(options.request);
       if (request.scope === undefined)
-        failure(
-          'INVALID_REQUEST',
-          'scope',
-          'An explicit verification scope is required.',
-        );
+        invalidRequest('scope', 'An explicit verification scope is required.');
       const { preview, export: delivery, ...shared } = request;
       const input = qualitySchema.parse({
         ...shared,
@@ -2569,8 +2491,7 @@ export async function runAudioOperation(
         input.baseline.revisionId !== request.expectedRevisionId ||
         input.candidate.revisionId !== request.expectedRevisionId
       ) {
-        failure(
-          'STALE_INPUT',
+        staleInput(
           'expectedRevisionId',
           'Both deliveries must identify the requested revision.',
         );
@@ -2585,16 +2506,14 @@ export async function runAudioOperation(
         resolve(input.baseline.delivery.path) ===
         resolve(input.candidate.delivery.path)
       )
-        failure(
-          'INVALID_REQUEST',
+        invalidRequest(
           'export.delivery.path',
           'Supply distinct preview and export artifacts.',
         );
       if (
         resolve(input.baseline.pcm.path) === resolve(input.candidate.pcm.path)
       )
-        failure(
-          'INVALID_REQUEST',
+        invalidRequest(
           'export.pcm.path',
           'Supply distinct preview and export PCM renders.',
         );
@@ -2616,11 +2535,7 @@ export async function runAudioOperation(
         result.usage.hashedBytes = report.usage.hashedBytes;
         result.diagnostics.push(...report.diagnostics);
         result.warnings.push(...report.warnings);
-        result.revisionId = report.revisionId;
-        result.scope = report.scope;
-        result.sources = report.sources;
-        result.stages = report.stages;
-        result.backends = report.backends;
+        copyAudioContext(result, report);
         const differences = capture.differences;
         const checks: Array<{
           id: string;
@@ -2629,44 +2544,44 @@ export async function runAudioOperation(
           unit: string;
           reason?: string;
         }> = [];
+        function checkZero(
+          id: string,
+          measured: number | null,
+          unit: string,
+          reason?: string,
+        ) {
+          checks.push({
+            id,
+            state:
+              measured === null ? 'unknown' : measured === 0 ? 'pass' : 'fail',
+            measured,
+            unit,
+            ...(measured === null && reason && { reason }),
+          });
+        }
         for (const domain of ['pcm', 'decoded'] as const) {
           const alignment = evaluation?.metrics.find(
             (metric) =>
               metric.domain === domain && metric.name === 'offsetSamples',
           );
-          const offset = alignment?.candidate ?? null;
-          checks.push({
-            id: `${domain}.offsetSamples`,
-            state: offset === null ? 'unknown' : offset === 0 ? 'pass' : 'fail',
-            measured: offset,
-            unit: 'samples',
-            ...(offset === null && {
-              reason: 'Alignment could not be established.',
-            }),
-          });
-          const previewOffset = alignment?.baseline ?? null;
-          checks.push({
-            id: `${domain}.previewOffsetSamples`,
-            state:
-              previewOffset === null
-                ? 'unknown'
-                : previewOffset === 0
-                  ? 'pass'
-                  : 'fail',
-            measured: previewOffset,
-            unit: 'samples',
-            ...(previewOffset === null && {
-              reason: 'Preview alignment could not be established.',
-            }),
-          });
+          checkZero(
+            `${domain}.offsetSamples`,
+            alignment?.candidate ?? null,
+            'samples',
+            'Alignment could not be established.',
+          );
+          checkZero(
+            `${domain}.previewOffsetSamples`,
+            alignment?.baseline ?? null,
+            'samples',
+            'Preview alignment could not be established.',
+          );
         }
-        const error = differences?.pcm.maxAbsError ?? null;
-        checks.push({
-          id: 'pcm.maxAbsError',
-          state: error === null ? 'unknown' : error === 0 ? 'pass' : 'fail',
-          measured: error,
-          unit: 'linear full scale',
-        });
+        checkZero(
+          'pcm.maxAbsError',
+          differences?.pcm.maxAbsError ?? null,
+          'linear full scale',
+        );
         for (const issue of evaluation?.failures ?? []) {
           checks.push({
             id: issue.code,
@@ -2748,11 +2663,7 @@ export async function runAudioOperation(
     }
     if (operation === 'quality') {
       if (options.output !== undefined)
-        failure(
-          'INVALID_REQUEST',
-          'output',
-          'Quality evaluation is read-only.',
-        );
+        invalidRequest('output', 'Quality evaluation is read-only.');
       const qualityRequest = qualitySchema.parse(options.request);
       return await runQualityEvaluation(
         options,
@@ -2761,15 +2672,7 @@ export async function runAudioOperation(
         started,
       );
     }
-    if (
-      separate &&
-      (separate.domain === 'speech') !== (separate.backend === 'bandit-v2')
-    )
-      failure(
-        'UNSUPPORTED_DOMAIN',
-        'backend',
-        'Use bandit-v2 for speech and htdemucs for singing.',
-      );
+    if (separate) checkSeparationDomain(separate, 'backend');
     const request = revise
       ? typeof options.request === 'object' &&
         options.request !== null &&
@@ -2786,39 +2689,30 @@ export async function runAudioOperation(
         render ??
         audioRequestSchema.parse(rawRequest));
     const limits = resolveAudioLimits(request);
+    const checkAnalysisTime = (message = 'Analysis time budget exhausted.') => {
+      signal.throwIfAborted();
+      if (performance.now() - started >= limits.maxTimeMs)
+        overBudget('limits.maxTimeMs', message);
+    };
     timeout = setTimeout(() => timer.abort(), limits.maxTimeMs);
     if (limits.maxMemoryBytes < 1048576)
-      failure(
-        'BUDGET',
+      overBudget(
         'limits.maxMemoryBytes',
         'At least 1 MiB is required for bounded probes.',
       );
     if (separate) {
       if (!options.output?.trim())
-        failure('INVALID_REQUEST', 'output', 'Choose a new stem directory.');
-      const exists = await lstat(resolve(options.output)).then(
-        () => true,
-        (error: NodeJS.ErrnoException) => {
-          if (error.code !== 'ENOENT') throw error;
-          return false;
-        },
-      );
-      if (exists)
+        invalidRequest('output', 'Choose a new stem directory.');
+      if (await ifPresent(lstat(resolve(options.output))))
         failure('COLLISION', 'output', 'Choose a new stem directory.');
     }
     if (options.output !== undefined && !revise && !render && !separate)
-      failure('INVALID_REQUEST', 'output', 'This operation is read-only.');
+      invalidRequest('output', 'This operation is read-only.');
     if (render) {
       if (!options.output?.trim() || !/\.wav$/i.test(options.output))
-        failure('INVALID_REQUEST', 'output', 'Choose a new WAV output.');
-      const exists = await lstat(options.output).then(
-        () => true,
-        (error: NodeJS.ErrnoException) => {
-          if (error.code !== 'ENOENT') throw error;
-          return false;
-        },
-      );
-      if (exists) failure('COLLISION', 'output', 'Choose a new output path.');
+        invalidRequest('output', 'Choose a new WAV output.');
+      if (await ifPresent(lstat(options.output)))
+        failure('COLLISION', 'output', 'Choose a new output path.');
     }
     if (
       operation === 'capabilities' &&
@@ -2827,11 +2721,7 @@ export async function runAudioOperation(
         ('scope' in request && request.scope) ||
         request.expectedRevisionId)
     )
-      failure(
-        'INVALID_REQUEST',
-        'request',
-        'Discovery does not load a definition.',
-      );
+      invalidRequest('request', 'Discovery does not load a definition.');
     await withRenderBudget(
       {
         maxTemporaryBytes: limits.maxTempBytes,
@@ -2865,14 +2755,7 @@ export async function runAudioOperation(
               requiresNewDirectory: true,
               output: 'new-directory',
               history: 'history.json',
-              requiredLimits: [
-                'maxIterations',
-                'maxCandidates',
-                'maxTimeMs',
-                'maxTempBytes',
-                'maxMemoryBytes',
-                'maxThreads',
-              ],
+              requiredLimits: Object.keys(engineerSchema.shape.limits.shape),
               requires: [
                 'expectedRevisionId',
                 'scope',
@@ -2882,14 +2765,11 @@ export async function runAudioOperation(
               ],
               authorizeDerived: false,
               requiresDerivedAuthorization: true,
-              limits: {
-                maxIterations: [1, 100],
-                maxCandidates: [1, 256],
-                maxTimeMs: [1, 2147483647],
-                maxTempBytes: [1, Number.MAX_SAFE_INTEGER],
-                maxMemoryBytes: [1, Number.MAX_SAFE_INTEGER],
-                maxThreads: [1, Number.MAX_SAFE_INTEGER],
-              },
+              limits: Object.fromEntries(
+                Object.entries(engineerSchema.shape.limits.shape).map(
+                  ([key, rule]) => [key, [1, rule.maxValue]],
+                ),
+              ),
               baselineCountsAsCandidate: false,
               releaseApproved: false,
             },
@@ -3044,12 +2924,7 @@ export async function runAudioOperation(
             recommend: {
               version: 1,
               readOnly: true,
-              intents: [
-                'restore-speech',
-                'produce-vocal',
-                'deliver',
-                'balanced',
-              ],
+              intents: [...recommendationSchema.shape.intent.options],
               allowDerived: false,
               priorityMetrics: [...engineeringCategories],
               application: 'revise',
@@ -3072,17 +2947,12 @@ export async function runAudioOperation(
         }
         const file = options.definition;
         if (!file?.trim())
-          return failure(
-            'INVALID_REQUEST',
-            'definition',
-            'Choose a .video.ts definition.',
-          );
+          return invalidRequest('definition', 'Choose a .video.ts definition.');
         if (
           'stages' in request &&
           Boolean(options.output) === Boolean(request.dryRun)
         )
-          failure(
-            'INVALID_REQUEST',
+          invalidRequest(
             'output',
             'Choose either dryRun or one new output file.',
           );
@@ -3107,11 +2977,7 @@ export async function runAudioOperation(
             expectedIdentity !== undefined &&
             data.identity !== expectedIdentity
           )
-            failure(
-              'STALE_INPUT',
-              'sources',
-              'Source identity changed after compilation.',
-            );
+            staleInput('sources', 'Source identity changed after compilation.');
           result.usage.hashedBytes += data.bytes;
           return { path, sha256: data.sha256, bytes: data.bytes };
         };
@@ -3131,8 +2997,7 @@ export async function runAudioOperation(
           request.expectedRevisionId &&
           request.expectedRevisionId !== original
         )
-          failure(
-            'STALE_INPUT',
+          staleInput(
             'expectedRevisionId',
             'The definition or source content changed.',
           );
@@ -3159,8 +3024,7 @@ export async function runAudioOperation(
                     input.path === path && input.sha256 !== data.sha256,
                 )
               )
-                failure(
-                  'STALE_INPUT',
+                staleInput(
                   'sources',
                   'A derived stem input changed after compilation.',
                 );
@@ -3176,18 +3040,10 @@ export async function runAudioOperation(
             checked.identity !== initial.identity ||
             checked.sha256 !== initial.sha256
           )
-            failure(
-              'STALE_INPUT',
-              'definition',
-              'Definition changed during processing.',
-            );
+            staleInput('definition', 'Definition changed during processing.');
           for (const source of result.sources)
             if ((await fingerprint(source.path)).sha256 !== source.sha256)
-              failure(
-                'STALE_INPUT',
-                'sources',
-                'Source changed during processing.',
-              );
+              staleInput('sources', 'Source changed during processing.');
         };
         const stages = video.definition.audioProcessing?.stages ?? [];
         result.stages = stages.map(resolveAudioStage);
@@ -3228,22 +3084,12 @@ export async function runAudioOperation(
             'export default ' + JSON.stringify(next, null, 2) + ';\n',
           );
           if (!request.dryRun && size > limits.maxTempBytes)
-            failure(
-              'BUDGET',
+            overBudget(
               'limits.maxTempBytes',
               'Revision exceeds temporary storage budget.',
             );
-          if (options.output) {
-            const exists = await lstat(options.output).then(
-              () => true,
-              (error: NodeJS.ErrnoException) => {
-                if (error.code !== 'ENOENT') throw error;
-                return false;
-              },
-            );
-            if (exists)
-              failure('COLLISION', 'output', 'Choose a new output path.');
-          }
+          if (options.output && (await ifPresent(lstat(options.output))))
+            failure('COLLISION', 'output', 'Choose a new output path.');
           const publish = options.output
             ? await prepareRevisionOutput(video.path, options.output)
             : undefined;
@@ -3262,16 +3108,12 @@ export async function runAudioOperation(
               candidate,
               (await candidate.resolveRender()).audioClips,
             );
-          const previous = new Map<string, string>(
-            stages.map(
-              (stage, index) => [stage.id, identity([index, stage])] as const,
-            ),
-          );
-          const current = new Map<string, string>(
-            revisedStages.map(
-              (stage, index) => [stage.id, identity([index, stage])] as const,
-            ),
-          );
+          const stageIdentities = (items: typeof stages) =>
+            new Map(
+              items.map((stage, index) => [stage.id, identity([index, stage])]),
+            );
+          const previous = stageIdentities(stages);
+          const current = stageIdentities(revisedStages);
           result.changedStageIds = [
             ...new Set([...previous.keys(), ...current.keys()]),
           ].filter((id) => previous.get(id) !== current.get(id));
@@ -3291,11 +3133,7 @@ export async function runAudioOperation(
             (item) => item.clipId === separate.scope.id,
           );
           if (!clip)
-            failure(
-              'INVALID_REQUEST',
-              'scope.id',
-              'Choose an existing audio clip.',
-            );
+            invalidRequest('scope.id', 'Choose an existing audio clip.');
           const source = result.sources.find((item) => item.path === clip.path);
           if (!source)
             failure('MISSING_ASSET', 'scope.id', 'Missing original source.');
@@ -3375,14 +3213,20 @@ export async function runAudioOperation(
         type RoutedClip = NonNullable<
           import('@opencut/media').VideoTimelineOptions['audioClips']
         >[number];
-        const routeFor = (clip: RoutedClip) => clip.stemRoute;
+        const ownsStage = (
+          clip: RoutedClip,
+          target: { kind: string; id: string },
+        ) =>
+          target.kind === 'clip'
+            ? clip.clipId === target.id
+            : clip.stemRoute?.inputs.some((input) => input.id === target.id);
         const clips = plan.audioClips.filter(
           (clip) =>
             scope.kind === 'mix' ||
             (scope.kind === 'clip'
               ? clip.clipId === scope.id
               : scope.kind === 'stem'
-                ? routeFor(clip)?.inputs.some((input) => input.id === scope.id)
+                ? clip.stemRoute?.inputs.some((input) => input.id === scope.id)
                 : clip.audioBus?.id === scope.id),
         );
         if (scope.kind !== 'mix' && !clips.length)
@@ -3405,7 +3249,7 @@ export async function runAudioOperation(
           return {
             clipId: clip.clipId,
             assetId: clip.assetId,
-            ...(routeFor(clip) && { stemRoute: routeFor(clip) }),
+            ...(clip.stemRoute && { stemRoute: clip.stemRoute }),
             ...window,
             retiming: clip.retiming ?? null,
             muted: clip.muted,
@@ -3423,10 +3267,7 @@ export async function runAudioOperation(
           };
         });
         result.mapping = mapping;
-        const vocalMix =
-          scope.kind === 'mix'
-            ? (clips[0] as RoutedClip | undefined)?.vocalMix
-            : undefined;
+        const vocalMix = scope.kind === 'mix' ? clips[0]?.vocalMix : undefined;
         if (vocalMix) {
           Object.assign(result, {
             routes: vocalMix.routes,
@@ -3448,7 +3289,7 @@ export async function runAudioOperation(
         };
         const activeStemIds = new Set(
           clips.flatMap((clip) => {
-            const route = routeFor(clip);
+            const route = clip.stemRoute;
             if (!route) return [];
             return route.inputs
               .filter((input) =>
@@ -3463,13 +3304,7 @@ export async function runAudioOperation(
           scope.kind === 'mix' ||
           (stage.type !== 'vocal-mix' &&
             stage.type !== 'master' &&
-            clips.some((clip) =>
-              stage.scope.kind === 'clip'
-                ? clip.clipId === stage.scope.id
-                : routeFor(clip)?.inputs.some(
-                    (input) => input.id === stage.scope.id,
-                  ),
-            ));
+            clips.some((clip) => ownsStage(clip, stage.scope)));
         const effective = (stage: AudioResult['stages'][number]) =>
           stage.enabled &&
           ((stage.type !== 'pitch' &&
@@ -3546,81 +3381,92 @@ export async function runAudioOperation(
                 });
           }
         };
-        if (pitch) {
+        const isolatedSource = async () => {
           if (
             (scope.kind !== 'clip' && scope.kind !== 'stem') ||
             clips.length !== 1 ||
             !scope.id
           )
-            failure(
-              'INVALID_REQUEST',
+            invalidRequest(
               'scope',
-              'Choose one clip or verified voice stem for pitch analysis.',
+              pitch
+                ? 'Choose one clip or verified voice stem for pitch analysis.'
+                : enhance
+                  ? 'Choose one clip or verified stem for enhancement.'
+                  : 'Select one original clip or verified stem for clipping inspection.',
             );
           const clip = clips[0]!;
           const stemId = scope.kind === 'stem' ? scope.id : undefined;
-          if (
-            stemId &&
-            !routeFor(clip)?.inputs.some(
-              (input) => input.id === stemId && input.role === 'voice',
-            )
-          )
-            failure(
-              'INVALID_REQUEST',
-              'scope.id',
-              'Pitch analysis requires a voice stem.',
-            );
+          const stem = clip.stemRoute?.inputs.find(
+            (input) => input.id === stemId,
+          );
+          if (pitch && stemId && stem?.role !== 'voice')
+            invalidRequest('scope.id', 'Pitch analysis requires a voice stem.');
           const window = windows(clip);
           const from = Math.max(startSample, window.timelineStart);
           const to = Math.min(endSample, window.timelineEnd);
-          if (from >= to)
-            failure(
-              'INVALID_REQUEST',
+          if (!clipping && from >= to)
+            invalidRequest(
               'scope',
               'The requested range misses the selected audio.',
             );
-          if (to - from > 48000 * 600)
+          if (pitch && to - from > 48000 * 600)
             failure(
               'DURATION_LIMIT',
               'scope',
               'Pitch analysis is limited to 600 seconds.',
             );
-          const { tuningHz, hopMs } = pitch;
           const metadata =
             plan.sourceMetadata.get(clip.path) ??
             (await probeMedia(clip.path, signal, { localMediaOnly: true }));
           await verifyRoutes(video, [clip]);
-          let analysis: ReturnType<typeof analyzePitch> | undefined;
-          await detectClipDamage(
-            clip,
-            plan.frameRate,
-            metadata,
-            stemId,
-            resolveDeclip({}),
-            { signal, maxMemoryBytes: limits.maxMemoryBytes, declipBudget },
-            (pcm, origin) => {
-              signal.throwIfAborted();
-              if (from < origin || to > origin + pcm.length / 2)
-                failure(
-                  'PROCESSING_FAILED',
-                  'scope',
-                  'Incomplete isolated audio for pitch analysis.',
-                );
-              analysis = analyzePitch(
-                pcm.subarray((from - origin) * 2, (to - origin) * 2),
-                from,
-                tuningHz,
-                hopMs,
-                signal,
-              );
-            },
-          );
-          if (!analysis)
-            failure(
-              'PROCESSING_FAILED',
-              'scope',
-              'Pitch analysis did not complete.',
+          const inspect = (
+            settings: ReturnType<typeof resolveDeclip>,
+            read?: Parameters<typeof detectClipDamage>[6],
+          ) =>
+            detectClipDamage(
+              clip,
+              plan.frameRate,
+              metadata,
+              stemId,
+              settings,
+              { signal, maxMemoryBytes: limits.maxMemoryBytes, declipBudget },
+              read,
             );
+          const target = { kind: scope.kind, id: scope.id };
+          return {
+            clip,
+            target,
+            stemId,
+            stem,
+            window,
+            from,
+            to,
+            metadata,
+            inspect,
+          };
+        };
+        if (pitch) {
+          const { clip, stemId, from, to, inspect } = await isolatedSource();
+          const { tuningHz, hopMs } = pitch;
+          let analysis: ReturnType<typeof analyzePitch> | undefined;
+          await inspect(resolveDeclip({}), (pcm, origin) => {
+            signal.throwIfAborted();
+            if (from < origin || to > origin + pcm.length / 2)
+              processingFailed(
+                'scope',
+                'Incomplete isolated audio for pitch analysis.',
+              );
+            analysis = analyzePitch(
+              pcm.subarray((from - origin) * 2, (to - origin) * 2),
+              from,
+              tuningHz,
+              hopMs,
+              signal,
+            );
+          });
+          if (!analysis)
+            processingFailed('scope', 'Pitch analysis did not complete.');
           await verifyInputs();
           signal.throwIfAborted();
           result.processingOrder = [];
@@ -3656,30 +3502,8 @@ export async function runAudioOperation(
           return;
         }
         if (enhance) {
-          if (
-            (scope.kind !== 'clip' && scope.kind !== 'stem') ||
-            clips.length !== 1 ||
-            !scope.id
-          )
-            failure(
-              'INVALID_REQUEST',
-              'scope',
-              'Choose one clip or verified stem for enhancement.',
-            );
-          const clip = clips[0]!;
-          const window = windows(clip);
-          const from = Math.max(startSample, window.timelineStart);
-          const to = Math.min(endSample, window.timelineEnd);
-          if (from >= to)
-            failure(
-              'INVALID_REQUEST',
-              'scope',
-              'The requested range misses the selected audio.',
-            );
-          const metadata =
-            plan.sourceMetadata.get(clip.path) ??
-            (await probeMedia(clip.path, signal, { localMediaOnly: true }));
-          await verifyRoutes(video, [clip]);
+          const { clip, target, stem, window, from, to, metadata, inspect } =
+            await isolatedSource();
           const strength = enhance.strength ?? 0.35;
           const settings = resolveDeclip({
             sensitivity: 0.25 + strength * 0.5,
@@ -3687,49 +3511,13 @@ export async function runAudioOperation(
           });
           let analysis: ReturnType<typeof measureEnhancement> | undefined;
           const rooms: RoomReport[] = [];
-          const damage = await detectClipDamage(
-            clip,
-            plan.frameRate,
-            metadata,
-            scope.kind === 'stem' ? scope.id : undefined,
-            settings,
-            { signal, maxMemoryBytes: limits.maxMemoryBytes, declipBudget },
-            (pcm, origin) => {
-              const input = pcm.subarray(
-                (from - origin) * 2,
-                (to - origin) * 2,
-              );
-              analysis = measureEnhancement(input, from, signal);
-              signal.throwIfAborted();
-              rooms.push(
-                inspectRoom(
-                  input,
-                  { type: 'echo-reduction' },
-                  from,
-                  'enhanceEcho',
-                  true,
-                  signal,
-                ).report,
-              );
-              signal.throwIfAborted();
-              rooms.push(
-                inspectRoom(
-                  input,
-                  { type: 'dereverb' },
-                  from,
-                  'enhanceDiffuse',
-                  true,
-                  signal,
-                ).report,
-              );
-            },
-          );
+          const damage = await inspect(settings, (pcm, origin) => {
+            const input = pcm.subarray((from - origin) * 2, (to - origin) * 2);
+            analysis = measureEnhancement(input, from, signal);
+            rooms.push(...roomMeasurements(input, from, 'enhance', signal));
+          });
           if (!analysis)
-            failure(
-              'PROCESSING_FAILED',
-              'scope',
-              'Enhancement analysis did not complete.',
-            );
+            processingFailed('scope', 'Enhancement analysis did not complete.');
           await verifyInputs();
           signal.throwIfAborted();
           result.cacheKey = identity({
@@ -3746,12 +3534,7 @@ export async function runAudioOperation(
           result.room = rooms;
           reportClipping([damage]);
           const metrics = analysis.summary;
-          const route = routeFor(clip);
-          const stem =
-            scope.kind === 'stem'
-              ? route?.inputs.find((input) => input.id === scope.id)
-              : undefined;
-          const target = { kind: scope.kind, id: scope.id };
+          const route = clip.stemRoute;
           const count = window.timelineEnd - window.timelineStart;
           const silent = metrics.peakDbfs < -75;
           const active =
@@ -3780,25 +3563,8 @@ export async function runAudioOperation(
               stage.type === 'effect' ? stage.settings.type : stage.type,
             );
           }
-          const used = new Set<string>([
-            ...stages.map((stage) => stage.id),
-            ...Object.keys(video.definition.assets ?? {}),
-          ]);
-          if (video.definition.id) used.add(video.definition.id);
-          for (const track of video.definition.tracks) {
-            if (track.id) used.add(track.id);
-            if ('audioBus' in track && track.audioBus) {
-              used.add(track.audioBus.id);
-              for (const effect of track.audioBus.effects)
-                if (effect.id) used.add(effect.id);
-            }
-            for (const item of track.clips) {
-              if (item.id) used.add(item.id);
-              if ('effects' in item)
-                for (const effect of item.effects ?? [])
-                  if (effect.id) used.add(effect.id);
-            }
-          }
+          const { occupied: used } = audioEntityIds(video.definition);
+          for (const stage of stages) used.add(stage.id);
           type Stage = import('./audio-processing.js').AudioStage;
           type Choice = NonNullable<typeof enhance.allowedStages>[number];
           const additions: Stage[] = [];
@@ -3822,14 +3588,6 @@ export async function runAudioOperation(
             if (code) result.warnings.push({ code, type, message: reason });
           };
           const isolation = enhance.isolation;
-          const pendingIsolation = Boolean(
-            isolation &&
-            allowed('stems') &&
-            !route &&
-            !existing.has('stems') &&
-            strength &&
-            !silent,
-          );
           if (!isolation) skip('stems', 'Isolation was not requested.');
           else if (!allowed('stems') || !strength || silent)
             skip(
@@ -3878,6 +3636,7 @@ export async function runAudioOperation(
             });
             skip('stems', reason, ready ? 'ARTIFACT_RISK' : 'UNAVAILABLE');
           }
+          const pendingIsolation = requiredAssets.length > 0;
           const duplicate: Partial<Record<Choice, string[]>> = {
             denoise: ['noise-reduction'],
             tone: ['eq'],
@@ -3952,9 +3711,9 @@ export async function runAudioOperation(
               );
             const estimatedTempBytes =
               type === 'declip'
-                ? 44 + count * 8
+                ? waveLayout(count, 2, 48000, 'float-scratch').fileBytes
                 : type === 'denoise'
-                  ? 4184 + count * 8 + 4 * (Math.ceil(count / 480) * 480 + 4800)
+                  ? denoiseScratch(count).bytes
                   : 0;
             if (
               estimatedTempBytes + scratchBytes > limits.maxTempBytes ||
@@ -4134,52 +3893,33 @@ export async function runAudioOperation(
               message:
                 'Ambiguous source, repeats or damaged peaks. Review the measured intervals and compare dry and processed audio.',
             });
-          const replacement = [...stages];
-          if (stem) {
-            const provider = stages.findIndex(
-              (stage) =>
-                stage.type === 'stems' &&
-                stage.scope.id === clip.clipId &&
-                stage.enabled !== false,
-            );
-            if (provider < 0)
-              failure(
-                'STALE_INPUT',
-                'scope.id',
-                'Missing verified stem provider.',
-              );
-            const downstream = stages.findIndex(
-              (stage, index) =>
+          // Insert before the mix, and before clip effects that consume a stem.
+          const provider = stem
+            ? stages.findIndex(
+                (stage) =>
+                  stage.type === 'stems' &&
+                  stage.scope.id === clip.clipId &&
+                  stage.enabled !== false,
+              )
+            : -1;
+          if (stem && provider < 0)
+            staleInput('scope.id', 'Missing verified stem provider.');
+          const downstream = stages.findIndex(
+            (stage, index) =>
+              stage.type === 'master' ||
+              (stage.type === 'vocal-mix' && stage.enabled !== false) ||
+              (stem &&
                 index > provider &&
                 stage.scope.kind === 'clip' &&
                 stage.scope.id === clip.clipId &&
-                stage.type !== 'stems',
-            );
-            const mixIndex = stages.findIndex(
-              (stage) =>
-                stage.type === 'master' ||
-                (stage.type === 'vocal-mix' && stage.enabled !== false),
-            );
-            replacement.splice(
-              Math.min(
-                downstream < 0 ? stages.length : downstream,
-                mixIndex < 0 ? stages.length : mixIndex,
-              ),
-              0,
-              ...additions,
-            );
-          } else {
-            const mixIndex = replacement.findIndex(
-              (stage) =>
-                stage.type === 'master' ||
-                (stage.type === 'vocal-mix' && stage.enabled !== false),
-            );
-            replacement.splice(
-              mixIndex < 0 ? replacement.length : mixIndex,
-              0,
-              ...additions,
-            );
-          }
+                stage.type !== 'stems'),
+          );
+          const replacement = [...stages];
+          replacement.splice(
+            downstream < 0 ? stages.length : downstream,
+            0,
+            ...additions,
+          );
           const proposal = {
             expectedRevisionId: original,
             stages: audioRevisionSchema.shape.stages.parse(replacement),
@@ -4212,29 +3952,9 @@ export async function runAudioOperation(
           return;
         }
         if (clipping) {
-          if (
-            (scope.kind !== 'clip' && scope.kind !== 'stem') ||
-            clips.length !== 1
-          )
-            failure(
-              'INVALID_REQUEST',
-              'scope',
-              'Select one original clip or verified stem for clipping inspection.',
-            );
-          const clip = clips[0]!;
+          const { inspect } = await isolatedSource();
           const settings = resolveDeclip(clipping.settings ?? {});
-          const metadata =
-            plan.sourceMetadata.get(clip.path) ??
-            (await probeMedia(clip.path, signal, { localMediaOnly: true }));
-          await verifyRoutes(video, [clip]);
-          const report = await detectClipDamage(
-            clip,
-            plan.frameRate,
-            metadata,
-            scope.kind === 'stem' ? scope.id : undefined,
-            settings,
-            { signal, maxMemoryBytes: limits.maxMemoryBytes, declipBudget },
-          );
+          const report = await inspect(settings);
           await verifyInputs();
           signal.throwIfAborted();
           result.processingOrder = [];
@@ -4255,13 +3975,7 @@ export async function runAudioOperation(
         const plannedDenoise: DenoiseReport[] = [];
         for (const stage of neuralStages) {
           if (stage.type !== 'denoise') continue;
-          const owner = clips.find((clip) =>
-            stage.scope.kind === 'clip'
-              ? clip.clipId === stage.scope.id
-              : routeFor(clip)?.inputs.some(
-                  (input) => input.id === stage.scope.id,
-                ),
-          );
+          const owner = clips.find((clip) => ownsStage(clip, stage.scope));
           const window = owner && windows(owner);
           const count = window ? window.timelineEnd - window.timelineStart : 0;
           const engine = result.backends.find(
@@ -4412,11 +4126,7 @@ export async function runAudioOperation(
           const requestedBypass = new Set(render?.bypassStageIds ?? []);
           for (const id of requestedBypass)
             if (!stages.some((stage) => stage.id === id))
-              failure(
-                'INVALID_REQUEST',
-                'bypassStageIds',
-                `Unknown stage '${id}'.`,
-              );
+              invalidRequest('bypassStageIds', `Unknown stage '${id}'.`);
           // A solo stem needs its verified source even when auditioning the unprocessed part.
           const bypass = new Set(
             result.stages
@@ -4463,15 +4173,10 @@ export async function runAudioOperation(
                   stage.scope.id === source.clipId,
               );
               if (!provider)
-                failure(
-                  'STALE_INPUT',
-                  'stages',
-                  'Stem route has no matching provider.',
-                );
+                staleInput('stages', 'Stem route has no matching provider.');
               if (bypass.has(provider.id)) {
                 if (scope.kind === 'stem')
-                  failure(
-                    'INVALID_REQUEST',
+                  invalidRequest(
                     'scope',
                     'A bypassed separator has no solo stem. Use clip scope for the original.',
                   );
@@ -4486,8 +4191,7 @@ export async function runAudioOperation(
                       ),
                   )
                 )
-                  failure(
-                    'INVALID_REQUEST',
+                  invalidRequest(
                     'bypassStageIds',
                     'Bypass the dependent vocal mix when bypassing its stem provider.',
                   );
@@ -4520,17 +4224,12 @@ export async function runAudioOperation(
             if (!additions.length || !clip.effects) return clip;
             const originalCount = clip.effects.length - additions.length;
             if (originalCount < 0)
-              failure(
-                'STALE_INPUT',
-                'stages',
-                'Compiled stage chain is incomplete.',
-              );
+              staleInput('stages', 'Compiled stage chain is incomplete.');
             const effects = clip.effects.filter((effect, index) => {
               if (index < originalCount) return true;
               const stage = additions[index - originalCount]!;
               if (effect.id !== stage.id)
-                failure(
-                  'STALE_INPUT',
+                staleInput(
                   'stages',
                   'Compiled stage order differs from the definition.',
                 );
@@ -4543,14 +4242,13 @@ export async function runAudioOperation(
             total > 48000 * 600 ||
             sampleCount * 32 + 8388608 > limits.maxMemoryBytes
           )
-            failure(
-              'BUDGET',
+            overBudget(
               'limits.maxMemoryBytes',
               'Room operation exceeds the 600-second or PCM memory budget.',
             );
-          if (render && sampleCount * 8 + 56 > limits.maxTempBytes)
-            failure(
-              'BUDGET',
+          const outputWave = waveLayout(sampleCount);
+          if (render && outputWave.fileBytes > limits.maxTempBytes)
+            overBudget(
               'limits.maxTempBytes',
               'WAV exceeds temporary storage budget.',
             );
@@ -4601,8 +4299,7 @@ export async function runAudioOperation(
             (delivery || professional) &&
             total * 48 + 8388608 > limits.maxMemoryBytes
           )
-            failure(
-              'BUDGET',
+            overBudget(
               'limits.maxMemoryBytes',
               'Full master exceeds the PCM memory budget.',
             );
@@ -4618,31 +4315,27 @@ export async function runAudioOperation(
                   !bypass.has(stage.id),
               ))
           ) {
-            const outputBytes = sampleCount * 8 + 56;
+            const outputBytes = outputWave.fileBytes;
             accountRenderBytes(outputBytes);
             declipBudget.remainingBytes -= outputBytes;
           }
           let pcm: Float32Array;
           const analysisRange = { startSample, endSample };
           const locateAnalysis = (range: typeof analysisRange) => {
-            const entities = [
-              { kind: String(scope.kind), id: scope.id ?? 'mix' },
-            ];
-            const sourceRanges: {
-              sourceId: string;
-              startSample: number;
-              endSample: number;
-            }[] = [];
+            const entities = new Map<string, { kind: string; id: string }>();
+            const sourceRanges = new Map<
+              string,
+              typeof analysisRange & { sourceId: string }
+            >();
             const add = (kind: string, id: string | undefined) => {
-              if (
-                id &&
-                !entities.some((item) => item.kind === kind && item.id === id)
-              )
-                entities.push({ kind, id });
+              if (id) entities.set(kind + ':' + id, { kind, id });
             };
-            for (const clip of selected) {
+            add(scope.kind, scope.id ?? 'mix');
+            for (const [index, clip] of selected.entries()) {
               if (clip.muted || clip.volume === 0) continue;
-              const window = windows(clip);
+              // Selected clips are copies. The sample plan is keyed by the
+              // original objects, and mapping retains their order and windows.
+              const window = mapping[index]!;
               const routes =
                 clip.vocalMix?.routes.filter(
                   (route) =>
@@ -4692,41 +4385,34 @@ export async function runAudioOperation(
                   window.sourceEnd,
                   window.sourceStart + to - window.timelineStart,
                 );
-                if (
-                  sourceId &&
-                  last > first &&
-                  !sourceRanges.some(
-                    (item) =>
-                      item.sourceId === sourceId &&
-                      item.startSample === first &&
-                      item.endSample === last,
-                  )
-                )
-                  sourceRanges.push({
+                if (sourceId && last > first)
+                  sourceRanges.set(`${sourceId}:${first}:${last}`, {
                     sourceId,
                     startSample: first,
                     endSample: last,
                   });
               }
             }
-            return { entities, sourceRanges };
+            return {
+              entities: [...entities.values()],
+              sourceRanges: [...sourceRanges.values()],
+            };
           };
           try {
             const roles: { voice?: Float32Array; bed?: Float32Array } = {};
+            const activeMix = selected.find((clip) =>
+              clip.vocalMix?.routes.some((route) => route.enabled),
+            )?.vocalMix;
             const needRoles =
               analyze?.categories.some(
                 (category) => category === 'balance' || category === 'masking',
-              ) &&
-              selected.some((clip) =>
-                clip.vocalMix?.routes.some((route) => route.enabled),
-              );
+              ) && activeMix !== undefined;
             if (
               needRoles &&
               total * (delivery || professional ? 64 : 48) + 8388608 >
                 limits.maxMemoryBytes
             )
-              failure(
-                'BUDGET',
+              overBudget(
                 'limits.maxMemoryBytes',
                 'Aligned role measurements exceed the PCM memory budget.',
               );
@@ -4738,8 +4424,7 @@ export async function runAudioOperation(
                     bed.length !== total * 2 ||
                     roles.voice
                   )
-                    failure(
-                      'PROCESSING_FAILED',
+                    processingFailed(
                       'vocalMix',
                       'Expected one complete pair of aligned role signals.',
                     );
@@ -4794,12 +4479,8 @@ export async function runAudioOperation(
                 control,
               );
             }
-            const activeMix = selected.find((clip) =>
-              clip.vocalMix?.routes.some((route) => route.enabled),
-            )?.vocalMix;
             if (activeMix && vocalMixReports.length !== 1)
-              failure(
-                'PROCESSING_FAILED',
+              processingFailed(
                 'vocalMix',
                 'Expected exactly one measured vocal mix.',
               );
@@ -4921,11 +4602,7 @@ export async function runAudioOperation(
               if (render || analyze) {
                 const bytes = await readFile(rendered.pcmPath, { signal });
                 if (bytes.byteLength !== total * 8)
-                  failure(
-                    'PROCESSING_FAILED',
-                    'master',
-                    'Incomplete master PCM.',
-                  );
+                  processingFailed('master', 'Incomplete master PCM.');
                 pcm = new Float32Array(
                   bytes.buffer,
                   bytes.byteOffset,
@@ -4936,8 +4613,7 @@ export async function runAudioOperation(
             if (analyze) {
               signal.throwIfAborted();
               if (pcm.length !== sampleCount * 2 || !pcm.every(Number.isFinite))
-                failure(
-                  'PROCESSING_FAILED',
+                processingFailed(
                   'scope',
                   'Missing or invalid rendered analysis samples.',
                 );
@@ -4983,13 +4659,7 @@ export async function runAudioOperation(
               );
               if (!hit) {
                 for (const category of categories) {
-                  signal.throwIfAborted();
-                  if (performance.now() - started >= limits.maxTimeMs)
-                    failure(
-                      'BUDGET',
-                      'limits.maxTimeMs',
-                      'Analysis time budget exhausted.',
-                    );
+                  checkAnalysisTime();
                   try {
                     if (category === 'pitch') {
                       if (sampleCount < 1536) {
@@ -5093,109 +4763,19 @@ export async function runAudioOperation(
                         evidence,
                         signal,
                       );
-                    if (category === 'echo' || category === 'reverb') {
-                      const echo = category === 'echo';
-                      let insufficient = 0;
-                      const span = 120000;
-                      const blocks = Math.ceil(sampleCount / span);
-                      for (let block = 0; block < blocks; block++) {
-                        signal.throwIfAborted();
-                        if (performance.now() - started >= limits.maxTimeMs)
-                          failure(
-                            'BUDGET',
-                            'limits.maxTimeMs',
-                            'Room analysis time budget exhausted.',
-                          );
-                        const from = Math.floor((block * sampleCount) / blocks);
-                        const to = Math.floor(
-                          ((block + 1) * sampleCount) / blocks,
-                        );
-                        const range = {
-                          startSample: startSample + from,
-                          endSample: startSample + to,
-                        };
-                        const report = inspectRoom(
-                          pcm.subarray(from * 2, to * 2),
-                          echo
-                            ? { type: 'echo-reduction' }
-                            : { type: 'dereverb' },
-                          range.startSample,
-                          category,
-                          true,
-                          signal,
-                        ).report;
-                        const method = {
-                          method: echo
-                            ? 'delayed-correlation'
-                            : 'late-to-early-energy',
-                          methodVersion: roomVersion,
-                          uncertainty: report.reason,
-                        };
-                        const value = echo
-                          ? report.delayedCorrelationBefore
-                          : report.lateToEarlyBeforeDb;
-                        const metrics: import('@opencut/shared').EngineeringMetric[] =
-                          [
-                            {
-                              ...method,
-                              name: echo
-                                ? 'delayedCorrelation'
-                                : 'lateToEarlyDb',
-                              unit: echo ? 'ratio' : 'dB',
-                              ...(value === null
-                                ? { value: null, reason: report.reason }
-                                : { value }),
-                            },
-                          ];
-                        for (const delay of report.estimatedDelaysMs)
-                          if (echo)
-                            metrics.push({
-                              ...method,
-                              name: 'delayMs',
-                              unit: 'ms',
-                              value: delay,
-                            });
-                        if (report.reason === 'INSUFFICIENT_CONTEXT')
-                          insufficient++;
-                        evidence.measure(
-                          category,
-                          range,
-                          metrics,
-                          [
-                            ...report.limitations,
-                            'Window boundaries can separate a sound from its decay.',
-                          ],
-                          echo
-                            ? 'Compare repeated transients at the estimated lag.'
-                            : 'Inspect energy following isolated attacks.',
-                          report.confidence >= 0.45 && value !== null
-                            ? {
-                                confidence: report.confidence,
-                                suggestion: echo
-                                  ? 'Investigate a distinct delayed copy and check for intentional repeats.'
-                                  : 'Investigate diffuse room decay after attacks.',
-                                limitations: [
-                                  echo
-                                    ? 'Rhythmic repeats can resemble an echo.'
-                                    : 'Sustained notes can resemble decay.',
-                                ],
-                              }
-                            : undefined,
-                        );
-                      }
-                      if (insufficient)
-                        evidence.cover(
-                          category,
-                          insufficient === blocks ? 'unavailable' : 'partial',
-                          'Insufficient room analysis context.',
-                        );
-                      else evidence.cover(category, 'measured');
-                    }
+                    if (category === 'echo' || category === 'reverb')
+                      measureEngineeringRoom(
+                        category,
+                        pcm,
+                        analysisRange,
+                        evidence,
+                        signal,
+                        checkAnalysisTime,
+                      );
                   } catch (error) {
                     signal.throwIfAborted();
                     if (error instanceof AudioFailure) throw error;
-                    const reason =
-                      error instanceof Error ? error.message : String(error);
+                    const reason = errorMessage(error);
                     evidence.cover(category, 'partial', reason);
                     result.warnings.push({
                       code: 'ANALYSIS_INCOMPLETE',
@@ -5208,13 +4788,7 @@ export async function runAudioOperation(
               }
               const report = hit ?? evidence.finish();
               await verifyInputs();
-              signal.throwIfAborted();
-              if (performance.now() - started >= limits.maxTimeMs)
-                failure(
-                  'BUDGET',
-                  'limits.maxTimeMs',
-                  'Analysis time budget exhausted.',
-                );
+              checkAnalysisTime();
               if (recommendation) {
                 const preferences = recommendation;
                 if (!report.analysisId) {
@@ -5234,8 +4808,7 @@ export async function runAudioOperation(
                     preferences.analysisId !== undefined &&
                     preferences.analysisId !== report.analysisId
                   )
-                    failure(
-                      'STALE_INPUT',
+                    staleInput(
                       'analysisId',
                       'Analysis does not match the current revision, range, sources or measurement settings.',
                     );
@@ -5331,8 +4904,7 @@ export async function runAudioOperation(
               (actual.modelSha256 !== expected.modelSha256 ||
                 actual.executableSha256 !== expected.executableSha256)
             )
-              failure(
-                'STALE_INPUT',
+              staleInput(
                 'stages',
                 'DeepFilterNet identity changed after discovery.',
               );
@@ -5359,28 +4931,10 @@ export async function runAudioOperation(
               ),
             );
           }
-          if (room) {
+          if (room)
             reports.push(
-              inspectRoom(
-                pcm,
-                { type: 'echo-reduction', ...room.echo },
-                startSample,
-                'analysisEcho',
-                true,
-                signal,
-              ).report,
+              ...roomMeasurements(pcm, startSample, 'analysis', signal, room),
             );
-            reports.push(
-              inspectRoom(
-                pcm,
-                { type: 'dereverb', ...room.dereverb },
-                startSample,
-                'analysisDiffuse',
-                true,
-                signal,
-              ).report,
-            );
-          }
           if (pitchReports.length) {
             result.pitchReports = pitchReports;
             for (const report of pitchReports)
@@ -5414,18 +4968,16 @@ export async function runAudioOperation(
               });
           if (render) {
             const destination = resolve(options.output!);
-            const data = floatWave(pcm);
+            if (pcm.length !== sampleCount * 2)
+              processingFailed('output', 'Incomplete stereo PCM render.');
+            const { file: data, samples } = outputWave.allocate();
+            for (let i = 0; i < pcm.length; i++)
+              samples.writeFloatLE(pcm[i]!, i * 4);
             const sha256 = createHash('sha256').update(data).digest('hex');
             const relevant = stages.filter((stage) =>
               stage.type === 'master' || stage.type === 'vocal-mix'
                 ? scope.kind === 'mix'
-                : clips.some((clip) =>
-                    stage.scope.kind === 'clip'
-                      ? clip.clipId === stage.scope.id
-                      : routeFor(clip)?.inputs.some(
-                          (input) => input.id === stage.scope.id,
-                        ),
-                  ),
+                : clips.some((clip) => ownsStage(clip, stage.scope)),
             );
             const appliedStageIds = relevant
               .filter((stage) => {
@@ -5529,18 +5081,12 @@ export async function runAudioOperation(
       },
     );
     if (analyze) {
-      signal.throwIfAborted();
-      if (performance.now() - started >= limits.maxTimeMs)
-        failure(
-          'BUDGET',
-          'limits.maxTimeMs',
-          'Analysis time budget exhausted.',
-        );
+      checkAnalysisTime();
       if (pendingAnalysis) rememberEngineering(pendingAnalysis, signal);
     }
     result.status = analyze && !result.analysisId ? 'incomplete' : 'complete';
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     const nativeCode = (error as NodeJS.ErrnoException | undefined)?.code;
     if (signal.aborted) {
       result.status = 'incomplete';

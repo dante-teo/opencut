@@ -9,10 +9,7 @@ import { nativeKernels } from '@opencut/media/native-kernels';
 import { withRenderSources } from './render-sources.js';
 import type { RenderQuality, VideoTimelineResult } from '@opencut/media';
 import { compileVideoInput } from './video-files.js';
-import {
-  isVideoDefinitionPath,
-  VideoDefinitionError,
-} from './video-definition.js';
+import { isVideoDefinitionPath, failDefinition } from './video-definition.js';
 import { compiledExecutionPlan, type CompiledVideo } from './video-compiler.js';
 import type { VideoSourceProbes } from './video-assets.js';
 import {
@@ -66,7 +63,7 @@ type Published = {
 export async function watchVideo(file: string, options: VideoWatchOptions) {
   const path = resolve(file);
   if (!isVideoDefinitionPath(path))
-    throw new VideoDefinitionError('Expected a .video.ts file.');
+    failDefinition('Expected a .video.ts file.');
   options.signal?.throwIfAborted();
 
   const params = structuredClone(options.params);
@@ -236,7 +233,7 @@ export async function watchVideo(file: string, options: VideoWatchOptions) {
             const input = identifyVideoInput(canonical, kind);
             record(input);
             if (input.identity === null)
-              throw new VideoDefinitionError(
+              failDefinition(
                 `Cannot snapshot media '${file}': expected a readable regular file.`,
               );
             const key = JSON.stringify([canonical, input.identity]);
@@ -252,7 +249,7 @@ export async function watchVideo(file: string, options: VideoWatchOptions) {
                 );
               } catch (cause) {
                 await rm(snapshot, { force: true });
-                throw new VideoDefinitionError(
+                failDefinition(
                   `Cannot snapshot media '${file}': ${errorMessage(cause)}`,
                   { cause },
                 );
@@ -439,9 +436,7 @@ export async function watchVideo(file: string, options: VideoWatchOptions) {
     run: (video: CompiledVideo) => Promise<T>,
   ): Promise<T> {
     if (closing || !published || published.revision.generation !== generation)
-      throw new VideoDefinitionError(
-        'The preview changed. Start export again.',
-      );
+      failDefinition('The preview changed. Start export again.');
     const { revision, media } = published;
     const render = Promise.resolve().then(() => run(revision.video));
     renders.set(render, media);

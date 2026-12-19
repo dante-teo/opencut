@@ -21,7 +21,10 @@ import {
   timeSchema,
   type RationalTime,
 } from './time.js';
-import { VideoDefinitionError } from './video-authoring-result.js';
+import {
+  VideoDefinitionError,
+  failDefinition,
+} from './video-authoring-result.js';
 import type { VideoDefinition } from './video-definition.js';
 
 type Position = number | RationalTime;
@@ -43,13 +46,12 @@ const cueTimingSchema = subtitleTrackSchema.shape.cues.element
 function lookup<T extends { id: string }>(kind: string, entries: readonly T[]) {
   const index = new Map<string, T>();
   for (const entry of entries) {
-    if (index.has(entry.id))
-      throw new VideoDefinitionError(`Duplicate ${kind} '${entry.id}'.`);
+    if (index.has(entry.id)) failDefinition(`Duplicate ${kind} '${entry.id}'.`);
     index.set(entry.id, entry);
   }
   return (id: string) => {
     const entry = index.get(id);
-    if (!entry) throw new VideoDefinitionError(`Unknown ${kind} '${id}'.`);
+    if (!entry) failDefinition(`Unknown ${kind} '${id}'.`);
     return entry;
   };
 }
@@ -79,10 +81,10 @@ export function createTiming({
       compareTimes(start, end) >= 0 ||
       !validSubtitleWords(cue, subtractTimes(end, start))
     )
-      throw new VideoDefinitionError(`Invalid timing for cue '${id}'.`);
+      failDefinition(`Invalid timing for cue '${id}'.`);
     if (selection === undefined) return { start, end, text };
     if (!words?.length)
-      throw new VideoDefinitionError(
+      failDefinition(
         `Cue '${id}' needs aligned words. Check review flags and realign.`,
       );
     const query = phraseSchema.parse(selection);
@@ -102,9 +104,7 @@ export function createTiming({
       compareTimes(source, from) < 0 ||
       compareTimes(source, time(clip.sourceOut)) >= 0
     )
-      throw new VideoDefinitionError(
-        'Source event is outside the retained clip.',
-      );
+      failDefinition('Source event is outside the retained clip.');
     const elapsed = subtractTimes(source, from);
     return addTimes(
       time(clip.at),
@@ -117,8 +117,7 @@ export function createTiming({
   /** First displayed frame at or after a boundary. Shared cuts always snap identically. */
   function frame(point: Position) {
     const position = nativeKernels().framePosition(time(point), rate);
-    if (!position.safe)
-      throw new VideoDefinitionError('Unsafe frame position.');
+    if (!position.safe) failDefinition('Unsafe frame position.');
     return position.ceil;
   }
 
@@ -133,15 +132,13 @@ export function createTiming({
     const anchorStart = time(span.start);
     const anchorEnd = time(span.end);
     if (compareTimes(anchorStart, anchorEnd) >= 0)
-      throw new VideoDefinitionError('Expected increasing anchor times.');
+      failDefinition('Expected increasing anchor times.');
     const boundary = (value: RationalTime) =>
       snap ? time(frame(value)) : value;
     const start = boundary(offset(anchorStart, -lead));
     const end = boundary(offset(anchorEnd, tail));
     if (compareTimes(start, end) >= 0)
-      throw new VideoDefinitionError(
-        'Timing adjustments left an empty or reversed window.',
-      );
+      failDefinition('Timing adjustments left an empty or reversed window.');
     const duration = subtractTimes(end, start);
     return {
       start,
@@ -217,7 +214,7 @@ export function retargetSpeech({
   const origin = time(at);
   const recording = { start: time(0), end: time(duration) };
   if (!recording.end.numerator)
-    throw new VideoDefinitionError('Expected positive recording duration.');
+    failDefinition('Expected positive recording duration.');
   const clock = createTiming({ frameRate, cues });
   let previous = recording.start;
   for (const { id } of cues) {
@@ -226,7 +223,7 @@ export function retargetSpeech({
       compareTimes(cue.start, previous) < 0 ||
       compareTimes(cue.end, recording.end) > 0
     )
-      throw new VideoDefinitionError(
+      failDefinition(
         `Cue '${id}' must be in order and within recording duration.`,
       );
     previous = cue.end;
@@ -243,9 +240,7 @@ export function retargetSpeech({
       const requested =
         clock.frame(addTimes(origin, span[edge])) + (binding.offset ?? 0);
       if (!Number.isSafeInteger(requested) || requested < 0)
-        throw new VideoDefinitionError(
-          `Event '${id}' falls outside the timeline frame range.`,
-        );
+        failDefinition(`Event '${id}' falls outside the timeline frame range.`);
       target = requested;
     } catch (error) {
       if (!(error instanceof VideoDefinitionError)) throw error;

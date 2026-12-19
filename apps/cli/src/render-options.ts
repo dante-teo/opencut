@@ -7,7 +7,7 @@ import {
   renderResolutions,
 } from '@opencut/media/render-options';
 import type { RenderQuality } from '@opencut/media/render-options';
-import { positiveIntegerOption, stringOptions, UsageError } from './usage.js';
+import { positiveIntegerOption, stringOptions, failUsage } from './usage.js';
 
 export const renderOptionTypes = {
   ...stringOptions([
@@ -37,8 +37,7 @@ export function parseRenderQuality(
 ) {
   if (value === undefined) return fallback;
   const quality = renderQualities.find((profile) => profile === value);
-  if (!quality)
-    throw new UsageError('--quality must be fast, quality or maximum.');
+  if (!quality) failUsage('--quality must be fast, quality or maximum.');
   return quality;
 }
 
@@ -50,15 +49,13 @@ export const renderOptionHelp = `  ${qualityFlag} --resolution <${renderResoluti
 
 export function parseFrameRateOption(flag: string, value: string) {
   if (!/^\d+(?:\/\d+)?$/.test(value))
-    throw new UsageError(
-      `--${flag} must be an integer or fraction such as 30000/1001.`,
-    );
+    failUsage(`--${flag} must be an integer or fraction such as 30000/1001.`);
   const [numerator, denominator = 1] = value.split('/').map(Number);
   if (
     numerator === undefined ||
     [numerator, denominator].some((n) => !Number.isSafeInteger(n) || n <= 0)
   )
-    throw new UsageError(`--${flag} requires positive safe integers.`);
+    failUsage(`--${flag} requires positive safe integers.`);
   return { numerator, denominator };
 }
 
@@ -73,13 +70,13 @@ export function parseRenderControls(
     if (value === undefined) return undefined;
     const match = allowed.find((option) => option === value);
     if (match === undefined)
-      throw new UsageError(`--${key} must be one of: ${allowed.join(', ')}.`);
+      failUsage(`--${key} must be one of: ${allowed.join(', ')}.`);
     return match;
   }
   const width = positiveIntegerOption(values, 'width');
   const height = positiveIntegerOption(values, 'height');
   if ((width === undefined) !== (height === undefined))
-    throw new UsageError('Specify both --width and --height.');
+    failUsage('Specify both --width and --height.');
   const { quality, resolution, codec } = values;
   return {
     quality: parseRenderQuality(quality, 'quality'),

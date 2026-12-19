@@ -1,12 +1,4 @@
-import {
-  indexById,
-  maximumVisualScale,
-  maxTimelineClips,
-  type ProfessionalMix,
-  type RenderTimeMapping,
-  type TransitionRamp,
-  type VisualAnimation,
-} from '@opencut/shared';
+import * as Shared from '@opencut/shared';
 import { nativeKernels } from '@opencut/media/native-kernels';
 import { checkVisualGroups } from './visual-groups.js';
 import type { GraphicProps } from './video-graphics-contract.js';
@@ -38,12 +30,12 @@ type VisualRenderProperties = ResolvedMediaClip['visual'] & {
   trackId?: string;
   timelineStartFrame: number;
   sourceStartFrame: number;
-  retiming?: RenderTimeMapping & {
+  retiming?: Shared.RenderTimeMapping & {
     sourceOriginNs: number;
     localSourceOriginNs: number;
   };
   frameCount: number;
-  animation?: VisualAnimation;
+  animation?: Shared.VisualAnimation;
 };
 
 export type VisualRenderClip = VisualRenderProperties &
@@ -75,11 +67,13 @@ export interface ProjectRenderPlan extends Pick<
   /** Bottom to top, by track array order, then timeline start. */
   visualClips: VisualRenderClip[];
   audioClips: AudioRenderClip[];
-  professionalMix?: ProfessionalMix;
+  professionalMix?: Shared.ProfessionalMix;
   visualTransitions?: Array<{
     afterClipId: string;
     layers: Array<
-      Extract<VisualRenderClip, { assetId: string }> & { ramp: TransitionRamp }
+      Extract<VisualRenderClip, { assetId: string }> & {
+        ramp: Shared.TransitionRamp;
+      }
     >;
   }>;
 }
@@ -120,9 +114,9 @@ export function planValidatedProjectRender(
     throw new RenderError(
       'Video tracks are empty. Add a video, image or text clip before rendering.',
     );
-  if (project.clips.length > maxTimelineClips)
+  if (project.clips.length > Shared.maxTimelineClips)
     throw new RenderError(
-      `Rendering supports at most ${maxTimelineClips} clips across all tracks. Render a smaller project.`,
+      `Rendering supports at most ${Shared.maxTimelineClips} clips across all tracks. Render a smaller project.`,
     );
   const { width, height } = project.settings;
   if (
@@ -154,7 +148,7 @@ export function planValidatedProjectRender(
     );
   const visualClips: VisualRenderClip[] = [];
   const audioClips: AudioRenderClip[] = [];
-  const audioTracks = indexById(project.tracks);
+  const audioTracks = Shared.indexById(project.tracks);
   if (compareTimes(timeline.duration, { numerator: 600, denominator: 1 }) > 0)
     throw new RenderError(
       'Rendering supports at most 600 seconds. Shorten the timeline.',
@@ -268,7 +262,7 @@ export function planValidatedProjectRender(
     }
     if (clip.trackType === 'video' && count > 0) {
       const visual = clip.visual;
-      const maxScale = maximumVisualScale(visual, clip.keyframes);
+      const maxScale = Shared.maximumVisualScale(visual, clip.keyframes);
       if (width * maxScale > 8192 || height * maxScale > 8192)
         throw new RenderError(
           `Clip '${clip.id}' scaled canvas exceeds 8192 pixels per side. Reduce scale.`,

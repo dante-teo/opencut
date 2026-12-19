@@ -1,12 +1,13 @@
+import { lavfi } from './media-args.js';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runTool } from '../../scripts/fixture-lib.js';
 import { inspectMediaWindow } from '../../packages/media/dist/index.js';
-import { fixtureDirectory, testDirectory } from '../fixture-paths.js';
+import { makeFixtureDirectory, testDirectory } from '../fixture-paths.js';
 
 const cli = (directory: string, extension: string) =>
   fileURLToPath(
@@ -23,10 +24,7 @@ test(
     timeout: 30_000,
   },
   async () => {
-    await mkdir(fixtureDirectory, { recursive: true });
-    const directory = await mkdtemp(
-      join(fixtureDirectory, 'transcript-clock-'),
-    );
+    const directory = await makeFixtureDirectory('transcript-clock-');
     try {
       const media = join(directory, 'lead-in.mkv');
       runTool('ffmpeg', [
@@ -35,14 +33,10 @@ test(
         '-n',
         '-itsoffset',
         '1',
-        '-f',
-        'lavfi',
-        '-i',
-        'color=s=32x32:r=12:d=1',
-        '-f',
-        'lavfi',
-        '-i',
-        'aevalsrc=if(lt(t\\,1)\\,0\\,0.5*sin(2*PI*440*t)):s=16000:d=2',
+        ...lavfi('color=s=32x32:r=12:d=1'),
+        ...lavfi(
+          'aevalsrc=if(lt(t\\,1)\\,0\\,0.5*sin(2*PI*440*t)):s=16000:d=2',
+        ),
         '-map',
         '0:v:0',
         '-map',
@@ -164,17 +158,13 @@ if (argument === 'status') {
 );
 
 test('media windows accept exactly 30 seconds at fractional offsets', async (t) => {
-  await mkdir(fixtureDirectory, { recursive: true });
   const directory = await testDirectory(t, 'window-boundary-');
   const file = join(directory, 'silence.wav');
   runTool('ffmpeg', [
     '-v',
     'error',
     '-n',
-    '-f',
-    'lavfi',
-    '-i',
-    'anullsrc=r=16000:cl=mono:d=33',
+    ...lavfi('anullsrc=r=16000:cl=mono:d=33'),
     file,
   ]);
   const inspect = (end: number) =>

@@ -1,15 +1,14 @@
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
-import { fixtureDirectory } from '../fixture-paths.js';
+import { makeFixtureDirectory } from '../fixture-paths.js';
 
 const run = promisify(execFile);
 
 it('cancels pending and CPU-bound SDK authoring and recovers from a worker exit', async () => {
-  await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(join(fixtureDirectory, 'authoring-worker-'));
+  const directory = await makeFixtureDirectory('authoring-worker-');
   try {
     const script = join(directory, 'test.mjs');
     await Promise.all([

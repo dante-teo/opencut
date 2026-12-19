@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { lstatSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,11 +44,16 @@ export function videoExample(filename: string) {
   );
 }
 
+export async function makeFixtureDirectory(prefix: string) {
+  await mkdir(fixtureDirectory, { recursive: true });
+  return mkdtemp(join(fixtureDirectory, prefix));
+}
+
 export async function testDirectory(
   t: { after(cleanup: () => Promise<void>): void },
   prefix: string,
 ) {
-  const directory = await mkdtemp(join(fixtureDirectory, prefix));
+  const directory = await makeFixtureDirectory(prefix);
   t.after(() => rm(directory, { recursive: true, force: true }));
   return directory;
 }

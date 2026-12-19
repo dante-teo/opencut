@@ -15,6 +15,7 @@ import {
 } from './render-budget.js';
 
 export {
+  failMedia,
   checkRenderSignal,
   MediaError,
   RenderCancelledError,

@@ -1,22 +1,19 @@
+import { writeJson, writeVideo } from './write-fixture.js';
+import { lavfi } from './media-args.js';
 import { observeChild } from './lifecycle.js';
 import assert from 'node:assert/strict';
 import { spawnSync, spawn } from 'node:child_process';
-import { mkdir, writeFile, readFile, copyFile } from 'node:fs/promises';
+import { writeFile, readFile, copyFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { join } from 'node:path';
-import { fixtureDirectory, testDirectory } from '../fixture-paths.js';
-import { cliEntry } from './cli-entry.js';
+import { testDirectory } from '../fixture-paths.js';
+import { cliEntry, invokeCli } from './cli-entry.js';
 
 test('audit actual deliveries, reference timing, revision evidence and progress', async (t) => {
-  await mkdir(fixtureDirectory, { recursive: true });
   const dir = await testDirectory(t, 'audit-');
   const path = (s: string) => join(dir, s);
   function run(args: string[], status = 0) {
-    const r = spawnSync(process.execPath, [cliEntry, ...args, '--json'], {
-      cwd: dir,
-      encoding: 'utf8',
-      timeout: 60000,
-    });
+    const r = invokeCli([...args, '--json'], { cwd: dir, timeout: 60000 });
     assert.equal(r.status, status, r.stderr + r.stdout);
     return r;
   }
@@ -27,8 +24,7 @@ test('audit actual deliveries, reference timing, revision evidence and progress'
     });
     assert.equal(r.status, 0, r.stderr);
   }
-  const generated = (src: string, file: string) =>
-    ff('-f', 'lavfi', '-i', src, file);
+  const generated = (src: string, file: string) => ff(...lavfi(src), file);
   generated('testsrc2=size=320x180:rate=60:duration=3', 'shot.mp4');
   generated('anoisesrc=r=44100:d=3:a=0.4:seed=123:color=pink', 'fx.wav');
   generated('anoisesrc=r=48000:d=3:a=0.75:seed=12:color=pink', 'voice.wav');
@@ -56,7 +52,7 @@ test('audit actual deliveries, reference timing, revision evidence and progress'
   });
   async function render(name: string, project: object, ...args: string[]) {
     const file = name + '.video.ts';
-    await writeFile(path(file), 'export default ' + JSON.stringify(project));
+    await writeVideo(path(file), project);
     const r = run([
       'render',
       file,
@@ -126,10 +122,7 @@ test('audit actual deliveries, reference timing, revision evidence and progress'
     project.assets.voice.path = source;
     project.tracks = project.tracks.slice(1, 2);
     project.tracks[0]!.clips[0]!.sourceOut = 60;
-    await writeFile(
-      path(source + '.video.ts'),
-      'export default ' + JSON.stringify(project),
-    );
+    await writeVideo(path(source + '.video.ts'), project);
     ff(
       '-i',
       'shot.mp4',
@@ -166,20 +159,14 @@ test('audit actual deliveries, reference timing, revision evidence and progress'
       candidates: [{ trackId: 'chosen' }, { trackId: 'alternative' }],
     },
   });
-  await writeFile(
-    path('excerpt.video.ts'),
-    'export default ' + JSON.stringify(excerpt),
-  );
+  await writeVideo(path('excerpt.video.ts'), excerpt);
   ff('-i', 'shot.mp4', '-t', '1', '-an', '-c:v', 'copy', 'silent.mp4');
-  await writeFile(
-    path('intent.json'),
-    JSON.stringify({
-      layout: {},
-      audioReview: {
-        expectedSpeech: [{ id: 'line', startFrame: 0, endFrame: 30 }],
-      },
-    }),
-  );
+  await writeJson(path('intent.json'), {
+    layout: {},
+    audioReview: {
+      expectedSpeech: [{ id: 'line', startFrame: 0, endFrame: 30 }],
+    },
+  });
   const flattened = audit('silent.mp4', 0, '--audit-options', 'intent.json');
   for (const check of ['layout', 'expected-speech']) {
     const finding = flattened.findings.find(
@@ -196,14 +183,11 @@ test('audit actual deliveries, reference timing, revision evidence and progress'
     [75, 0],
     [60, 1],
   ] as const) {
-    await writeFile(
-      path('mapping.json'),
-      JSON.stringify({
-        clipId: 'opening',
-        projectStartFrame,
-        deliveryStartFrame: 0,
-      }),
-    );
+    await writeJson(path('mapping.json'), {
+      clipId: 'opening',
+      projectStartFrame,
+      deliveryStartFrame: 0,
+    });
     const report = audit(
       'silent.mp4',
       exit,
@@ -235,12 +219,9 @@ test('audit actual deliveries, reference timing, revision evidence and progress'
   ];
   Object.assign(cut, { markers: [{ id: 'land', name: 'Landing', frame: 45 }] });
   await render('cut', cut);
-  await writeFile(
-    path('marker.json'),
-    JSON.stringify({
-      visualEvents: [{ clipId: 'impact', markerId: 'land', name: 'hit' }],
-    }),
-  );
+  await writeJson(path('marker.json'), {
+    visualEvents: [{ clipId: 'impact', markerId: 'land', name: 'hit' }],
+  });
   const editorial = audit(
     'cut.mp4',
     0,
@@ -365,13 +346,10 @@ test('audit actual deliveries, reference timing, revision evidence and progress'
     'late.mp4.render.json',
   );
   assert.equal(stale.evidence.renderReport, 'mismatched');
-  await writeFile(
-    path('options.json'),
-    JSON.stringify({
-      visualEvents: [{ clipId: 'impact', frame: 48, name: 'hit' }],
-      intentional: [{ startFrame: 110, endFrame: 116, reason: 'outro' }],
-    }),
-  );
+  await writeJson(path('options.json'), {
+    visualEvents: [{ clipId: 'impact', frame: 48, name: 'hit' }],
+    intentional: [{ startFrame: 110, endFrame: 116, reason: 'outro' }],
+  });
   ff(
     '-i',
     'external.mp4',

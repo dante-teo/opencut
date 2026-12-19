@@ -1,17 +1,5 @@
 import { Fragment, useLayoutEffect, useRef, type CSSProperties } from 'react';
-import {
-  graphicNodeTime,
-  interpolate,
-  interpolateColor,
-  sceneNumberAt,
-  staggerTime,
-  type GraphicAudioSample,
-  type GraphicScene,
-  type GraphicSceneNode,
-  type SceneColor,
-  type SceneMask,
-  type ScenePaint,
-} from '@opencut/shared';
+import * as Shared from '@opencut/shared';
 import { svgPathProperties } from 'svg-path-properties';
 import {
   useGraphicAudio,
@@ -19,19 +7,19 @@ import {
   useGraphicTiming,
 } from './react.js';
 
-type NumberAtTime = ReturnType<typeof sceneNumberAt>;
+type NumberAtTime = ReturnType<typeof Shared.sceneNumberAt>;
 
-function color(value: SceneColor, at: NumberAtTime) {
+function color(value: Shared.SceneColor, at: NumberAtTime) {
   return typeof value === 'string'
     ? value
-    : interpolateColor(
+    : Shared.interpolateColor(
         value.from === 'transparent' ? '#00000000' : value.from,
         value.to === 'transparent' ? '#00000000' : value.to,
         at(value.progress, 0, 1),
       );
 }
 
-function paint(value: ScenePaint, at: NumberAtTime) {
+function paint(value: Shared.ScenePaint, at: NumberAtTime) {
   if (typeof value !== 'object' || !('stops' in value)) return color(value, at);
   const stops = value.stops
     .map(({ color: value, offset }) => `${color(value, at)} ${offset * 100}%`)
@@ -40,7 +28,7 @@ function paint(value: ScenePaint, at: NumberAtTime) {
 }
 
 function maskStyle(
-  mask: SceneMask,
+  mask: Shared.SceneMask,
   at: NumberAtTime,
   width: number,
   height: number,
@@ -89,7 +77,7 @@ const full: CSSProperties = {
 };
 const graphemes = new Intl.Segmenter('und', { granularity: 'grapheme' });
 const words = new Intl.Segmenter('und', { granularity: 'word' });
-type TextNode = Extract<GraphicSceneNode, { type: 'text' }>;
+type TextNode = Extract<Shared.GraphicSceneNode, { type: 'text' }>;
 
 function textContent(
   node: TextNode,
@@ -140,8 +128,8 @@ function textContent(
   let count = 0;
   const animated = (part: string, i: number) => {
     if (/^\s+$/u.test(part)) return part;
-    const phase = interpolate(
-      staggerTime(time, count++, kinetic.stagger),
+    const phase = Shared.interpolate(
+      Shared.staggerTime(time, count++, kinetic.stagger),
       [0, kinetic.duration],
       [0, 1],
       { easing: 'ease-out' },
@@ -265,11 +253,11 @@ interface SceneSurface {
   width: number;
   height: number;
   resources: Readonly<Record<string, string>>;
-  audio: GraphicAudioSample | undefined;
+  audio: Shared.GraphicAudioSample | undefined;
 }
 
 function drawAudio(
-  node: Extract<GraphicSceneNode, { type: 'audio' }>,
+  node: Extract<Shared.GraphicSceneNode, { type: 'audio' }>,
   at: NumberAtTime,
   analysis: SceneSurface['audio'],
 ) {
@@ -343,7 +331,7 @@ function drawAudio(
 }
 
 function drawContent(
-  node: GraphicSceneNode,
+  node: Shared.GraphicSceneNode,
   time: number,
   at: NumberAtTime,
   surface: SceneSurface,
@@ -408,7 +396,10 @@ function drawContent(
   }
 }
 
-function sceneFilter(effects: GraphicSceneNode['effects'], at: NumberAtTime) {
+function sceneFilter(
+  effects: Shared.GraphicSceneNode['effects'],
+  at: NumberAtTime,
+) {
   if (!effects) return undefined;
   const { blur, brightness, saturation, shadow } = effects;
   const filters = [
@@ -424,13 +415,13 @@ function sceneFilter(effects: GraphicSceneNode['effects'], at: NumberAtTime) {
 }
 
 function drawNode(
-  node: GraphicSceneNode,
+  node: Shared.GraphicSceneNode,
   parentTime: number,
   surface: SceneSurface,
 ) {
-  const time = graphicNodeTime(parentTime, node.timing);
+  const time = Shared.graphicNodeTime(parentTime, node.timing);
   if (time === undefined) return null;
-  const at = sceneNumberAt(time);
+  const at = Shared.sceneNumberAt(time);
   const { width, height } = surface;
   let x = at(node.x ?? 0);
   let y = at(node.y ?? 0);
@@ -485,7 +476,7 @@ export function SceneGraphic({
   scene,
   resources,
 }: {
-  scene: GraphicScene;
+  scene: Shared.GraphicScene;
   resources: Readonly<Record<string, string>>;
 }) {
   const audio = useGraphicAudio();

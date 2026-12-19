@@ -1,9 +1,4 @@
-import {
-  pitchCurveValue,
-  pitchOverlap,
-  resolvePitchCurves,
-  type ResolvedPitchCurve,
-} from '@opencut/shared';
+import * as Shared from '@opencut/shared';
 
 // Interleaved stereo, 48 kHz. All positions outside the DSP loop are timeline samples.
 export const pitchVersion = 'period-ola-1';
@@ -217,7 +212,7 @@ export function correctPitch(
   startSample: number,
   settings: PitchSettings,
   signal?: AbortSignal,
-  resolved?: readonly ResolvedPitchCurve[],
+  resolved?: readonly Shared.ResolvedPitchCurve[],
 ) {
   const options = resolvePitch(settings);
   if (options.target.mode === 'curves' && resolved === undefined) {
@@ -236,7 +231,7 @@ export function correctPitch(
   const mapped =
     options.target.mode === 'curves'
       ? (resolved ??
-        resolvePitchCurves(
+        Shared.resolvePitchCurves(
           settings.curves ?? [],
           startSample,
           0,
@@ -245,7 +240,7 @@ export function correctPitch(
       : undefined;
   const analysis = analyzePitch(pcm, startSample, options.tuningHz, 10, signal);
   if (mapped) {
-    const conflict = pitchOverlap(mapped);
+    const conflict = Shared.pitchOverlap(mapped);
     if (conflict) {
       const path = `settings.curves.${mapped.indexOf(conflict)}.start`;
       throw Object.assign(
@@ -270,7 +265,7 @@ export function correctPitch(
       if (curves[mid]!.active!.startSample <= sample) lo = mid + 1;
       else hi = mid;
     }
-    return lo ? pitchCurveValue(curves[lo - 1]!, sample) : null;
+    return lo ? Shared.pitchCurveValue(curves[lo - 1]!, sample) : null;
   };
   const localTarget = (sample: number, midi: number) => {
     const control = controlAt(sample);

@@ -10,7 +10,7 @@ import {
   type RationalTime,
 } from './time.js';
 import { createTiming } from './semantic-timing.js';
-import { VideoDefinitionError } from './video-authoring-result.js';
+import { failDefinition } from './video-authoring-result.js';
 
 const rate = z.union([z.int().positive(), frameRateSchema]);
 const clock = z.enum(['author', 'delivery']);
@@ -85,7 +85,7 @@ function evaluateTiming(
   const entries = new Map<string, TimingGraph['entries'][number]>();
   for (const item of graph.entries) {
     if (entries.has(item.id))
-      throw new VideoDefinitionError(`Duplicate timing ID '${item.id}'.`);
+      failDefinition(`Duplicate timing ID '${item.id}'.`);
     entries.set(item.id, item);
   }
   graph.entries.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -103,7 +103,7 @@ function evaluateTiming(
     }
     const { start, end, duration } = item;
     if ((!start && !end) || ((!start || !end) && !duration))
-      throw new VideoDefinitionError(`Incomplete timing: ${id}`);
+      failDefinition(`Incomplete timing: ${id}`);
     nodes.set(
       `${id}.start`,
       start ?? {
@@ -132,15 +132,11 @@ function evaluateTiming(
     let key = root;
     while (!values.has(key)) {
       if (path.has(key))
-        throw new VideoDefinitionError(
-          `Timing cycle: ${[...path, key].join(' -> ')}`,
-        );
+        failDefinition(`Timing cycle: ${[...path, key].join(' -> ')}`);
       path.add(key);
       const p = nodes.get(key);
       if (!p)
-        throw new VideoDefinitionError(
-          `Missing timing anchor: ${[...path].join(' -> ')}`,
-        );
+        failDefinition(`Missing timing anchor: ${[...path].join(' -> ')}`);
       if ('fixed' in p) break;
       key = `${p.anchor}.${p.boundary}`;
     }
@@ -173,9 +169,7 @@ function evaluateTiming(
           );
         values.set(name, value);
       } catch (error) {
-        throw new VideoDefinitionError(
-          `Invalid timing for ${name}: ${String(error)}`,
-        );
+        failDefinition(`Invalid timing for ${name}: ${String(error)}`);
       }
     }
   }
@@ -201,9 +195,7 @@ function evaluateTiming(
           p && 'anchor' in p ? [p.anchor] : [],
         ),
       ];
-      throw new VideoDefinitionError(
-        `Incomplete or incompatible timing: ${ids.join(', ')}`,
-      );
+      failDefinition(`Incomplete or incompatible timing: ${ids.join(', ')}`);
     }
     return { start, end };
   }
@@ -219,7 +211,7 @@ function evaluateTiming(
   function clip(id: string) {
     const item = entries.get(id);
     if (!item || 'marker' in item)
-      throw new VideoDefinitionError(`Unknown timed clip '${id}'.`);
+      failDefinition(`Unknown timed clip '${id}'.`);
     const { start, end } = visit(id);
     return { id, at: start, duration: subtractTimes(end, start) };
   }

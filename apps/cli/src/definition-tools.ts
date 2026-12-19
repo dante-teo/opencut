@@ -1,7 +1,7 @@
 import { type MediaMetadata, sameFrameRate } from '@opencut/media';
 import { resolve } from 'node:path';
 import type { CommandOptions } from './commands.js';
-import { UsageError } from './usage.js';
+import { failUsage } from './usage.js';
 import { readParams } from './json-argument.js';
 import { withCommandCancellation } from './cancellation.js';
 import { parseFrameRateOption } from './render-options.js';
@@ -37,7 +37,7 @@ export async function runDefinitionTool(
     let formatted: string | undefined;
     if (command === 'subtitles export') {
       if (!output || !/\.(?:srt|vtt)$/i.test(output))
-        throw new UsageError('Specify --output <new.srt|new.vtt>.');
+        failUsage('Specify --output <new.srt|new.vtt>.');
       const { writeSubtitleFile } = await import('@opencut/core/video');
       const { loadVideo } = await import('./video.js');
       const { project } = await loadVideo(file, {
@@ -62,14 +62,14 @@ export async function runDefinitionTool(
       else {
         const { directory, result: id } = values;
         if (!directory?.trim() || !id?.trim())
-          throw new UsageError(
+          failUsage(
             'Specify --result <id|index> and --directory <media-directory>.',
           );
         const selected = /^\d+$/.test(id)
           ? page.results[Number(id)]
           : page.results.find((item) => item.id === id);
         if (!selected?.importable)
-          throw new UsageError('Select a downloadable online search result.');
+          failUsage('Select a downloadable online search result.');
         const download = await library.download(
           selected.id,
           resolve(directory),
@@ -103,8 +103,7 @@ export async function runDefinitionTool(
           }
         }
       } else if (command === 'separate-dialogue') {
-        if (!output?.trim())
-          throw new UsageError('Specify --output <new-directory>.');
+        if (!output?.trim()) failUsage('Specify --output <new-directory>.');
         const separation = await separateDialogue(file, output, signal);
         result = separation;
         if (!values.json) {
@@ -133,7 +132,7 @@ export async function runDefinitionTool(
           !Number.isFinite(Number(timestamp)) ||
           !output?.toLowerCase().endsWith('.png')
         )
-          throw new UsageError(
+          failUsage(
             'Specify --timestamp <nonnegative seconds> and --output <new.png>.',
           );
         const frame = await extractFrame(

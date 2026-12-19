@@ -11,7 +11,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import {
   parseVideoDefinition,
   isVideoDefinitionPath,
-  VideoDefinitionError,
+  failDefinition,
 } from './video-definition.js';
 import type { ParsedVideoDefinition } from './video-definition.js';
 import { packageEntryName } from './video-package-format.js';
@@ -46,9 +46,7 @@ export async function prepareRevisionOutput(input: string, output: string) {
     !isVideoDefinitionPath(path) ||
     basename(path) === packageEntryName
   )
-    throw new VideoDefinitionError(
-      'Choose a new .video.ts file beside the input definition.',
-    );
+    failDefinition('Choose a new .video.ts file beside the input definition.');
 
   return async (revision: ParsedVideoDefinition, signal?: AbortSignal) => {
     await publishNewText(
@@ -69,7 +67,7 @@ export async function restoreRevision(
   signal?: AbortSignal,
 ) {
   if (dirname(before.path) !== dirname(after.path))
-    throw new VideoDefinitionError(
+    failDefinition(
       'Restore requires definitions beside one another for relative media paths.',
     );
   const selected = z
@@ -99,7 +97,7 @@ export async function restoreRevision(
       !target ||
       !source
     )
-      throw new VideoDefinitionError(
+      failDefinition(
         `Stale or ambiguous restore target '${id}'. Compare again.`,
       );
     seen.add(id);

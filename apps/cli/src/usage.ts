@@ -1,5 +1,9 @@
 export class UsageError extends Error {}
 
+export function failUsage(message: string, options?: ErrorOptions): never {
+  throw new UsageError(message, options);
+}
+
 export const isFrameIndex = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 

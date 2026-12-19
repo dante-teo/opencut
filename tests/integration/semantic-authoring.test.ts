@@ -1,3 +1,4 @@
+import { testTrack } from '../fixture-values.js';
 import { create4K60Delivery } from '../../packages/core/src/video-delivery.js';
 import { resolveTiming } from '../../packages/core/src/named-timing.js';
 import { validateProject } from '../../packages/core/src/project.js';
@@ -139,10 +140,7 @@ it('preserves approved marker and cut times at 60 fps and rejects stale snapshot
     timing,
     markers,
     tracks: [
-      {
-        type: 'text',
-        clips: [{ ...clip('scene'), text: { content: 'Scene' } }],
-      },
+      testTrack('text', { ...clip('scene'), text: { content: 'Scene' } }),
     ],
   });
   const path = videoExample('vertical.video.ts');
@@ -208,20 +206,13 @@ it('validates the full logical React placement across prop spans', async () => {
       },
     },
     tracks: [
-      {
-        type: 'video',
-        clips: [
-          {
-            id: 'scene',
-            asset: 'title',
-            at: 0,
-            sourceOut: 10,
-            propSpans: [
-              { startFrame: 0, endFrame: 5, props: { title: 'First' } },
-            ],
-          },
-        ],
-      },
+      testTrack('video', {
+        id: 'scene',
+        asset: 'title',
+        at: 0,
+        sourceOut: 10,
+        propSpans: [{ startFrame: 0, endFrame: 5, props: { title: 'First' } }],
+      }),
     ],
   });
   const project = await compileDeclaredTimeline(
@@ -266,17 +257,12 @@ it('keeps a named provider placement and its anchored marker through delivery co
       },
     },
     tracks: [
-      {
-        type: 'video',
-        clips: [
-          {
-            id: sweep.id,
-            at: sweep.at,
-            sourceOut: sweep.duration,
-            asset: 'stripe',
-          },
-        ],
-      },
+      testTrack('video', {
+        id: sweep.id,
+        at: sweep.at,
+        sourceOut: sweep.duration,
+        asset: 'stripe',
+      }),
     ],
   });
   expect(definition.version).toBe(3);

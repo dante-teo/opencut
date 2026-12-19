@@ -4,7 +4,7 @@ import { link, rm, writeFile } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
 import { probeMedia, type MediaMetadata } from './probe.js';
 import { readEmbeddedFrameWindow } from './media-engine.js';
-import { quietFfmpeg, MediaError, runMediaTool } from './process.js';
+import { quietFfmpeg, failMedia, runMediaTool } from './process.js';
 import { fitDisplayScale } from './video-filter.js';
 import { pictureInputMatrix } from './picture-color.js';
 
@@ -22,17 +22,17 @@ export async function extractFrame(
   signal?: AbortSignal,
 ): Promise<FrameResult> {
   if (!Number.isFinite(timestampSeconds) || timestampSeconds < 0) {
-    throw new MediaError(
+    failMedia(
       'Frame timestamp must be a finite, nonnegative number of seconds.',
     );
   }
   const path = resolve(output);
   if (extname(path).toLowerCase() !== '.png') {
-    throw new MediaError('Frame output must have a .png extension.');
+    failMedia('Frame output must have a .png extension.');
   }
   const media = await probeMedia(file, signal);
   const { video } = media;
-  if (!video) throw new MediaError('Media has no video stream to extract.');
+  if (!video) failMedia('Media has no video stream to extract.');
   // -ss is relative to the input start; a stream's duration is only its length.
   // Use its end in that same time base, or fall back to the reported media duration
   // when stream timing is incomplete. Unknown bounds are checked by decoding.
@@ -43,7 +43,7 @@ export async function extractFrame(
       ? video.startTimeSeconds - media.startTimeSeconds + video.durationSeconds
       : media.durationSeconds;
   if (endSeconds !== null && timestampSeconds >= endSeconds) {
-    throw new MediaError(
+    failMedia(
       `Frame timestamp ${timestampSeconds}s is out of range; it must be less than ${endSeconds}s.`,
     );
   }
@@ -74,7 +74,7 @@ export async function extractFrame(
     { signal },
   );
   if (!png.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) {
-    throw new MediaError(
+    failMedia(
       'ffmpeg produced no PNG frame at the requested timestamp (possibly beyond the last decodable frame).',
     );
   }
@@ -91,7 +91,7 @@ export async function extractFrame(
     signal?.throwIfAborted();
     const exists =
       error instanceof Error && 'code' in error && error.code === 'EEXIST';
-    throw new MediaError(
+    failMedia(
       exists
         ? `Refusing to overwrite existing output '${path}'.`
         : `Cannot create frame output '${path}'.`,
@@ -220,7 +220,7 @@ export function createEmbeddedMediaSampler() {
   ) => {
     signal?.throwIfAborted();
     if (time.numerator < 0n || time.denominator <= 0n)
-      throw new MediaError('Frame is outside source bounds.');
+      failMedia('Frame is outside source bounds.');
     let a = time.numerator;
     let b = time.denominator;
     while (b !== 0n) [a, b] = [b, a % b];
@@ -329,15 +329,14 @@ export async function decodeStillFrame(
     seconds < 0 ||
     seconds >= (source.durationSeconds ?? Infinity)
   )
-    throw new MediaError('Frame is outside source bounds.');
+    failMedia('Frame is outside source bounds.');
   // Probe from the preceding seek point through the target, retaining VFR PTS.
   // Interval end is absolute: a relative duration would start at the seek point.
   const origin = source.startTimeSeconds ?? 0;
   const originMicros = Math.round(origin * 1_000_000);
   const target = origin + seconds;
   const timeBase = videoTimeBase(video);
-  if (!timeBase)
-    throw new MediaError('Video time base is unavailable for cached frames.');
+  if (!timeBase) failMedia('Video time base is unavailable for cached frames.');
   const { numerator, denominator } = timeBase;
   // ffprobe reports the container start in AV_TIME_BASE (microseconds).
   // Compare exact project times to integer PTS without rounding either side.
@@ -388,7 +387,7 @@ export async function decodeStillFrame(
     presentationTicks = await coveringTick(from / 1_000_000);
   }
   if (presentationTicks === undefined)
-    throw new MediaError('No frame covers the requested source time.');
+    failMedia('No frame covers the requested source time.');
   const presentation = (presentationTicks * numerator) / denominator;
   // Seek just before the chosen PTS so microsecond rounding cannot skip it.
   const seek = Math.max(0, presentation - origin - 0.000001);
@@ -430,6 +429,6 @@ export async function decodeStillFrame(
     { signal },
   );
   if (!png.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')))
-    throw new MediaError('No frame at requested source time.');
+    failMedia('No frame at requested source time.');
   return png;
 }

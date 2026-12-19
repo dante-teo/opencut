@@ -1,16 +1,7 @@
 import { mkdir, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import {
-  inspectTimelineAudio,
-  analyzeTimelineAudioMix,
-  MediaError,
-} from '@opencut/media';
-import type {
-  AudioMixCache,
-  RenderControls,
-  VideoTimelineOptions,
-} from '@opencut/media';
+import * as Media from '@opencut/media';
 import { materializeMediaEntry } from './video-media-cache.js';
 import { withRenderSources } from './render-sources.js';
 import type { CompiledVideo } from './video-compiler.js';
@@ -18,10 +9,10 @@ import type { CompiledVideo } from './video-compiler.js';
 export async function openAudioMixCache(
   directory: string | undefined,
   signal: AbortSignal = new AbortController().signal,
-): Promise<AudioMixCache | undefined> {
+): Promise<Media.AudioMixCache | undefined> {
   if (directory === undefined) return;
   if (!directory.trim())
-    throw new MediaError('Choose an audio mix cache directory.');
+    throw new Media.MediaError('Choose an audio mix cache directory.');
   const root = resolve(directory, 'audio-mix-v1');
   await mkdir(root, { recursive: true, mode: 0o700 });
   const cache = await realpath(root);
@@ -40,7 +31,7 @@ export async function openAudioMixCache(
 }
 
 export type AudioMixAnalysisOptions = Pick<
-  RenderControls,
+  Media.RenderControls,
   | 'signal'
   | 'audioSampleRate'
   | 'audioChannels'
@@ -55,20 +46,20 @@ export function analyzeVideoMix(
   video: CompiledVideo,
   options: AudioMixAnalysisOptions = {},
 ) {
-  return measureVideo(video, options, analyzeTimelineAudioMix);
+  return measureVideo(video, options, Media.analyzeTimelineAudioMix);
 }
 
 export function inspectVideoMix(
   video: CompiledVideo,
   options: AudioMixAnalysisOptions = {},
 ) {
-  return measureVideo(video, options, inspectTimelineAudio);
+  return measureVideo(video, options, Media.inspectTimelineAudio);
 }
 
 function measureVideo<T>(
   video: CompiledVideo,
   { audioMixCacheDirectory, ...settings }: AudioMixAnalysisOptions,
-  measure: (options: VideoTimelineOptions) => Promise<T>,
+  measure: (options: Media.VideoTimelineOptions) => Promise<T>,
 ) {
   const { signal } = settings;
   return withRenderSources(video, signal, async (plan) => {

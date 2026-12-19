@@ -7,12 +7,7 @@ import {
   resolveSourceWindow,
 } from '@opencut/media';
 import type { VisualTimelineClip } from '@opencut/media';
-import {
-  transitionLayerGeometry,
-  transitionProgress,
-  usesLayerTransform,
-  visualGeometry,
-} from '@opencut/shared';
+import * as Shared from '@opencut/shared';
 import type { TransitionRamp, VisualGroup } from '@opencut/shared';
 import type {
   LayoutReview,
@@ -87,8 +82,8 @@ async function resolveLayout(
   const canvas = { left: 0, top: 0, right: width, bottom: height };
   const rampGeometry =
     ramp &&
-    transitionLayerGeometry(
-      transitionProgress(frame, ramp),
+    Shared.transitionLayerGeometry(
+      Shared.transitionProgress(frame, ramp),
       ramp,
       width,
       height,
@@ -213,7 +208,7 @@ async function resolveLayout(
       !/^transparent$|^#[\da-f]{6}00$/i.test(clip.text.canvasFill)
         ? position(
             corners(canvas).map((point) =>
-              usesLayerTransform(clip.rotation, !!clip.animation)
+              Shared.usesLayerTransform(clip.rotation, !!clip.animation)
                 ? layer({ x: point.x - width / 2, y: point.y - height / 2 })
                 : point,
             ),
@@ -234,7 +229,7 @@ async function resolveLayout(
   if (!size) return { bounds: null, reason: 'missing-source-geometry' };
   const region = resolveSourceWindow(size, clip.clipId, clip.sourceWindow);
   const sar = 'sar' in size ? size.sar : 1;
-  const geometry = visualGeometry(
+  const geometry = Shared.visualGeometry(
     width,
     height,
     region.width * sar,

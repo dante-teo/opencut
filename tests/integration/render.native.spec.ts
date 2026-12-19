@@ -1,12 +1,22 @@
+import { fileHash as hash, decodeFixture } from './media-comparison.js';
+import { fraction } from '../fixture-values.js';
+import {
+  countStreams,
+  h264Aac,
+  lavfi,
+  quietFfmpeg,
+  rgbPipe,
+  firstAudioInput,
+  firstVideoInput,
+  probeVideo,
+} from './media-args.js';
 import {
   addFixtureClip,
   renderFixture,
   splitFixtureClip,
 } from './render-fixture.js';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -17,14 +27,10 @@ import { requireTool, runTool } from '../../scripts/fixture-lib.js';
 const generated = fileURLToPath(
   new URL('../fixtures/generated/', import.meta.url),
 );
-const hash = async (path: string) =>
-  createHash('sha256')
-    .update(await readFile(path))
-    .digest('hex');
 const width = 160;
 const height = 90;
 const frameBytes = width * height * 3;
-const rate30 = { numerator: 30, denominator: 1 };
+const rate30 = fraction(30);
 
 function example(rate: FrameRate = rate30): Project {
   const project = createProject({
@@ -64,28 +70,12 @@ function add(
   });
 }
 function pixels(file: string, filter?: string): Buffer {
-  const result = spawnSync(
-    'ffmpeg',
-    [
-      '-v',
-      'error',
-      '-nostdin',
-      '-xerror',
-      '-i',
-      file,
-      '-an',
-      ...(filter ? ['-vf', filter] : []),
-      '-pix_fmt',
-      'rgb24',
-      '-f',
-      'rawvideo',
-      'pipe:1',
-    ],
-    { maxBuffer: 64 * 1024 * 1024, timeout: 60000 },
+  return decodeFixture(
+    file,
+    ['-an', ...(filter ? ['-vf', filter] : []), ...rgbPipe],
+    64,
+    60000,
   );
-  assert.equal(result.status, 0, result.stderr.toString());
-  assert.equal(result.stderr.length, 0);
-  return result.stdout;
 }
 function frame(buffer: Buffer, n: number): Buffer {
   return buffer.subarray(n * frameBytes, (n + 1) * frameBytes);
@@ -112,24 +102,13 @@ test('exports a 3:4 4K60 MP4 with the same audio packets as the project-size pre
   t.after(() => rm(directory, { recursive: true, force: true }));
   const name = 'input.mp4';
   runTool('ffmpeg', [
-    '-v',
-    'error',
-    '-nostdin',
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=s=192x256:r=30:d=0.2',
-    '-f',
-    'lavfi',
-    '-i',
-    'sine=frequency=440:sample_rate=48000:duration=0.2',
-    '-c:v',
-    'libx264',
-    '-c:a',
-    'aac',
+    ...quietFfmpeg,
+    ...lavfi('testsrc2=s=192x256:r=30:d=0.2'),
+    ...lavfi('sine=frequency=440:sample_rate=48000:duration=0.2'),
+    ...h264Aac,
     join(directory, name),
   ]);
-  const authored = { numerator: 60, denominator: 1 };
+  const authored = fraction(60);
   const project = createProject({
     name: '3:4 4K60',
     settings: { width: 192, height: 256, frameRate: authored },
@@ -173,13 +152,8 @@ test('exports a 3:4 4K60 MP4 with the same audio packets as the project-size pre
   );
   const audio = (file: string) =>
     runTool('ffmpeg', [
-      '-v',
-      'error',
-      '-nostdin',
-      '-i',
-      file,
-      '-map',
-      '0:a:0',
+      ...quietFfmpeg,
+      ...firstAudioInput(file),
       '-c',
       'copy',
       '-f',
@@ -213,18 +187,7 @@ test('native T10 saved timeline rendering', async (t) => {
     const output = join(directory, name);
     const report = await renderFixture(project, location, output);
     assert.deepEqual(project, snapshot);
-    const probe = JSON.parse(
-      runTool('ffprobe', [
-        '-v',
-        'error',
-        '-count_frames',
-        '-show_streams',
-        '-show_format',
-        '-of',
-        'json',
-        output,
-      ]),
-    );
+    const probe = JSON.parse(runTool('ffprobe', [...countStreams, output]));
     assert.equal(probe.streams.length, 2);
     assert.equal(probe.streams[1].codec_name, 'aac');
     const video = probe.streams[0];
@@ -295,7 +258,7 @@ test('native T10 saved timeline rendering', async (t) => {
     await t.test(
       'keeps 32 one-frame split clips equivalent to one clip at 30000/1001 without timestamp drift',
       async () => {
-        const rate = { numerator: 30000, denominator: 1001 };
+        const rate = fraction(30000, 1001);
         const whole = add(example(rate), 'whole', 'asset2', 0, 9, 41);
         const unsplit = await render(whole, 'whole.mp4');
         const split = structuredClone(whole);
@@ -317,10 +280,7 @@ test('native T10 saved timeline rendering', async (t) => {
           );
         const timestamps = JSON.parse(
           runTool('ffprobe', [
-            '-v',
-            'error',
-            '-select_streams',
-            'v:0',
+            ...probeVideo,
             '-show_frames',
             '-show_entries',
             'frame=pts',
@@ -357,21 +317,16 @@ test('native T10 saved timeline rendering', async (t) => {
       async () => {
         const delayed = join(directory, 'offset.mp4');
         runTool('ffmpeg', [
-          '-v',
-          'error',
-          '-nostdin',
+          ...quietFfmpeg,
           '-n',
-          '-i',
-          join(generated, 'video-medium.mp4'),
-          '-map',
-          '0:v:0',
+          ...firstVideoInput(join(generated, 'video-medium.mp4')),
           '-c',
           'copy',
           '-output_ts_offset',
           '5',
           delayed,
         ]);
-        const rate = { numerator: 24000, denominator: 1001 };
+        const rate = fraction(24000, 1001);
         const project = add(
           add(example(rate), 'one', 'asset0', 1, 2, 7),
           'two',

@@ -1,3 +1,4 @@
+import { stationChart } from './station-chart.ts';
 import * as console from 'node:console';
 import { readFile, writeFile } from 'node:fs/promises';
 import { URL, fileURLToPath } from 'node:url';
@@ -8,6 +9,27 @@ const source = '../../tests/fixtures/generated/reference-motion/assets/';
 const captions = JSON.parse(
   await readFile(new URL('./field-captions.json', import.meta.url), 'utf8'),
 );
+// Only generator-owned expressions are emitted as code. Caption text and
+// other data always use JSON escaping, even when they look like a binding.
+class Expression {
+  constructor(code) {
+    this.code = code;
+  }
+}
+function literal(value) {
+  if (value instanceof Expression) return value.code;
+  if (Array.isArray(value)) return '[' + value.map(literal).join(',') + ']';
+  if (!value || typeof value !== 'object') return JSON.stringify(value);
+  return (
+    '{' +
+    Object.entries(value)
+      .filter(([, item]) => item !== undefined)
+      .map(([key, item]) => JSON.stringify(key) + ':' + literal(item))
+      .join(',') +
+    '}'
+  );
+}
+
 const ink = '#eaf5f1';
 const sea = '#54e1cc';
 const midnight = '#101d2b';
@@ -45,14 +67,6 @@ const text = (id, content, x, y, size, width, height, extra = {}) => ({
 });
 const label = (id, content, x, y, extra = {}) =>
   text(id, content, x, y, 26, 1600, 38, { color: sea, ...extra });
-const path = (id, d, stroke, strokeWidth = 3, extra = {}) => ({
-  id,
-  type: 'path',
-  d,
-  stroke,
-  strokeWidth,
-  ...extra,
-});
 const group = (id, children, extra = {}) => ({
   id,
   type: 'group',
@@ -101,42 +115,48 @@ const video = (name, durationFrames, assets, tracks, extra = {}) => ({
   ...extra,
 });
 
-function timedCaption({ words, zh }, index) {
-  let english = '';
-  const highlight = words.map(([start, end, word]) => {
-    if (english) english += ' ';
-    const from = english.length;
-    english += word;
+// Keep the authored word timings in the example. Derive all the repeated
+// caption groups there so the standalone file can be edited and retimed.
+const captionCode = `
+  type Caption = { zh: string; words: [number, number, string][] };
+  const captions: Caption[] = ${JSON.stringify(captions)};
+  function timedCaption({ words, zh }: Caption, index: number): GraphicSceneNode {
+    let english = '';
+    const highlight = words.map(([start, end, word]) => {
+      if (english) english += ' ';
+      const from = english.length;
+      english += word;
+      return {
+        from,
+        to: english.length,
+        start: (start - 10) * 30,
+        end: (end - 10) * 30,
+        background: '${sea}',
+        color: '${midnight}',
+      };
+    });
+    const first = highlight[0]!.start;
+    const last = Math.min(900, highlight.at(-1)!.end + 4.8);
     return {
-      from,
-      to: english.length,
-      start: (start - 10) * 30,
-      end: (end - 10) * 30,
-      background: sea,
-      color: midnight,
+      id: 'caption-' + index,
+      type: 'group',
+      children: [
+        { id: 'english-' + index, type: 'text', content: english,
+          width: 908, height: 156, x: 86, y: 1380, size: 55,
+          color: '${ink}', font: 'reference', overflow: 'fit', minSize: 26,
+          align: 'center', lineHeight: 1.12, weight: 800, highlight,
+          effects: { shadow: { x: 0, y: 3, blur: 6, color: '#00101c' } },
+        },
+        { id: 'chinese-' + index, type: 'text', content: zh,
+          width: 908, height: 68, x: 86, y: 1547, size: 43,
+          color: '#d7eae4', font: 'reference', overflow: 'fit', minSize: 26,
+          align: 'center', weight: 500,
+        },
+      ],
+      timing: { at: first, in: first, duration: last - first },
     };
-  });
-  const first = highlight[0].start;
-  const last = Math.min(900, highlight.at(-1).end + 4.8);
-  return group(
-    'caption-' + index,
-    [
-      text('english-' + index, english, 86, 1380, 55, 908, 156, {
-        align: 'center',
-        lineHeight: 1.12,
-        weight: 800,
-        highlight,
-        effects: { shadow: { x: 0, y: 3, blur: 6, color: '#00101c' } },
-      }),
-      text('chinese-' + index, zh, 86, 1547, 43, 908, 68, {
-        color: '#d7eae4',
-        align: 'center',
-        weight: 500,
-      }),
-    ],
-    { timing: { at: first, in: first, duration: last - first } },
-  );
-}
+  }
+`;
 
 const FieldNotes = video(
   'Field Notes',
@@ -192,7 +212,7 @@ const FieldNotes = video(
           },
         },
       ),
-      ...captions.map(timedCaption),
+      new Expression('...captions.map(timedCaption)'),
       rect('progress-rail', 86, 1797, 908, 4, '#ffffff40'),
       rect('progress', 86, 1797, motion(1, 908, 0, 899, 'linear'), 4, sea),
     ]),
@@ -239,44 +259,6 @@ const FieldNotes = video(
   },
 );
 
-function device(id, title, detail, x, y, angle, accent, width) {
-  return group(
-    id,
-    [
-      rect(
-        id + '-shell',
-        0,
-        0,
-        width,
-        340,
-        grad(160, accent + '70', '#18254a', '#09152b'),
-        { radius: 28 },
-      ),
-      rect(id + '-edge', 0, 0, width, 3, accent, { radius: 3 }),
-      label(id + '-label', detail, 44, 38, {
-        color: accent,
-        width: width - 88,
-      }),
-      text(id + '-name', title, 44, 108, 83, width - 88, 108, { weight: 900 }),
-      path(
-        id + '-trace',
-        'M44 281 C138 302 156 218 245 255 S394 287 534 219',
-        accent,
-        5,
-      ),
-    ],
-    {
-      x,
-      y,
-      perspective: 950,
-      rotateY: angle,
-      rotateX: 6,
-      origin: [width / 2, 170],
-      effects: { shadow: { x: 0, y: 58, blur: 45, color: '#03061bba' } },
-    },
-  );
-}
-
 const prismDuration = 345;
 const prismNodes = [
   rect('backing', 0, 0, 1920, 1080, grad(130, '#35436d', '#1b2347', '#121128')),
@@ -298,32 +280,16 @@ const prismNodes = [
     weight: 900,
     kinetic: { unit: 'grapheme', stagger: 2, duration: 18, offsetY: 45 },
   }),
-  device('side', 'Flow', '02 / MONITOR', 990, 410, -22, '#a39ffc', 580),
-  device(
-    'lead',
-    'Prism',
-    '01 / CONTROL',
-    motion(320, 610, 0, 90, {
-      type: 'spring',
-      mass: 1,
-      stiffness: 175,
-      damping: 13,
-      duration: 3,
-    }),
-    460,
-    18,
-    '#72ffe5',
-    700,
-  ),
 ];
+const productLayers = new Expression('productLayers()');
 const Prism = video(
   'Prism',
   600,
   {
-    prismMotion: scene(90, prismNodes, {
+    prismMotion: scene(90, productLayers, {
       motionBlur: { samples: 8, shutterAngle: 180 },
     }),
-    prism: scene(prismDuration, prismNodes),
+    prism: scene(prismDuration, productLayers),
     scenery: media('water.mp4'),
     outro: scene(276, [
       rect('grade', 0, 0, 1920, 1080, '#13122c52'),
@@ -368,86 +334,10 @@ const Prism = video(
   },
 );
 
-function chart(values) {
-  const baseline = 790;
-  const stations = [
-    'North pass',
-    'Estuary',
-    'International catchment intake',
-    'South basin',
-  ];
-  const points = values.map((value, i) => [
-    362 + i * 330,
-    baseline - value * 4.8,
-  ]);
-  const line = points
-    .map(([x, y], i) => `${i ? 'L' : 'M'}${x} ${y - 28}`)
-    .join(' ');
-  return [
-    ...[0, 25, 50, 75, 100].flatMap((n) => [
-      path('grid-' + n, `M212 ${baseline - n * 4.8} H1700`, '#ffffff26', 2),
-      text('tick-' + n, String(n), 125, baseline - n * 4.8 - 17, 26, 62, 36, {
-        color: '#a2bcc8',
-        align: 'right',
-      }),
-    ]),
-    ...points.flatMap(([x, y], i) => {
-      const start = 38 + i * 21;
-      const height = motion(0, baseline - y, start, start + 122);
-      return [
-        rect(
-          'bar-' + i,
-          x - 68,
-          motion(baseline, y, start, start + 122),
-          136,
-          height,
-          i === 3 ? '#a4f0d7' : '#258f98',
-          { radius: 9 },
-        ),
-        text(
-          'counter-' + i,
-          undefined,
-          x - 80,
-          motion(735, y - 55, start, start + 122),
-          37,
-          160,
-          48,
-          {
-            counter: { value: motion(0, values[i], start, start + 122) },
-            align: 'center',
-          },
-        ),
-        text('station-' + i, stations[i], x - 145, 829, 31, 290, 91, {
-          align: 'center',
-          color: '#b7d2d7',
-          weight: 500,
-        }),
-      ];
-    }),
-    path('trend', line, '#ffc984', 7, { draw: motion(0, 1, 220, 389) }),
-    group(
-      'callout',
-      [
-        path(
-          'leader',
-          `M${points[3][0]} ${points[3][1] - 28} l85 -80 h150`,
-          '#ffcb87',
-        ),
-        text(
-          'highest',
-          'Highest intake',
-          points[3][0] + 92,
-          points[3][1] - 146,
-          24,
-          220,
-          42,
-          { color: '#ffcb87' },
-        ),
-      ],
-      { opacity: motion(0, 1, 356, 395) },
-    ),
-  ];
-}
+const chartCode = await readFile(
+  new URL('./station-chart.ts', import.meta.url),
+  'utf8',
+);
 
 const Waterline = video(
   'Waterline',
@@ -469,14 +359,14 @@ const Waterline = video(
         55,
         { color: '#97b9c2', weight: 500 },
       ),
-      group('stations', chart([24, 45, 72, 90])),
+      group('stations', new Expression('bars')),
       label('reading-source', 'SOURCE / SYNTHETIC STATION DATA', 130, 968),
     ]),
   },
   [track('graphics', [clip('readings', 'chart', 0, 600)])],
 );
 
-function signalScene(pitch) {
+function signalScene() {
   const markerTimes = [45, 135, 255].flatMap((beat) =>
     Array.from({ length: 8 }, (_, i) => ({
       numerator: beat + i,
@@ -487,7 +377,7 @@ function signalScene(pitch) {
     'Signal',
     450,
     {
-      tone: media(`signal-${pitch}.wav`, 'audio'),
+      tone: { kind: 'audio', path: new Expression('audio') },
       displays: scene(
         450,
         [
@@ -500,7 +390,7 @@ function signalScene(pitch) {
           }),
           text(
             'signal-tone',
-            `${pitch} Hz test tone · 48 kHz PCM`,
+            new Expression('description'),
             132,
             254,
             36,
@@ -660,9 +550,66 @@ async function writeDefinition(name, code) {
   await writeFile(filepath, await format(code, { ...config, filepath }));
 }
 
+await writeDefinition(
+  'field-notes',
+  `
+    import { defineVideo, type GraphicSceneNode } from '@opencut/sdk';
+    ${captionCode}
+    export default defineVideo(${literal(FieldNotes)});
+  `,
+);
+
+await writeDefinition(
+  'prism',
+  `
+    import { defineVideo, type AnimatedNumber, type GraphicSceneNode } from '@opencut/sdk';
+    function device(
+      id: string, title: string, detail: string, x: AnimatedNumber,
+      y: number, rotateY: number, accent: string, width: number,
+    ): GraphicSceneNode {
+      const font = { font: 'reference', overflow: 'fit' as const, minSize: 26 };
+      return {
+        id, type: 'group',
+        children: [
+          { id: id + '-shell', type: 'rect', x: 0, y: 0, width, height: 340,
+            fill: { angle: 160, stops: [
+              {color: accent + '70', offset: 0},
+              {color: '#18254a', offset: 0.5},
+              {color: '#09152b', offset: 1},
+            ] }, radius: 28 },
+          { id: id + '-edge', type: 'rect', x: 0, y: 0, width, height: 3, fill: accent, radius: 3 },
+          { id: id + '-label', type: 'text', content: detail, width: width-88, height: 38,
+            x: 44, y: 38, size: 26, color: accent, ...font },
+          { id: id + '-name', type: 'text', content: title, width: width-88, height: 108,
+            x: 44, y: 108, size: 83, color: '${ink}', ...font, weight: 900 },
+          { id: id + '-trace', type: 'path', d: 'M44 281 C138 302 156 218 245 255 S394 287 534 219',
+            stroke: accent, strokeWidth: 5 },
+        ],
+        x, y, perspective: 950, rotateY, rotateX: 6, origin: [width/2,170],
+        effects: { shadow: { x: 0, y: 58, blur: 45, color: '#03061bba' } },
+      };
+    }
+    function productLayers(): GraphicSceneNode[] {
+      const backdrop: GraphicSceneNode[] = ${JSON.stringify(prismNodes)};
+      return [
+        ...backdrop,
+        device('side', 'Flow', '02 / MONITOR', 990, 410, -22, '#a39ffc', 580),
+        device('lead', 'Prism', '01 / CONTROL', ${JSON.stringify(
+          motion(320, 610, 0, 90, {
+            type: 'spring',
+            mass: 1,
+            stiffness: 175,
+            damping: 13,
+            duration: 3,
+          }),
+        )}, 460, 18, '#72ffe5', 700),
+      ];
+    }
+    export default defineVideo(${literal(Prism)});
+  `,
+);
+
 for (const [name, composition] of Object.entries({
-  'field-notes': FieldNotes,
-  prism: Prism,
   relay: Relay,
   parallax: Parallax,
 }))
@@ -678,19 +625,16 @@ await writeDefinition(
   'waterline',
   `
   import { defineVideo, videoParams, type VideoDefinition } from '@opencut/sdk';
-  const composition = ${JSON.stringify(Waterline)};
+  ${chartCode.replace('export function stationChart', 'function stationChart')}
+
   export default defineVideo(
     {
       bars: videoParams
         .array(videoParams.json())
         .min(1)
-        .default(${JSON.stringify(chart([24, 45, 72, 90]))}),
+        .default(stationChart([24, 45, 72, 90])),
     },
-    ({ bars }) => {
-      const data = structuredClone(composition);
-      Object.assign(data.assets.chart.scene.children[4]!, { children: bars });
-      return data as VideoDefinition;
-    },
+    ({ bars }) => (${literal(Waterline)} as VideoDefinition),
   );
 `,
 );
@@ -701,25 +645,20 @@ await writeDefinition(
   'signal',
   `
   import { defineVideo, videoParams, type VideoDefinition } from '@opencut/sdk';
-  const composition = ${JSON.stringify(signalScene(220))};
+
   export default defineVideo(
     {
       audio: videoParams.enum(${JSON.stringify([lowTone, highTone])}).default(${JSON.stringify(lowTone)}),
       description: videoParams.string().default('220 Hz test tone · 48 kHz PCM'),
     },
-    ({ audio, description }) => {
-      const data = structuredClone(composition);
-      data.assets.tone.path = audio;
-      Object.assign(data.assets.displays.scene.children[3]!, { content: description });
-      return data as VideoDefinition;
-    },
+    ({ audio, description }) => (${literal(signalScene())} as VideoDefinition),
   );
 `,
 );
 
 await writeFile(
   new URL('waterline-alt.params.json', project),
-  JSON.stringify({ bars: chart([35, 55, 65, 80]) }, null, 2) + '\n',
+  JSON.stringify({ bars: stationChart([35, 55, 65, 80]) }, null, 2) + '\n',
 );
 await writeFile(
   new URL('signal-alt.params.json', project),

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import {
+  isSubcommand,
   parseCommandLine,
   printHelp,
   resolveCommand,
@@ -127,27 +128,13 @@ async function executeCommand(
 ) {
   const { json } = values;
   const input = [file, values] as const;
+  if (isSubcommand(command, 'audio')) {
+    const { runAudioCommand } = await import('./audio-command.js');
+    return runAudioCommand(command.slice('audio '.length), ...input);
+  }
+  if (isSubcommand(command, 'beauty'))
+    return (await import('./beauty.js')).runBeautyCommand(command, ...input);
   switch (command) {
-    case 'audio capabilities':
-    case 'audio separate':
-    case 'audio inspect':
-    case 'audio room':
-    case 'audio clipping':
-    case 'audio enhance':
-    case 'audio pitch':
-    case 'audio master':
-    case 'audio quality':
-    case 'audio compare':
-    case 'audio select':
-    case 'audio engineer':
-    case 'audio recommend':
-    case 'audio verify':
-    case 'audio analyze':
-    case 'audio render':
-    case 'audio revise': {
-      const { runAudioCommand } = await import('./audio-command.js');
-      return runAudioCommand(command.slice(6), file, values);
-    }
     case 'skills install':
     case 'skills show': {
       const { spawnSync } = await import('node:child_process');
@@ -322,14 +309,6 @@ async function executeCommand(
               ')',
       );
     }
-    case 'beauty capabilities':
-    case 'beauty preflight':
-    case 'beauty analyze':
-    case 'beauty inspect':
-    case 'beauty validate':
-    case 'beauty evaluate':
-    case 'beauty remove':
-      return (await import('./beauty.js')).runBeautyCommand(command, ...input);
     case 'system inspect': {
       const { inspectSystem, formatSystem } = await import('./system.js');
       const result = await inspectSystem();

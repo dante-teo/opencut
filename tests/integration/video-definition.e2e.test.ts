@@ -1,4 +1,6 @@
-import { cliEntry as entry } from './cli-entry.js';
+import { writeJson, writeVideo } from './write-fixture.js';
+import { fraction, testTrack } from '../fixture-values.js';
+import { cliEntry as entry, invokeCli } from './cli-entry.js';
 import { spawn, spawnSync } from 'node:child_process';
 import {
   mkdir,
@@ -26,7 +28,7 @@ import {
   watchVideo,
 } from '@opencut/sdk';
 import type { VideoDefinition } from '@opencut/sdk';
-import { fixtureDirectory } from '../fixture-paths.js';
+import { makeFixtureDirectory } from '../fixture-paths.js';
 
 let directory: string;
 
@@ -42,8 +44,7 @@ function run(...args: string[]) {
 }
 
 function runCli(...args: string[]) {
-  return spawnSync(process.execPath, [entry, ...args], {
-    encoding: 'utf8',
+  return invokeCli(args, {
     cwd: directory,
     timeout: 20_000,
     killSignal: 'SIGKILL',
@@ -57,7 +58,7 @@ const definition = () =>
     canvas: {
       width: 320,
       height: 180,
-      frameRate: { numerator: 30000, denominator: 1001 },
+      frameRate: fraction(30000, 1001),
       durationFrames: 600,
     },
     tracks: [
@@ -78,7 +79,7 @@ const definition = () =>
 
 async function writeDefinition(value: unknown, file = 'title.video.ts') {
   const path = join(directory, file);
-  await writeFile(path, `export default ${JSON.stringify(value)};\n`);
+  await writeVideo(path, value, ';\n');
   return path;
 }
 
@@ -166,13 +167,10 @@ export default ${JSON.stringify(definition())};`,
     const first = await compileVideo(path);
     const second = await compileVideo(path);
     expect(first.project).toEqual(second.project);
-    expect(first.project.clips[0]?.timelineStart).toEqual({
-      numerator: 1001,
-      denominator: 2000,
-    });
+    expect(first.project.clips[0]?.timelineStart).toEqual(fraction(1001, 2000));
     expect(evaluateTimelineFrame(first.project, 599)).toMatchObject({
       boundary: 'inside',
-      duration: { numerator: 1001, denominator: 50 },
+      duration: fraction(1001, 50),
       gap: true,
     });
     expect(evaluateTimelineFrame(first.project, 600).boundary).toBe('end');
@@ -318,7 +316,7 @@ export default ${JSON.stringify(definition())};`,
     expect(inspect.status, inspect.stderr).toBe(0);
     expect(JSON.parse(inspect.stdout)).toMatchObject({
       settings: { durationFrames: 600 },
-      duration: { numerator: 1001, denominator: 50 },
+      duration: fraction(1001, 50),
     });
     expect(await readdir(folder)).toEqual(['title.video.ts']);
   });
@@ -348,10 +346,7 @@ export default ${JSON.stringify(definition())};`,
   it('rejects wrong track fields, unknown assets, overlaps, unreadable media and unsafe paths', async () => {
     const input = definition();
     const visual = input.tracks[0]!;
-    const video = {
-      type: 'video',
-      clips: [{ asset: 'camera', at: 0, sourceOut: 30 }],
-    };
+    const video = testTrack('video', { asset: 'camera', at: 0, sourceOut: 30 });
     for (const [value, diagnostic] of [
       [{ ...input, tracks: [{ ...visual, volume: 1 }] }, /volume/],
       [{ ...input, tracks: [video] }, /named video asset/],
@@ -475,15 +470,15 @@ describe('definition validation', () => {
             cues: [
               {
                 id: 'caption',
-                start: { numerator: 1, denominator: 1 },
-                end: { numerator: 2, denominator: 1 },
+                start: fraction(1),
+                end: fraction(2),
                 text: 'one',
                 words: [
                   {
                     from: 0,
                     to: 4,
-                    start: { numerator: 0, denominator: 1 },
-                    end: { numerator: 1, denominator: 2 },
+                    start: fraction(0),
+                    end: fraction(1, 2),
                   },
                 ],
               },
@@ -496,16 +491,11 @@ describe('definition validation', () => {
         {
           ...input,
           tracks: [
-            {
-              type: 'text',
-              clips: [
-                {
-                  at: 0,
-                  duration: 1,
-                  text: { content: 'Test', font: 'missing' },
-                },
-              ],
-            },
+            testTrack('text', {
+              at: 0,
+              duration: 1,
+              text: { content: 'Test', font: 'missing' },
+            }),
           ],
         },
         /Unknown font 'missing'/,
@@ -530,41 +520,39 @@ describe('definition validation', () => {
   });
 
   it('samples off-grid titles without changing their animation clock', async () => {
-    const at = { numerator: 1, denominator: 25 };
+    const at = fraction(1, 25);
     const path = await writeDefinition(
       defineVideo({
         canvas: { width: 320, height: 180, frameRate: 24 },
         tracks: [
-          {
-            type: 'text',
-            clips: [
-              {
-                at: 0,
-                duration: { numerator: 1, denominator: 240 },
-                text: { content: 'First' },
+          testTrack(
+            'text',
+            {
+              at: 0,
+              duration: fraction(1, 240),
+              text: { content: 'First' },
+            },
+            {
+              at: fraction(1, 240),
+              duration: fraction(1, 240),
+              text: { content: 'Between ticks' },
+            },
+            {
+              at,
+              sourceIn: fraction(1, 75),
+              sourceOut: fraction(7, 75),
+              text: { content: 'Title' },
+              keyframes: {
+                x: [
+                  {
+                    time: fraction(0),
+                    value: 10,
+                    easing: 'linear',
+                  },
+                ],
               },
-              {
-                at: { numerator: 1, denominator: 240 },
-                duration: { numerator: 1, denominator: 240 },
-                text: { content: 'Between ticks' },
-              },
-              {
-                at,
-                sourceIn: { numerator: 1, denominator: 75 },
-                sourceOut: { numerator: 7, denominator: 75 },
-                text: { content: 'Title' },
-                keyframes: {
-                  x: [
-                    {
-                      time: { numerator: 0, denominator: 1 },
-                      value: 10,
-                      easing: 'linear',
-                    },
-                  ],
-                },
-              },
-            ],
-          },
+            },
+          ),
         ],
       }),
     );
@@ -655,8 +643,7 @@ describe('definition validation', () => {
   it('converts a JSON symlink beside its target and retains relative graphics', async ({
     onTestFinished,
   }) => {
-    await mkdir(fixtureDirectory, { recursive: true });
-    const targetDirectory = await mkdtemp(join(fixtureDirectory, 'convert-'));
+    const targetDirectory = await makeFixtureDirectory('convert-');
     onTestFinished(() => rm(targetDirectory, { recursive: true, force: true }));
     const target = join(targetDirectory, 'title.video.json');
     const alias = join(directory, 'linked.video.json');
@@ -664,18 +651,15 @@ describe('definition validation', () => {
       join(targetDirectory, 'badge.svg'),
       '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#336699"/></svg>',
     );
-    await writeFile(
-      target,
-      JSON.stringify({
-        ...definition(),
-        assets: {
-          badge: { kind: 'graphic', renderer: 'svg', path: 'badge.svg' },
-        },
-        tracks: [
-          { type: 'video', clips: [{ asset: 'badge', at: 0, duration: 60 }] },
-        ],
-      }),
-    );
+    await writeJson(target, {
+      ...definition(),
+      assets: {
+        badge: { kind: 'graphic', renderer: 'svg', path: 'badge.svg' },
+      },
+      tracks: [
+        { type: 'video', clips: [{ asset: 'badge', at: 0, duration: 60 }] },
+      ],
+    });
     await symlink(target, alias);
 
     const converted = run('convert', alias);
@@ -694,7 +678,7 @@ describe('definition validation', () => {
     const source = join(folder, 'opencut.bundle.video.json');
     const reserved = join(folder, 'opencut.bundle.video.ts');
     const existing = '// existing package entry\n';
-    await writeFile(source, JSON.stringify(definition()));
+    await writeJson(source, definition());
     await writeFile(reserved, existing);
 
     const converted = run('convert', source);
@@ -739,7 +723,7 @@ describe('definition validation', () => {
           },
         ],
       };
-      await writeFile(path, JSON.stringify(document));
+      await writeJson(path, document);
       const convert = run('convert', path);
       expect(convert.status, convert.stderr).toBe(0);
       const defaults = run('validate', ts);
@@ -747,10 +731,7 @@ describe('definition validation', () => {
       expect(JSON.parse(defaults.stdout)).toMatchObject({ frameCount: 300 });
 
       const params = join(directory, 'variant.params.json');
-      await writeFile(
-        params,
-        JSON.stringify({ seconds: 250, caption: 'English' }),
-      );
+      await writeJson(params, { seconds: 250, caption: 'English' });
       const variant = run('inspect', ts, '--params', params);
       expect(variant.status, variant.stderr).toBe(0);
       expect(JSON.parse(variant.stdout)).toMatchObject({
@@ -768,7 +749,7 @@ describe('definition validation', () => {
         [{ seconds: 99 }, 'params.seconds'],
         [{ caption: 'Missing' }, 'params.caption'],
       ] as const) {
-        await writeFile(params, JSON.stringify(overrides));
+        await writeJson(params, overrides);
         const result = run('validate', ts, '--params', params);
         expect(result.status).toBe(1);
         expect(result.stderr).toContain(diagnostic);
@@ -784,25 +765,22 @@ describe('definition validation', () => {
       });
       expect((await compileVideo(verified.entry)).frameCount).toBe(300);
       const legacySource = 'project/variant.video.json';
-      await writeFile(
-        join(directory, 'portable', 'opencut-package.json'),
-        JSON.stringify({
-          ...verified.manifest,
-          source: legacySource,
-          files: verified.manifest.files.map((item: { path: string }) =>
-            item.path === verified.manifest.source
-              ? { ...item, path: legacySource }
-              : item,
-          ),
-        }),
-      );
+      await writeJson(join(directory, 'portable', 'opencut-package.json'), {
+        ...verified.manifest,
+        source: legacySource,
+        files: verified.manifest.files.map((item: { path: string }) =>
+          item.path === verified.manifest.source
+            ? { ...item, path: legacySource }
+            : item,
+        ),
+      });
       await expect(
         verifyVideoPackage(join(directory, 'portable')),
       ).rejects.toThrow('Package source must be a .video.ts definition');
 
       document.bindings.push({ parameter: 'seconds', path: ['canvas'] });
       const invalid = join(directory, 'invalid.video.json');
-      await writeFile(invalid, JSON.stringify(document));
+      await writeJson(invalid, document);
       const failed = run('convert', invalid);
       expect(failed.status).toBe(1);
       expect(failed.stderr).toContain('Binding targets overlap');
@@ -813,10 +791,7 @@ describe('definition validation', () => {
   it('rejects a saved snapshot even when named like a definition', async () => {
     const compiled = await compileVideo(await writeDefinition(definition()));
     const path = join(directory, 'snapshot.video.ts');
-    await writeFile(
-      path,
-      `export default ${JSON.stringify(compiled.project)};\n`,
-    );
+    await writeVideo(path, compiled.project, ';\n');
     const result = run('validate', path);
     expect(result.status).toBe(1);
     expect(JSON.parse(result.stderr).error.code).toBe(

@@ -9,7 +9,7 @@ import { runMediaTool, withOutputScratch } from '@opencut/media';
 import { chromium, type Browser, type Page } from 'playwright-core';
 import type { CommandOptions } from './commands.js';
 import { livePreviewCommand, type LiveOptions } from './live-preview.js';
-import { UsageError } from './usage.js';
+import { failUsage } from './usage.js';
 
 const viewport = { width: 1280, height: 720 };
 const fps = 30;
@@ -175,7 +175,7 @@ async function recordBrowser(
       hold = mark?.holdSeconds;
       frame = mark?.frame;
     } catch {
-      throw new UsageError('Send one JSON capture mark per line.');
+      failUsage('Send one JSON capture mark per line.');
     }
     if (
       typeof hold !== 'number' ||
@@ -183,16 +183,12 @@ async function recordBrowser(
       hold < 0.1 ||
       hold > 30
     )
-      throw new UsageError(
-        'A capture mark needs holdSeconds between 0.1 and 30.',
-      );
+      failUsage('A capture mark needs holdSeconds between 0.1 and 30.');
     if (
       frame !== undefined &&
       (typeof frame !== 'number' || !Number.isSafeInteger(frame) || frame < 0)
     )
-      throw new UsageError(
-        'A capture mark frame must be a nonnegative integer.',
-      );
+      failUsage('A capture mark frame must be a nonnegative integer.');
     const current: Capture = { frames: [] };
     capture = current;
     const { time, generation, sourceRevision } = await captureRevision(
@@ -248,10 +244,7 @@ async function recordBrowser(
     );
   }
   signal.throwIfAborted();
-  if (!marks)
-    throw new UsageError(
-      'Send at least one capture mark before closing stdin.',
-    );
+  if (!marks) failUsage('Send at least one capture mark before closing stdin.');
   return { marks, totalFrames };
 }
 
@@ -264,11 +257,11 @@ export async function runLiveRecording(
   commandSignal: AbortSignal,
 ) {
   if (!values.output?.toLowerCase().endsWith('.mp4'))
-    throw new UsageError('Choose a new .mp4 path with --output.');
+    failUsage('Choose a new .mp4 path with --output.');
   const output = resolve(values.output);
   await lstat(output).then(
     () => {
-      throw new UsageError(`Output already exists at '${output}'.`);
+      failUsage(`Output already exists at '${output}'.`);
     },
     (error: NodeJS.ErrnoException) => {
       if (error.code !== 'ENOENT') throw error;

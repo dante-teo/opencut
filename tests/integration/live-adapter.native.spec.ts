@@ -1,10 +1,11 @@
+import { writeVideo } from './write-fixture.js';
+import { lavfi, rgbPipe, singleFrame, singleThreadH264 } from './media-args.js';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import {
   copyFile,
   link,
-  mkdir,
   readFile,
   readdir,
   rm,
@@ -18,7 +19,7 @@ import { test, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import type { Snapshot } from '../../apps/preview-web/src/protocol.js';
-import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
+import { testDirectory } from '../fixture-paths.js';
 import { command, ffmpeg } from './media-comparison.js';
 
 async function thumbnailService(
@@ -75,13 +76,9 @@ test(
   'Live Preview finds the covering thumbnail in a negative-origin VFR gap',
   { timeout: 30_000 },
   async (t) => {
-    await mkdir(fixtureDirectory, { recursive: true });
     const directory = await testDirectory(t, 'live-vfr-thumbnail-');
     ffmpeg([
-      '-f',
-      'lavfi',
-      '-i',
-      'color=red:s=128x72:r=24:d=4',
+      ...lavfi('color=red:s=128x72:r=24:d=4'),
       '-copyts',
       '-vf',
       'drawbox=color=blue:t=fill:enable=gte(t\\,2),select=not(between(n\\,8\\,45)),setpts=PTS-2/TB',
@@ -102,41 +99,27 @@ test(
       join(directory, 'input.ts'),
     ]);
     const file = join(directory, 'edit.video.ts');
-    await writeFile(
-      file,
-      'export default ' +
-        JSON.stringify({
-          canvas: { width: 128, height: 72, frameRate: 24, durationFrames: 12 },
-          assets: {
-            gap: {
-              kind: 'image',
-              path: 'input.ts',
-              freezeFrame: { numerator: 3, denominator: 2 },
-            },
-          },
-          tracks: [
-            {
-              type: 'video',
-              clips: [{ id: 'gap-hold', asset: 'gap', at: 0, duration: 12 }],
-            },
-          ],
-        }),
-    );
+    await writeVideo(file, {
+      canvas: { width: 128, height: 72, frameRate: 24, durationFrames: 12 },
+      assets: {
+        gap: {
+          kind: 'image',
+          path: 'input.ts',
+          freezeFrame: { numerator: 3, denominator: 2 },
+        },
+      },
+      tracks: [
+        {
+          type: 'video',
+          clips: [{ id: 'gap-hold', asset: 'gap', at: 0, duration: 12 }],
+        },
+      ],
+    });
     const url = await thumbnailService(t, file, 'clip:gap-hold');
     const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
     assert.equal(response.status, 200);
     const rgb = ffmpeg(
-      [
-        '-i',
-        'pipe:0',
-        '-vf',
-        'scale=1:1',
-        '-pix_fmt',
-        'rgb24',
-        '-f',
-        'rawvideo',
-        'pipe:1',
-      ],
+      ['-i', 'pipe:0', '-vf', 'scale=1:1', ...rgbPipe],
       Buffer.from(await response.arrayBuffer()),
     );
     assert.ok(
@@ -150,13 +133,9 @@ test(
   'Live Preview shares a presentation probe for nearby source thumbnails',
   { timeout: 30_000 },
   async (t) => {
-    await mkdir(fixtureDirectory, { recursive: true });
     const directory = await testDirectory(t, 'live-thumbnail-index-');
     ffmpeg([
-      '-f',
-      'lavfi',
-      '-i',
-      'color=red:s=128x72:r=24:d=2',
+      ...lavfi('color=red:s=128x72:r=24:d=2'),
       '-vf',
       "drawbox=c=lime:t=fill:enable='between(n,8,17)',drawbox=c=blue:t=fill:enable='gte(n,18)'",
       '-g',
@@ -206,17 +185,7 @@ exec "$OPENCUT_TEST_FFPROBE" "$@"
         });
         assert.equal(response.status, 200);
         const rgb = ffmpeg(
-          [
-            '-i',
-            'pipe:0',
-            '-vf',
-            'scale=1:1',
-            '-pix_fmt',
-            'rgb24',
-            '-f',
-            'rawvideo',
-            'pipe:1',
-          ],
+          ['-i', 'pipe:0', '-vf', 'scale=1:1', ...rgbPipe],
           Buffer.from(await response.arrayBuffer()),
         );
         for (const [channel, value] of rgb.entries())
@@ -243,17 +212,7 @@ exec "$OPENCUT_TEST_FFPROBE" "$@"
       const response = await fetch(base + 'media/' + full.resource, { signal });
       assert.equal(response.status, 200);
       const rgb = ffmpeg(
-        [
-          '-i',
-          'pipe:0',
-          '-vf',
-          'scale=1:1',
-          '-pix_fmt',
-          'rgb24',
-          '-f',
-          'rawvideo',
-          'pipe:1',
-        ],
+        ['-i', 'pipe:0', '-vf', 'scale=1:1', ...rgbPipe],
         Buffer.from(await response.arrayBuffer()),
       );
       assert.equal(rgb.length, 24 * 3);
@@ -269,18 +228,11 @@ test(
     timeout: 30_000,
   },
   async (t) => {
-    await mkdir(fixtureDirectory, { recursive: true });
     const directory = await testDirectory(t, 'live-source-alias-');
     const path = (name: string) => join(directory, name);
     ffmpeg([
-      '-f',
-      'lavfi',
-      '-i',
-      'testsrc2=s=128x72:r=24:d=1',
-      '-c:v',
-      'libx264',
-      '-threads',
-      '1',
+      ...lavfi('testsrc2=s=128x72:r=24:d=1'),
+      ...singleThreadH264,
       path('plate.mp4'),
     ]);
     await link(path('plate.mp4'), path('alias.mp4'));
@@ -328,17 +280,10 @@ test(
     timeout: 30_000,
   },
   async (t) => {
-    await mkdir(fixtureDirectory, { recursive: true });
     const directory = await testDirectory(t, 'live-codec-owner-');
     ffmpeg([
-      '-f',
-      'lavfi',
-      '-i',
-      'color=red:s=96x64',
-      '-frames:v',
-      '1',
-      '-threads',
-      '1',
+      ...lavfi('color=red:s=96x64'),
+      ...singleFrame,
       join(directory, 'input.png'),
     ]);
     const file = join(directory, 'edit.video.ts');
@@ -478,14 +423,10 @@ test(
   'Live Preview renders stills, windows, and full playback from the same budgeted source snapshot',
   { timeout: 30_000 },
   async (t) => {
-    await mkdir(fixtureDirectory, { recursive: true });
     const directory = await testDirectory(t, 'live-pinned-');
     const source = join(directory, 'source.mp4');
     ffmpeg([
-      '-f',
-      'lavfi',
-      '-i',
-      'color=red:size=96x64:rate=12:d=2',
+      ...lavfi('color=red:size=96x64:rate=12:d=2'),
       '-c:v',
       'libx264',
       '-pix_fmt',
@@ -503,7 +444,7 @@ test(
         { type: 'video', clips: [{ asset: 'input', at: 0, sourceOut: 24 }] },
       ],
     };
-    await writeFile(file, 'export default ' + JSON.stringify(definition));
+    await writeVideo(file, definition);
     const { replyTo } = liveAdapter(
       t,
       directory,
@@ -548,13 +489,9 @@ test(
       );
       return;
     }
-    await mkdir(fixtureDirectory, { recursive: true });
     const directory = await testDirectory(t, 'live-recipe-budget-');
     ffmpeg([
-      '-f',
-      'lavfi',
-      '-i',
-      'testsrc2=s=128x96:r=12:d=2',
+      ...lavfi('testsrc2=s=128x96:r=12:d=2'),
       '-c:v',
       'libx264',
       join(directory, 'source.mp4'),

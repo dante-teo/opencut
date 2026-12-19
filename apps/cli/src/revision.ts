@@ -3,37 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import {
-  readRevisionSnapshot,
-  compareSemanticRevisions,
-  restoreRevision,
-  semanticReviewMarks,
-  compileCachedVideo,
-  deliveryReportPath,
-  DeliveryPublicationError,
-  fileFingerprintSchema,
-  findPictureTrimError,
-  fingerprintFile,
-  inspectVideoRevision,
-  isVideoDefinitionPath,
-  matchesFingerprint,
-  preflightPictureReuse,
-  planPictureRevision,
-  PictureRevisionTimingError,
-  renderPictureRevision,
-  renderCompiledVideo,
-  revisionEvidenceSchema,
-  revisionRenderSettings,
-  reviewMarksSchema,
-  reviewNotesSchema,
-  reviewVideoRevisions,
-  reviewSourcePicture,
-  withVideoDeliveryReport,
-  parseSubtitleTime,
-  previewVideo,
-  type ReviewVersion,
-  type RevisionRenderSettings,
-} from '@opencut/core/video';
+import * as Video from '@opencut/core/video';
 import { findRenderDiskBudgetError, findSourceChange } from '@opencut/media';
 import { nativeKernels } from '@opencut/media/native-kernels';
 import type { RenderProgress } from '@opencut/media';
@@ -51,7 +21,12 @@ import {
   parseRenderQuality,
   renderOptionTypes,
 } from './render-options.js';
-import { parseFrameIndex, positiveIntegerOption, UsageError } from './usage.js';
+import {
+  parseFrameIndex,
+  positiveIntegerOption,
+  UsageError,
+  failUsage,
+} from './usage.js';
 import { loadVideo, withDefinitionConsole } from './video.js';
 
 function parseRevisionReport(report: unknown) {
@@ -60,15 +35,17 @@ function parseRevisionReport(report: unknown) {
       ? (report as Record<string, unknown>)
       : {};
   return {
-    evidence: revisionEvidenceSchema.safeParse(fields.revisionEvidence).data,
-    fingerprint: fileFingerprintSchema.safeParse(fields.outputFingerprint).data,
+    evidence: Video.revisionEvidenceSchema.safeParse(fields.revisionEvidence)
+      .data,
+    fingerprint: Video.fileFingerprintSchema.safeParse(fields.outputFingerprint)
+      .data,
   };
 }
 
 function reviewSize(values: CommandOptions, maximum = 1920) {
   const maxDimension = positiveIntegerOption(values, 'size') ?? 640;
   if (maxDimension < 64 || maxDimension > maximum)
-    throw new UsageError(`--size must be 64–${maximum}.`);
+    failUsage(`--size must be 64–${maximum}.`);
   return maxDimension;
 }
 
@@ -82,8 +59,8 @@ export async function runReview(file: string, values: CommandOptions) {
     if (
       !values.semantic ||
       !against ||
-      !isVideoDefinitionPath(file) ||
-      !isVideoDefinitionPath(against) ||
+      !Video.isVideoDefinitionPath(file) ||
+      !Video.isVideoDefinitionPath(against) ||
       !!restore !== !!output ||
       Object.keys(values).some(
         (key) =>
@@ -98,18 +75,18 @@ export async function runReview(file: string, values: CommandOptions) {
           ].includes(key),
       )
     )
-      throw new UsageError(commandUsage('review'));
+      failUsage(commandUsage('review'));
     return withCommandCancellation(async (signal) => {
-      const before = await readRevisionSnapshot(against, {
+      const before = await Video.readRevisionSnapshot(against, {
         signal,
         params: await readParams(values['against-params'], signal),
       });
-      const after = await readRevisionSnapshot(file, {
+      const after = await Video.readRevisionSnapshot(file, {
         signal,
         params: await readParams(values.params, signal),
       });
       if (restore && output) {
-        const path = await restoreRevision(
+        const path = await Video.restoreRevision(
           before,
           after,
           await readJsonArgument('restore', restore, signal),
@@ -119,9 +96,9 @@ export async function runReview(file: string, values: CommandOptions) {
         console.log(formatJson({ path }));
         return;
       }
-      const report = compareSemanticRevisions(before, after);
+      const report = Video.compareSemanticRevisions(before, after);
       console.log(
-        formatJson({ ...report, marks: semanticReviewMarks(report) }),
+        formatJson({ ...report, marks: Video.semanticReviewMarks(report) }),
       );
     });
   }
@@ -136,13 +113,11 @@ export async function runReview(file: string, values: CommandOptions) {
       values['source-mapping'],
     ].some((value) => value !== undefined)
   )
-    throw new UsageError(
-      'Source comparison options require --source-comparison.',
-    );
+    failUsage('Source comparison options require --source-comparison.');
   const { against, output } = values;
-  const candidateIsDefinition = isVideoDefinitionPath(file);
+  const candidateIsDefinition = Video.isVideoDefinitionPath(file);
   if (!against || !output || !(candidateIsDefinition || /\.mp4$/i.test(file)))
-    throw new UsageError(commandUsage('review'));
+    failUsage(commandUsage('review'));
   const maxDimension = reviewSize(values);
   await withCommandCancellation(async (signal) => {
     const params = await readParams(values.params, signal);
@@ -158,27 +133,27 @@ export async function runReview(file: string, values: CommandOptions) {
       : 'authored';
     const marks =
       values.marks &&
-      reviewMarksSchema.parse(
+      Video.reviewMarksSchema.parse(
         await readJsonArgument('marks', values.marks, signal),
       );
     const notes =
       values.notes &&
-      reviewNotesSchema.parse(
+      Video.reviewNotesSchema.parse(
         await readJsonArgument('notes', values.notes, signal),
       );
     const processing = parseProcessingControls(values);
-    const baselineIsDefinition = isVideoDefinitionPath(against);
+    const baselineIsDefinition = Video.isVideoDefinitionPath(against);
     if (!baselineIsDefinition && !/\.mp4$/i.test(against))
-      throw new UsageError(
+      failUsage(
         '--against requires a .video.ts definition or a constant-frame-rate MP4.',
       );
     if (!baselineIsDefinition && values['against-params'])
-      throw new UsageError('--against-params requires a TypeScript baseline.');
+      failUsage('--against-params requires a TypeScript baseline.');
     if (baselineIsDefinition && values['render-report'])
-      throw new UsageError('--render-report requires an MP4 baseline.');
+      failUsage('--render-report requires an MP4 baseline.');
     if (!baselineIsDefinition && values['against-music'])
-      throw new UsageError('--against-music requires a TypeScript baseline.');
-    let baseline: ReviewVersion = {
+      failUsage('--against-music requires a TypeScript baseline.');
+    let baseline: Video.ReviewVersion = {
       id: 'before',
       path: resolve(against),
       label: values['against-music'] ?? basename(against),
@@ -191,9 +166,14 @@ export async function runReview(file: string, values: CommandOptions) {
       const report = await readJsonArgument(flag, reportPath, signal);
       const { evidence, fingerprint: expected } = parseRevisionReport(report);
       if (!evidence) return;
-      const actual = await fingerprintFile(path, signal, 'review export', true);
-      if (!expected || !matchesFingerprint(actual, expected))
-        throw new UsageError(`MP4 '${path}' does not match its render report.`);
+      const actual = await Video.fingerprintFile(
+        path,
+        signal,
+        'review export',
+        true,
+      );
+      if (!expected || !Video.matchesFingerprint(actual, expected))
+        failUsage(`MP4 '${path}' does not match its render report.`);
       return { evidence, identity: actual.identity };
     }
     const baselineReport = values['render-report']
@@ -211,7 +191,7 @@ export async function runReview(file: string, values: CommandOptions) {
         exportIdentity: baselineReport.identity,
       };
     if (values['candidate-report'] && candidateIsDefinition)
-      throw new UsageError('--candidate-report requires an MP4 candidate.');
+      failUsage('--candidate-report requires an MP4 candidate.');
     const candidateReport = values['candidate-report']
       ? await verifiedEvidence(
           resolve(file),
@@ -225,7 +205,7 @@ export async function runReview(file: string, values: CommandOptions) {
         values['music-option']?.length ||
         audioMixEdit)
     )
-      throw new UsageError(
+      failUsage(
         'Changing music or mix settings requires a TypeScript candidate.',
       );
     if (
@@ -234,7 +214,7 @@ export async function runReview(file: string, values: CommandOptions) {
       (!evidence ||
         evidence.timeline.audio.some(({ kind }) => kind === 'music'))
     )
-      throw new UsageError(
+      failUsage(
         'Matched music review needs a TypeScript baseline or verified evidence that the MP4 has no music.',
       );
     const reportSettings = (evidence ?? candidateReport?.evidence)?.settings;
@@ -243,7 +223,7 @@ export async function runReview(file: string, values: CommandOptions) {
       reportSettings?.quality ?? 'quality',
     );
     const settings = {
-      ...(reportSettings ?? revisionRenderSettings({ quality })),
+      ...(reportSettings ?? Video.revisionRenderSettings({ quality })),
       quality,
       ...(audioComparison && { audioComparison }),
     };
@@ -252,7 +232,7 @@ export async function runReview(file: string, values: CommandOptions) {
       '.review-' + randomUUID() + '.mp4',
     );
     async function openVersion(
-      version: ReviewVersion,
+      version: Video.ReviewVersion,
       selection: string | undefined,
       before = false,
     ) {
@@ -285,10 +265,10 @@ export async function runReview(file: string, values: CommandOptions) {
         !video.project.musicComparison &&
         video.project.tracks.some(({ audioRole }) => audioRole === 'music')
       )
-        throw new UsageError(
+        failUsage(
           'Matched music review requires a musicComparison group in each definition with music.',
         );
-      const { timeline } = await inspectVideoRevision(
+      const { timeline } = await Video.inspectVideoRevision(
         video,
         inspectionOutput,
         settings,
@@ -316,17 +296,13 @@ export async function runReview(file: string, values: CommandOptions) {
         path,
         label: selection ?? basename(path),
       };
-      if (isVideoDefinitionPath(path))
+      if (Video.isVideoDefinitionPath(path))
         candidates.push(await openVersion(version, selection));
       else {
         if (!/\.mp4$/i.test(path))
-          throw new UsageError(
-            '--candidate requires a .video.ts definition or MP4.',
-          );
+          failUsage('--candidate requires a .video.ts definition or MP4.');
         if (musicLoudness === 'matched')
-          throw new UsageError(
-            'Matched music review requires TypeScript candidates.',
-          );
+          failUsage('Matched music review requires TypeScript candidates.');
         const report = index === 0 ? candidateReport : undefined;
         candidates.push({
           ...version,
@@ -344,11 +320,11 @@ export async function runReview(file: string, values: CommandOptions) {
           .filter(Boolean),
       );
       if (groups.size > 1)
-        throw new UsageError(
+        failUsage(
           'Matched music review requires identical musicComparison candidate tracks and source settings.',
         );
     }
-    const result = await reviewVideoRevisions(baseline, candidates, {
+    const result = await Video.reviewVideoRevisions(baseline, candidates, {
       output,
       marks: marks || undefined,
       notes: notes || undefined,
@@ -377,7 +353,7 @@ async function runSourceComparison(file: string, values: CommandOptions) {
   if (
     !/\.mp4$/i.test(file) ||
     !definition ||
-    !isVideoDefinitionPath(definition) ||
+    !Video.isVideoDefinitionPath(definition) ||
     !output ||
     values.against ||
     values.marks ||
@@ -391,7 +367,7 @@ async function runSourceComparison(file: string, values: CommandOptions) {
       ? from === undefined || to === undefined
       : from !== undefined || to !== undefined)
   )
-    throw new UsageError(commandUsage('review'));
+    failUsage(commandUsage('review'));
   const maxDimension = reviewSize(values, 3840);
   await withCommandCancellation(async (signal) => {
     const reportPath = values['render-report'];
@@ -400,7 +376,7 @@ async function runSourceComparison(file: string, values: CommandOptions) {
       (await readJsonArgument('render-report', reportPath, signal));
     const { evidence: revision, fingerprint } = parseRevisionReport(report);
     if (reportPath && (!revision || !fingerprint) && !values['source-mapping'])
-      throw new UsageError(
+      failUsage(
         'Supply compatible render JSON from render --revision-evidence --json, or provide --source-mapping.',
       );
     const { audioMixEdit, musicSelection } = await readMixControls(
@@ -420,7 +396,9 @@ async function runSourceComparison(file: string, values: CommandOptions) {
     });
     const startFrame =
       timestamp !== undefined
-        ? previewVideo(video).inspectFrame(parseSubtitleTime(timestamp)).frame
+        ? Video.previewVideo(video).inspectFrame(
+            Video.parseSubtitleTime(timestamp),
+          ).frame
         : parseFrameIndex('from', from!);
     const endFrame =
       to === undefined
@@ -457,7 +435,7 @@ async function runSourceComparison(file: string, values: CommandOptions) {
         !('projectStartFrame' in input) ||
         !('deliveryStartFrame' in input)
       )
-        throw new UsageError(
+        failUsage(
           '--source-mapping needs clipId, projectStartFrame, and deliveryStartFrame.',
         );
       mapping = {
@@ -472,7 +450,7 @@ async function runSourceComparison(file: string, values: CommandOptions) {
         ),
       };
     }
-    const result = await reviewSourcePicture(video, file, {
+    const result = await Video.reviewSourcePicture(video, file, {
       output,
       startFrame,
       endFrame,
@@ -497,12 +475,13 @@ export async function runRemix(file: string, values: CommandOptions) {
   if (
     !source?.toLowerCase().endsWith('.mp4') ||
     !output?.toLowerCase().endsWith('.mp4') ||
-    !isVideoDefinitionPath(file)
+    !Video.isVideoDefinitionPath(file)
   )
-    throw new UsageError(commandUsage('remix'));
+    failUsage(commandUsage('remix'));
   await withCommandCancellation(async (signal) => {
     const baseline = resolve(source);
-    const reportPath = values['render-report'] ?? deliveryReportPath(baseline);
+    const reportPath =
+      values['render-report'] ?? Video.deliveryReportPath(baseline);
     function blocked(reason: string) {
       console.log(
         formatJson({
@@ -555,13 +534,13 @@ export async function runRemix(file: string, values: CommandOptions) {
       quality: settings.quality,
       preview: !settings.burnSubtitles,
     });
-    const candidate = await inspectVideoRevision(
+    const candidate = await Video.inspectVideoRevision(
       video,
       output,
       settings,
       signal,
     );
-    const { pictureFrom, ...decision } = await preflightPictureReuse(
+    const { pictureFrom, ...decision } = await Video.preflightPictureReuse(
       baseline,
       evidence,
       candidate,
@@ -575,12 +554,12 @@ export async function runRemix(file: string, values: CommandOptions) {
     }
     process.stderr.write(JSON.stringify(preflight) + '\n');
     candidate.checkInputs();
-    const result = await withVideoDeliveryReport(
+    const result = await Video.withVideoDeliveryReport(
       video,
       output,
       { signal },
       async (publish) => ({
-        ...(await renderCompiledVideo(video, output, {
+        ...(await Video.renderCompiledVideo(video, output, {
           ...settings,
           signal,
           pictureFrom,
@@ -634,7 +613,7 @@ async function findBaselineReport(
       ...directories.map((path) => resolve(path)),
     ]),
   ];
-  const observed = await fingerprintFile(
+  const observed = await Video.fingerprintFile(
     baseline,
     signal,
     'checking picture revision baseline',
@@ -658,7 +637,11 @@ async function findBaselineReport(
     );
     signal.throwIfAborted();
     const { evidence, fingerprint } = parseRevisionReport(report);
-    if (evidence && fingerprint && matchesFingerprint(observed, fingerprint))
+    if (
+      evidence &&
+      fingerprint &&
+      Video.matchesFingerprint(observed, fingerprint)
+    )
       valid.push({ path, report, evidence });
   }
   const first = valid[0];
@@ -699,20 +682,20 @@ function recordedReportPath(report: unknown, path: string) {
     'path' in report &&
     typeof report.path === 'string'
   )
-    return deliveryReportPath(resolve(dirname(path), report.path));
+    return Video.deliveryReportPath(resolve(dirname(path), report.path));
 }
 
 function fullRenderFallback(
   file: string,
   output: string,
   values: CommandOptions,
-  settings?: RevisionRenderSettings,
+  settings?: Video.RevisionRenderSettings,
 ) {
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
   let destination = resolve(output);
   if (
     hasOutputEntry(destination) ||
-    hasOutputEntry(deliveryReportPath(destination))
+    hasOutputEntry(Video.deliveryReportPath(destination))
   ) {
     const ext = extname(destination);
     destination =
@@ -765,15 +748,15 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
   if (
     !baseline?.toLowerCase().endsWith('.mp4') ||
     !output?.toLowerCase().endsWith('.mp4') ||
-    !isVideoDefinitionPath(file)
+    !Video.isVideoDefinitionPath(file)
   )
-    throw new UsageError(commandUsage('render'));
+    failUsage(commandUsage('render'));
   if (values.preflight && values.fallback)
-    throw new UsageError('Choose --preflight or --fallback.');
+    failUsage('Choose --preflight or --fallback.');
   const explicit = values['render-report'];
   if (explicit && values['render-report-dir'])
-    throw new UsageError('Choose --render-report or --render-report-dir.');
-  const adjacent = deliveryReportPath(baseline);
+    failUsage('Choose --render-report or --render-report-dir.');
+  const adjacent = Video.deliveryReportPath(baseline);
   const incompatibleOptions = [
     ...(Object.keys(renderOptionTypes) as (keyof typeof renderOptionTypes)[]),
     'picture-cache',
@@ -781,13 +764,13 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
     'picture-version',
   ] as const;
   if (incompatibleOptions.some((key) => values[key] !== undefined))
-    throw new UsageError(
+    failUsage(
       'Picture revisions use the baseline report’s export settings and a new output path. Use a full render to change encoding settings.',
     );
   await withCommandCancellation(async (signal) => {
-    let settings: RevisionRenderSettings | undefined;
+    let settings: Video.RevisionRenderSettings | undefined;
     let plan:
-      | (Awaited<ReturnType<typeof planPictureRevision>>['report'] & {
+      | (Awaited<ReturnType<typeof Video.planPictureRevision>>['report'] & {
           baselineReport: object;
         })
       | undefined;
@@ -797,7 +780,7 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
     };
     let discoveryReason: string | undefined;
     let reportPath = explicit ?? adjacent;
-    let observed: Awaited<ReturnType<typeof fingerprintFile>> | undefined;
+    let observed: Awaited<ReturnType<typeof Video.fingerprintFile>> | undefined;
     const fallback = () => fullRenderFallback(file, output, values, settings);
     try {
       const report = await readJsonArgument(
@@ -815,7 +798,7 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
         baselineReport = found.lookup;
         if (!found.observed) {
           discoveryReason = found.reason;
-          if (!values.fallback) throw new UsageError(found.reason);
+          if (!values.fallback) failUsage(found.reason);
           return;
         }
         observed = found.observed;
@@ -825,7 +808,7 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
       const { evidence, fingerprint } = parseRevisionReport(report);
       settings = evidence?.settings;
       if (report !== undefined && (!evidence || !fingerprint))
-        throw new UsageError(
+        failUsage(
           `Render report '${reportPath}' has no compatible revision evidence. Supply a matching report or render a new baseline.`,
         );
       if (
@@ -846,9 +829,7 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
         audioComparison !== undefined &&
         audioComparison !== (evidence.settings.audioComparison ?? 'after')
       )
-        throw new UsageError(
-          'Use a full render to switch the mix comparison setting.',
-        );
+        failUsage('Use a full render to switch the mix comparison setting.');
 
       const options = {
         params: await readParams(values.params, signal),
@@ -863,12 +844,14 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
         preview: evidence?.settings.burnSubtitles === false,
       };
       const video = values.preflight
-        ? await withDefinitionConsole(() => compileCachedVideo(file, options))
+        ? await withDefinitionConsole(() =>
+            Video.compileCachedVideo(file, options),
+          )
         : await loadVideo(file, options);
       const revision = evidence &&
         fingerprint && {
           evidence,
-          preflight: await planPictureRevision(
+          preflight: await Video.planPictureRevision(
             video,
             baseline,
             output,
@@ -898,7 +881,7 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
         onProgress: progress(values),
         audioMixCacheDirectory,
       };
-      const result = await withVideoDeliveryReport(
+      const result = await Video.withVideoDeliveryReport(
         video,
         output,
         { signal },
@@ -910,7 +893,7 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
           ];
           if (revision?.preflight.report.status === 'eligible') {
             try {
-              return await renderPictureRevision(
+              return await Video.renderPictureRevision(
                 video,
                 output,
                 revision.evidence,
@@ -921,7 +904,7 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
               signal.throwIfAborted();
               if (
                 !values.fallback ||
-                error instanceof DeliveryPublicationError ||
+                error instanceof Video.DeliveryPublicationError ||
                 findRenderDiskBudgetError(error) ||
                 findSourceChange(error)
               )
@@ -951,7 +934,7 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
               audio: audioFrom ? ('reused' as const) : ('rendered' as const),
             },
           };
-          const rendered = await renderCompiledVideo(video, output, {
+          const rendered = await Video.renderCompiledVideo(video, output, {
             ...settings,
             ...renderOptions,
             ...(revision ? {} : { audioComparison }),
@@ -986,7 +969,7 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
       if (
         findSourceChange(error) ||
         findRenderDiskBudgetError(error) ||
-        findPictureTrimError(error)
+        Video.findPictureTrimError(error)
       )
         throw error;
       const failedDuringRender = plan?.status === 'eligible';
@@ -1011,7 +994,7 @@ export async function runPictureRevision(file: string, values: CommandOptions) {
                 status: 'failed',
                 fullRenderRequired: true,
                 preflight: plan,
-                ...(error instanceof PictureRevisionTimingError && {
+                ...(error instanceof Video.PictureRevisionTimingError && {
                   timing: error.details,
                 }),
               }

@@ -24,10 +24,7 @@ import type { Project } from './project.js';
 import { resolveTransition } from './transitions.js';
 import { compareValidatedTimes, frameTime, subtractTimes } from './time.js';
 import type { RationalTime } from './time.js';
-import {
-  parseVideoDefinition,
-  VideoDefinitionError,
-} from './video-definition.js';
+import { parseVideoDefinition, failDefinition } from './video-definition.js';
 import {
   compileRevisionDefinition,
   prepareRevisionOutput,
@@ -113,9 +110,7 @@ export function validateMotionSplit(
 ) {
   const limit = transitionSplitLimits(video.project).get(clip);
   if (at < (limit?.earliest ?? 0) || at > (limit?.latest ?? Infinity))
-    throw new VideoDefinitionError(
-      'Split at or outside the edge of the clip’s transition.',
-    );
+    failDefinition('Split at or outside the edge of the clip’s transition.');
 }
 
 export function describeMotionGraphics({ definition, project }: CompiledVideo) {
@@ -421,7 +416,7 @@ export async function saveMotionDefinition(
       file.startsWith('..' + sep) ||
       isAbsolute(file)
     )
-      throw new VideoDefinitionError(
+      failDefinition(
         'Choose a TSX or JSX component inside the definition directory.',
       );
     source = {
@@ -438,7 +433,7 @@ export async function saveMotionDefinition(
       source,
     );
   } catch (cause) {
-    throw new VideoDefinitionError(errorMessage(cause), { cause });
+    failDefinition(errorMessage(cause), { cause });
   }
   await compileRevisionDefinition(video.path, revision, {
     preview: true,

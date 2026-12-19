@@ -1,3 +1,4 @@
+import { fraction } from '../../../tests/fixture-values.js';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
@@ -109,14 +110,8 @@ describe('subtitle sidecars', () => {
   it('preserves exact editor input and rounds sidecars to milliseconds without collapsing a cue', () => {
     const start = parseSubtitleTime('1/30000');
     const end = parseSubtitleTime('0.0004');
-    expect(parseSubtitleTime('00:00:00,105')).toEqual({
-      numerator: 21,
-      denominator: 200,
-    });
-    expect(parseSubtitleTime('00:00.1')).toEqual({
-      numerator: 1,
-      denominator: 10,
-    });
+    expect(parseSubtitleTime('00:00:00,105')).toEqual(fraction(21, 200));
+    expect(parseSubtitleTime('00:00.1')).toEqual(fraction(1, 10));
     expect(serializeSubtitles([{ start, end, text: 'A' }], 'srt')).toBe(
       '1\n00:00:00,000 --> 00:00:00,001\nA\n',
     );
@@ -146,7 +141,7 @@ describe('subtitle sidecars', () => {
     expect(
       parseSubtitles(encoded, 'vtt').map((cue) => [cue.start, cue.text]),
     ).toEqual([
-      [{ numerator: 0, denominator: 1 }, 'short'],
+      [fraction(0), 'short'],
       [ms(1), 'long'],
     ]);
   });
@@ -174,7 +169,7 @@ describe('subtitle evaluation', () => {
       settings: {
         width: 640,
         height: 360,
-        frameRate: { numerator: 30, denominator: 1 },
+        frameRate: fraction(30),
       },
     });
     const base = {
@@ -210,7 +205,7 @@ describe('subtitle evaluation', () => {
 
   it('evaluates an exact subtitle interval whose elapsed offset would overflow', () => {
     const start = { numerator: 1, denominator: Number.MAX_SAFE_INTEGER };
-    const end = { numerator: 1, denominator: 1 };
+    const end = fraction(1);
     const project = createProject({ name: 'Precise subtitle' });
     project.subtitles = {
       style: {},
@@ -225,7 +220,7 @@ describe('subtitle evaluation', () => {
         id: 'cue',
         timelineStart: start,
         timelineEnd: end,
-        sourceTime: { numerator: 0, denominator: 1 },
+        sourceTime: fraction(0),
       },
     ]);
     const preview = createTimelineEvaluator(project, true);
@@ -272,7 +267,7 @@ describe('subtitle evaluation', () => {
   });
 
   it('projects Live Preview subtitle lanes onto rational half-open frame boundaries', () => {
-    const frameRate = { numerator: 30_000, denominator: 1001 };
+    const frameRate = fraction(30_000, 1001);
     const canvas = { width: 1080, height: 1920, frameRate };
     const project = createProject({ name: 'Live captions', settings: canvas });
     const cues = [

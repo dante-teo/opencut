@@ -1,3 +1,4 @@
+import { lavfi, rgbPipe, quietInput } from './media-args.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -16,10 +17,7 @@ test(
     execFileSync('ffmpeg', [
       '-v',
       'error',
-      '-f',
-      'lavfi',
-      '-i',
-      'color=red:s=96x64:r=24:d=1',
+      ...lavfi('color=red:s=96x64:r=24:d=1'),
       '-c:v',
       'libx264',
       source,
@@ -65,17 +63,10 @@ test(
     );
     const rgb = (path: string) =>
       execFileSync('ffmpeg', [
-        '-v',
-        'error',
-        '-i',
-        path,
+        ...quietInput(path),
         '-frames:v',
         '1',
-        '-pix_fmt',
-        'rgb24',
-        '-f',
-        'rawvideo',
-        'pipe:1',
+        ...rgbPipe,
       ]).subarray(0, 3);
     const frames = [];
     for (const [i, n] of [0, 6, 0].entries()) {

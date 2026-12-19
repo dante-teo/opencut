@@ -4,7 +4,7 @@ import type {
   GraphicTemplate,
   ReactGraphicBundle,
 } from '@opencut/graphics/renderer';
-import { MediaError } from './process.js';
+import { failMedia } from './process.js';
 import type { StaticSvgBundle } from './static-svg.js';
 import { LRUCache } from 'lru-cache';
 import { trackRenderProcess } from './render-budget.js';
@@ -19,10 +19,9 @@ async function graphicsAdapter() {
   try {
     return await import('@opencut/graphics/renderer');
   } catch (cause) {
-    throw new MediaError(
-      'React graphics require the optional OpenCut graphics runtime.',
-      { cause },
-    );
+    failMedia('React graphics require the optional OpenCut graphics runtime.', {
+      cause,
+    });
   }
 }
 
@@ -132,7 +131,7 @@ export function openGraphicsRenderer() {
         ).rasterizeStaticSvg(bundle, signal);
       } else {
         if (durationFrames === undefined)
-          throw new MediaError('Missing React graphics duration.');
+          failMedia('Missing React graphics duration.');
         const worker = await (react ??= graphicsAdapter().then((adapter) =>
           adapter.openReactGraphics(
             () =>
@@ -172,9 +171,7 @@ export function openGraphicsRenderer() {
         png.readUInt32BE(16) !== raster.width ||
         png.readUInt32BE(20) !== raster.height
       )
-        throw new MediaError(
-          'Graphics renderer returned unexpected frame dimensions.',
-        );
+        failMedia('Graphics renderer returned unexpected frame dimensions.');
       signal?.throwIfAborted();
       frames.set(cacheKey, png);
       return png;

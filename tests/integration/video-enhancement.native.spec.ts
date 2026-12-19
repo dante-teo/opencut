@@ -1,3 +1,9 @@
+import {
+  lavfi,
+  firstAudioInput,
+  losslessEncoder,
+  probeVideo,
+} from './media-args.js';
 import { cliEntry as cli } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -21,7 +27,7 @@ import {
   type VideoWatchStatus,
 } from '@opencut/sdk';
 import { auditSuperResolution } from '../../packages/media/src/media-engine.js';
-import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
+import { testDirectory } from '../fixture-paths.js';
 
 const exec = promisify(execFile);
 const hasWorker =
@@ -83,11 +89,7 @@ const preset = {
   height: 540,
 } as const;
 
-async function scratch(t: TestContext) {
-  await mkdir(fixtureDirectory, { recursive: true });
-  const dir = await testDirectory(t, 't50-');
-  return dir;
-}
+const scratch = (t: TestContext) => testDirectory(t, 't50-');
 
 function ffmpeg(...args: string[]) {
   return exec('ffmpeg', ['-hide_banner', '-v', 'error', ...args], {
@@ -104,28 +106,15 @@ async function makeSource(
 ) {
   const output = join(directory, 'source.mov');
   await ffmpeg(
-    '-f',
-    'lavfi',
-    '-i',
-    `testsrc2=s=${width}x${height}:r=24:d=${frames / 24}`,
+    ...lavfi(`testsrc2=s=${width}x${height}:r=24:d=${frames / 24}`),
     '-itsoffset',
     '0.125',
-    '-f',
-    'lavfi',
-    '-i',
-    'sine=sample_rate=48000:duration=0.125',
+    ...lavfi('sine=sample_rate=48000:duration=0.125'),
     '-vf',
     filter,
     '-fps_mode',
     'passthrough',
-    '-c:v',
-    'libx264',
-    '-threads:v',
-    '1',
-    '-preset',
-    'ultrafast',
-    '-qp',
-    '0',
+    ...losslessEncoder,
     '-pix_fmt',
     'yuv420p',
     '-c:a',
@@ -173,10 +162,7 @@ async function published(cache: string) {
 
 async function videoPackets(path: string) {
   const { stdout } = await exec('ffprobe', [
-    '-v',
-    'error',
-    '-select_streams',
-    'v:0',
+    ...probeVideo,
     '-show_entries',
     'packet=pts_time,duration_time',
     '-of',
@@ -192,10 +178,7 @@ async function videoPackets(path: string) {
 async function audioHash(path: string) {
   return (
     await ffmpeg(
-      '-i',
-      path,
-      '-map',
-      '0:a:0',
+      ...firstAudioInput(path),
       '-c:a',
       'pcm_f32le',
       '-f',
@@ -253,22 +236,13 @@ test('T50 inspection rebases retained streams before planning a trim', async (t)
   const dir = await scratch(t);
   const source = join(dir, 'source.mov');
   await ffmpeg(
-    '-f',
-    'lavfi',
-    '-i',
-    'color=black:s=320x180:r=24:d=1',
+    ...lavfi('color=black:s=320x180:r=24:d=1'),
     '-itsoffset',
     '0.25',
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=s=640x360:r=24:d=1',
+    ...lavfi('testsrc2=s=640x360:r=24:d=1'),
     '-itsoffset',
     '0.375',
-    '-f',
-    'lavfi',
-    '-i',
-    'sine=sample_rate=48000:duration=0.5',
+    ...lavfi('sine=sample_rate=48000:duration=0.5'),
     '-map',
     '0:v',
     '-map',
@@ -279,14 +253,7 @@ test('T50 inspection rebases retained streams before planning a trim', async (t)
     '0',
     '-disposition:v:1',
     'default',
-    '-c:v',
-    'libx264',
-    '-threads:v',
-    '1',
-    '-preset',
-    'ultrafast',
-    '-qp',
-    '0',
+    ...losslessEncoder,
     '-c:a',
     'pcm_s16le',
     source,
@@ -391,36 +358,16 @@ test('final super-resolution audit replaces a whole shot with softened fine stro
   const merged = join(dir, 'merged.mov');
   const cuts = join(dir, 'cuts.txt');
   const graph = join(dir, 'scaler.filter');
-  const encode = [
-    '-c:v',
-    'libx264',
-    '-threads:v',
-    '1',
-    '-preset',
-    'ultrafast',
-    '-qp',
-    '0',
-    '-pix_fmt',
-    'yuv420p',
-  ];
+  const encode = [...losslessEncoder, '-pix_fmt', 'yuv420p'];
   const input = (path: string) => ['-threads', '1', '-i', path];
   await ffmpeg(
     '-filter_complex_threads',
     '1',
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=s=192x112:r=24:d=0.5',
-    '-f',
-    'lavfi',
-    '-i',
-    'color=gray:s=48x24:r=24,drawgrid=w=4:h=24:t=2:c=white',
+    ...lavfi('testsrc2=s=192x112:r=24:d=0.5'),
+    ...lavfi('color=gray:s=48x24:r=24,drawgrid=w=4:h=24:t=2:c=white'),
     '-itsoffset',
     '0.125',
-    '-f',
-    'lavfi',
-    '-i',
-    'sine=r=48000:d=0.25',
+    ...lavfi('sine=r=48000:d=0.25'),
     '-filter_complex',
     '[0:v][1:v]overlay=22:25,setsar=1[picture]',
     '-map',

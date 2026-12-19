@@ -6,7 +6,7 @@ import { renderAudioFile } from './audio-mastering.js';
 import {
   checkRenderSignal,
   localFile,
-  MediaError,
+  failMedia,
   runMediaTool,
   sourceFileStamp,
 } from './process.js';
@@ -17,9 +17,7 @@ const timeout = 600_000;
 export async function localEnhancer(signal?: AbortSignal) {
   const configured = process.env.OPENCUT_DEEPFILTER;
   if (configured && !isAbsolute(configured))
-    throw new MediaError(
-      'OPENCUT_DEEPFILTER must be an absolute executable path.',
-    );
+    failMedia('OPENCUT_DEEPFILTER must be an absolute executable path.');
   const candidates = configured
     ? [configured]
     : (process.env.PATH ?? '')
@@ -38,7 +36,7 @@ export async function localEnhancer(signal?: AbortSignal) {
     }
   }
   if (!executable)
-    throw new MediaError(
+    failMedia(
       'DeepFilterNet needs a local deep-filter executable on PATH or in OPENCUT_DEEPFILTER.',
     );
   const backend = executable;
@@ -55,7 +53,7 @@ export async function localEnhancer(signal?: AbortSignal) {
     version = (await run(['--version'], 5000)).toString().trim();
   } catch (cause) {
     checkRenderSignal(signal);
-    throw new MediaError(
+    failMedia(
       'DeepFilterNet needs a local deep-filter executable on PATH or in OPENCUT_DEEPFILTER.',
       { cause },
     );
@@ -88,7 +86,7 @@ export async function localEnhancer(signal?: AbortSignal) {
         );
       } catch (cause) {
         checkRenderSignal(signal);
-        throw new MediaError(
+        failMedia(
           `DeepFilterNet could not process the local dialogue. ${errorMessage(cause)}`,
           { cause },
         );

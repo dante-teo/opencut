@@ -1,4 +1,25 @@
-import { cliEntry as cli } from './cli-entry.js';
+import { writeJson, writeVideo } from './write-fixture.js';
+import { fraction, testCanvas, testTrack } from '../fixture-values.js';
+import {
+  h264Aac,
+  lavfi,
+  quietFfmpeg,
+  rgbHash,
+  singleFrame,
+  singleThreadH264,
+  firstVideoInput,
+  h264Yuv420,
+  probeVideo,
+} from './media-args.js';
+import {
+  cliEntry as cli,
+  invokeCli,
+  cachedDelivery,
+  fastSoftware,
+  recipeDependencies,
+  renderTo,
+  verifyAgainst,
+} from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -35,8 +56,7 @@ await mkdir(fixtureDirectory, { recursive: true });
 
 const run = (...args: string[]) => runCli(args);
 const runCli = (args: string[], environment: NodeJS.ProcessEnv = {}) =>
-  spawnSync(process.execPath, [cli, ...args, '--json'], {
-    encoding: 'utf8',
+  invokeCli([...args, '--json'], {
     timeout: 90_000,
     env: {
       ...process.env,
@@ -76,10 +96,7 @@ const colors = [
 function patches(directory: string, rate = 60, frames = 40) {
   const path = join(directory, 'patches.mov');
   ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    `color=s=192x256:r=${rate},format=rgb24`,
+    ...lavfi(`color=s=192x256:r=${rate},format=rgb24`),
     '-vf',
     colors
       .map(
@@ -101,10 +118,7 @@ function patches(directory: string, rate = 60, frames = 40) {
 function colorInfo(path: string) {
   return JSON.parse(
     command('ffprobe', [
-      '-v',
-      'error',
-      '-select_streams',
-      'v:0',
+      ...probeVideo,
       '-show_entries',
       'stream=color_range,color_space,color_primaries,color_transfer,chroma_location,pix_fmt',
       '-of',
@@ -149,98 +163,81 @@ test('layout assertions check subtitle ink and panel placement and stop a failin
   const definition = join(directory, 'layout.video.ts');
   const output = join(directory, 'layout.mp4');
   const write = (x: number, rotation = 0) =>
-    writeFile(
-      definition,
-      'export default ' +
-        JSON.stringify({
-          canvas: {
-            width: 192,
-            height: 256,
-            frameRate: 24,
-            durationFrames: 12,
-          },
-          assets: { shot: { path: 'patches.mov', kind: 'video' } },
-          tracks: [
-            {
-              type: 'video',
-              clips: [
-                {
-                  id: 'shot-clip',
-                  asset: 'shot',
-                  at: 0,
-                  sourceOut: 12,
-                  visual: { fit: 'cover', rotation },
-                },
-              ],
-            },
-            {
-              id: 'panels',
-              type: 'text',
-              clips: [
-                {
-                  id: 'panel',
-                  at: 0,
-                  duration: 12,
-                  text: {
-                    content: 'Hello',
-                    fontSize: 18,
-                    wrapWidth: 110,
-                    alignment: 'left',
-                    background: { color: '#333333', padding: 4 },
-                  },
-                },
-              ],
-            },
-          ],
-          transitions: [
-            { id: 'fade-in', kind: 'fade-in', clipId: 'shot-clip', frames: 3 },
-          ],
-          subtitles: {
-            style: {
-              x,
-              y: 96,
-              fontSize: 24,
-              stroke: null,
-              background: { color: '#000000', padding: 4 },
-            },
-            cues: [
-              {
-                id: 'dialogue',
-                text: '你好',
-                start: { numerator: 0, denominator: 1 },
-                end: { numerator: 1, denominator: 2 },
-              },
-            ],
-          },
-          layoutAssertions: [
-            {
-              id: 'dialogue-anchor',
-              kind: 'bottom-center',
-              target: { subtitles: true },
-              bottom: 32,
-              tolerance: 0,
-            },
-            {
-              id: 'caption-ink',
-              kind: 'glyphs-centered',
-              target: { subtitles: true },
-              tolerance: 7,
-            },
-            {
-              id: 'panel-ink',
-              kind: 'glyphs-centered',
-              target: { track: 'panels' },
-              tolerance: 3,
-              required: false,
-            },
-            {
-              id: 'full-shot',
-              kind: 'covers-canvas',
-              target: { clip: 'shot-clip' },
-            },
-          ],
+    writeVideo(definition, {
+      canvas: testCanvas(192, 256, 24, 12),
+      assets: { shot: { path: 'patches.mov', kind: 'video' } },
+      tracks: [
+        testTrack('video', {
+          id: 'shot-clip',
+          asset: 'shot',
+          at: 0,
+          sourceOut: 12,
+          visual: { fit: 'cover', rotation },
         }),
-    );
+        testTrack(
+          { id: 'panels', type: 'text' },
+          {
+            id: 'panel',
+            at: 0,
+            duration: 12,
+            text: {
+              content: 'Hello',
+              fontSize: 18,
+              wrapWidth: 110,
+              alignment: 'left',
+              background: { color: '#333333', padding: 4 },
+            },
+          },
+        ),
+      ],
+      transitions: [
+        { id: 'fade-in', kind: 'fade-in', clipId: 'shot-clip', frames: 3 },
+      ],
+      subtitles: {
+        style: {
+          x,
+          y: 96,
+          fontSize: 24,
+          stroke: null,
+          background: { color: '#000000', padding: 4 },
+        },
+        cues: [
+          {
+            id: 'dialogue',
+            text: '你好',
+            start: fraction(0),
+            end: fraction(1, 2),
+          },
+        ],
+      },
+      layoutAssertions: [
+        {
+          id: 'dialogue-anchor',
+          kind: 'bottom-center',
+          target: { subtitles: true },
+          bottom: 32,
+          tolerance: 0,
+        },
+        {
+          id: 'caption-ink',
+          kind: 'glyphs-centered',
+          target: { subtitles: true },
+          tolerance: 7,
+        },
+        {
+          id: 'panel-ink',
+          kind: 'glyphs-centered',
+          target: { track: 'panels' },
+          tolerance: 3,
+          required: false,
+        },
+        {
+          id: 'full-shot',
+          kind: 'covers-canvas',
+          target: { clip: 'shot-clip' },
+        },
+      ],
+    });
   await write(0);
   const { layout } = json('validate', definition).data;
   assert.equal(layout.ok, true);
@@ -260,7 +257,7 @@ test('layout assertions check subtitle ink and panel placement and stop a failin
   const failed = JSON.parse(validate.stdout).layout.checks;
   assert.equal(failed[0].deviationPixels, 20);
   assert.equal(failed[3].passed, false, 'rotated corners do not cover canvas');
-  const render = run('render', definition, '--output', output);
+  const render = run(...renderTo(definition, output));
   assert.equal(render.status, 1);
   assert.equal(JSON.parse(render.stderr).error.code, 'LAYOUT_ASSERTION_FAILED');
   await assert.rejects(readFile(output), { code: 'ENOENT' });
@@ -269,27 +266,21 @@ test('layout assertions check subtitle ink and panel placement and stop a failin
 test('layout checks count the frames after a static reference disappears', async (t) => {
   const directory = await testDirectory(t, 'relative-layout-');
   const definition = join(directory, 'relative.video.ts');
-  const track = (id: string, duration: number) => ({
-    type: 'text',
-    clips: [{ id, at: 0, duration, text: { content: 'Title' } }],
+  const track = (id: string, duration: number) =>
+    testTrack('text', { id, at: 0, duration, text: { content: 'Title' } });
+  await writeVideo(definition, {
+    canvas: testCanvas(320, 180, 60, 180),
+    tracks: [track('title', 180), track('reference', 90)],
+    layoutAssertions: [
+      {
+        id: 'center',
+        kind: 'centered',
+        target: { clip: 'title' },
+        against: 'reference',
+        required: false,
+      },
+    ],
   });
-  await writeFile(
-    definition,
-    'export default ' +
-      JSON.stringify({
-        canvas: { width: 320, height: 180, frameRate: 60, durationFrames: 180 },
-        tracks: [track('title', 180), track('reference', 90)],
-        layoutAssertions: [
-          {
-            id: 'center',
-            kind: 'centered',
-            target: { clip: 'title' },
-            against: 'reference',
-            required: false,
-          },
-        ],
-      }),
-  );
   const [check] = json('validate', definition).data.layout.checks;
   assert.equal(check.frame, 90);
   assert.equal(check.framesChecked, 180);
@@ -309,55 +300,46 @@ test('layout assertions measure visible title frames across an opacity fade', as
     easing: 'linear',
   });
   const author = (positionAtFrameOne: number, finalOpacity: number) =>
-    writeFile(
-      definition,
-      'export default ' +
-        JSON.stringify({
-          canvas: { width: 360, height: 640, frameRate: 24, durationFrames: 3 },
-          tracks: [
-            {
-              type: 'text',
-              clips: [
-                {
-                  id: 'title',
-                  at: 0,
-                  duration: 3,
-                  text: { content: 'Opening', fontSize: 18 },
-                  keyframes: {
-                    opacity: [key(0, 0), key(1, finalOpacity)],
-                    x: [key(0, 300), key(1, positionAtFrameOne), key(2, 0)],
-                  },
-                },
-              ],
-            },
-          ],
-          subtitles: {
-            style: { fontSize: 12 },
-            cues: [
-              {
-                id: 'opening',
-                text: caption,
-                start: time(1),
-                end: time(2),
-              },
-            ],
+    writeVideo(definition, {
+      canvas: testCanvas(360, 640, 24, 3),
+      tracks: [
+        testTrack('text', {
+          id: 'title',
+          at: 0,
+          duration: 3,
+          text: { content: 'Opening', fontSize: 18 },
+          keyframes: {
+            opacity: [key(0, 0), key(1, finalOpacity)],
+            x: [key(0, 300), key(1, positionAtFrameOne), key(2, 0)],
           },
-          layoutAssertions: [
-            {
-              id: 'safe-area',
-              kind: 'inside',
-              target: { clip: 'title' },
-              insets: { top: 24, left: 24, right: 24, bottom: 24 },
-            },
-            {
-              id: 'caption-safe-area',
-              kind: 'inside',
-              target: { subtitles: true },
-              insets: { top: 24, left: 24, right: 24, bottom: 24 },
-            },
-          ],
         }),
-    );
+      ],
+      subtitles: {
+        style: { fontSize: 12 },
+        cues: [
+          {
+            id: 'opening',
+            text: caption,
+            start: time(1),
+            end: time(2),
+          },
+        ],
+      },
+      layoutAssertions: [
+        {
+          id: 'safe-area',
+          kind: 'inside',
+          target: { clip: 'title' },
+          insets: { top: 24, left: 24, right: 24, bottom: 24 },
+        },
+        {
+          id: 'caption-safe-area',
+          kind: 'inside',
+          target: { subtitles: true },
+          insets: { top: 24, left: 24, right: 24, bottom: 24 },
+        },
+      ],
+    });
 
   await author(0, 1);
   const { layout } = json('validate', definition).data;
@@ -394,48 +376,39 @@ test('coverage assertions report an animated shot off-canvas during a fade', asy
   const directory = await testDirectory(t, 'fade-coverage-');
   patches(directory, 24, 3);
   const definition = join(directory, 'coverage.video.ts');
-  await writeFile(
-    definition,
-    'export default ' +
-      JSON.stringify({
-        canvas: { width: 192, height: 256, frameRate: 24, durationFrames: 3 },
-        assets: { source: { path: 'patches.mov', kind: 'video' } },
-        tracks: [
-          {
-            type: 'video',
-            clips: [
-              {
-                id: 'shot',
-                asset: 'source',
-                at: 0,
-                sourceOut: 3,
-                visual: { fit: 'cover' },
-                keyframes: {
-                  x: [
-                    {
-                      time: { numerator: 0, denominator: 1 },
-                      value: 500,
-                      easing: 'linear',
-                    },
-                    {
-                      time: { numerator: 1, denominator: 12 },
-                      value: 0,
-                      easing: 'linear',
-                    },
-                  ],
-                },
-              },
-            ],
-          },
-        ],
-        transitions: [
-          { id: 'fade-in', kind: 'fade-in', clipId: 'shot', frames: 3 },
-        ],
-        layoutAssertions: [
-          { id: 'coverage', kind: 'covers-canvas', target: { clip: 'shot' } },
-        ],
+  await writeVideo(definition, {
+    canvas: testCanvas(192, 256, 24, 3),
+    assets: { source: { path: 'patches.mov', kind: 'video' } },
+    tracks: [
+      testTrack('video', {
+        id: 'shot',
+        asset: 'source',
+        at: 0,
+        sourceOut: 3,
+        visual: { fit: 'cover' },
+        keyframes: {
+          x: [
+            {
+              time: fraction(0),
+              value: 500,
+              easing: 'linear',
+            },
+            {
+              time: fraction(1, 12),
+              value: 0,
+              easing: 'linear',
+            },
+          ],
+        },
       }),
-  );
+    ],
+    transitions: [
+      { id: 'fade-in', kind: 'fade-in', clipId: 'shot', frames: 3 },
+    ],
+    layoutAssertions: [
+      { id: 'coverage', kind: 'covers-canvas', target: { clip: 'shot' } },
+    ],
+  });
   const result = run('validate', definition);
   assert.equal(result.status, 1, result.stderr);
   const { checks } = JSON.parse(result.stdout).layout;
@@ -449,40 +422,31 @@ test('render plan leaves cold caches untouched and predicts exact warm recipe an
   patches(directory, 24, 12);
   const definition = join(directory, 'cache.video.ts');
   const output = join(directory, 'planned.mp4');
-  await writeFile(
-    definition,
-    'export default ' +
-      JSON.stringify({
-        canvas: { width: 192, height: 256, frameRate: 24, durationFrames: 18 },
-        assets: {
-          derived: {
-            path: 'patches.mov',
-            kind: 'video',
-            recipe: [
-              { type: 'crop', x: 0, y: 0, width: 128, height: 192 },
-              { type: 'resize', width: 96, height: 128 },
-            ],
-          },
-          original: { path: 'patches.mov', kind: 'video' },
-        },
-        tracks: [
-          {
-            type: 'video',
-            clips: [
-              { id: 'direct', asset: 'original', at: 0, sourceOut: 6 },
-              { id: 'derived-clip', asset: 'derived', at: 6, sourceOut: 6 },
-              { id: 'repeat', asset: 'original', at: 12, sourceOut: 6 },
-            ],
-          },
+  await writeVideo(definition, {
+    canvas: testCanvas(192, 256, 24, 18),
+    assets: {
+      derived: {
+        path: 'patches.mov',
+        kind: 'video',
+        recipe: [
+          { type: 'crop', x: 0, y: 0, width: 128, height: 192 },
+          { type: 'resize', width: 96, height: 128 },
         ],
-      }),
-  );
+      },
+      original: { path: 'patches.mov', kind: 'video' },
+    },
+    tracks: [
+      testTrack(
+        'video',
+        { id: 'direct', asset: 'original', at: 0, sourceOut: 6 },
+        { id: 'derived-clip', asset: 'derived', at: 6, sourceOut: 6 },
+        { id: 'repeat', asset: 'original', at: 12, sourceOut: 6 },
+      ),
+    ],
+  });
   const args = [
     definition,
-    '--output',
-    output,
-    '--recipe-cache',
-    join(directory, 'recipes'),
+    ...cachedDelivery(output, join(directory, 'recipes')),
     '--picture-cache',
     join(directory, 'picture'),
   ];
@@ -515,14 +479,14 @@ test('render plan leaves cold caches untouched and predicts exact warm recipe an
   assert.deepEqual(scaled.composition, {
     width: 192,
     height: 256,
-    frameRate: { numerator: 24, denominator: 1 },
+    frameRate: fraction(24),
     frameCount: 18,
     durationSeconds: 0.75,
   });
   assert.deepEqual(scaled.delivery, {
     width: 288,
     height: 384,
-    frameRate: { numerator: 48, denominator: 1 },
+    frameRate: fraction(48),
     frameCount: 36,
     durationSeconds: 0.75,
   });
@@ -587,23 +551,19 @@ test('render plan rejects overwriting an original used exclusively by a recipe',
   await link(original, alias);
   const before = await readFile(original);
   const definition = join(directory, 'protected.video.ts');
-  await writeFile(
-    definition,
-    'export default ' +
-      JSON.stringify({
-        canvas: { width: 192, height: 256, frameRate: 24, durationFrames: 6 },
-        assets: {
-          derived: {
-            path: 'original.mp4',
-            kind: 'video',
-            recipe: [{ type: 'resize', width: 96, height: 128 }],
-          },
-        },
-        tracks: [
-          { type: 'video', clips: [{ asset: 'derived', at: 0, sourceOut: 6 }] },
-        ],
-      }),
-  );
+  await writeVideo(definition, {
+    canvas: testCanvas(192, 256, 24, 6),
+    assets: {
+      derived: {
+        path: 'original.mp4',
+        kind: 'video',
+        recipe: [{ type: 'resize', width: 96, height: 128 }],
+      },
+    },
+    tracks: [
+      { type: 'video', clips: [{ asset: 'derived', at: 0, sourceOut: 6 }] },
+    ],
+  });
   const cache = join(directory, 'recipes');
   const args = [definition, '--recipe-cache', cache];
   const rejected = (output: string) => {
@@ -636,50 +596,33 @@ test('full render copies approved AAC across picture settings and blocks an inco
     ['music', 220],
   ] as const)
     ffmpeg([
-      '-f',
-      'lavfi',
-      '-i',
-      'sine=frequency=' + frequency + ':sample_rate=48000:duration=1',
+      ...lavfi('sine=frequency=' + frequency + ':sample_rate=48000:duration=1'),
       path(name + '.wav'),
     ]);
   const definition = path('edit.video.ts');
   const write = (frameRate: number, frames: number, volume = 0.3) =>
-    writeFile(
-      definition,
-      'export default ' +
-        JSON.stringify({
-          canvas: {
-            width: 1080,
-            height: 1920,
-            frameRate,
-            durationFrames: frames,
-          },
-          assets: {
-            voice: { kind: 'audio', path: 'voice.wav' },
-            music: { kind: 'audio', path: 'music.wav' },
-          },
-          tracks: [
-            {
-              type: 'audio',
-              clips: [
-                { id: 'voice-line', asset: 'voice', at: 0, sourceOut: frames },
-              ],
-            },
-            {
-              type: 'audio',
-              clips: [
-                {
-                  id: 'music-bed',
-                  asset: 'music',
-                  at: 0,
-                  sourceOut: frames,
-                  volume,
-                },
-              ],
-            },
-          ],
+    writeVideo(definition, {
+      canvas: testCanvas(1080, 1920, frameRate, frames),
+      assets: {
+        voice: { kind: 'audio', path: 'voice.wav' },
+        music: { kind: 'audio', path: 'music.wav' },
+      },
+      tracks: [
+        testTrack('audio', {
+          id: 'voice-line',
+          asset: 'voice',
+          at: 0,
+          sourceOut: frames,
         }),
-    );
+        testTrack('audio', {
+          id: 'music-bed',
+          asset: 'music',
+          at: 0,
+          sourceOut: frames,
+          volume,
+        }),
+      ],
+    });
 
   await write(30, 15);
   const review = path('review.mp4');
@@ -739,14 +682,10 @@ test('full render copies approved AAC across picture settings and blocks an inco
   assert.equal(masterResult.width, 2160);
   assert.equal(masterResult.height, 3840);
   assert.equal(masterResult.frameCount, 30);
-  assert.deepEqual(masterResult.frameRate, { numerator: 60, denominator: 1 });
+  assert.deepEqual(masterResult.frameRate, fraction(60));
 
   const { checks } = json(
-    'verify',
-    'export',
-    master,
-    '--against',
-    approved,
+    ...verifyAgainst(master, approved),
     '--audio-master',
     approved,
     '--expect-fps',
@@ -801,59 +740,46 @@ test('approved audio can be reused with an uncached picture recipe on muted foot
   const directory = await testDirectory(t, 'approved-aac-recipe-');
   const path = (name: string) => join(directory, name);
   ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=s=96x128:r=30:d=1',
-    '-f',
-    'lavfi',
-    '-i',
-    'sine=frequency=220:sample_rate=48000:duration=1',
-    '-c:v',
-    'libx264',
-    '-c:a',
-    'aac',
+    ...lavfi('testsrc2=s=96x128:r=30:d=1'),
+    ...lavfi('sine=frequency=220:sample_rate=48000:duration=1'),
+    ...h264Aac,
     path('camera.mp4'),
   ]);
   ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    'sine=frequency=660:sample_rate=48000:duration=1',
+    ...lavfi('sine=frequency=660:sample_rate=48000:duration=1'),
     path('voice.wav'),
   ]);
 
   const definition = path('edit.video.ts');
   const write = (recipe: boolean, muted: boolean) =>
-    writeFile(
-      definition,
-      'export default ' +
-        JSON.stringify({
-          canvas: { width: 96, height: 128, frameRate: 30, durationFrames: 15 },
-          assets: {
-            camera: {
-              kind: 'video',
-              path: 'camera.mp4',
-              ...(recipe && {
-                recipe: [{ type: 'resize', width: 48, height: 64 }],
-              }),
-            },
-            voice: { kind: 'audio', path: 'voice.wav' },
-          },
-          tracks: [
-            {
-              type: 'video',
-              clips: [
-                { id: 'shot', asset: 'camera', at: 0, sourceOut: 15, muted },
-              ],
-            },
-            {
-              type: 'audio',
-              clips: [{ id: 'dialogue', asset: 'voice', at: 0, sourceOut: 15 }],
-            },
-          ],
+    writeVideo(definition, {
+      canvas: testCanvas(96, 128, 30, 15),
+      assets: {
+        camera: {
+          kind: 'video',
+          path: 'camera.mp4',
+          ...(recipe && {
+            recipe: [{ type: 'resize', width: 48, height: 64 }],
+          }),
+        },
+        voice: { kind: 'audio', path: 'voice.wav' },
+      },
+      tracks: [
+        testTrack('video', {
+          id: 'shot',
+          asset: 'camera',
+          at: 0,
+          sourceOut: 15,
+          muted,
         }),
-    );
+        testTrack('audio', {
+          id: 'dialogue',
+          asset: 'voice',
+          at: 0,
+          sourceOut: 15,
+        }),
+      ],
+    });
   const approved = path('review.mp4');
   const args = [
     definition,
@@ -909,42 +835,33 @@ exec "$OPENCUT_TEST_REAL_FFMPEG" "$@"
   );
   const definition = join(directory, 'encoders.video.ts');
   const write = (rotation: number, animated = false) =>
-    writeFile(
-      definition,
-      'export default ' +
-        JSON.stringify({
-          canvas: { width: 96, height: 128, frameRate: 24, durationFrames: 3 },
-          tracks: [
-            {
-              type: 'text',
-              clips: [
+    writeVideo(definition, {
+      canvas: testCanvas(96, 128, 24, 3),
+      tracks: [
+        testTrack('text', {
+          at: 0,
+          duration: 3,
+          visual: { rotation },
+          text: { content: 'OpenCut' },
+          ...(animated && {
+            keyframes: {
+              x: [
                 {
-                  at: 0,
-                  duration: 3,
-                  visual: { rotation },
-                  text: { content: 'OpenCut' },
-                  ...(animated && {
-                    keyframes: {
-                      x: [
-                        {
-                          time: { numerator: 0, denominator: 1 },
-                          value: 0,
-                          easing: 'linear',
-                        },
-                        {
-                          time: { numerator: 1, denominator: 24 },
-                          value: 5,
-                          easing: 'linear',
-                        },
-                      ],
-                    },
-                  }),
+                  time: fraction(0),
+                  value: 0,
+                  easing: 'linear',
+                },
+                {
+                  time: fraction(1, 24),
+                  value: 5,
+                  easing: 'linear',
                 },
               ],
             },
-          ],
+          }),
         }),
-    );
+      ],
+    });
   const plan = (encoder: string, ...extra: string[]) =>
     runCli(
       [
@@ -982,13 +899,7 @@ exec "$OPENCUT_TEST_REAL_FFMPEG" "$@"
   assert.equal(direct.status, 0, direct.stderr);
   const cacheArgs = ['--picture-cache', join(directory, 'pictures')];
   missing('ffv1', ...cacheArgs);
-  json(
-    'render',
-    definition,
-    '--output',
-    join(directory, 'warm.mp4'),
-    ...cacheArgs,
-  );
+  json(...renderTo(definition, join(directory, 'warm.mp4')), ...cacheArgs);
   const warm = plan('ffv1', ...cacheArgs);
   assert.equal(warm.status, 0, warm.stderr);
   assert.equal(JSON.parse(warm.stdout).pictureRanges[0].status, 'reuse');
@@ -1007,10 +918,7 @@ test('export verification distinguishes silence, missing passages and one-frame 
   const timeline = join(directory, 'picture.mp4');
   // Use nonperiodic signals so different offsets cannot match a repeated tone.
   ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    'aevalsrc=0.22*sin(2*PI*(220*t+410*t*t))*sin(PI*t/2):s=44100:d=2',
+    ...lavfi('aevalsrc=0.22*sin(2*PI*(220*t+410*t*t))*sin(PI*t/2):s=44100:d=2'),
     '-c:a',
     'pcm_s24le',
     speech,
@@ -1018,27 +926,17 @@ test('export verification distinguishes silence, missing passages and one-frame 
   // Matroska rounds PCM packet timestamps to its millisecond time base.
   ffmpeg(['-i', speech, '-c:a', 'copy', muxedSpeech]);
   ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    'color=c=gray:s=96x128:r=60:d=1.5',
-    '-f',
-    'lavfi',
-    '-i',
-    'aevalsrc=0.30*sin(2*PI*(550*t+1200*t*t))*sin(PI*t/1.5):s=48000:d=1.5',
-    '-c:v',
-    'libx264',
-    '-c:a',
-    'aac',
+    ...lavfi('color=c=gray:s=96x128:r=60:d=1.5'),
+    ...lavfi(
+      'aevalsrc=0.30*sin(2*PI*(550*t+1200*t*t))*sin(PI*t/1.5):s=48000:d=1.5',
+    ),
+    ...h264Aac,
     '-b:a',
     '192k',
     card,
   ]);
   ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    'color=c=gray:s=96x128:r=60:d=9.5',
+    ...lavfi('color=c=gray:s=96x128:r=60:d=9.5'),
     '-c:v',
     'libx264',
     timeline,
@@ -1065,10 +963,7 @@ test('export verification distinguishes silence, missing passages and one-frame 
       speech,
       '-i',
       card,
-      '-f',
-      'lavfi',
-      '-i',
-      'aevalsrc=0|' + score + '*sin(2*PI*930*t):s=48000:d=5',
+      ...lavfi('aevalsrc=0|' + score + '*sin(2*PI*930*t):s=48000:d=5'),
       '-filter_complex',
       filters.join(';'),
       '-map',
@@ -1111,11 +1006,7 @@ test('export verification distinguishes silence, missing passages and one-frame 
   );
   const verify = (file: string, name: string, ...flags: string[]) =>
     run(
-      'verify',
-      'export',
-      file,
-      '--against',
-      scored,
+      ...verifyAgainst(file, scored),
       '--output',
       join(directory, name),
       '--frames',
@@ -1217,14 +1108,8 @@ test('export verification trims a silence check at the first exact sample bounda
   const directory = await testDirectory(t, 'audio-trim-sample-');
   const delivery = join(directory, 'impulse.mp4');
   ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    'color=c=gray:s=96x128:r=60:d=0.25',
-    '-f',
-    'lavfi',
-    '-i',
-    'aevalsrc=if(eq(n\\,0)\\,0.25\\,0):s=48000:d=0.25',
+    ...lavfi('color=c=gray:s=96x128:r=60:d=0.25'),
+    ...lavfi('aevalsrc=if(eq(n\\,0)\\,0.25\\,0):s=48000:d=0.25'),
     '-c:v',
     'libx264',
     '-c:a',
@@ -1232,32 +1117,25 @@ test('export verification trims a silence check at the first exact sample bounda
     delivery,
   ]);
   const manifest = join(directory, 'checks.json');
-  await writeFile(
-    manifest,
-    JSON.stringify({
-      silence: [
-        { start: 0, end: '1/48000' },
-        { start: '1/48000', end: '2/48000' },
-      ],
-      match: [
-        {
-          start: 0,
-          end: '1/60',
-          reference: 'impulse.mp4',
-          minimumCorrelation: 1,
-          timingToleranceMs: 0,
-          searchMs: 0,
-        },
-      ],
-    }),
-  );
+  await writeJson(manifest, {
+    silence: [
+      { start: 0, end: '1/48000' },
+      { start: '1/48000', end: '2/48000' },
+    ],
+    match: [
+      {
+        start: 0,
+        end: '1/60',
+        reference: 'impulse.mp4',
+        minimumCorrelation: 1,
+        timingToleranceMs: 0,
+        searchMs: 0,
+      },
+    ],
+  });
   const verify = (file: string, directoryName: string) => {
     const verified = run(
-      'verify',
-      'export',
-      file,
-      '--against',
-      delivery,
+      ...verifyAgainst(file, delivery),
       '--output',
       join(directory, directoryName),
       '--frames',
@@ -1310,18 +1188,9 @@ test('export verification publishes paired samples, checks boundary luma and com
   const delivery = join(directory, 'delivery.mp4');
   const broken = join(directory, 'broken.mp4');
   ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    'color=c=gray:s=96x128:r=24:d=0.5',
-    '-f',
-    'lavfi',
-    '-i',
-    'sine=frequency=440:duration=0.5',
-    '-c:v',
-    'libx264',
-    '-c:a',
-    'aac',
+    ...lavfi('color=c=gray:s=96x128:r=24:d=0.5'),
+    ...lavfi('sine=frequency=440:duration=0.5'),
+    ...h264Aac,
     preview,
   ]);
   ffmpeg([
@@ -1337,11 +1206,7 @@ test('export verification publishes paired samples, checks boundary luma and com
   ]);
   const passedPath = join(directory, 'passed');
   const passed = json(
-    'verify',
-    'export',
-    delivery,
-    '--against',
-    preview,
+    ...verifyAgainst(delivery, preview),
     '--audio-master',
     preview,
     '--output',
@@ -1369,18 +1234,11 @@ test('export verification publishes paired samples, checks boundary luma and com
     "drawbox=c=white:t=fill:enable='gte(n,6)'",
     '-af',
     'volume=0.5',
-    '-c:v',
-    'libx264',
-    '-c:a',
-    'aac',
+    ...h264Aac,
     broken,
   ]);
   const failed = run(
-    'verify',
-    'export',
-    broken,
-    '--against',
-    preview,
+    ...verifyAgainst(broken, preview),
     '--audio-master',
     preview,
     '--output',
@@ -1406,10 +1264,7 @@ test('export verification publishes paired samples, checks boundary luma and com
         '0.5',
         '-i',
         preview,
-        '-i',
-        preview,
-        '-map',
-        '0:v:0',
+        ...firstVideoInput(preview),
         '-map',
         '1:a:0',
         '-c',
@@ -1417,11 +1272,7 @@ test('export verification publishes paired samples, checks boundary luma and com
         delayed,
       ]);
       const result = run(
-        'verify',
-        'export',
-        delayed,
-        '--against',
-        preview,
+        ...verifyAgainst(delayed, preview),
         '--audio-master',
         preview,
         '--output',
@@ -1456,15 +1307,10 @@ test('30-to-60 interpolation exposes actual presentation times and cut and capti
   const cut = file('cut.mp4');
   let interpolationQuality: 'fast' | 'quality' | undefined;
   if (process.platform === 'darwin') {
-    const probe = spawnSync(
-      process.execPath,
-      [cli, 'system', 'inspect', '--json'],
-      {
-        encoding: 'utf8',
-        timeout: 90_000,
-        env: { ...process.env, XDG_CACHE_HOME: file('test-cache') },
-      },
-    );
+    const probe = invokeCli(['system', 'inspect', '--json'], {
+      timeout: 90_000,
+      env: { ...process.env, XDG_CACHE_HOME: file('test-cache') },
+    });
     assert.equal(probe.status, 0, probe.error?.message ?? probe.stderr);
     const { videoToolbox } = JSON.parse(probe.stdout);
     const processors = videoToolbox?.frameProcessors;
@@ -1486,19 +1332,13 @@ test('30-to-60 interpolation exposes actual presentation times and cut and capti
   const width = nativeInterpolation ? 640 : 96;
   const height = nativeInterpolation ? 360 : 128;
   ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    `testsrc2=s=${width}x${height}:r=30:d=0.7`,
+    ...lavfi(`testsrc2=s=${width}x${height}:r=30:d=0.7`),
     '-c:v',
     'libx264',
     moving,
   ]);
   ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    `color=blue:s=${width}x${height}:r=30:d=0.7`,
+    ...lavfi(`color=blue:s=${width}x${height}:r=30:d=0.7`),
     '-c:v',
     'libx264',
     cut,
@@ -1517,69 +1357,58 @@ test('30-to-60 interpolation exposes actual presentation times and cut and capti
   async function render(rate: 30 | 60, size: number, name: string) {
     const definition = file(name + '.video.ts');
     const output = file(name + '.mp4');
-    await writeFile(
-      definition,
-      'export default ' +
-        JSON.stringify({
-          canvas: {
-            width: width * size,
-            height: height * size,
-            frameRate: rate,
-            durationFrames: rate,
-          },
-          assets: {
-            moving: {
-              kind: 'video',
-              path:
-                rate === 60 && !nativeInterpolation
-                  ? 'moving-interpolated.mp4'
-                  : 'moving.mp4',
-              ...(rate === 60 &&
-                interpolationQuality && {
-                  recipe: [
-                    {
-                      type: 'interpolateFrames',
-                      numerator: 60,
-                      quality: interpolationQuality,
-                    },
-                  ],
-                }),
-            },
-            cut: { kind: 'video', path: 'cut.mp4' },
-          },
-          tracks: [
-            {
-              type: 'video',
-              clips: [
-                { id: 'motion', asset: 'moving', at: 0, sourceOut: rate / 2 },
+    await writeVideo(definition, {
+      canvas: testCanvas(width * size, height * size, rate, rate),
+      assets: {
+        moving: {
+          kind: 'video',
+          path:
+            rate === 60 && !nativeInterpolation
+              ? 'moving-interpolated.mp4'
+              : 'moving.mp4',
+          ...(rate === 60 &&
+            interpolationQuality && {
+              recipe: [
                 {
-                  id: 'cut-shot',
-                  asset: 'cut',
-                  at: rate / 2,
-                  sourceOut: rate / 2,
+                  type: 'interpolateFrames',
+                  numerator: 60,
+                  quality: interpolationQuality,
                 },
               ],
-            },
-          ],
-          subtitles: {
-            style: { fontSize: 12 * size },
-            cues: [
-              {
-                id: 'first',
-                start: { numerator: 1, denominator: 4 },
-                end: { numerator: 1, denominator: 2 },
-                text: 'First shot',
-              },
-              {
-                id: 'second',
-                start: { numerator: 1, denominator: 2 },
-                end: { numerator: 3, denominator: 4 },
-                text: 'Second shot',
-              },
-            ],
+            }),
+        },
+        cut: { kind: 'video', path: 'cut.mp4' },
+      },
+      tracks: [
+        testTrack(
+          'video',
+          { id: 'motion', asset: 'moving', at: 0, sourceOut: rate / 2 },
+          {
+            id: 'cut-shot',
+            asset: 'cut',
+            at: rate / 2,
+            sourceOut: rate / 2,
           },
-        }),
-    );
+        ),
+      ],
+      subtitles: {
+        style: { fontSize: 12 * size },
+        cues: [
+          {
+            id: 'first',
+            start: fraction(1, 4),
+            end: fraction(1, 2),
+            text: 'First shot',
+          },
+          {
+            id: 'second',
+            start: fraction(1, 2),
+            end: fraction(3, 4),
+            text: 'Second shot',
+          },
+        ],
+      },
+    });
     return json(
       'render',
       definition,
@@ -1587,10 +1416,7 @@ test('30-to-60 interpolation exposes actual presentation times and cut and capti
       output,
       '--recipe-cache',
       cache,
-      '--quality',
-      'fast',
-      '--encoder',
-      'software',
+      ...fastSoftware,
     ).data;
   }
   const preview = await render(30, 1, 'preview');
@@ -1604,14 +1430,10 @@ test('30-to-60 interpolation exposes actual presentation times and cut and capti
     );
     shot.interpolated = { sourceFrameRate: 30, recipeFrameRate: 60 };
     renderReport = file('master-fixture.render.json');
-    await writeFile(renderReport, JSON.stringify(delivered));
+    await writeJson(renderReport, delivered);
   }
   const args = [
-    'verify',
-    'export',
-    delivered.path,
-    '--against',
-    preview.path,
+    ...verifyAgainst(delivered.path, preview.path),
     '--frames',
     '12,13,31',
     '--luma-tolerance',
@@ -1696,7 +1518,7 @@ test('30-to-60 interpolation exposes actual presentation times and cut and capti
     delete clip.interpolated;
     delete clip.shot;
   }
-  await writeFile(legacyReport, JSON.stringify(legacy));
+  await writeJson(legacyReport, legacy);
   const recovered = run(
     ...args,
     '--render-report',
@@ -1724,20 +1546,36 @@ test('30-to-60 interpolation exposes actual presentation times and cut and capti
   );
 
   if (!nativeInterpolation) return;
+  const inspectArgs = [
+    ...recipeDependencies(file('master.video.ts'), cache),
+    '--cleanup-plan',
+  ];
   const closeout = json(
-    'inspect',
-    'dependencies',
-    file('master.video.ts'),
-    '--recipe-cache',
-    cache,
+    ...inspectArgs,
     '--render-report',
     delivered.renderReport,
-    '--cleanup-plan',
     '--closeout',
   ).data.cleanupPlan;
-  assert.equal(closeout.eligible.length, 1, JSON.stringify(closeout));
+  // The delivered interpolation still depends on unverified hardware.
+  assert.deepEqual(closeout.eligible, []);
+  assert.equal(closeout.uncertain.length, 1);
+  const [protectedEntry] = closeout.uncertain;
+  assert.equal(protectedEntry.reason, 'rebuild-inputs-or-recipe-not-verified');
   assert.ok(
-    closeout.eligible[0].files.some(({ name }: { name: string }) =>
+    protectedEntry.rebuild.chains[0].blockers.includes(
+      'external-dependencies-not-verified',
+    ),
+  );
+
+  // Retire this synthetic delivery and the last reference to its recipe.
+  await rename(delivered.path, file('retired.mp4'));
+  await rename(delivered.renderReport, file('retired.render.json'));
+  await copyFile(file('preview.video.ts'), file('master.video.ts'));
+  const unused = json(...inspectArgs).data.cleanupPlan;
+  assert.equal(unused.eligible.length, 1, JSON.stringify(unused));
+  assert.equal(unused.eligible[0].path, protectedEntry.path);
+  assert.ok(
+    unused.eligible[0].files.some(({ name }: { name: string }) =>
       name.endsWith('.samples'),
     ),
   );
@@ -1748,18 +1586,9 @@ test('export verification matches an MP4 with a pipe in the audio handler name a
   const path = join(directory, 'video.mp4');
   const handler = 'News|index=42';
   ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    'color=c=gray:s=96x128:r=24:d=0.5',
-    '-f',
-    'lavfi',
-    '-i',
-    'sine=frequency=440:duration=0.5',
-    '-c:v',
-    'libx264',
-    '-c:a',
-    'aac',
+    ...lavfi('color=c=gray:s=96x128:r=24:d=0.5'),
+    ...lavfi('sine=frequency=440:duration=0.5'),
+    ...h264Aac,
     '-metadata:s:a:0',
     `handler_name=${handler}`,
     path,
@@ -1782,11 +1611,7 @@ test('export verification matches an MP4 with a pipe in the audio handler name a
   );
 
   const report = json(
-    'verify',
-    'export',
-    path,
-    '--against',
-    path,
+    ...verifyAgainst(path, path),
     '--audio-master',
     path,
     '--output',
@@ -1806,20 +1631,11 @@ test('export verification pairs 30 and 60 fps by time and detects unsampled cloc
   const preview = join(directory, 'approved.mp4');
   const delivery = join(directory, 'delivery.mp4');
   ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    'color=c=gray:s=96x128:r=30:d=1',
-    '-f',
-    'lavfi',
-    '-i',
-    'sine=frequency=440:duration=1',
+    ...lavfi('color=c=gray:s=96x128:r=30:d=1'),
+    ...lavfi('sine=frequency=440:duration=1'),
     '-vf',
     "drawbox=c=white:t=fill:enable='gte(n,15)'",
-    '-c:v',
-    'libx264',
-    '-c:a',
-    'aac',
+    ...h264Aac,
     preview,
   ]);
   ffmpeg([
@@ -1835,11 +1651,7 @@ test('export verification pairs 30 and 60 fps by time and detects unsampled cloc
   ]);
   const verify = (file: string, name: string, ...flags: string[]) =>
     run(
-      'verify',
-      'export',
-      file,
-      '--against',
-      preview,
+      ...verifyAgainst(file, preview),
       '--audio-master',
       preview,
       '--expect-fps',
@@ -1939,47 +1751,37 @@ test('export verification retains large sparse requests and overlapping report b
   const directory = await testDirectory(t, 'verify-many-');
   const media = join(directory, 'media.mp4');
   ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    'color=s=64x64:r=60:d=35',
+    ...lavfi('color=s=64x64:r=60:d=35'),
     '-c:v',
     'libx264',
     '-threads',
     '2',
     media,
   ]);
-  const rate = { numerator: 60, denominator: 1 };
+  const rate = fraction(60);
   const at = (numerator: number) => ({ numerator, denominator: 60 });
   const sidecar = join(directory, 'render.json');
   const bytes = await readFile(media);
-  await writeFile(
-    sidecar,
-    JSON.stringify({
-      outputFingerprint: {
-        bytes: bytes.length,
-        sha256: createHash('sha256').update(bytes).digest('hex'),
-      },
-      frameCount: 2100,
+  await writeJson(sidecar, {
+    outputFingerprint: {
+      bytes: bytes.length,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+    },
+    frameCount: 2100,
+    frameRate: rate,
+    contactTimeline: {
       frameRate: rate,
-      contactTimeline: {
-        frameRate: rate,
-        clips: [
-          { id: 'first-shot', start: at(0), end: at(2048) },
-          { id: 'last-shot', start: at(2048), end: at(2100) },
-        ],
-        captions: [{ id: 'cue', start: at(2048), end: at(2060) }],
-      },
-    }),
-  );
+      clips: [
+        { id: 'first-shot', start: at(0), end: at(2048) },
+        { id: 'last-shot', start: at(2048), end: at(2100) },
+      ],
+      captions: [{ id: 'cue', start: at(2048), end: at(2060) }],
+    },
+  });
   const frames = Array.from({ length: 1040 }, (_, i) => i * 2);
   const output = join(directory, 'report');
   const { data } = json(
-    'verify',
-    'export',
-    media,
-    '--against',
-    media,
+    ...verifyAgainst(media, media),
     '--size',
     '64',
     '--render-report',
@@ -2023,53 +1825,32 @@ test('export verification flags intermediate motion for review at a correctly ti
     const definition = join(directory, `caption-${rate}.video.ts`);
     const output = join(directory, `caption-${rate}.mp4`);
     ffmpeg([
-      '-f',
-      'lavfi',
-      '-i',
-      `color=black:s=96x128:r=${rate}:d=1`,
-      '-f',
-      'lavfi',
-      '-i',
-      'sine=frequency=440:sample_rate=48000:duration=1',
+      ...lavfi(`color=black:s=96x128:r=${rate}:d=1`),
+      ...lavfi('sine=frequency=440:sample_rate=48000:duration=1'),
       '-vf',
       motion.join(','),
-      '-c:v',
-      'libx264',
-      '-c:a',
-      'aac',
+      ...h264Aac,
       join(directory, picture),
     ]);
-    await writeFile(
-      definition,
-      'export default ' +
-        JSON.stringify({
-          canvas: {
-            width: 96,
-            height: 128,
-            frameRate: rate,
-            durationFrames: rate,
+    await writeVideo(definition, {
+      canvas: testCanvas(96, 128, rate, rate),
+      assets: { picture: { kind: 'video', path: picture } },
+      tracks: [
+        testTrack('video', { at: 0, asset: 'picture', sourceOut: rate }),
+      ],
+      subtitles: {
+        style: { fontSize: 14, y: 40 },
+        cues: [
+          {
+            id: 'caption',
+            start: fraction(1, 2),
+            end: fraction(1),
+            text: 'Approved',
           },
-          assets: { picture: { kind: 'video', path: picture } },
-          tracks: [
-            {
-              type: 'video',
-              clips: [{ at: 0, asset: 'picture', sourceOut: rate }],
-            },
-          ],
-          subtitles: {
-            style: { fontSize: 14, y: 40 },
-            cues: [
-              {
-                id: 'caption',
-                start: { numerator: 1, denominator: 2 },
-                end: { numerator: 1, denominator: 1 },
-                text: 'Approved',
-              },
-            ],
-          },
-        }),
-    );
-    json('render', definition, '--output', output, '--encoder', 'software');
+        ],
+      },
+    });
+    json(...renderTo(definition, output), '--encoder', 'software');
     return output;
   }
   const preview = await render(30, [box(0, 'lt(n,15)'), box(24, 'gte(n,15)')]);
@@ -2094,11 +1875,7 @@ test('export verification flags intermediate motion for review at a correctly ti
   const sidecar = join(directory, 'captions.vtt');
   const compareSidecar = (name: string, path = sidecar, ...options: string[]) =>
     run(
-      'verify',
-      'export',
-      master,
-      '--against',
-      master,
+      ...verifyAgainst(master, master),
       '--render-report',
       master + '.render.json',
       '--subtitle-file',
@@ -2154,11 +1931,7 @@ test('export verification flags intermediate motion for review at a correctly ti
   }
   const verifyMotion = (name: string, ...options: string[]) =>
     run(
-      'verify',
-      'export',
-      delivered,
-      '--against',
-      preview,
+      ...verifyAgainst(delivered, preview),
       '--audio-master',
       preview,
       '--expect-fps',
@@ -2209,22 +1982,10 @@ test('export verification reports a decode failure independently of review', asy
   const directory = await testDirectory(t, 'verify-decode-');
   const preview = join(directory, 'preview.mp4');
   const damaged = join(directory, 'damaged.mp4');
-  ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    'color=s=64x64:r=30:d=0.1',
-    '-c:v',
-    'libx264',
-    preview,
-  ]);
+  ffmpeg([...lavfi('color=s=64x64:r=30:d=0.1'), '-c:v', 'libx264', preview]);
   await writeFile(damaged, (await readFile(preview)).subarray(0, 64));
   const result = run(
-    'verify',
-    'export',
-    damaged,
-    '--against',
-    preview,
+    ...verifyAgainst(damaged, preview),
     '--output',
     join(directory, 'report'),
   );
@@ -2241,29 +2002,22 @@ test('export verification reports a decode failure independently of review', asy
 test('export verification accepts the renderer’s rounded delivery duration', async (t) => {
   const directory = await testDirectory(t, 'rounded-export-verification-');
   const definition = join(directory, 'rounded.video.ts');
-  await writeFile(
-    definition,
-    'export default ' +
-      JSON.stringify({
-        canvas: { width: 96, height: 128, frameRate: 24, durationFrames: 37 },
-        tracks: [
-          {
-            type: 'video',
-            clips: [{ at: 0, duration: 37, text: { content: '37 frames' } }],
-          },
-        ],
+  await writeVideo(definition, {
+    canvas: testCanvas(96, 128, 24, 37),
+    tracks: [
+      testTrack('video', {
+        at: 0,
+        duration: 37,
+        text: { content: '37 frames' },
       }),
-  );
+    ],
+  });
   const preview = join(directory, 'approved.mp4');
   const delivery = join(directory, 'delivery.mp4');
-  json('render', definition, '--output', preview);
-  json('render', definition, '--output', delivery, '--fps', '60');
+  json(...renderTo(definition, preview));
+  json(...renderTo(definition, delivery), '--fps', '60');
   const result = json(
-    'verify',
-    'export',
-    delivery,
-    '--against',
-    preview,
+    ...verifyAgainst(delivery, preview),
     '--expect-fps',
     '60',
     '--output',
@@ -2282,10 +2036,7 @@ test('export verification validates reported cadence, snaps quantized frames, an
   const quantized = join(directory, 'quantized.mp4');
   const shifted = join(directory, 'shifted-preview.mp4');
   ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    'color=c=gray:s=96x128:r=30:d=0.2',
+    ...lavfi('color=c=gray:s=96x128:r=30:d=0.2'),
     '-vf',
     "drawbox=c=white:t=fill:enable='gte(n,1)'",
     '-c:v',
@@ -2307,11 +2058,7 @@ test('export verification validates reported cadence, snaps quantized frames, an
   ]);
   for (const reference of [preview, quantized]) {
     const report = json(
-      'verify',
-      'export',
-      quantized,
-      '--against',
-      reference,
+      ...verifyAgainst(quantized, reference),
       '--frames',
       '1',
       '--boundary-timestamps',
@@ -2319,10 +2066,7 @@ test('export verification validates reported cadence, snaps quantized frames, an
       '--output',
       join(directory, reference === preview ? 'pair' : 'self'),
     ).data;
-    assert.deepEqual(report.timing.expectedFrameRate, {
-      numerator: 30,
-      denominator: 1,
-    });
+    assert.deepEqual(report.timing.expectedFrameRate, fraction(30));
     assert.equal(
       report.samples.find(({ frame }: { frame: number }) => frame === 1)
         .previewFrame,
@@ -2334,20 +2078,13 @@ test('export verification validates reported cadence, snaps quantized frames, an
   ffmpeg([
     '-itsoffset',
     '0.1',
-    '-i',
-    preview,
-    '-map',
-    '0:v:0',
+    ...firstVideoInput(preview),
     '-c',
     'copy',
     shifted,
   ]);
   const result = run(
-    'verify',
-    'export',
-    preview,
-    '--against',
-    shifted,
+    ...verifyAgainst(preview, shifted),
     '--frames',
     '1',
     '--output',
@@ -2367,14 +2104,8 @@ test('picture-clock trim keeps the covering frame and picture duration when audi
   ffmpeg([
     '-itsoffset',
     '0.2',
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=s=96x128:r=24:d=2',
-    '-f',
-    'lavfi',
-    '-i',
-    'sine=frequency=440:sample_rate=48000:duration=2.2',
+    ...lavfi('testsrc2=s=96x128:r=24:d=2'),
+    ...lavfi('sine=frequency=440:sample_rate=48000:duration=2.2'),
     '-map',
     '0:v:0',
     '-map',
@@ -2395,25 +2126,19 @@ test('picture-clock trim keeps the covering frame and picture duration when audi
   );
   const definition = join(directory, 'trim.video.ts');
   const cache = join(directory, 'cache');
-  await writeFile(
-    definition,
-    'export default ' +
-      JSON.stringify({
-        canvas: { width: 96, height: 128, frameRate: 30, durationFrames: 29 },
-        assets: {
-          camera: {
-            path: 'camera.mov',
-            kind: 'video',
-            recipe: [
-              { type: 'trim', clock: 'picture', start: 31 / 30, end: 2 },
-            ],
-          },
-        },
-        tracks: [
-          { type: 'video', clips: [{ at: 0, asset: 'camera', sourceOut: 29 }] },
-        ],
-      }),
-  );
+  await writeVideo(definition, {
+    canvas: testCanvas(96, 128, 30, 29),
+    assets: {
+      camera: {
+        path: 'camera.mov',
+        kind: 'video',
+        recipe: [{ type: 'trim', clock: 'picture', start: 31 / 30, end: 2 }],
+      },
+    },
+    tracks: [
+      { type: 'video', clips: [{ at: 0, asset: 'camera', sourceOut: 29 }] },
+    ],
+  });
   const { data } = json(
     'render',
     definition,
@@ -2439,14 +2164,8 @@ test('4K60 preflight and trim retain MP4 edit-list preroll and the exclusive out
   const original = join(directory, 'original.mp4');
   const source = join(directory, 'edited.mp4');
   ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=s=96x128:r=30:d=2',
-    '-f',
-    'lavfi',
-    '-i',
-    'sine=frequency=440:sample_rate=48000:duration=2',
+    ...lavfi('testsrc2=s=96x128:r=30:d=2'),
+    ...lavfi('sine=frequency=440:sample_rate=48000:duration=2'),
     '-c:v',
     'libx264',
     '-threads:v',
@@ -2475,10 +2194,7 @@ test('4K60 preflight and trim retain MP4 edit-list preroll and the exclusive out
   assert.ok((await readFile(source)).includes(Buffer.from('elst')));
   const { packets } = JSON.parse(
     command('ffprobe', [
-      '-v',
-      'error',
-      '-select_streams',
-      'v:0',
+      ...probeVideo,
       '-show_entries',
       'packet=dts_time,flags',
       '-of',
@@ -2493,22 +2209,20 @@ test('4K60 preflight and trim retain MP4 edit-list preroll and the exclusive out
   const portable = join(directory, 'portable.video.ts');
   const preset = `import { create4K60Delivery } from '@opencut/sdk';
 const delivery = create4K60Delivery(${JSON.stringify({
-    canvas: { width: 72, height: 128, frameRate: 30, durationFrames: 9 },
+    canvas: testCanvas(72, 128, 30, 9),
     assets: { camera: { path: 'edited.mp4', kind: 'video' } },
     tracks: [
-      {
-        type: 'video',
-        clips: [
-          { asset: 'camera', id: 'preroll-shot', at: 0, sourceOut: 6 },
-          {
-            asset: 'camera',
-            id: 'next-shot',
-            at: 6,
-            sourceIn: 6,
-            sourceOut: 9,
-          },
-        ],
-      },
+      testTrack(
+        'video',
+        { asset: 'camera', id: 'preroll-shot', at: 0, sourceOut: 6 },
+        {
+          asset: 'camera',
+          id: 'next-shot',
+          at: 6,
+          sourceIn: 6,
+          sourceOut: 9,
+        },
+      ),
     ],
   })}, { interpolateShots: ['preroll-shot'] });\n`;
   await writeFile(definition, preset + 'export default delivery;\n');
@@ -2528,14 +2242,11 @@ export default delivery;\n`,
     'render',
     'plan',
     definition,
-    '--output',
-    output,
-    '--recipe-cache',
-    cache,
+    ...cachedDelivery(output, cache),
     '--skip-encoder-probe',
   ).data;
   assert.equal(plan.delivery.height, 3840);
-  assert.deepEqual(plan.delivery.frameRate, { numerator: 60, denominator: 1 });
+  assert.deepEqual(plan.delivery.frameRate, fraction(60));
   assert.equal(plan.delivery.durationSeconds, 0.3);
   assert.deepEqual(
     plan.shots.map(
@@ -2621,10 +2332,7 @@ exec "$OPENCUT_TEST_FFPROBE" "$@"
         'render',
         'plan',
         definition,
-        '--output',
-        join(directory, 'blocked.mp4'),
-        '--recipe-cache',
-        cache,
+        ...cachedDelivery(join(directory, 'blocked.mp4'), cache),
         '--skip-encoder-probe',
       ],
       {
@@ -2665,7 +2373,7 @@ test('4K60 delivery renders a scaled backdrop blur above 48 pixels', async (t) =
     variant,
     `import { create4K60Delivery } from '@opencut/sdk';
 export default create4K60Delivery(${JSON.stringify({
-      canvas: { width: 1080, height: 1920, frameRate: 30, durationFrames: 2 },
+      canvas: testCanvas(1080, 1920, 30, 2),
       assets: {
         picture: { path: 'patches.mov', kind: 'video' },
         glass: {
@@ -2677,16 +2385,14 @@ export default create4K60Delivery(${JSON.stringify({
         },
       },
       tracks: [
-        {
-          id: 'picture-track',
-          type: 'video',
-          clips: [{ asset: 'picture', at: 0, sourceOut: 2 }],
-        },
-        {
-          id: 'glass-track',
-          type: 'video',
-          clips: [{ asset: 'glass', at: 0, duration: 2 }],
-        },
+        testTrack(
+          { id: 'picture-track', type: 'video' },
+          { asset: 'picture', at: 0, sourceOut: 2 },
+        ),
+        testTrack(
+          { id: 'glass-track', type: 'video' },
+          { asset: 'glass', at: 0, duration: 2 },
+        ),
       ],
       visualGroups: [
         { id: 'blur-group', tracks: ['glass-track'], backdropBlur: 40 },
@@ -2695,10 +2401,7 @@ export default create4K60Delivery(${JSON.stringify({
   );
   const output = join(directory, 'master.mp4');
   const { data } = json(
-    'render',
-    variant,
-    '--output',
-    output,
+    ...renderTo(variant, output),
     '--encoder',
     'software',
     '--quality',
@@ -2707,7 +2410,7 @@ export default create4K60Delivery(${JSON.stringify({
   assert.equal(data.width, 2160);
   assert.equal(data.height, 3840);
   assert.equal(data.frameCount, 4);
-  assert.deepEqual(data.frameRate, { numerator: 60, denominator: 1 });
+  assert.deepEqual(data.frameRate, fraction(60));
   ffmpeg(['-i', output, '-f', 'null', '-']);
 });
 
@@ -2720,10 +2423,7 @@ test('4K60 delivery plan distinguishes shot interpolation, native frames, and re
   const directory = await testDirectory(t, '4k60-preset-');
   patches(directory, 30, 18);
   ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    'color=c=gray:s=96x128:r=60:d=0.5',
+    ...lavfi('color=c=gray:s=96x128:r=60:d=0.5'),
     '-c:v',
     'libx264',
     join(directory, 'native.mp4'),
@@ -2737,32 +2437,23 @@ test('4K60 delivery plan distinguishes shot interpolation, native frames, and re
   }));
   const approved = join(directory, 'approved.video.ts');
   const variant = join(directory, 'delivery.video.ts');
-  await writeFile(
-    approved,
-    'export default ' +
-      JSON.stringify({
-        canvas: {
-          width: 1080,
-          height: 1920,
-          frameRate: 30,
-          durationFrames: 1623,
-        },
-        assets: {
-          camera: { path: 'patches.mov', kind: 'video' },
-          native: { path: 'native.mp4', kind: 'video' },
-        },
-        tracks: [
-          {
-            type: 'video',
-            clips: [
-              ...shots,
-              { id: 'native-shot', asset: 'native', at: 1200, sourceOut: 6 },
-              { id: 'repeated', asset: 'camera', at: 1210, sourceOut: 6 },
-            ],
-          },
+  await writeVideo(approved, {
+    canvas: testCanvas(1080, 1920, 30, 1623),
+    assets: {
+      camera: { path: 'patches.mov', kind: 'video' },
+      native: { path: 'native.mp4', kind: 'video' },
+    },
+    tracks: [
+      {
+        type: 'video',
+        clips: [
+          ...shots,
+          { id: 'native-shot', asset: 'native', at: 1200, sourceOut: 6 },
+          { id: 'repeated', asset: 'camera', at: 1210, sourceOut: 6 },
         ],
-      }),
-  );
+      },
+    ],
+  });
   await writeFile(
     variant,
     `import approved from './approved.video.ts';
@@ -2782,7 +2473,7 @@ export default create4K60Delivery(approved, ${JSON.stringify({
   assert.deepEqual(plan.composition, {
     width: 2160,
     height: 3840,
-    frameRate: { numerator: 60, denominator: 1 },
+    frameRate: fraction(60),
     frameCount: 3246,
     durationSeconds: 54.1,
   });
@@ -2803,14 +2494,8 @@ test('full picture coverage reports an omitted source tail before encoding', asy
   const directory = await testDirectory(t, 'source-coverage-tail-');
   const source = join(directory, 'behind-the-scenes.mp4');
   ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    'color=s=48x64:r=30:d=20',
-    '-f',
-    'lavfi',
-    '-i',
-    'anullsrc=r=48000:cl=stereo:d=20',
+    ...lavfi('color=s=48x64:r=30:d=20'),
+    ...lavfi('anullsrc=r=48000:cl=stereo:d=20'),
     '-vf',
     'trim=end_frame=586,settb=1/30000,setpts=N*1000-max(N-557\\,0)*820/28',
     '-enc_time_base',
@@ -2831,24 +2516,20 @@ test('full picture coverage reports an omitted source tail before encoding', asy
   ]);
   const definition = join(directory, 'edit.video.ts');
   const output = join(directory, 'delivery.mp4');
-  await writeFile(
-    definition,
-    'export default ' +
-      JSON.stringify({
-        canvas: { width: 48, height: 64, frameRate: 30 },
-        assets: {
-          bts: {
-            path: 'behind-the-scenes.mp4',
-            kind: 'video',
-            requireFullPicture: true,
-          },
-        },
-        tracks: [
-          { type: 'video', clips: [{ asset: 'bts', at: 0, sourceOut: 557 }] },
-          { type: 'audio', clips: [{ asset: 'bts', at: 0, sourceOut: 585 }] },
-        ],
-      }),
-  );
+  await writeVideo(definition, {
+    canvas: { width: 48, height: 64, frameRate: 30 },
+    assets: {
+      bts: {
+        path: 'behind-the-scenes.mp4',
+        kind: 'video',
+        requireFullPicture: true,
+      },
+    },
+    tracks: [
+      { type: 'video', clips: [{ asset: 'bts', at: 0, sourceOut: 557 }] },
+      { type: 'audio', clips: [{ asset: 'bts', at: 0, sourceOut: 585 }] },
+    ],
+  });
   const validation = run('validate', definition);
   assert.equal(validation.status, 1, validation.stderr);
   assert.ok(validation.stdout, validation.stderr);
@@ -2875,29 +2556,23 @@ test('full picture coverage finds gaps between retained endpoints', async (t) =>
   const directory = await testDirectory(t, 'source-coverage-gap-');
   patches(directory, 30, 12);
   const definition = join(directory, 'edit.video.ts');
-  await writeFile(
-    definition,
-    'export default ' +
-      JSON.stringify({
-        canvas: { width: 192, height: 256, frameRate: 30 },
-        assets: {
-          original: {
-            path: 'patches.mov',
-            kind: 'video',
-            requireFullPicture: true,
-          },
-        },
-        tracks: [
-          {
-            type: 'video',
-            clips: [
-              { asset: 'original', at: 0, sourceOut: 4 },
-              { asset: 'original', at: 4, sourceIn: 7, sourceOut: 12 },
-            ],
-          },
-        ],
-      }),
-  );
+  await writeVideo(definition, {
+    canvas: { width: 192, height: 256, frameRate: 30 },
+    assets: {
+      original: {
+        path: 'patches.mov',
+        kind: 'video',
+        requireFullPicture: true,
+      },
+    },
+    tracks: [
+      testTrack(
+        'video',
+        { asset: 'original', at: 0, sourceOut: 4 },
+        { asset: 'original', at: 4, sourceIn: 7, sourceOut: 12 },
+      ),
+    ],
+  });
   const result = run(
     'render',
     'plan',
@@ -2929,30 +2604,24 @@ test('split full source stays complete when delivered with repeated frames', asy
   patches(directory, 30, 12);
   const definition = join(directory, 'edit.video.ts');
   const output = join(directory, 'delivery.mp4');
-  await writeFile(
-    definition,
-    'export default ' +
-      JSON.stringify({
-        canvas: { width: 192, height: 256, frameRate: 30 },
-        assets: {
-          original: {
-            path: 'patches.mov',
-            kind: 'video',
-            requireFullPicture: true,
-          },
-          alias: { path: 'patches.mov', kind: 'video' },
-        },
-        tracks: [
-          {
-            type: 'video',
-            clips: [
-              { asset: 'original', at: 0, sourceOut: 6 },
-              { asset: 'alias', at: 8, sourceIn: 6, sourceOut: 12 },
-            ],
-          },
-        ],
-      }),
-  );
+  await writeVideo(definition, {
+    canvas: { width: 192, height: 256, frameRate: 30 },
+    assets: {
+      original: {
+        path: 'patches.mov',
+        kind: 'video',
+        requireFullPicture: true,
+      },
+      alias: { path: 'patches.mov', kind: 'video' },
+    },
+    tracks: [
+      testTrack(
+        'video',
+        { asset: 'original', at: 0, sourceOut: 6 },
+        { asset: 'alias', at: 8, sourceIn: 6, sourceOut: 12 },
+      ),
+    ],
+  });
   const plan = json(
     'render',
     'plan',
@@ -3000,7 +2669,7 @@ test('split full source stays complete when delivered with repeated frames', asy
   );
   await assert.rejects(access(output), { code: 'ENOENT' });
   const result = json('render', definition, '-o', output, '--fps', '60').data;
-  verifyVideoTimestamps(output, { numerator: 60, denominator: 1 }, 28);
+  verifyVideoTimestamps(output, fraction(60), 28);
   const report = JSON.parse(await readFile(result.renderReport, 'utf8'));
   assert.deepEqual(report.sourceCoverage, plan.sourceCoverage);
   assert.equal(report.sourceCoverage.basis, 'timeline-sampling-plan');
@@ -3016,27 +2685,18 @@ test('full picture coverage reports unverified recipe frame mapping', async (t) 
   patches(directory, 30, 12);
   const definition = join(directory, 'edit.video.ts');
   const output = join(directory, 'delivery.mp4');
-  await writeFile(
-    definition,
-    'export default ' +
-      JSON.stringify({
-        canvas: { width: 192, height: 256, frameRate: 30 },
-        assets: {
-          original: {
-            path: 'patches.mov',
-            kind: 'video',
-            requireFullPicture: true,
-            recipe: [{ type: 'frameRate', numerator: 15 }],
-          },
-        },
-        tracks: [
-          {
-            type: 'video',
-            clips: [{ asset: 'original', at: 0, sourceOut: 12 }],
-          },
-        ],
-      }),
-  );
+  await writeVideo(definition, {
+    canvas: { width: 192, height: 256, frameRate: 30 },
+    assets: {
+      original: {
+        path: 'patches.mov',
+        kind: 'video',
+        requireFullPicture: true,
+        recipe: [{ type: 'frameRate', numerator: 15 }],
+      },
+    },
+    tracks: [testTrack('video', { asset: 'original', at: 0, sourceOut: 12 })],
+  });
   const plan = json('render', 'plan', definition, '-o', output).data;
   const { data } = json('render', definition, '-o', output);
   const report = JSON.parse(await readFile(data.renderReport, 'utf8'));
@@ -3069,20 +2729,11 @@ test('structural render planning skips an unavailable hardware encoder', async (
   const directory = await testDirectory(t, 'encoder-probe-');
   patches(directory, 30, 12);
   const definition = join(directory, 'edit.video.ts');
-  await writeFile(
-    definition,
-    'export default ' +
-      JSON.stringify({
-        canvas: { width: 192, height: 256, frameRate: 30 },
-        assets: { original: { path: 'patches.mov', kind: 'video' } },
-        tracks: [
-          {
-            type: 'video',
-            clips: [{ asset: 'original', at: 0, sourceOut: 12 }],
-          },
-        ],
-      }),
-  );
+  await writeVideo(definition, {
+    canvas: { width: 192, height: 256, frameRate: 30 },
+    assets: { original: { path: 'patches.mov', kind: 'video' } },
+    tracks: [testTrack('video', { asset: 'original', at: 0, sourceOut: 12 })],
+  });
   const realFfmpeg = command('which', ['ffmpeg']).toString().trim();
   await writeFile(
     join(directory, 'ffmpeg'),
@@ -3137,7 +2788,7 @@ exec "$OPENCUT_TEST_REAL_FFMPEG" "$@"
   assert.deepEqual(data.delivery, {
     width: 2880,
     height: 3840,
-    frameRate: { numerator: 60, denominator: 1 },
+    frameRate: fraction(60),
     frameCount: 24,
     durationSeconds: 0.4,
   });
@@ -3170,47 +2821,42 @@ test('limited BT.709 picture stays continuous across cache and bounded picture s
   const recipe = join(directory, 'recipes');
   const cache = join(directory, 'pictures');
   const base = {
-    canvas: { width: 192, height: 256, frameRate: 60, durationFrames: 40 },
+    canvas: testCanvas(192, 256, 60, 40),
     assets: { shot: { path: 'patches.mov', kind: 'video' } },
     tracks: [
-      {
-        type: 'video',
-        clips: [{ id: 'full-shot', asset: 'shot', at: 0, sourceOut: 40 }],
-      },
+      testTrack('video', {
+        id: 'full-shot',
+        asset: 'shot',
+        at: 0,
+        sourceOut: 40,
+      }),
     ],
   };
   const write = (count: number) =>
-    writeFile(
-      definition,
-      'export default ' +
-        JSON.stringify({
-          ...base,
-          tracks: [
-            ...base.tracks,
-            ...(count
-              ? [
-                  {
-                    type: 'text',
-                    clips: Array.from({ length: count }, (_, i) => ({
-                      at: i + 4,
-                      duration: 1,
-                      text: { content: 'invisible' },
-                      visual: { opacity: 0 },
-                    })),
-                  },
-                ]
-              : []),
-          ],
-        }),
-    );
+    writeVideo(definition, {
+      ...base,
+      tracks: [
+        ...base.tracks,
+        ...(count
+          ? [
+              {
+                type: 'text',
+                clips: Array.from({ length: count }, (_, i) => ({
+                  at: i + 4,
+                  duration: 1,
+                  text: { content: 'invisible' },
+                  visual: { opacity: 0 },
+                })),
+              },
+            ]
+          : []),
+      ],
+    });
   const render = (name: string, ...extra: string[]) =>
     json(
       'render',
       definition,
-      '--output',
-      join(directory, name + '.mp4'),
-      '--recipe-cache',
-      recipe,
+      ...cachedDelivery(join(directory, name + '.mp4'), recipe),
       '--codec',
       'hevc',
       ...extra,
@@ -3237,13 +2883,9 @@ test('limited BT.709 picture stays continuous across cache and bounded picture s
   const bounded = render('bounded');
   assert.ok(bounded.data.pictureRanges.length > 1);
   const reportPath = join(directory, 'bounded.render.json');
-  await writeFile(reportPath, JSON.stringify(bounded.data));
+  await writeJson(reportPath, bounded.data);
   const verification = json(
-    'verify',
-    'export',
-    bounded.data.path,
-    '--against',
-    baseRender.data.path,
+    ...verifyAgainst(bounded.data.path, baseRender.data.path),
     '--render-report',
     reportPath,
     '--output',
@@ -3325,10 +2967,7 @@ test('hardware delivery exercises limited BT.709 at 2160×3840, 60 fps and separ
   const probe = spawnSync('ffmpeg', [
     '-v',
     'error',
-    '-f',
-    'lavfi',
-    '-i',
-    'color=s=2160x3840:r=60',
+    ...lavfi('color=s=2160x3840:r=60'),
     '-frames:v',
     '2',
     '-c:v',
@@ -3343,28 +2982,19 @@ test('hardware delivery exercises limited BT.709 at 2160×3840, 60 fps and separ
   const directory = await testDirectory(t, 'hardware-4k60-');
   patches(directory, 60, 8);
   const definition = join(directory, 'hardware.video.ts');
-  await writeFile(
-    definition,
-    'export default ' +
-      JSON.stringify({
-        canvas: { width: 192, height: 256, frameRate: 60, durationFrames: 8 },
-        assets: { shot: { path: 'patches.mov', kind: 'video' } },
-        tracks: [
-          { type: 'video', clips: [{ asset: 'shot', at: 0, sourceOut: 8 }] },
-          {
-            type: 'text',
-            clips: [
-              {
-                at: 4,
-                duration: 1,
-                text: { content: 'hidden' },
-                visual: { opacity: 0 },
-              },
-            ],
-          },
-        ],
+  await writeVideo(definition, {
+    canvas: testCanvas(192, 256, 60, 8),
+    assets: { shot: { path: 'patches.mov', kind: 'video' } },
+    tracks: [
+      { type: 'video', clips: [{ asset: 'shot', at: 0, sourceOut: 8 }] },
+      testTrack('text', {
+        at: 4,
+        duration: 1,
+        text: { content: 'hidden' },
+        visual: { opacity: 0 },
       }),
-  );
+    ],
+  });
   const cache = join(directory, 'pictures');
   const output = join(directory, 'hardware.mp4');
   const shared = [
@@ -3382,10 +3012,7 @@ test('hardware delivery exercises limited BT.709 at 2160×3840, 60 fps and separ
     join(directory, 'recipes'),
   ];
   const rendered = json(
-    'render',
-    definition,
-    '--output',
-    output,
+    ...renderTo(definition, output),
     '--encoder',
     'videotoolbox',
     '--picture-version',
@@ -3396,7 +3023,7 @@ test('hardware delivery exercises limited BT.709 at 2160×3840, 60 fps and separ
   assert.equal(rendered.encoder.settings.allowSoftware, false);
   assert.deepEqual([rendered.width, rendered.height], [2160, 3840]);
   assert.deepEqual(colorInfo(output), expected);
-  verifyVideoTimestamps(output, { numerator: 60, denominator: 1 }, 8);
+  verifyVideoTimestamps(output, fraction(60), 8);
   const decoded = ffmpeg([
     '-i',
     output,
@@ -3418,10 +3045,7 @@ test('hardware delivery exercises limited BT.709 at 2160×3840, 60 fps and separ
   assert.equal(decoded.length, stride * 2);
   assert.ok(worst(decoded.subarray(0, stride), decoded.subarray(stride)) <= 8);
   const reused = json(
-    'render',
-    definition,
-    '--output',
-    join(directory, 'reused.mp4'),
+    ...renderTo(definition, join(directory, 'reused.mp4')),
     '--encoder',
     'auto',
     '--picture-version',
@@ -3430,10 +3054,7 @@ test('hardware delivery exercises limited BT.709 at 2160×3840, 60 fps and separ
   ).data;
   assert.equal(reused.pictureVersion.status, 'reused');
   const mismatch = run(
-    'render',
-    definition,
-    '--output',
-    join(directory, 'mismatch.mp4'),
+    ...renderTo(definition, join(directory, 'mismatch.mp4')),
     '--picture-version',
     rendered.pictureVersion.id,
     ...shared,
@@ -3446,14 +3067,10 @@ test('source framing resolves left-anchored pixels in preview and export and kee
   const directory = await testDirectory(t, 'source-framing-');
   const source = join(directory, 'asymmetric.png');
   ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    'color=red:s=120x160,drawbox=x=90:y=0:w=30:h=160:color=blue:t=fill',
-    '-frames:v',
-    '1',
-    '-threads',
-    '1',
+    ...lavfi(
+      'color=red:s=120x160,drawbox=x=90:y=0:w=30:h=160:color=blue:t=fill',
+    ),
+    ...singleFrame,
     source,
   ]);
   const definition = join(directory, 'framing.video.ts');
@@ -3461,20 +3078,13 @@ test('source framing resolves left-anchored pixels in preview and export and kee
   const output = join(directory, 'export.mp4');
   const window = { x: 0, y: 0, width: 90, height: 160 };
   const write = (visual: object) =>
-    writeFile(
-      definition,
-      'export default ' +
-        JSON.stringify({
-          canvas: { width: 90, height: 160, frameRate: 24, durationFrames: 4 },
-          assets: { source: { path: 'asymmetric.png', kind: 'image' } },
-          tracks: [
-            {
-              type: 'video',
-              clips: [{ asset: 'source', at: 0, duration: 4, visual }],
-            },
-          ],
-        }),
-    );
+    writeVideo(definition, {
+      canvas: testCanvas(90, 160, 24, 4),
+      assets: { source: { path: 'asymmetric.png', kind: 'image' } },
+      tracks: [
+        testTrack('video', { asset: 'source', at: 0, duration: 4, visual }),
+      ],
+    });
   await write({ fit: 'cover', sourceWindow: window });
   const inspect = () =>
     json('timeline', 'inspect', definition, '--frame', '0').data.visualClips[0];
@@ -3491,10 +3101,7 @@ test('source framing resolves left-anchored pixels in preview and export and kee
   json(
     'render',
     definition,
-    '--output',
-    output,
-    '--recipe-cache',
-    join(directory, 'recipes'),
+    ...cachedDelivery(output, join(directory, 'recipes')),
   );
   for (const image of [frame, output]) {
     const buffer = decodeFrames(image, [0], 90, 160).get(0)!;
@@ -3537,64 +3144,45 @@ test('contact sheets sample both sides of cuts and read the finished MP4 indepen
   const directory = await testDirectory(t, 'frame-qa-');
   const definition = join(directory, 'qa.video.ts');
   const image = join(directory, 'shot.png');
-  ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    'color=red:s=128x128',
-    '-frames:v',
-    '1',
-    '-threads',
-    '1',
-    image,
-  ]);
-  await writeFile(
-    definition,
-    'export default ' +
-      JSON.stringify({
-        canvas: { width: 128, height: 128, frameRate: 24, durationFrames: 12 },
-        assets: { shot: { kind: 'image', path: 'shot.png' } },
-        subtitles: {
-          style: {},
-          cues: [
-            {
-              id: 'caption-cue',
-              text: 'A caption',
-              start: { numerator: 1, denominator: 4 },
-              end: { numerator: 7, denominator: 24 },
-            },
-          ],
+  ffmpeg([...lavfi('color=red:s=128x128'), ...singleFrame, image]);
+  await writeVideo(definition, {
+    canvas: testCanvas(128, 128, 24, 12),
+    assets: { shot: { kind: 'image', path: 'shot.png' } },
+    subtitles: {
+      style: {},
+      cues: [
+        {
+          id: 'caption-cue',
+          text: 'A caption',
+          start: fraction(1, 4),
+          end: fraction(7, 24),
         },
-        tracks: [
-          {
-            type: 'video',
-            clips: [
-              { asset: 'shot', id: 'outgoing', at: 0, duration: 6 },
-              {
-                asset: 'shot',
-                id: 'incoming',
-                at: 6,
-                duration: 6,
-                visual: { x: 70 },
-              },
-            ],
-          },
-        ],
-      }),
-  );
+      ],
+    },
+    tracks: [
+      testTrack(
+        'video',
+        { asset: 'shot', id: 'outgoing', at: 0, duration: 6 },
+        {
+          asset: 'shot',
+          id: 'incoming',
+          at: 6,
+          duration: 6,
+          visual: { x: 70 },
+        },
+      ),
+    ],
+  });
   const output = join(directory, 'edit.mp4');
   const report = json(
     'render',
     definition,
-    '--output',
-    output,
-    '--recipe-cache',
-    join(directory, 'recipes'),
+    ...cachedDelivery(output, join(directory, 'recipes')),
     '--picture-cache',
     join(directory, 'pictures'),
   ).data;
   const reportPath = join(directory, 'report.json');
-  await writeFile(reportPath, JSON.stringify(report));
+  await writeJson(reportPath, report);
   const sheet = json(
     'preview',
     'contact-sheet',
@@ -3680,7 +3268,7 @@ test('contact sheets sample both sides of cuts and read the finished MP4 indepen
     [5, 6],
   );
   assert.equal(decoded.input.kind, 'mp4');
-  assert.deepEqual(decoded.samples[1].time, { numerator: 1, denominator: 4 });
+  assert.deepEqual(decoded.samples[1].time, fraction(1, 4));
   assert.deepEqual(decoded.samples[1].clipIds, ['incoming']);
   const mp4Pixels = decodeFrames(output, [5, 6], 128, 128);
   const sheetPixels = decodeFrames(
@@ -3717,18 +3305,12 @@ test('MP4 timestamps select by variable-frame-rate presentation time', async (t)
   const directory = await testDirectory(t, 'vfr-frame-qa-');
   const media = join(directory, 'vfr.mp4');
   ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc=size=128x128:rate=10:duration=1',
+    ...lavfi('testsrc=size=128x128:rate=10:duration=1'),
     '-vf',
     "select='eq(n,0)+eq(n,1)+eq(n,4)+eq(n,7)'",
     '-fps_mode',
     'passthrough',
-    '-c:v',
-    'libx264',
-    '-pix_fmt',
-    'yuv420p',
+    ...h264Yuv420,
     media,
   ]);
   const { data } = json(
@@ -3746,9 +3328,9 @@ test('MP4 timestamps select by variable-frame-rate presentation time', async (t)
       time,
     ]),
     [
-      [1, { numerator: 1, denominator: 10 }],
-      [2, { numerator: 2, denominator: 5 }],
-      [3, { numerator: 7, denominator: 10 }],
+      [1, fraction(1, 10)],
+      [2, fraction(2, 5)],
+      [3, fraction(7, 10)],
     ],
   );
   assert.equal(data.samples[1].requests.length, 2);
@@ -3764,7 +3346,7 @@ test('dependency inspection reads nested graphic resources and known artifacts w
     '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="red"/></svg>',
   );
   const config = {
-    canvas: { width: 192, height: 256, frameRate: 60, durationFrames: 8 },
+    canvas: testCanvas(192, 256, 60, 8),
     assets: {
       shot: {
         kind: 'video',
@@ -3782,23 +3364,20 @@ test('dependency inspection reads nested graphic resources and known artifacts w
     },
     tracks: [
       { type: 'video', clips: [{ asset: 'shot', at: 0, sourceOut: 8 }] },
-      {
-        type: 'video',
-        clips: [
-          { asset: 'badge', at: 0, duration: 8, visual: { scale: 0.25 } },
-        ],
-      },
+      testTrack('video', {
+        asset: 'badge',
+        at: 0,
+        duration: 8,
+        visual: { scale: 0.25 },
+      }),
     ],
   };
-  await writeFile(definition, 'export default ' + JSON.stringify(config));
+  await writeVideo(definition, config);
   const output = join(directory, 'export.mp4');
   const rendered = json(
     'render',
     definition,
-    '--output',
-    output,
-    '--recipe-cache',
-    cache,
+    ...cachedDelivery(output, cache),
     '--picture-cache',
     cache,
   );
@@ -3813,7 +3392,7 @@ test('dependency inspection reads nested graphic resources and known artifacts w
     ),
   );
   const renderReport = join(directory, 'render.json');
-  await writeFile(renderReport, JSON.stringify(rendered.data));
+  await writeJson(renderReport, rendered.data);
   await writeFile(
     join(directory, 'Card.tsx'),
     "import './card.css'; export default function Card() { return <div>Card</div> }",
@@ -3824,41 +3403,27 @@ test('dependency inspection reads nested graphic resources and known artifacts w
     "div { background: url('./texture.png'); }",
   );
   const texture = join(directory, 'texture.png');
-  ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    'color=green:s=16x16',
-    '-frames:v',
-    '1',
-    '-threads',
-    '1',
-    texture,
-  ]);
+  ffmpeg([...lavfi('color=green:s=16x16'), ...singleFrame, texture]);
   await writeFile(join(directory, 'unknown.mp4'), 'unknown provenance');
-  await writeFile(
-    definition,
-    'export default ' +
-      JSON.stringify({
-        ...config,
-        assets: {
-          ...config.assets,
-          missing: { kind: 'audio', path: 'missing.wav' },
-          card: {
-            kind: 'graphic',
-            renderer: 'react',
-            path: 'Card.tsx',
-            durationFrames: 8,
-          },
-          missingCard: {
-            kind: 'graphic',
-            renderer: 'react',
-            path: 'missing.tsx',
-            durationFrames: 8,
-          },
-        },
-      }),
-  );
+  await writeVideo(definition, {
+    ...config,
+    assets: {
+      ...config.assets,
+      missing: { kind: 'audio', path: 'missing.wav' },
+      card: {
+        kind: 'graphic',
+        renderer: 'react',
+        path: 'Card.tsx',
+        durationFrames: 8,
+      },
+      missingCard: {
+        kind: 'graphic',
+        renderer: 'react',
+        path: 'missing.tsx',
+        durationFrames: 8,
+      },
+    },
+  });
   const tree = async () => {
     const files = (
       await readdir(directory, { recursive: true, withFileTypes: true })
@@ -3875,11 +3440,7 @@ test('dependency inspection reads nested graphic resources and known artifacts w
   };
   const before = await tree();
   const result = json(
-    'inspect',
-    'dependencies',
-    definition,
-    '--recipe-cache',
-    cache,
+    ...recipeDependencies(definition, cache),
     '--artifact-root',
     directory,
     '--render-report',
@@ -3931,14 +3492,7 @@ test('dependency inspection reads nested graphic resources and known artifacts w
       assert.notEqual(sibling, media);
       await writeFile(sibling, replacement);
       const inspect = (...options: string[]) =>
-        json(
-          'inspect',
-          'dependencies',
-          definition,
-          '--recipe-cache',
-          cache,
-          ...options,
-        ).data.files;
+        json(...recipeDependencies(definition, cache), ...options).data.files;
       const classify = (
         files: { relativePath: string; classification: string }[],
         path: string,
@@ -3975,13 +3529,7 @@ test('dependency inspection reads nested graphic resources and known artifacts w
     unresolved,
     "import './missing-module.ts'; export default {};",
   );
-  const partial = json(
-    'inspect',
-    'dependencies',
-    unresolved,
-    '--recipe-cache',
-    cache,
-  ).data;
+  const partial = json(...recipeDependencies(unresolved, cache)).data;
   assert.equal(partial.definitionEvaluated, false);
   assert.deepEqual(
     partial.files.find(
@@ -4004,39 +3552,33 @@ test('MP4 boundary QA samples rendered cuts and captions on a different delivery
   const definition = join(directory, 'edit.video.ts');
   const exportPath = join(directory, 'edit.mp4');
   const reportPath = join(directory, 'render.json');
-  const cut = { numerator: 1, denominator: 20 };
-  const start = { numerator: 11, denominator: 100 };
-  const end = { numerator: 17, denominator: 100 };
-  await writeFile(
-    definition,
-    'export default ' +
-      JSON.stringify({
-        canvas: { width: 96, height: 96, frameRate: 24, durationFrames: 6 },
-        tracks: [
-          {
-            type: 'text',
-            clips: [
-              {
-                id: 'outgoing',
-                at: 0,
-                duration: cut,
-                text: { content: '.', canvasFill: '#ff0000' },
-              },
-              {
-                id: 'incoming',
-                at: cut,
-                duration: { numerator: 1, denominator: 5 },
-                text: { content: '.', canvasFill: '#0000ff' },
-              },
-            ],
-          },
-        ],
-        subtitles: {
-          style: {},
-          cues: [{ id: 'caption', text: 'CAP', start, end }],
+  const cut = fraction(1, 20);
+  const start = fraction(11, 100);
+  const end = fraction(17, 100);
+  await writeVideo(definition, {
+    canvas: testCanvas(96, 96, 24, 6),
+    tracks: [
+      testTrack(
+        'text',
+        {
+          id: 'outgoing',
+          at: 0,
+          duration: cut,
+          text: { content: '.', canvasFill: '#ff0000' },
         },
-      }),
-  );
+        {
+          id: 'incoming',
+          at: cut,
+          duration: fraction(1, 5),
+          text: { content: '.', canvasFill: '#0000ff' },
+        },
+      ),
+    ],
+    subtitles: {
+      style: {},
+      cues: [{ id: 'caption', text: 'CAP', start, end }],
+    },
+  });
   const report = json(
     'render',
     definition,
@@ -4045,7 +3587,7 @@ test('MP4 boundary QA samples rendered cuts and captions on a different delivery
     '--output',
     exportPath,
   ).data;
-  await writeFile(reportPath, JSON.stringify(report));
+  await writeJson(reportPath, report);
   const sheet = json(
     'preview',
     'contact-sheet',
@@ -4116,41 +3658,27 @@ test('report fingerprints follow unchanged copies and reject an overwritten expo
   const moved = join(directory, 'moved.mp4');
   const reportPath = join(directory, 'render.json');
   const write = (file: string, backgroundColor: string) =>
-    writeFile(
-      file,
-      'export default ' +
-        JSON.stringify({
-          canvas: {
-            width: 64,
-            height: 64,
-            frameRate: 24,
-            durationFrames: 4,
-            backgroundColor,
-          },
-          tracks: [],
-        }),
-    );
+    writeVideo(file, {
+      canvas: {
+        width: 64,
+        height: 64,
+        frameRate: 24,
+        durationFrames: 4,
+        backgroundColor,
+      },
+      tracks: [],
+    });
   await Promise.all([write(first, '#ff0000'), write(second, '#0000ff')]);
   await mkdir(exportDirectory);
   const initial = json(
     'render',
     first,
-    '--output',
-    exportPath,
-    '--recipe-cache',
-    cache,
+    ...cachedDelivery(exportPath, cache),
   ).data;
-  await writeFile(reportPath, JSON.stringify(initial));
+  await writeJson(reportPath, initial);
   assert.match(initial.outputFingerprint.sha256, /^[0-9a-f]{64}$/);
   const inventory = (definition: string, ...extra: string[]) =>
-    json(
-      'inspect',
-      'dependencies',
-      definition,
-      '--recipe-cache',
-      cache,
-      ...extra,
-    ).data.files.find(
+    json(...recipeDependencies(definition, cache), ...extra).data.files.find(
       ({ resolvedPath }: { resolvedPath: string }) =>
         resolvedPath === exportPath,
     );
@@ -4168,10 +3696,7 @@ test('report fingerprints follow unchanged copies and reject an overwritten expo
     join(directory, 'moved.png'),
   );
   const replacement = json(
-    'render',
-    second,
-    '--output',
-    exportPath,
+    ...renderTo(second, exportPath),
     '--overwrite',
     '--recipe-cache',
     cache,
@@ -4209,11 +3734,7 @@ test('report fingerprints follow unchanged copies and reject an overwritten expo
   );
   assert.deepEqual(inventory(second).roles, ['export']);
   const staleReport = json(
-    'inspect',
-    'dependencies',
-    first,
-    '--recipe-cache',
-    cache,
+    ...recipeDependencies(first, cache),
     '--render-report',
     reportPath,
   ).data;
@@ -4229,15 +3750,7 @@ test('report fingerprints follow unchanged copies and reject an overwritten expo
     ),
   );
   const inspectReport = (file: string) =>
-    run(
-      'inspect',
-      'dependencies',
-      file,
-      '--recipe-cache',
-      cache,
-      '--render-report',
-      reportPath,
-    );
+    run(...recipeDependencies(file, cache), '--render-report', reportPath);
   const mismatch = inspectReport(second);
   assert.equal(mismatch.status, 1);
   assert.equal(
@@ -4286,7 +3799,7 @@ test('cleanup applies a reviewed plan and preserves shared cache, active deliver
   const cache = join(directory, 'recipes');
   patches(directory, 60, 4);
   const take = join(directory, 'selected-take.wav');
-  ffmpeg(['-f', 'lavfi', '-i', 'sine=frequency=440:duration=0.1', take]);
+  ffmpeg([...lavfi('sine=frequency=440:duration=0.1'), take]);
   const first = join(directory, 'first.video.ts');
   const second = join(directory, 'second.video.ts');
   const output = join(directory, 'delivery.mp4');
@@ -4300,24 +3813,19 @@ test('cleanup applies a reviewed plan and preserves shared cache, active deliver
     file: string,
     assets: Record<string, ReturnType<typeof resize>>,
   ) =>
-    writeFile(
-      file,
-      'export default ' +
-        JSON.stringify({
-          canvas: { width: 64, height: 64, frameRate: 60, durationFrames: 4 },
-          assets: {
-            ...assets,
-            take: { kind: 'audio', path: 'selected-take.wav' },
-          },
-          tracks: [
-            ...Object.keys(assets).map((asset) => ({
-              type: 'video',
-              clips: [{ asset, at: 0, sourceOut: 4 }],
-            })),
-            { type: 'audio', clips: [{ asset: 'take', at: 0, sourceOut: 4 }] },
-          ],
-        }),
-    );
+    writeVideo(file, {
+      canvas: testCanvas(64, 64, 60, 4),
+      assets: {
+        ...assets,
+        take: { kind: 'audio', path: 'selected-take.wav' },
+      },
+      tracks: [
+        ...Object.keys(assets).map((asset) =>
+          testTrack('video', { asset, at: 0, sourceOut: 4 }),
+        ),
+        { type: 'audio', clips: [{ asset: 'take', at: 0, sourceOut: 4 }] },
+      ],
+    });
   await write(first, { exclusive: resize(48), shared: resize(64) });
   await write(second, { shared: resize(64) });
   const built = json(
@@ -4364,25 +3872,15 @@ test('cleanup applies a reviewed plan and preserves shared cache, active deliver
   for (let frame = 0; frame < 4; frame++)
     originalSamples.writeBigInt64LE(BigInt(frame), frame * 24);
   await writeFile(samples, originalSamples);
-  await writeFile(
-    receipt,
-    JSON.stringify({
-      ...JSON.parse(await readFile(receipt, 'utf8')),
-      interpolationSamples: {
-        bytes: originalSamples.length,
-        sha256: createHash('sha256').update(originalSamples).digest('hex'),
-      },
-    }),
-  );
+  await writeJson(receipt, {
+    ...JSON.parse(await readFile(receipt, 'utf8')),
+    interpolationSamples: {
+      bytes: originalSamples.length,
+      sha256: createHash('sha256').update(originalSamples).digest('hex'),
+    },
+  });
   const before = await readFile(receipt);
-  const inspectArgs = [
-    'inspect',
-    'dependencies',
-    first,
-    '--recipe-cache',
-    cache,
-    '--cleanup-plan',
-  ];
+  const inspectArgs = [...recipeDependencies(first, cache), '--cleanup-plan'];
   const inspect = () => json(...inspectArgs).data.cleanupPlan;
   const preload = join(directory, 'count-cache-reads.mjs');
   await writeFile(
@@ -4598,7 +4096,7 @@ if (isMainThread) {
     inputs: [],
     steps: [],
   };
-  await writeFile(legacyPath, JSON.stringify(emptyLegacy));
+  await writeJson(legacyPath, emptyLegacy);
   const withLegacy = json(...closeoutArgs, '--cleanup-plan').data.cleanupPlan;
   assert.deepEqual(withLegacy.eligible, closeout.eligible);
   assert.deepEqual(withLegacy.incompleteReceipts, []);
@@ -4611,13 +4109,10 @@ if (isMainThread) {
       reason: 'legacy-terminal-without-cache-references',
     },
   ]);
-  await writeFile(
-    legacyPath,
-    JSON.stringify({
-      ...emptyLegacy,
-      inputs: [{ path: join(ownedPath, 'result.json') }],
-    }),
-  );
+  await writeJson(legacyPath, {
+    ...emptyLegacy,
+    inputs: [{ path: join(ownedPath, 'result.json') }],
+  });
   const protectedLegacy = json(...closeoutArgs, '--cleanup-plan').data
     .cleanupPlan;
   assert.deepEqual(protectedLegacy.eligible, []);
@@ -4637,17 +4132,14 @@ if (isMainThread) {
   );
   const missingLegacyInput = join(directory, 'gone', 'scratch', 'input.wav');
   const notDirectoryInput = join(take, 'input.wav');
-  await writeFile(
-    legacyPath,
-    JSON.stringify({
-      ...emptyLegacy,
-      state: 'failed',
-      inputs: [missingLegacyInput, notDirectoryInput].map((path) => ({
-        path,
-        sha256: '0'.repeat(64),
-      })),
-    }),
-  );
+  await writeJson(legacyPath, {
+    ...emptyLegacy,
+    state: 'failed',
+    inputs: [missingLegacyInput, notDirectoryInput].map((path) => ({
+      path,
+      sha256: '0'.repeat(64),
+    })),
+  });
   const staleLegacy = json(...closeoutArgs, '--cleanup-plan').data.cleanupPlan;
   assert.deepEqual(staleLegacy.eligible, closeout.eligible);
   assert.deepEqual(staleLegacy.incompleteReceipts, []);
@@ -4669,13 +4161,10 @@ if (isMainThread) {
 
   const cacheAlias = join(directory, 'cache-input-alias');
   await symlink(ownedPath, cacheAlias);
-  await writeFile(
-    legacyPath,
-    JSON.stringify({
-      ...emptyLegacy,
-      inputs: [{ path: join(cacheAlias, 'missing.wav') }],
-    }),
-  );
+  await writeJson(legacyPath, {
+    ...emptyLegacy,
+    inputs: [{ path: join(cacheAlias, 'missing.wav') }],
+  });
   const missingCacheInput = json(...closeoutArgs, '--cleanup-plan').data
     .cleanupPlan;
   assert.deepEqual(missingCacheInput.eligible, []);
@@ -4687,14 +4176,11 @@ if (isMainThread) {
   const brokenAlias = join(directory, 'broken-input-alias');
   await symlink(join(directory, 'gone'), brokenAlias);
   const unresolvedLegacyInput = join(brokenAlias, 'input.wav');
-  await writeFile(
-    legacyPath,
-    JSON.stringify({
-      ...emptyLegacy,
-      state: 'failed',
-      inputs: [{ path: unresolvedLegacyInput, sha256: '0'.repeat(64) }],
-    }),
-  );
+  await writeJson(legacyPath, {
+    ...emptyLegacy,
+    state: 'failed',
+    inputs: [{ path: unresolvedLegacyInput, sha256: '0'.repeat(64) }],
+  });
   const unreadableDirectory = join(cache, '.builds-v1', '2'.repeat(64));
   await mkdir(unreadableDirectory);
   const unreadablePath = join(unreadableDirectory, 'compile.json');
@@ -4771,16 +4257,13 @@ if (isMainThread) {
   assert.equal(wrongDelivery.status, 1);
   assert.match(wrongDelivery.stderr, /belongs to/);
   const staleReport = join(directory, 'stale.render.json');
-  await writeFile(
-    staleReport,
-    JSON.stringify({
-      ...active,
-      outputFingerprint: {
-        ...active.outputFingerprint,
-        sha256: '0'.repeat(64),
-      },
-    }),
-  );
+  await writeJson(staleReport, {
+    ...active,
+    outputFingerprint: {
+      ...active.outputFingerprint,
+      sha256: '0'.repeat(64),
+    },
+  });
   const rejected = json(
     ...closeoutArgs.slice(0, -1),
     staleReport,
@@ -4865,17 +4348,12 @@ test(
     const cause = new Error('transform observer');
     const { child, closed } = startPictureCodec(
       [
-        '-v',
-        'error',
-        '-nostdin',
+        ...quietFfmpeg,
         '-stats_period',
         '0.02',
         '-progress',
         'pipe:1',
-        '-f',
-        'lavfi',
-        '-i',
-        'testsrc2=size=128x72:rate=30',
+        ...lavfi('testsrc2=size=128x72:rate=30'),
         '-f',
         'null',
         '-',
@@ -4983,20 +4461,11 @@ test(
     const output = join(directory, 'delivery.mp4');
     const cache = join(directory, 'cache');
     const compose = async (source: string) =>
-      writeFile(
-        file,
-        'export default ' +
-          JSON.stringify({
-            canvas: { width: 64, height: 64, frameRate: 24, durationFrames: 6 },
-            assets: { source: { kind: 'video', path: source + '.mkv' } },
-            tracks: [
-              {
-                type: 'video',
-                clips: [{ asset: 'source', at: 0, sourceOut: 6 }],
-              },
-            ],
-          }),
-      );
+      writeVideo(file, {
+        canvas: testCanvas(64, 64, 24, 6),
+        assets: { source: { kind: 'video', path: source + '.mkv' } },
+        tracks: [testTrack('video', { asset: 'source', at: 0, sourceOut: 6 })],
+      });
     const tags = [
       ['sdr', 'bt709', 'bt709', 'bt709'],
       ['pq', 'bt2020', 'smpte2084', 'bt2020nc'],
@@ -5005,29 +4474,16 @@ test(
     ] as const;
     for (const [label, primaries, transfer, matrix] of tags) {
       ffmpeg([
-        '-f',
-        'lavfi',
-        '-i',
-        'testsrc2=size=64x64:rate=24',
+        ...lavfi('testsrc2=size=64x64:rate=24'),
         '-frames:v',
         '6',
-        '-c:v',
-        'libx264',
-        '-threads',
-        '1',
+        ...singleThreadH264,
         '-vf',
         `setparams=range=tv:color_primaries=${primaries}:color_trc=${transfer}:colorspace=${matrix}`,
         join(directory, label + '.mkv'),
       ]);
     }
-    const options = [
-      '--output',
-      output,
-      '--recipe-cache',
-      cache,
-      '--encoder',
-      'software',
-    ];
+    const options = [...cachedDelivery(output, cache), '--encoder', 'software'];
     const plan = () =>
       run(
         'render',
@@ -5078,24 +4534,11 @@ test('BT.470BG and SMPTE 170M sources agree across direct and transformed SDR re
   const directory = await testDirectory(t, 'sdr-matrix-alias-');
   const path = (name: string) => join(directory, name);
   const decoded = (name: string) =>
-    ffmpeg([
-      '-i',
-      path(name),
-      '-map',
-      '0:v:0',
-      '-pix_fmt',
-      'rgb24',
-      '-f',
-      'hash',
-      'pipe:1',
-    ]).toString();
+    ffmpeg(['-i', path(name), ...rgbHash]).toString();
   const exports = new Map<number, string>();
   for (const matrix of ['smpte170m', 'bt470bg']) {
     ffmpeg([
-      '-f',
-      'lavfi',
-      '-i',
-      'smptebars=size=160x96:rate=24:duration=0.25',
+      ...lavfi('smptebars=size=160x96:rate=24:duration=0.25'),
       '-c:v',
       'ffv1',
       '-threads',
@@ -5113,32 +4556,18 @@ test('BT.470BG and SMPTE 170M sources agree across direct and transformed SDR re
     for (const rotation of [0, 9]) {
       const file = path(`${matrix}-${rotation}.video.ts`);
       const output = `${matrix}-${rotation}.mp4`;
-      await writeFile(
-        file,
-        'export default ' +
-          JSON.stringify({
-            canvas: {
-              width: 160,
-              height: 96,
-              frameRate: 24,
-              durationFrames: 6,
-            },
-            assets: { source: { kind: 'video', path: `${matrix}.mkv` } },
-            tracks: [
-              {
-                type: 'video',
-                clips: [
-                  {
-                    asset: 'source',
-                    at: 0,
-                    sourceOut: 6,
-                    visual: { rotation },
-                  },
-                ],
-              },
-            ],
+      await writeVideo(file, {
+        canvas: testCanvas(160, 96, 24, 6),
+        assets: { source: { kind: 'video', path: `${matrix}.mkv` } },
+        tracks: [
+          testTrack('video', {
+            asset: 'source',
+            at: 0,
+            sourceOut: 6,
+            visual: { rotation },
           }),
-      );
+        ],
+      });
       const args = [file, '-o', path(output), '--encoder', 'software'];
       const plan = json('render', 'plan', ...args).data;
       assert.equal(plan.color.sources[0].matrix, matrix);
@@ -5254,13 +4683,10 @@ test('dependency inspection traces nested project modules resolved through packa
   await mkdir(definitions);
   const definition = join(definitions, 'edit.video.ts');
   await Promise.all([
-    writeFile(
-      join(directory, 'package.json'),
-      JSON.stringify({
-        type: 'module',
-        imports: { '#timings': './timings.ts' },
-      }),
-    ),
+    writeJson(join(directory, 'package.json'), {
+      type: 'module',
+      imports: { '#timings': './timings.ts' },
+    }),
     writeFile(
       join(directory, 'timings.ts'),
       "export { durationFrames } from './cadence.ts';",
@@ -5297,10 +4723,7 @@ test('picture scan includes exactly half a second at a nonzero start', async (t)
   const dir = await testDirectory(t, 'freeze-threshold-');
   const file = join(dir, 'freeze.mp4');
   ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    'color=red:s=128x96:r=30:d=1',
+    ...lavfi('color=red:s=128x96:r=30:d=1'),
     '-vf',
     "drawbox=color=white:t=fill:enable='between(n,6,20)'",
     '-c:v',
@@ -5309,11 +4732,7 @@ test('picture scan includes exactly half a second at a nonzero start', async (t)
   ]);
   const scan = (range: string) =>
     run(
-      'verify',
-      'export',
-      file,
-      '--against',
-      file,
+      ...verifyAgainst(file, file),
       '--output',
       join(dir, range.replace(':', '-')),
       '--scan-picture',
@@ -5340,37 +4759,23 @@ test('picture scan catches shared defects and level assertions catch silent and 
   const dir = await testDirectory(t, 'picture-scan-');
   const file = join(dir, 'shared.mp4');
   ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    'color=black:s=128x96:r=30:d=1',
-    '-f',
-    'lavfi',
-    '-i',
-    'color=red:s=128x96:r=30:d=1',
-    '-f',
-    'lavfi',
-    '-i',
-    "sine=frequency=450:sample_rate=48000:duration=2,volume=12,volume=0:enable='lt(t,1)'",
+    ...lavfi('color=black:s=128x96:r=30:d=1'),
+    ...lavfi('color=red:s=128x96:r=30:d=1'),
+    ...lavfi(
+      "sine=frequency=450:sample_rate=48000:duration=2,volume=12,volume=0:enable='lt(t,1)'",
+    ),
     '-filter_complex',
     '[0:v][1:v]concat=n=2:v=1:a=0[v]',
     '-map',
     '[v]',
     '-map',
     '2:a',
-    '-c:v',
-    'libx264',
-    '-c:a',
-    'aac',
+    ...h264Aac,
     file,
   ]);
   const verify = (name: string, range: string, ...extra: string[]) =>
     run(
-      'verify',
-      'export',
-      file,
-      '--against',
-      file,
+      ...verifyAgainst(file, file),
       '--output',
       join(dir, name),
       '--scan-picture',
@@ -5404,15 +4809,12 @@ test('picture scan catches shared defects and level assertions catch silent and 
   const short = verify('short', '32:38');
   assert.equal(short.status, 0, short.stderr || short.stdout);
   const manifest = join(dir, 'limits.json');
-  await writeFile(
-    manifest,
-    JSON.stringify({
-      level: [
-        { start: 0.1, end: 0.8 },
-        { start: 1.2, end: 1.9 },
-      ],
-    }),
-  );
+  await writeJson(manifest, {
+    level: [
+      { start: 0.1, end: 0.8 },
+      { start: 1.2, end: 1.9 },
+    ],
+  });
   const failed = verify(
     'limits',
     'all',

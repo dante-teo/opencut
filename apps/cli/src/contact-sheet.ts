@@ -18,30 +18,22 @@ import {
   subtractTimes,
 } from '@opencut/core';
 import type { RationalTime } from '@opencut/core';
-import {
-  contactTimelineSchema,
-  describeProjectContactTimeline,
-  evenlySpacedFrames,
-  isVideoDefinitionPath,
-  parseSubtitleTime,
-  previewVideo,
-  readDefinitionContactTimeline,
-} from '@opencut/core/video';
+import * as Video from '@opencut/core/video';
 import type { ContactTimeline } from '@opencut/core/video';
 import { readMp4FrameIndex, renderMp4ContactSheet } from '@opencut/media';
 import { withCommandCancellation } from './cancellation.js';
 import { readParams } from './json-argument.js';
 import { parseProcessingControls } from './recipe-options.js';
 import { parseRenderQuality } from './render-options.js';
-import { isFrameIndex, parseFrameIndex, UsageError } from './usage.js';
+import { isFrameIndex, parseFrameIndex, failUsage } from './usage.js';
 import { loadVideo, withDefinitionConsole } from './video.js';
 import type { CommandOptions } from './commands.js';
 
 function timestamp(value: string) {
   try {
-    return parseSubtitleTime(value);
+    return Video.parseSubtitleTime(value);
   } catch {
-    throw new UsageError(
+    failUsage(
       `Invalid contact-sheet timestamp '${value}'. Use seconds, a fraction or clock time.`,
     );
   }
@@ -76,17 +68,15 @@ function clipIds(
 
 export async function runContactSheet(file: string, values: CommandOptions) {
   const mp4 = extname(file).toLowerCase() === '.mp4';
-  if (!mp4 && !isVideoDefinitionPath(file))
-    throw new UsageError('Choose a .video.ts definition or a finished .mp4.');
+  if (!mp4 && !Video.isVideoDefinitionPath(file))
+    failUsage('Choose a .video.ts definition or a finished .mp4.');
   if (extname(values.output ?? '').toLowerCase() !== '.png')
-    throw new UsageError('Contact sheets require --output <new.png>.');
+    failUsage('Contact sheets require --output <new.png>.');
   if (
     values.definition !== undefined &&
-    (!mp4 || !isVideoDefinitionPath(values.definition))
+    (!mp4 || !Video.isVideoDefinitionPath(values.definition))
   )
-    throw new UsageError(
-      '--definition requires an MP4 input and a .video.ts definition.',
-    );
+    failUsage('--definition requires an MP4 input and a .video.ts definition.');
   if (
     mp4 &&
     (values.quality !== undefined ||
@@ -94,11 +84,9 @@ export async function runContactSheet(file: string, values: CommandOptions) {
         (value) => value !== undefined,
       ))
   )
-    throw new UsageError(
-      'Recipe and quality controls apply to definition inputs.',
-    );
+    failUsage('Recipe and quality controls apply to definition inputs.');
   if (mp4 && values.params !== undefined && values.definition === undefined)
-    throw new UsageError('--params with an MP4 requires --definition.');
+    failUsage('--params with an MP4 requires --definition.');
   const frameRequests = frameIndices('frames', values.frames) ?? [];
   const timeRequests = values.timestamps?.split(',').map(timestamp) ?? [];
   const around = new Set(
@@ -107,11 +95,11 @@ export async function runContactSheet(file: string, values: CommandOptions) {
   if (
     [...around].some((item) => !['cuts', 'captions', 'picture'].includes(item))
   )
-    throw new UsageError('--around accepts cuts,captions,picture.');
+    failUsage('--around accepts cuts,captions,picture.');
   const targeted =
     frameRequests.length > 0 || timeRequests.length > 0 || around.size > 0;
   if (targeted && values.count !== undefined)
-    throw new UsageError('--count applies only to evenly spaced samples.');
+    failUsage('--count applies only to evenly spaced samples.');
   const size = sampleImageSize(values.size);
   const quality = parseRenderQuality(values.quality, 'fast');
   const output = resolve(values.output!);
@@ -121,9 +109,7 @@ export async function runContactSheet(file: string, values: CommandOptions) {
       (await ifPresent(lstat(output))) ||
       (await ifPresent(lstat(manifestPath)))
     )
-      throw new UsageError(
-        'Contact sheet and manifest require new output paths.',
-      );
+      failUsage('Contact sheet and manifest require new output paths.');
     const params = await readParams(values.params, signal);
     const video = mp4
       ? undefined
@@ -141,17 +127,17 @@ export async function runContactSheet(file: string, values: CommandOptions) {
       signal,
     );
     const timeline = video
-      ? describeProjectContactTimeline(video.project)
+      ? Video.describeProjectContactTimeline(video.project)
       : values.definition
         ? await withDefinitionConsole(() =>
-            readDefinitionContactTimeline(values.definition!, {
+            Video.readDefinitionContactTimeline(values.definition!, {
               signal,
               params,
             }),
           )
         : report?.contactTimeline === undefined
           ? undefined
-          : contactTimelineSchema.parse(report.contactTimeline);
+          : Video.contactTimelineSchema.parse(report.contactTimeline);
     const projectTime = (time: RationalTime) => {
       const rate = timeline!.frameRate;
       return frameTime(frameAtOrAfter(time, rate), rate);
@@ -168,18 +154,16 @@ export async function runContactSheet(file: string, values: CommandOptions) {
           }
         : timeline;
     if ((around.has('cuts') || around.has('captions')) && !timeline)
-      throw new UsageError(
+      failUsage(
         'MP4 clip and caption samples require --definition or a render report with contactTimeline.',
       );
     if (around.has('picture') && !report)
-      throw new UsageError('--around picture requires --render-report.');
+      failUsage('--around picture requires --render-report.');
     const length = media?.ticks.length ?? video!.frameCount;
     const startFrame = parseFrameIndex('from', values.from ?? '0');
     const endFrame = parseFrameIndex('to', values.to ?? String(length));
     if (startFrame >= endFrame || endFrame > length)
-      throw new UsageError(
-        `Select a range with 0 <= from < to <= ${length} frames.`,
-      );
+      failUsage(`Select a range with 0 <= from < to <= ${length} frames.`);
     const at = (frame: number) =>
       media
         ? mp4PresentationTime(media, media.ticks[frame]!)
@@ -195,8 +179,7 @@ export async function runContactSheet(file: string, values: CommandOptions) {
     const pictureRate =
       report?.pictureFrameRate ?? timeline?.frameRate ?? report?.frameRate;
     const start = report?.pictureStartFrame ?? report?.startFrame ?? 0;
-    if (!isFrameIndex(start))
-      throw new UsageError('Invalid render report start frame.');
+    if (!isFrameIndex(start)) failUsage('Invalid render report start frame.');
     const offset =
       media && start
         ? frameTime(start, pictureRate as ContactTimeline['frameRate'])
@@ -205,7 +188,7 @@ export async function runContactSheet(file: string, values: CommandOptions) {
     function add(frame: number, request: Request, required = true) {
       if (frame < startFrame || frame >= endFrame) {
         if (required)
-          throw new UsageError(
+          failUsage(
             `Requested sample is outside [${startFrame}, ${endFrame}).`,
           );
         return;
@@ -218,9 +201,7 @@ export async function runContactSheet(file: string, values: CommandOptions) {
       add(frame, { reason: 'frame', requestedFrame: frame });
     for (const time of timeRequests) {
       if (compareTimes(time, end) >= 0)
-        throw new UsageError(
-          'Requested timestamp is outside the input duration.',
-        );
+        failUsage('Requested timestamp is outside the input duration.');
       add(boundaryAt(time, true) - 1, {
         reason: 'timestamp',
         requestedTime: time,
@@ -277,13 +258,11 @@ export async function runContactSheet(file: string, values: CommandOptions) {
     if (around.has('picture')) {
       const ranges = report?.pictureRanges ?? [];
       if (!Array.isArray(ranges))
-        throw new UsageError('Invalid render-report pictureRanges.');
+        failUsage('Invalid render-report pictureRanges.');
       for (const range of ranges.slice(1)) {
         const { startFrame } = renderReportObject(range);
         if (!isFrameIndex(startFrame) || !pictureRate)
-          throw new UsageError(
-            'Invalid render-report picture boundary or frame rate.',
-          );
+          failUsage('Invalid render-report picture boundary or frame rate.');
         addBoundary(
           'picture-boundary',
           frameTime(startFrame, pictureRate as ContactTimeline['frameRate']),
@@ -296,10 +275,8 @@ export async function runContactSheet(file: string, values: CommandOptions) {
         values.count ?? String(Math.min(8, endFrame - startFrame)),
       );
       if (count < 1 || count > Math.min(16, endFrame - startFrame))
-        throw new UsageError(
-          'Choose 1–16 evenly spaced samples within the range.',
-        );
-      for (const frame of evenlySpacedFrames(startFrame, endFrame, count))
+        failUsage('Choose 1–16 evenly spaced samples within the range.');
+      for (const frame of Video.evenlySpacedFrames(startFrame, endFrame, count))
         add(frame, { reason: 'even', requestedFrame: frame });
     }
     const frames = [...selected.keys()].sort((a, b) => a - b);
@@ -313,7 +290,7 @@ export async function runContactSheet(file: string, values: CommandOptions) {
       columns < 1 ||
       columns > frames.length
     )
-      throw new UsageError(
+      failUsage(
         'Choose 1–16 unique samples and 1–sample-count columns. Use --from and --to to narrow a boundary scan.',
       );
     return withOutputScratch(
@@ -330,7 +307,7 @@ export async function runContactSheet(file: string, values: CommandOptions) {
               size,
               signal,
             )
-          : await previewVideo(video!).contactSheet(
+          : await Video.previewVideo(video!).contactSheet(
               { startFrame, endFrame },
               image,
               {

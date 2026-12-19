@@ -1,3 +1,4 @@
+import { fraction } from '../../../tests/fixture-values.js';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -35,7 +36,7 @@ vi.mock('../../media/src/transform-layer.js', () => ({
     throw new Error('captured provider raster');
   },
 }));
-const rate = { numerator: 30, denominator: 1 };
+const rate = fraction(30);
 const canvas = { width: 2160, height: 3840, frameRate: rate };
 const asset = {
   kind: 'graphic',
@@ -144,7 +145,7 @@ it('pins inputs, serializes exact preview/export seeks, separates raster caches 
       expect(call[1].timing).toMatchObject({
         width: 2160,
         height: 3840,
-        exactSourceTime: { numerator: 1, denominator: 2 },
+        exactSourceTime: fraction(1, 2),
       });
     await expect(renderer.frame(clip, 55)).rejects.toThrow(/outside/);
     await expect(
@@ -170,7 +171,7 @@ it('pins inputs, serializes exact preview/export seeks, separates raster caches 
     const delivery = {
       ...options,
       output: join(root, 'export.mp4'),
-      outputFrameRate: { numerator: 60, denominator: 1 },
+      outputFrameRate: fraction(60),
     };
     expect(
       await inspectTimelineRender(delivery, { pendingSources: new Map() }),
@@ -188,7 +189,7 @@ it('pins inputs, serializes exact preview/export seeks, separates raster caches 
     for (const call of frame.mock.calls)
       expect(call[1].timing).toMatchObject({
         frameRate: rate,
-        exactSourceTime: { numerator: 1, denominator: 3 },
+        exactSourceTime: fraction(1, 3),
       });
     frame.mockRejectedValue(new Error('invalid pixels'));
     const output = join(root, 'delivery.mp4');

@@ -13,10 +13,7 @@ import {
 import type { RenderProgress } from '@opencut/media';
 import { z } from 'zod';
 import type { VideoSourceProbes } from './video-assets.js';
-import {
-  isVideoDefinitionPath,
-  VideoDefinitionError,
-} from './video-definition.js';
+import { isVideoDefinitionPath, failDefinition } from './video-definition.js';
 import type { VideoParameters } from './video-definition.js';
 import { compileVideoInput } from './video-files.js';
 import type {
@@ -112,7 +109,7 @@ function boundedInteger(
   max = Number.MAX_SAFE_INTEGER,
 ) {
   if (!Number.isSafeInteger(value) || value < min || value > max)
-    throw new VideoDefinitionError(
+    failDefinition(
       `Batch ${label} must be an integer between ${min} and ${max}.`,
     );
   return value;
@@ -121,7 +118,7 @@ function boundedInteger(
 function planVariants(variants: unknown, only: readonly string[] | undefined) {
   const parsed = z.array(variantSchema).min(1).safeParse(variants);
   if (!parsed.success)
-    throw new VideoDefinitionError(
+    failDefinition(
       parsed.error.issues
         .map(
           ({ path, message }) =>
@@ -132,13 +129,12 @@ function planVariants(variants: unknown, only: readonly string[] | undefined) {
   const ids = new Set<string>();
   const outputs = new Map<string, string>();
   const plan = parsed.data.map(({ id, params, output = `${id}.mp4` }) => {
-    if (ids.has(id))
-      throw new VideoDefinitionError(`Duplicate batch variant ID '${id}'.`);
+    if (ids.has(id)) failDefinition(`Duplicate batch variant ID '${id}'.`);
     ids.add(id);
     const key = output.toLowerCase();
     const other = outputs.get(key);
     if (other !== undefined)
-      throw new VideoDefinitionError(
+      failDefinition(
         `Variants '${other}' and '${id}' both target '${output}'. Choose distinct output filenames.`,
       );
     outputs.set(key, id);
@@ -150,11 +146,9 @@ function planVariants(variants: unknown, only: readonly string[] | undefined) {
     }
   });
   if (only === undefined) return plan;
-  if (!only.length)
-    throw new VideoDefinitionError('Choose at least one variant ID to render.');
+  if (!only.length) failDefinition('Choose at least one variant ID to render.');
   for (const id of only)
-    if (!ids.has(id))
-      throw new VideoDefinitionError(`Unknown batch variant '${id}'.`);
+    if (!ids.has(id)) failDefinition(`Unknown batch variant '${id}'.`);
   const selected = new Set(only);
   return plan.filter(({ id }) => selected.has(id));
 }
@@ -228,7 +222,7 @@ export async function batchRenderVideo(
   options: VideoBatchOptions,
 ): Promise<VideoBatchResult> {
   if (!isVideoDefinitionPath(file))
-    throw new VideoDefinitionError('Expected a .video.ts file.');
+    failDefinition('Expected a .video.ts file.');
   if (process.platform !== 'darwin' && process.platform !== 'linux')
     throw new MediaError('Bounded batch rendering requires macOS or Linux.');
   const plan = planVariants(variants, options.only);
@@ -257,7 +251,7 @@ export async function batchRenderVideo(
   }
   const outputDirectory = options.outputDirectory;
   if (!outputDirectory?.trim())
-    throw new VideoDefinitionError('Choose a batch output directory.');
+    failDefinition('Choose a batch output directory.');
   if (!signal.aborted) await mkdir(outputDirectory, { recursive: true });
   const directory = signal.aborted
     ? await realpath(outputDirectory).catch(() => resolve(outputDirectory))
@@ -293,7 +287,7 @@ export async function batchRenderVideo(
     let phase: Phase = 'compiling';
     try {
       if ('invalidParams' in variant)
-        throw new VideoDefinitionError('params: Expected a JSON object.');
+        failDefinition('params: Expected a JSON object.');
       await checkOutput(output);
       emit({ ...event, status: phase });
       const video = await compileVideoInput(file, {

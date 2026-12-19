@@ -1,22 +1,32 @@
-import { cliEntry as cli } from './cli-entry.js';
+import { writeVideo } from './write-fixture.js';
+import { fraction, testTrack } from '../fixture-values.js';
+import {
+  lavfi,
+  rgbHash,
+  rgbPipe,
+  singleFrame,
+  singleThreadH264,
+  firstVideoInput,
+  h264Yuv420,
+} from './media-args.js';
+import { cliEntry as cli, fastSoftware } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { compileVideo, previewVideo, type VideoDefinition } from '@opencut/sdk';
-import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
+import { testDirectory } from '../fixture-paths.js';
 import { ffmpeg, verifyVideoTimestamps } from './media-comparison.js';
 
 const run = promisify(execFile);
-const rate = { numerator: 24000, denominator: 1001 };
+const rate = fraction(24000, 1001);
 const width = 160;
 const height = 96;
 const duration = 24;
 
 test('cold picture workers can render adjacent ranges of the same React graphic', async (t) => {
-  await mkdir(fixtureDirectory, { recursive: true });
   const directory = await testDirectory(t, 'picture-workers-');
   const path = (name: string) => join(directory, name);
   const project = path('edit.video.ts');
@@ -44,26 +54,21 @@ test('cold picture workers can render adjacent ranges of the same React graphic'
     },
     tracks: [
       { type: 'video', clips: [{ asset: 'widget', at: 0, sourceOut: 4 }] },
-      {
-        type: 'text',
-        clips: [
-          { at: 0, duration: 2, text: { content: 'First' } },
-          { at: 2, duration: 2, text: { content: 'Second' } },
-        ],
-      },
+      testTrack(
+        'text',
+        { at: 0, duration: 2, text: { content: 'First' } },
+        { at: 2, duration: 2, text: { content: 'Second' } },
+      ),
     ],
   };
-  await writeFile(project, 'export default ' + JSON.stringify(definition));
+  await writeVideo(project, definition);
   const args = [
     project,
     '--picture-cache',
     path('parallel-cache'),
     '--picture-workers',
     '2',
-    '--quality',
-    'fast',
-    '--encoder',
-    'software',
+    ...fastSoftware,
     '-o',
     path('parallel.mp4'),
     '--json',
@@ -94,30 +99,18 @@ test('cold picture workers can render adjacent ranges of the same React graphic'
       project,
       '--picture-cache',
       path('serial-cache'),
-      '--quality',
-      'fast',
-      '--encoder',
-      'software',
+      ...fastSoftware,
       '-o',
       path('serial.mp4'),
     ],
     { timeout: 30_000 },
   );
   const hash = (name: string) =>
-    ffmpeg([
-      '-i',
-      path(name),
-      '-map',
-      '0:v:0',
-      '-f',
-      'hash',
-      'pipe:1',
-    ]).toString();
+    ffmpeg([...firstVideoInput(path(name)), '-f', 'hash', 'pipe:1']).toString();
   assert.equal(hash('parallel.mp4'), hash('serial.mp4'));
 });
 
 test('quick clip and frame previews scale group crops and offsets into preview pixels', async (t) => {
-  await mkdir(fixtureDirectory, { recursive: true });
   const directory = await testDirectory(t, 'preview-group-');
   const path = (name: string) => join(directory, name);
   const project = path('edit.video.ts');
@@ -136,11 +129,10 @@ test('quick clip and frame previews scale group crops and offsets into preview p
     },
     assets: { red: { kind: 'graphic', renderer: 'svg', path: 'Red.svg' } },
     tracks: [
-      {
-        type: 'video',
-        id: 'plate',
-        clips: [{ asset: 'red', at: 0, duration: 2 }],
-      },
+      testTrack(
+        { type: 'video', id: 'plate' },
+        { asset: 'red', at: 0, duration: 2 },
+      ),
     ],
     visualGroups: [
       {
@@ -152,7 +144,7 @@ test('quick clip and frame previews scale group crops and offsets into preview p
       },
     ],
   };
-  await writeFile(project, 'export default ' + JSON.stringify(definition));
+  await writeVideo(project, definition);
   const { stdout } = await run(
     process.execPath,
     [
@@ -176,17 +168,7 @@ test('quick clip and frame previews scale group crops and offsets into preview p
   const preview = JSON.parse(stdout);
   assert.deepEqual([preview.width, preview.height], [72, 128]);
   const decode = (file: string) =>
-    ffmpeg([
-      '-i',
-      file,
-      '-frames:v',
-      '1',
-      '-pix_fmt',
-      'rgb24',
-      '-f',
-      'rawvideo',
-      'pipe:1',
-    ]);
+    ffmpeg(['-i', file, '-frames:v', '1', ...rgbPipe]);
   const png = path('frame.png');
   const video = await compileVideo(project, { preview: true, quality: 'fast' });
   const frame = await previewVideo(video).frame(0, png, {
@@ -209,7 +191,6 @@ test('quick clip and frame previews scale group crops and offsets into preview p
 });
 
 test('bounded quick preview applies the same clip transforms as a single frame', async (t) => {
-  await mkdir(fixtureDirectory, { recursive: true });
   const directory = await testDirectory(t, 'preview-bounded-');
   const path = (name: string) => join(directory, name);
   const project = path('edit.video.ts');
@@ -238,7 +219,7 @@ test('bounded quick preview applies the same clip transforms as a single frame',
       },
     ],
   };
-  await writeFile(project, 'export default ' + JSON.stringify(definition));
+  await writeVideo(project, definition);
   const video = await compileVideo(project, { preview: true, quality: 'fast' });
   const preview = previewVideo(video);
   const output = path('preview.mp4');
@@ -252,17 +233,7 @@ test('bounded quick preview applies the same clip transforms as a single frame',
   const reference = path('frame.png');
   await preview.frame(0, reference, { maxDimension: 80, previewAtSize: true });
   for (const file of [reference, output]) {
-    const rgb = ffmpeg([
-      '-i',
-      file,
-      '-frames:v',
-      '1',
-      '-pix_fmt',
-      'rgb24',
-      '-f',
-      'rawvideo',
-      'pipe:1',
-    ]);
+    const rgb = ffmpeg(['-i', file, '-frames:v', '1', ...rgbPipe]);
     const red = (x: number) => rgb[(24 * clip.width + x) * 3]!;
     assert.ok(red(38) < 40, `position before the transformed layer in ${file}`);
     assert.ok(
@@ -273,31 +244,24 @@ test('bounded quick preview applies the same clip transforms as a single frame',
 });
 
 test('bounded readback preserves rotated video pixels and timestamps at canvas edges', async (t) => {
-  await mkdir(fixtureDirectory, { recursive: true });
   const directory = await testDirectory(t, 'rotate-readback-');
   const path = (name: string) => join(directory, name);
   ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=s=128x72:r=24:d=1',
-    '-c:v',
-    'libx264',
-    '-threads',
-    '1',
+    ...lavfi('testsrc2=s=128x72:r=24:d=1'),
+    ...singleThreadH264,
     '-pix_fmt',
     'yuv420p',
     path('moving.mp4'),
   ]);
-  const frameRate = { numerator: 24, denominator: 1 };
+  const frameRate = fraction(24);
   const motion = (initial: number, final: number) => [
     {
-      time: { numerator: 0, denominator: 1 },
+      time: fraction(0),
       value: initial,
       easing: 'ease-in-out' as const,
     },
     {
-      time: { numerator: 11, denominator: 24 },
+      time: fraction(11, 24),
       value: final,
       easing: 'linear' as const,
     },
@@ -313,83 +277,57 @@ test('bounded readback preserves rotated video pixels and timestamps at canvas e
     },
     assets: { moving: { kind: 'video', path: 'moving.mp4' } },
     tracks: [
-      {
-        type: 'video',
-        clips: [
-          {
-            id: 'left',
-            asset: 'moving',
-            at: 2,
-            sourceIn: 2,
-            sourceOut: 18,
-            visual: {
-              x: -152,
-              y: 58,
-              scale: 0.42,
-              rotation: 29,
-              opacity: 0.61,
-              crop: { left: 0.03, top: 0.08, right: 0.1, bottom: 0 },
-            },
-          },
-        ],
-      },
-      {
-        type: 'video',
-        clips: [
-          {
-            id: 'right',
-            asset: 'moving',
-            at: 7,
-            sourceIn: 1,
-            sourceOut: 12,
-            visual: {
-              x: 146,
-              y: -72,
-              scale: 0.46,
-              rotation: -18,
-              opacity: 0.78,
-            },
-          },
-        ],
-      },
-      {
-        type: 'video',
-        clips: [
-          {
-            id: 'animated',
-            asset: 'moving',
-            at: 4,
-            sourceOut: 16,
-            visual: {
-              fit: 'cover',
-              y: -79.5,
-              crop: { left: 0.08, top: 0.07, right: 0, bottom: 0.09 },
-            },
-            keyframes: {
-              x: motion(-244.25, -87.75),
-              y: motion(-94.5, -53.75),
-              scale: motion(0.18, 0.42),
-              rotation: motion(4, -61),
-              opacity: motion(0, 0.87),
-            },
-          },
-        ],
-      },
+      testTrack('video', {
+        id: 'left',
+        asset: 'moving',
+        at: 2,
+        sourceIn: 2,
+        sourceOut: 18,
+        visual: {
+          x: -152,
+          y: 58,
+          scale: 0.42,
+          rotation: 29,
+          opacity: 0.61,
+          crop: { left: 0.03, top: 0.08, right: 0.1, bottom: 0 },
+        },
+      }),
+      testTrack('video', {
+        id: 'right',
+        asset: 'moving',
+        at: 7,
+        sourceIn: 1,
+        sourceOut: 12,
+        visual: {
+          x: 146,
+          y: -72,
+          scale: 0.46,
+          rotation: -18,
+          opacity: 0.78,
+        },
+      }),
+      testTrack('video', {
+        id: 'animated',
+        asset: 'moving',
+        at: 4,
+        sourceOut: 16,
+        visual: {
+          fit: 'cover',
+          y: -79.5,
+          crop: { left: 0.08, top: 0.07, right: 0, bottom: 0.09 },
+        },
+        keyframes: {
+          x: motion(-244.25, -87.75),
+          y: motion(-94.5, -53.75),
+          scale: motion(0.18, 0.42),
+          rotation: motion(4, -61),
+          opacity: motion(0, 0.87),
+        },
+      }),
     ],
   };
-  await writeFile(project, 'export default ' + JSON.stringify(definition));
-  const hash = (file: string) =>
-    ffmpeg([
-      '-i',
-      file,
-      '-map',
-      '0:v:0',
-      '-pix_fmt',
-      'rgb24',
-      '-f',
-      'hash',
-      'pipe:1',
-    ]).toString();
+  await writeVideo(project, definition);
+  const hash = (file: string) => ffmpeg(['-i', file, ...rgbHash]).toString();
   const controls = [
     project,
     '--encoder',
@@ -423,7 +361,6 @@ test('bounded readback preserves rotated video pixels and timestamps at canvas e
 });
 
 test('a held transformed title preserves the reference pixels through preview and export', async (t) => {
-  await mkdir(fixtureDirectory, { recursive: true });
   const directory = await testDirectory(t, 'held-title-');
   const path = (name: string) => join(directory, name);
   const project = path('edit.video.ts');
@@ -436,53 +373,32 @@ test('a held transformed title preserves the reference pixels through preview an
       backgroundColor: '#17604c',
     },
     tracks: [
-      {
-        type: 'text',
-        clips: [
-          {
-            at: 2,
-            duration: 7,
-            text: {
-              content: 'Translucent title',
-              fontSize: 27,
-              color: '#c369ee',
-            },
-            visual: {
-              x: 0.25,
-              y: -3.5,
-              opacity: 0.61,
-              rotation: -12,
-              scale: 1.06,
-            },
-          },
-        ],
-      },
-      {
-        type: 'text',
-        clips: [
-          {
-            at: 5,
-            duration: 7,
-            text: { content: 'Overlap', fontSize: 22, color: '#ffc44d' },
-            visual: { x: 4.5, y: 18.25, opacity: 0.73, rotation: 17 },
-          },
-        ],
-      },
+      testTrack('text', {
+        at: 2,
+        duration: 7,
+        text: {
+          content: 'Translucent title',
+          fontSize: 27,
+          color: '#c369ee',
+        },
+        visual: {
+          x: 0.25,
+          y: -3.5,
+          opacity: 0.61,
+          rotation: -12,
+          scale: 1.06,
+        },
+      }),
+      testTrack('text', {
+        at: 5,
+        duration: 7,
+        text: { content: 'Overlap', fontSize: 22, color: '#ffc44d' },
+        visual: { x: 4.5, y: 18.25, opacity: 0.73, rotation: 17 },
+      }),
     ],
   };
-  await writeFile(project, 'export default ' + JSON.stringify(definition));
-  const bytes = (file: string) =>
-    ffmpeg([
-      '-i',
-      file,
-      '-map',
-      '0:v:0',
-      '-pix_fmt',
-      'rgb24',
-      '-f',
-      'hash',
-      'pipe:1',
-    ]).toString();
+  await writeVideo(project, definition);
+  const bytes = (file: string) => ffmpeg(['-i', file, ...rgbHash]).toString();
   let frameReference: string | undefined;
   let deliveryReference: string | undefined;
   for (const backend of ['legacy', 'rust'] as const) {
@@ -499,17 +415,7 @@ test('a held transformed title preserves the reference pixels through preview an
     const output = path(`${backend}.mp4`);
     await run(
       process.execPath,
-      [
-        cli,
-        'render',
-        project,
-        '--quality',
-        'fast',
-        '--encoder',
-        'software',
-        '-o',
-        output,
-      ],
+      [cli, 'render', project, ...fastSoftware, '-o', output],
       { env },
     );
     const rendered = bytes(output);
@@ -519,7 +425,6 @@ test('a held transformed title preserves the reference pixels through preview an
 });
 
 test('held still overlays preserve translucent pixels without intermediate video encoding', async (t) => {
-  await mkdir(fixtureDirectory, { recursive: true });
   const directory = await testDirectory(t, 'held-overlay-');
   const path = (name: string) => join(directory, name);
   const project = path('edit.video.ts');
@@ -532,14 +437,8 @@ test('held still overlays preserve translucent pixels without intermediate video
   </svg>`,
   );
   ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    'color=0x81beed@0.43:s=96x64,format=rgba',
-    '-frames:v',
-    '1',
-    '-threads',
-    '1',
+    ...lavfi('color=0x81beed@0.43:s=96x64,format=rgba'),
+    ...singleFrame,
     path('overlay.png'),
   ]);
   const definition: VideoDefinition = {
@@ -555,31 +454,21 @@ test('held still overlays preserve translucent pixels without intermediate video
       image: { kind: 'image', path: 'overlay.png' },
     },
     tracks: [
-      {
-        type: 'video',
-        clips: [
-          {
-            asset: 'panel',
-            at: 1,
-            duration: 13,
-            visual: { x: -14.75, scale: 0.79, rotation: 7, opacity: 0.83 },
-          },
-        ],
-      },
-      {
-        type: 'video',
-        clips: [
-          {
-            asset: 'image',
-            at: 6,
-            duration: 10,
-            visual: { x: 35.25, y: 11.75, scale: 0.62, rotation: -12 },
-          },
-        ],
-      },
+      testTrack('video', {
+        asset: 'panel',
+        at: 1,
+        duration: 13,
+        visual: { x: -14.75, scale: 0.79, rotation: 7, opacity: 0.83 },
+      }),
+      testTrack('video', {
+        asset: 'image',
+        at: 6,
+        duration: 10,
+        visual: { x: 35.25, y: 11.75, scale: 0.62, rotation: -12 },
+      }),
     ],
   };
-  await writeFile(project, 'export default ' + JSON.stringify(definition));
+  await writeVideo(project, definition);
   const trace = path('encoders');
   const real = (await run('which', ['ffmpeg'])).stdout.trim();
   await writeFile(trace, '');
@@ -598,17 +487,7 @@ exec "$OPENCUT_TEST_FFMPEG" "$@"
     { mode: 0o755 },
   );
   const hashes = (file: string) =>
-    ffmpeg([
-      '-i',
-      file,
-      '-map',
-      '0:v:0',
-      '-pix_fmt',
-      'rgb24',
-      '-f',
-      'hash',
-      'pipe:1',
-    ])
+    ffmpeg(['-i', file, ...rgbHash])
       .toString()
       .trim();
   for (const backend of ['legacy', 'rust']) {
@@ -629,17 +508,7 @@ exec "$OPENCUT_TEST_FFMPEG" "$@"
     );
     await run(
       process.execPath,
-      [
-        cli,
-        'render',
-        project,
-        '--quality',
-        'fast',
-        '--encoder',
-        'software',
-        '-o',
-        output,
-      ],
+      [cli, 'render', project, ...fastSoftware, '-o', output],
       { env },
     );
     if (backend === 'legacy') {
@@ -658,18 +527,16 @@ exec "$OPENCUT_TEST_FFMPEG" "$@"
 });
 
 test('a fixed crop and zoom preserves visible detail from an oversized source', async (t) => {
-  await mkdir(fixtureDirectory, { recursive: true });
   const directory = await testDirectory(t, 'zoom-detail-');
   const path = (name: string) => join(directory, name);
   const width = 1280;
   const height = 720;
   ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    "nullsrc=s=5120x2880:r=1,geq=lum='if(mod(X,2),235,16)':" +
-      "cb='if(lt(Y,600),176,if(gt(Y,820),72,128))':" +
-      "cr='if(lt(Y,600),204,if(gt(Y,820),48,128))'",
+    ...lavfi(
+      "nullsrc=s=5120x2880:r=1,geq=lum='if(mod(X,2),235,16)':" +
+        "cb='if(lt(Y,600),176,if(gt(Y,820),72,128))':" +
+        "cr='if(lt(Y,600),204,if(gt(Y,820),48,128))'",
+    ),
     '-frames:v',
     '1',
     '-c:v',
@@ -701,31 +568,18 @@ test('a fixed crop and zoom preserves visible detail from an oversized source', 
       canvas: { width, height, frameRate: 24, durationFrames: 1 },
       assets: { detail: { kind: 'video', path: 'detail.mkv' } },
       tracks: [
-        {
-          type: 'video',
-          clips: [{ asset: 'detail', at: 0, sourceOut: 1, visual }],
-        },
+        testTrack('video', { asset: 'detail', at: 0, sourceOut: 1, visual }),
       ],
     };
     const project = path(name + '.video.ts');
     const output = path(name + '.png');
-    await writeFile(project, 'export default ' + JSON.stringify(definition));
+    await writeVideo(project, definition);
     const video = await compileVideo(project, {
       preview: true,
       quality: 'fast',
     });
     await previewVideo(video).frame(0, output);
-    const rgb = ffmpeg([
-      '-i',
-      output,
-      '-frames:v',
-      '1',
-      '-pix_fmt',
-      'rgb24',
-      '-f',
-      'rawvideo',
-      'pipe:1',
-    ]);
+    const rgb = ffmpeg(['-i', output, '-frames:v', '1', ...rgbPipe]);
     const row = (height / 2) * width + width / 2;
     return {
       contrast:
@@ -794,7 +648,6 @@ test(
   'Rust and legacy picture backends match previews, exports and reused cache ranges',
   { timeout: 120_000 },
   async (t) => {
-    await mkdir(fixtureDirectory, { recursive: true });
     const directory = await testDirectory(t, 'picture-backend-');
     const path = (name: string) => join(directory, name);
     const project = path('edit.video.ts');
@@ -818,16 +671,10 @@ test(
       ),
     ]);
     ffmpeg([
-      '-f',
-      'lavfi',
-      '-i',
-      'testsrc2=s=192x108:r=24000/1001',
+      ...lavfi('testsrc2=s=192x108:r=24000/1001'),
       '-frames:v',
       '104',
-      '-c:v',
-      'libx264',
-      '-pix_fmt',
-      'yuv420p',
+      ...h264Yuv420,
       '-g',
       '12',
       path('Video.mp4'),
@@ -855,86 +702,69 @@ test(
         mask: { kind: 'graphic', renderer: 'svg', path: 'Mask.svg' },
       },
       tracks: [
-        {
-          type: 'video',
-          id: 'video-track',
-          clips: [
-            { id: 'first', asset: 'video', at: 0, sourceIn: 61, sourceOut: 73 },
-            {
-              id: 'second',
-              asset: 'video',
-              at: 12,
-              sourceIn: 80,
-              sourceOut: 92,
-              visual: {
-                sourceWindow: { x: 3, y: 5, width: 160, height: 92 },
-                fit: 'contain',
-                rotation: 7,
-              },
-              grade: {
-                exposure: 0.14,
-                saturation: 0.9,
-                temperature: 0,
-                tint: 0,
-                contrast: 1,
-                curve: [],
-              },
+        testTrack(
+          { type: 'video', id: 'video-track' },
+          { id: 'first', asset: 'video', at: 0, sourceIn: 61, sourceOut: 73 },
+          {
+            id: 'second',
+            asset: 'video',
+            at: 12,
+            sourceIn: 80,
+            sourceOut: 92,
+            visual: {
+              sourceWindow: { x: 3, y: 5, width: 160, height: 92 },
+              fit: 'contain',
+              rotation: 7,
             },
-          ],
-        },
-        {
-          type: 'video',
-          id: 'graphics',
-          clips: [
-            {
-              asset: 'widget',
-              at: 0,
-              sourceOut: duration,
-              visual: { scale: 0.7, opacity: 0.8 },
-              keyframes: {
-                x: [
-                  {
-                    time: { numerator: 0, denominator: 1 },
-                    value: -17.25,
-                    easing: 'ease-in-out',
-                  },
-                  {
-                    time: { numerator: 3, denominator: 4 },
-                    value: 16.25,
-                    easing: 'linear',
-                  },
-                ],
-              },
+            grade: {
+              exposure: 0.14,
+              saturation: 0.9,
+              temperature: 0,
+              tint: 0,
+              contrast: 1,
+              curve: [],
             },
-          ],
-        },
-        {
-          type: 'video',
-          id: 'matte',
-          clips: [{ asset: 'mask', at: 0, duration }],
-        },
-        {
-          type: 'video',
-          clips: [
-            {
-              asset: 'mark',
-              at: 3,
-              duration: 18,
-              visual: { x: 44, y: -20, scale: 0.5 },
+          },
+        ),
+        testTrack(
+          { type: 'video', id: 'graphics' },
+          {
+            asset: 'widget',
+            at: 0,
+            sourceOut: duration,
+            visual: { scale: 0.7, opacity: 0.8 },
+            keyframes: {
+              x: [
+                {
+                  time: fraction(0),
+                  value: -17.25,
+                  easing: 'ease-in-out',
+                },
+                {
+                  time: fraction(3, 4),
+                  value: 16.25,
+                  easing: 'linear',
+                },
+              ],
             },
-          ],
-        },
-        {
-          type: 'text',
-          clips: [
-            {
-              at: 2,
-              duration: 18,
-              text: { content: 'Picture parity', fontSize: 16 },
-              visual: { y: 23, rotation: -5 },
-            },
-          ],
-        },
+          },
+        ),
+        testTrack(
+          { type: 'video', id: 'matte' },
+          { asset: 'mask', at: 0, duration },
+        ),
+        testTrack('video', {
+          asset: 'mark',
+          at: 3,
+          duration: 18,
+          visual: { x: 44, y: -20, scale: 0.5 },
+        }),
+        testTrack('text', {
+          at: 2,
+          duration: 18,
+          text: { content: 'Picture parity', fontSize: 16 },
+          visual: { y: 23, rotation: -5 },
+        }),
       ],
       visualGroups: [
         {
@@ -976,10 +806,7 @@ test(
     }
     const decodedHash = (file: string) =>
       ffmpeg([
-        '-i',
-        file,
-        '-map',
-        '0:v:0',
+        ...firstVideoInput(file),
         '-pix_fmt',
         'rgb24',
         '-f',
@@ -1011,16 +838,7 @@ test(
           );
       }
       const output = path(`${backend}.mp4`);
-      await cliRun(backend, [
-        'render',
-        project,
-        '--quality',
-        'fast',
-        '--encoder',
-        'software',
-        '-o',
-        output,
-      ]);
+      await cliRun(backend, ['render', project, ...fastSoftware, '-o', output]);
       verifyVideoTimestamps(output, rate, duration);
       const hash = decodedHash(output);
       if (backend === 'legacy') uncached.set('export', hash);
@@ -1031,10 +849,7 @@ test(
     const cold = await cliRun('legacy', [
       'render',
       project,
-      '--quality',
-      'fast',
-      '--encoder',
-      'software',
+      ...fastSoftware,
       '--picture-cache',
       cache,
       '-o',
@@ -1043,10 +858,7 @@ test(
     const warm = await cliRun('rust', [
       'render',
       project,
-      '--quality',
-      'fast',
-      '--encoder',
-      'software',
+      ...fastSoftware,
       '--picture-cache',
       cache,
       '-o',
@@ -1055,10 +867,7 @@ test(
     const newCache = await cliRun('rust', [
       'render',
       project,
-      '--quality',
-      'fast',
-      '--encoder',
-      'software',
+      ...fastSoftware,
       '--picture-cache',
       path('rust-cache'),
       '-o',

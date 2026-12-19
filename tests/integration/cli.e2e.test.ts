@@ -1,4 +1,4 @@
-import { cliEntry as entry } from './cli-entry.js';
+import { cliEntry as entry, invokeCli } from './cli-entry.js';
 import { spawnSync } from 'node:child_process';
 import {
   mkdirSync,
@@ -16,11 +16,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { getApplicationInfo } from '@opencut/core';
 
-const runIn = (cwd: string, ...args: string[]) =>
-  spawnSync(process.execPath, [entry, ...args], {
-    encoding: 'utf8',
-    cwd,
-  });
+const runIn = (cwd: string, ...args: string[]) => invokeCli(args, { cwd });
 const run = (...args: string[]) => runIn(tmpdir(), ...args);
 
 describe('standalone built CLI', () => {
@@ -197,15 +193,10 @@ describe('standalone built CLI', () => {
   });
 
   it('explains missing ffprobe without launching Electron', () => {
-    const result = spawnSync(
-      process.execPath,
-      [entry, 'probe', entry, '--json'],
-      {
-        encoding: 'utf8',
-        env: { ...process.env, PATH: '' },
-        cwd: tmpdir(),
-      },
-    );
+    const result = invokeCli(['probe', entry, '--json'], {
+      env: { ...process.env, PATH: '' },
+      cwd: tmpdir(),
+    });
     expect(result.status).toBe(1);
     expect(result.stdout).toBe('');
     expect(result.stderr).toContain("'ffprobe' was not found on PATH");

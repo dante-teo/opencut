@@ -1,3 +1,5 @@
+import { writeJson } from './write-fixture.js';
+import { lavfi } from './media-args.js';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { observeChild } from './lifecycle.js';
@@ -29,10 +31,7 @@ test('public SDK and CLI download licensed online media without Electron', async
   execFileSync('ffmpeg', [
     '-v',
     'error',
-    '-f',
-    'lavfi',
-    '-i',
-    'color=s=16x16:c=red',
+    ...lavfi('color=s=16x16:c=red'),
     '-frames:v',
     '1',
     png,
@@ -120,17 +119,18 @@ test('public SDK and CLI download licensed online media without Electron', async
     `,
   );
   const request = join(root, 'request.json');
-  await writeFile(request, JSON.stringify(query));
+  await writeJson(request, query);
   const run = (...args: string[]) =>
     spawnSync(process.execPath, [cli, ...args, '--json'], {
       encoding: 'utf8',
       env: { ...process.env, NODE_OPTIONS: `--import=${preload}` },
     });
   const unsupportedRequest = join(root, 'unsupported.json');
-  await writeFile(
-    unsupportedRequest,
-    JSON.stringify({ provider: 'openverse', kind: 'video', query: 'fixture' }),
-  );
+  await writeJson(unsupportedRequest, {
+    provider: 'openverse',
+    kind: 'video',
+    query: 'fixture',
+  });
   const unsupported = run('online', 'search', unsupportedRequest);
   assert.equal(unsupported.status, 1);
   assert.equal(

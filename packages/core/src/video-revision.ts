@@ -7,7 +7,6 @@ import {
   MediaError,
   recipeBackendVersion,
   sameFrameRate,
-  SourceChangedError,
   type RenderControls,
   type VideoTimelineOptions,
   type VisualTimelineClip,
@@ -16,7 +15,11 @@ import { frameRateSchema } from './time.js';
 import type { CompiledVideo } from './video-compiler.js';
 import { withRenderSources } from './render-sources.js';
 import { hashJson } from './video-integrity.js';
-import { videoInputIdentity } from './video-input.js';
+import {
+  assertSourceIdentity,
+  requireSourceIdentity,
+  videoInputIdentity,
+} from './video-input.js';
 
 const sha = z.string().regex(/^[a-f0-9]{64}$/);
 const span = z.object({
@@ -127,25 +130,22 @@ export async function describeRevisionPlan(
     throw new MediaError('Revision evidence requires a full timeline render.');
   const paths = new Set<string>();
   function identity(path: string) {
-    const expected = video.sourceIdentity(path);
-    if (!expected || expected !== videoInputIdentity(path))
-      throw new SourceChangedError(
-        path,
-        'checking revision dependencies',
-        expected ?? null,
-      );
+    const expected = requireSourceIdentity(
+      path,
+      video.sourceIdentity(path),
+      'checking revision dependencies',
+    );
     paths.add(path);
     return expected;
   }
   function checkInputs() {
     for (const path of paths) identity(path);
     for (const input of video.graphicInputs) {
-      if (input.identity !== videoInputIdentity(input.path))
-        throw new SourceChangedError(
-          input.path,
-          'checking revision graphics',
-          input.identity,
-        );
+      assertSourceIdentity(
+        input.path,
+        input.identity,
+        'checking revision graphics',
+      );
     }
   }
   const backend =

@@ -1,4 +1,5 @@
-import { cliEntry as cli } from './cli-entry.js';
+import { writeVideo } from './write-fixture.js';
+import { cliEntry as cli, previewFrame } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import {
@@ -16,12 +17,23 @@ import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { compareRgb, decodeFrames } from './media-comparison.js';
-import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
+import { testDirectory } from '../fixture-paths.js';
 
 const exec = promisify(execFile);
 const canvas = { width: 160, height: 90, frameRate: 12, durationFrames: 12 };
+const card = {
+  kind: 'graphic',
+  renderer: 'react',
+  path: 'Card.tsx',
+  durationFrames: 12,
+};
+const cardVideo = {
+  canvas,
+  assets: { card },
+  tracks: [{ type: 'video', clips: [{ asset: 'card', at: 0, sourceOut: 12 }] }],
+};
+
 async function fixture(t: { after(cleanup: () => Promise<void>): void }) {
-  await mkdir(fixtureDirectory, { recursive: true });
   const d = await testDirectory(t, 'graphics-release-check-');
   return (name: string) => join(d, name);
 }
@@ -44,32 +56,24 @@ test('static SVG text and declared fonts export and relocate without Chromium', 
     new URL('../../packages/media/fonts/NotoEmoji.ttf', import.meta.url),
     at('emoji.ttf'),
   );
-  await writeFile(
-    source,
-    'export default ' +
-      JSON.stringify({
-        canvas,
-        assets: {
-          title: {
-            kind: 'graphic',
-            renderer: 'svg',
-            path: 'Label.svg',
-            fonts: { Icons: 'emoji.ttf' },
-          },
-        },
-        tracks: [
-          { type: 'video', clips: [{ asset: 'title', at: 0, duration: 12 }] },
-        ],
-      }),
-  );
+  await writeVideo(source, {
+    canvas,
+    assets: {
+      title: {
+        kind: 'graphic',
+        renderer: 'svg',
+        path: 'Label.svg',
+        fonts: { Icons: 'emoji.ttf' },
+      },
+    },
+    tracks: [
+      { type: 'video', clips: [{ asset: 'title', at: 0, duration: 12 }] },
+    ],
+  });
   const env = { ...process.env, PLAYWRIGHT_BROWSERS_PATH: at('no-browser') };
   await run(
     [
-      'preview',
-      'frame',
-      source,
-      '--frame',
-      '5',
+      ...previewFrame(source, '5'),
       '--quality',
       'quality',
       '-o',
@@ -109,24 +113,7 @@ test('render failures map back to imported TS source in authored and portable gr
     at('helper.ts'),
     "export function fail(): never {\n  throw new Error('mapped example');\n}\n",
   );
-  await writeFile(
-    source,
-    'export default ' +
-      JSON.stringify({
-        canvas,
-        assets: {
-          card: {
-            kind: 'graphic',
-            renderer: 'react',
-            path: 'Card.tsx',
-            durationFrames: 12,
-          },
-        },
-        tracks: [
-          { type: 'video', clips: [{ asset: 'card', at: 0, sourceOut: 12 }] },
-        ],
-      }),
-  );
+  await writeVideo(source, cardVideo);
   await run(['validate', source]);
   await run(['package', source, '-o', at('bundle')]);
   await rename(at('bundle'), at('portable'));
@@ -136,15 +123,7 @@ test('render failures map back to imported TS source in authored and portable gr
   );
   for (const definition of [source, at('portable/opencut.bundle.video.ts')]) {
     await assert.rejects(
-      run([
-        'preview',
-        'frame',
-        definition,
-        '--frame',
-        '2',
-        '-o',
-        at('failed.png'),
-      ]),
+      run([...previewFrame(definition, '2'), '-o', at('failed.png')]),
       (error: Error) =>
         /source frame 2/.test(error.message) &&
         /mapped example/.test(error.message) &&
@@ -158,29 +137,19 @@ test('React packages preserve reserved and case-distinct asset IDs', async (t) =
   const at = await fixture(t);
   const source = at('test.video.ts');
   await writeFile(at('Card.tsx'), 'export default () => <b>ready</b>;');
-  const asset = {
-    kind: 'graphic',
-    renderer: 'react',
-    path: 'Card.tsx',
-    durationFrames: 12,
-  };
-  await writeFile(
-    source,
-    'export default ' +
-      JSON.stringify({
-        canvas,
-        assets: { con: asset, CON: asset },
-        tracks: [
-          {
-            type: 'video',
-            clips: [
-              { asset: 'con', at: 0, sourceOut: 6 },
-              { asset: 'CON', at: 6, sourceOut: 6 },
-            ],
-          },
+  await writeVideo(source, {
+    canvas,
+    assets: { con: card, CON: card },
+    tracks: [
+      {
+        type: 'video',
+        clips: [
+          { asset: 'con', at: 0, sourceOut: 6 },
+          { asset: 'CON', at: 6, sourceOut: 6 },
         ],
-      }),
-  );
+      },
+    ],
+  });
   await run(['package', source, '-o', at('bundle')]);
   await run(['package', 'verify', at('bundle')]);
   const manifest = JSON.parse(
@@ -205,28 +174,8 @@ test('Chromium readiness agrees with launch in a shell-only cache', async (t) =>
 
   const source = at('test.video.ts');
   await writeFile(at('Card.tsx'), 'export default () => <b>ready</b>;');
-  await writeFile(
-    source,
-    'export default ' +
-      JSON.stringify({
-        canvas,
-        assets: {
-          card: {
-            kind: 'graphic',
-            renderer: 'react',
-            path: 'Card.tsx',
-            durationFrames: 12,
-          },
-        },
-        tracks: [
-          { type: 'video', clips: [{ asset: 'card', at: 0, sourceOut: 12 }] },
-        ],
-      }),
-  );
-  await run(
-    ['preview', 'frame', source, '--frame', '0', '-o', at('shell.png')],
-    env,
-  );
+  await writeVideo(source, cardVideo);
+  await run([...previewFrame(source, '0'), '-o', at('shell.png')], env);
 
   const full = shell.replace(/chromium_headless_shell-(\d+)$/, 'chromium-$1');
   await t.test(
@@ -256,30 +205,24 @@ test('direct templates validate asset defaults and placement overrides without a
   const at = await fixture(t);
   const source = at('test.video.ts');
   const write = (props: object, override?: object) =>
-    writeFile(
-      source,
-      'export default ' +
-        JSON.stringify({
-          canvas,
-          assets: {
-            chart: {
-              kind: 'graphic',
-              renderer: 'react',
-              path: 'Chart.tsx',
-              durationFrames: 12,
-              props,
-            },
-          },
-          tracks: [
-            {
-              type: 'video',
-              clips: [
-                { asset: 'chart', at: 0, sourceOut: 12, props: override },
-              ],
-            },
-          ],
-        }),
-    );
+    writeVideo(source, {
+      canvas,
+      assets: {
+        chart: {
+          kind: 'graphic',
+          renderer: 'react',
+          path: 'Chart.tsx',
+          durationFrames: 12,
+          props,
+        },
+      },
+      tracks: [
+        {
+          type: 'video',
+          clips: [{ asset: 'chart', at: 0, sourceOut: 12, props: override }],
+        },
+      ],
+    });
   const env = { ...process.env, PLAYWRIGHT_BROWSERS_PATH: at('no-browser') };
   await write({ data: [{ label: '错误', value: 'wrong' }] });
   for (const component of [
@@ -303,15 +246,7 @@ test('direct templates validate asset defaults and placement overrides without a
   );
   await write({ theme: 'light', data: [] }, { title: '中文 English' });
   await run(['validate', source], env);
-  await run([
-    'preview',
-    'frame',
-    source,
-    '--frame',
-    '6',
-    '-o',
-    at('valid.png'),
-  ]);
+  await run([...previewFrame(source, '6'), '-o', at('valid.png')]);
 });
 
 test('single-frame preview skips other frames and a renderer deadline removes staging', async (t) => {
@@ -322,33 +257,8 @@ test('single-frame preview skips other frames and a renderer deadline removes st
     `import { useGraphicFrame } from '@opencut/graphics/react';
     export default function Card() { if (useGraphicFrame() !== 0) for (;;) {} return <b>ready</b>; }`,
   );
-  await writeFile(
-    source,
-    'export default ' +
-      JSON.stringify({
-        canvas,
-        assets: {
-          card: {
-            kind: 'graphic',
-            renderer: 'react',
-            path: 'Card.tsx',
-            durationFrames: 12,
-          },
-        },
-        tracks: [
-          { type: 'video', clips: [{ asset: 'card', at: 0, sourceOut: 12 }] },
-        ],
-      }),
-  );
-  await run([
-    'preview',
-    'frame',
-    source,
-    '--frame',
-    '0',
-    '-o',
-    at('ready.png'),
-  ]);
+  await writeVideo(source, cardVideo);
+  await run([...previewFrame(source, '0'), '-o', at('ready.png')]);
   await assert.rejects(
     run(['render', source, '-o', at('failed.mp4')]),
     /source frame 1: Graphics frame timed out/,

@@ -1,22 +1,9 @@
 import { formatJson } from './format-json.js';
-import {
-  isVideoDefinitionPath,
-  beautyReports,
-  inspectGraphicFrames,
-  inspectDeclaredTimeline,
-  parseSubtitleTime,
-  inspectVideoRecipes,
-  VideoDefinitionError,
-  videoRecipeCacheDirectory,
-  previewVideo,
-  watchVideo,
-  VideoPreviewRangeError,
-  type VideoWatchStatus,
-} from '@opencut/core/video';
+import * as Video from '@opencut/core/video';
 import { parseRenderQuality } from './render-options.js';
 import { parseProcessingControls } from './recipe-options.js';
 import { commandUsage, type CommandOptions } from './commands.js';
-import { parseFrameIndex, UsageError } from './usage.js';
+import { parseFrameIndex, failUsage } from './usage.js';
 import { withCommandCancellation } from './cancellation.js';
 import { readParams } from './json-argument.js';
 import { readMixControls } from './mix-options.js';
@@ -25,7 +12,7 @@ import { runLivePreview } from './live-preview.js';
 import { loadVideo, withDefinitionConsole } from './video.js';
 
 function printWatchStatus(
-  { current, ...event }: VideoWatchStatus,
+  { current, ...event }: Video.VideoWatchStatus,
   json: boolean | undefined,
 ) {
   if (json) {
@@ -68,8 +55,8 @@ export async function runInspectionCommand(
   file: string,
   values: CommandOptions,
 ) {
-  if (!isVideoDefinitionPath(file))
-    throw new UsageError('Choose a .video.ts definition.');
+  if (!Video.isVideoDefinitionPath(file))
+    failUsage('Choose a .video.ts definition.');
   const quality = parseRenderQuality(
     values.quality,
     command === 'timeline inspect' ? 'quality' : 'fast',
@@ -77,12 +64,12 @@ export async function runInspectionCommand(
   const processing = parseProcessingControls(values);
   if (command === 'preview') {
     if (values.review && !values.ui)
-      throw new UsageError('--review requires --ui for Live Preview.');
+      failUsage('--review requires --ui for Live Preview.');
     if (!values.ui && (values['no-open'] || values['watch-file']))
-      throw new UsageError('--no-open and --watch-file require --ui.');
+      failUsage('--no-open and --watch-file require --ui.');
     if (!values.ui && values.fps !== undefined)
-      throw new UsageError('--fps requires --ui for Live Preview.');
-    if (!values.watch) throw new UsageError(`Usage: ${commandUsage(command)}`);
+      failUsage('--fps requires --ui for Live Preview.');
+    if (!values.watch) failUsage(`Usage: ${commandUsage(command)}`);
   }
   if (command === 'preview' || command === 'preview record') {
     const maxDimension = Number(values.size ?? 640);
@@ -91,7 +78,7 @@ export async function runInspectionCommand(
       maxDimension < 64 ||
       maxDimension > 1920
     )
-      throw new UsageError('--size must be between 64 and 1920.');
+      failUsage('--size must be between 64 and 1920.');
     if (command === 'preview record') {
       const { runLiveRecording } = await import('./live-recording.js');
       return withCommandCancellation((signal) =>
@@ -110,7 +97,7 @@ export async function runInspectionCommand(
         runLivePreview(file, values, maxDimension, quality, processing, signal),
       );
     return withCommandCancellation(async (signal) => {
-      const watcher = await watchVideo(file, {
+      const watcher = await Video.watchVideo(file, {
         ...(await readMixControls(values, signal)),
         params: await readParams(values.params, signal),
         maxDimension,
@@ -134,7 +121,7 @@ export async function runInspectionCommand(
       Array.from(arg).some((character) => character.charCodeAt(0) < 32),
     )
   )
-    throw new UsageError(`Usage: ${commandUsage(command)}`);
+    failUsage(`Usage: ${commandUsage(command)}`);
   const integer = (key: 'frame' | 'from' | 'to' | 'size') =>
     parseFrameIndex(
       key,
@@ -142,13 +129,14 @@ export async function runInspectionCommand(
       `--${key} requires a nonnegative safe integer project-frame index or count.`,
     );
   if (values.timestamp !== undefined && values.frame !== undefined)
-    throw new UsageError('Choose either --timestamp or --frame.');
-  let selectedFrame: ReturnType<typeof parseSubtitleTime> | number | undefined;
+    failUsage('Choose either --timestamp or --frame.');
+  let selectedFrame:
+    ReturnType<typeof Video.parseSubtitleTime> | number | undefined;
   if (values.timestamp !== undefined) {
     try {
-      selectedFrame = parseSubtitleTime(values.timestamp);
+      selectedFrame = Video.parseSubtitleTime(values.timestamp);
     } catch {
-      throw new UsageError(
+      failUsage(
         '--timestamp requires nonnegative timeline seconds (decimal, clock time or fraction).',
       );
     }
@@ -163,10 +151,10 @@ export async function runInspectionCommand(
         .toLowerCase()
         .endsWith(command === 'preview clip' ? '.mp4' : '.png'))
   )
-    throw new UsageError(`Usage: ${commandUsage(command)}`);
+    failUsage(`Usage: ${commandUsage(command)}`);
   const size = values.size === undefined ? undefined : integer('size');
   if (size !== undefined && (size < 64 || size > 1920))
-    throw new UsageError('--size must be between 64 and 1920.');
+    failUsage('--size must be between 64 and 1920.');
   // Validate required ranges before file access, like other CLI argument errors.
   const range =
     command === 'preview clip'
@@ -176,7 +164,7 @@ export async function runInspectionCommand(
     const params = await readParams(values.params, signal);
     if (command === 'timeline inspect' && values['metadata-only']) {
       const report = await withDefinitionConsole(() =>
-        inspectDeclaredTimeline(file, selectedFrame!, { params, signal }),
+        Video.inspectDeclaredTimeline(file, selectedFrame!, { params, signal }),
       );
       console.log(formatJson(report));
       return;
@@ -192,7 +180,7 @@ export async function runInspectionCommand(
       processing,
       params,
     }).catch(async (error: unknown) => {
-      const cache = videoRecipeCacheDirectory(processing.cacheDirectory);
+      const cache = Video.videoRecipeCacheDirectory(processing.cacheDirectory);
       if (
         command !== 'timeline inspect' ||
         !(error instanceof Error) ||
@@ -204,21 +192,21 @@ export async function runInspectionCommand(
       )
         throw error;
       const recipes = await withDefinitionConsole(() =>
-        inspectVideoRecipes(file, { params, signal, quality }),
+        Video.inspectVideoRecipes(file, { params, signal, quality }),
       ).catch(() => undefined);
       const ids = recipes?.recipes.map(({ assetId }) => assetId).join(', ');
-      throw new VideoDefinitionError(
+      throw new Video.VideoDefinitionError(
         `Resolved inspection needs a writable cache at ${cache}${ids ? ` for recipes ${ids}` : ''}. Choose --recipe-cache <writable-directory> or use --metadata-only. ${error.message}`,
         { cause: error },
       );
     });
-    const tools = previewVideo(video);
+    const tools = Video.previewVideo(video);
     if (command === 'timeline inspect') {
       const report = await tools.inspectFraming(
         tools.inspectFrame(selectedFrame!),
         signal,
       );
-      const graphics = await inspectGraphicFrames(video, report.frame);
+      const graphics = await Video.inspectGraphicFrames(video, report.frame);
       console.log(
         formatJson({
           ...report,
@@ -245,11 +233,10 @@ export async function runInspectionCommand(
             onProgress: (progress) =>
               writeRenderProgress(progress, values.json),
           });
-    const beauty = beautyReports(video.recipes);
+    const beauty = Video.beautyReports(video.recipes);
     console.log(formatJson({ ...result, ...(beauty.length && { beauty }) }));
   }).catch((error: unknown) => {
-    if (error instanceof VideoPreviewRangeError)
-      throw new UsageError(error.message);
+    if (error instanceof Video.VideoPreviewRangeError) failUsage(error.message);
     throw error;
   });
 }

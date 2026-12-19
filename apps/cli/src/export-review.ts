@@ -1,11 +1,5 @@
 import { formatJson } from './format-json.js';
-import {
-  createExportReview,
-  exportReviewMarksSchema,
-  exportReviewNotesSchema,
-  exportSourceMappingSchema,
-  inspectExportReviewNotes,
-} from '@opencut/core/video';
+import * as Video from '@opencut/core/video';
 import { join } from 'node:path';
 import { withCommandCancellation } from './cancellation.js';
 import { commandUsage, type CommandOptions } from './commands.js';
@@ -31,10 +25,10 @@ export async function runExportReview(
       if (!output?.trim() || (sourceMapping !== undefined && !definition))
         throw new UsageError(commandUsage(command));
       const read = optionalJsonReader(values, signal);
-      const result = await createExportReview(file, {
+      const result = await Video.createExportReview(file, {
         output,
         renderReport: values['render-report'],
-        mapping: await read('source-mapping', exportSourceMappingSchema),
+        mapping: await read('source-mapping', Video.exportSourceMappingSchema),
         loadVideo: definition
           ? async (report) => {
               const { audioMixEdit, musicSelection } = await readMixControls(
@@ -53,7 +47,7 @@ export async function runExportReview(
               });
             }
           : undefined,
-        marks: await read('marks', exportReviewMarksSchema),
+        marks: await read('marks', Video.exportReviewMarksSchema),
         signal,
       });
       console.log(
@@ -64,10 +58,10 @@ export async function runExportReview(
     const candidateReport = values['candidate-report'];
     if (!notes?.trim() || (candidateReport !== undefined && !against))
       throw new UsageError(commandUsage(command));
-    const record = exportReviewNotesSchema.parse(
+    const record = Video.exportReviewNotesSchema.parse(
       await readJsonArgument('notes', notes, signal),
     );
-    const result = await inspectExportReviewNotes(file, record, {
+    const result = await Video.inspectExportReviewNotes(file, record, {
       against,
       candidateReport,
       signal,

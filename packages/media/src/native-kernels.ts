@@ -3,13 +3,7 @@ import type { AudioRenderClip } from './audio-graph.js';
 import type { ImageIcc } from './probe.js';
 import { createRequire } from 'node:module';
 import { evaluateVisual } from '@opencut/shared';
-import type {
-  KeyframeLocator,
-  VisualGroup,
-  VisualKeyframes,
-  VisualTransform,
-  VisualKeyframe,
-} from '@opencut/shared';
+import type * as Shared from '@opencut/shared';
 
 import type {
   AudioSampleWindow as NativeAudioWindow,
@@ -48,12 +42,12 @@ interface KernelContracts {
     rate: Time,
   ): AudioSampleWindow[];
   scalePreviewGroup(
-    style: VisualGroup,
+    style: Shared.VisualGroup,
     projectWidth: number,
     projectHeight: number,
     width: number,
     height: number,
-  ): Omit<VisualGroup, 'id' | 'tracks'>;
+  ): Omit<Shared.VisualGroup, 'id' | 'tracks'>;
 }
 
 type Kernels = Omit<GeneratedKernels, keyof KernelContracts> & KernelContracts;
@@ -68,10 +62,10 @@ export function nativeKernels(): Kernels {
 /** Compile each immutable animation channel once for this render or evaluation. */
 export function createRenderVisualSampler() {
   const channels = new WeakMap<
-    readonly VisualKeyframe[],
+    readonly Shared.VisualKeyframe[],
     InstanceType<Kernels['KeyframeChannel']>
   >();
-  const locate: KeyframeLocator = (keys, time, start) => {
+  const locate: Shared.KeyframeLocator = (keys, time, start) => {
     let channel = channels.get(keys);
     if (!channel) {
       channel = new (nativeKernels().KeyframeChannel)(
@@ -87,9 +81,9 @@ export function createRenderVisualSampler() {
         : 0,
     };
   };
-  return function sample<T extends VisualTransform>(
+  return function sample<T extends Shared.VisualTransform>(
     visual: T,
-    keys: VisualKeyframes | undefined,
+    keys: Shared.VisualKeyframes | undefined,
     time: Time,
     start?: Time,
   ): T {

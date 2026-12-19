@@ -2140,6 +2140,81 @@ async fn wait_deadline(deadline: Option<Instant>) {
 mod tests {
     use super::*;
 
+    fn active_job(id: u64, generation: u64, job: Job) -> Active {
+        Active {
+            id,
+            generation,
+            job,
+            started: Instant::now(),
+            cancelled: None,
+            phase: ActivePhase::Adapter,
+            sources: vec![],
+            full_slot: None,
+        }
+    }
+
+    async fn stop_running(session: Session) {
+        let AdapterState::Running(adapter) = session.adapter else {
+            panic!("Expected a running adapter");
+        };
+        adapter.stop().await;
+    }
+
+    fn next_full(session: &mut Session, generation: u64) -> RenderJob {
+        let (Job::Render(job), actual, _) = session.next_full_render().unwrap() else {
+            panic!("Expected full playback");
+        };
+        assert_eq!(actual, generation);
+        job
+    }
+
+    fn mark_attempted(session: &mut Session, generation: u64, start: u64) {
+        let revision = session.revisions.get_mut(&generation).unwrap();
+        revision.plan.attempted.insert(start);
+    }
+
+    fn test_launch(temp: &tempfile::TempDir) -> Launch {
+        Launch {
+            node: PathBuf::new(),
+            script: PathBuf::new(),
+            settings: String::new(),
+            directory: temp.path().into(),
+        }
+    }
+    fn reader_launch(temp: &tempfile::TempDir) -> Launch {
+        let script = temp.path().join("reader.sh");
+        fs::write(&script, "exec /bin/cat >/dev/null\n").unwrap();
+        Launch {
+            node: "/bin/sh".into(),
+            script,
+            ..test_launch(temp)
+        }
+    }
+    fn preview(request_id: u64, generation: u64, kind: Kind, frame: u64) -> PreviewRequest {
+        PreviewRequest {
+            protocol: PROTOCOL,
+            client_id: "1111111111111111".into(),
+            request_id,
+            generation,
+            kind,
+            frame,
+            lead_frames: None,
+            wait_for_full_ms: None,
+        }
+    }
+    async fn enqueue(
+        session: &mut Session,
+        request: PreviewRequest,
+    ) -> oneshot::Receiver<Result<Media, Rejection>> {
+        let (answer, received) = oneshot::channel();
+        session.enqueue(request, answer).await.unwrap();
+        received
+    }
+    fn full_resource(session: &Session) -> String {
+        let current = session.snapshot.last_good.as_ref().unwrap();
+        current.full.as_ref().unwrap().resource.clone()
+    }
+
     fn settings() -> model::Settings {
         model::Settings {
             restored: false,
@@ -2154,10 +2229,7 @@ mod tests {
         let timeline = model::Timeline {
             scrub_key: None,
             name: "Preview".into(),
-            frame_rate: model::Rate {
-                numerator: 30,
-                denominator: 1,
-            },
+            frame_rate: model::rate(30, 1),
             frame_count: 400,
             width: 640,
             height: 360,
@@ -2196,15 +2268,7 @@ mod tests {
     #[tokio::test]
     async fn adapter_recovery_waits_for_admitted_clip_decodes_before_cleanup() {
         let temp = tempfile::tempdir().unwrap();
-        let script = temp.path().join("reader.sh");
-        fs::write(&script, "exec /bin/cat >/dev/null\n").unwrap();
-        let launch = Launch {
-            node: "/bin/sh".into(),
-            script,
-            settings: String::new(),
-            directory: temp.path().into(),
-        };
-        let (mut session, _) = Session::new(launch, vec![], "test".into()).unwrap();
+        let (mut session, _) = Session::new(reader_launch(&temp), vec![], "test".into()).unwrap();
         session.adapter = AdapterState::Running(Box::new(Adapter::start(&session.launch).unwrap()));
         resolve_revision(&mut session, 1);
         let lease = session.revisions[&1].clip_leases.clone();
@@ -2236,27 +2300,16 @@ mod tests {
         .unwrap();
         assert!(!source.exists());
         assert!(session.dirty.is_some());
-        let AdapterState::Running(adapter) = session.adapter else {
-            unreachable!();
-        };
-        adapter.stop().await;
+        stop_running(session).await;
     }
 
     #[tokio::test]
     async fn save_queued_during_adapter_restart_advances_the_build_source_revision() {
         let temp = tempfile::tempdir().unwrap();
-        let script = temp.path().join("reader.sh");
-        fs::write(&script, "exec /bin/cat >/dev/null\n").unwrap();
         let source = temp.path().join("edit.video.ts");
         fs::write(&source, "before").unwrap();
-        let launch = Launch {
-            node: "/bin/sh".into(),
-            script,
-            settings: String::new(),
-            directory: temp.path().into(),
-        };
         let (mut session, mut changes) =
-            Session::new(launch, vec![source.clone()], "test".into()).unwrap();
+            Session::new(reader_launch(&temp), vec![source.clone()], "test".into()).unwrap();
         resolve_revision(&mut session, 1);
         session.successful_build = Some(1);
         session.build_source_revision = session.source_revision;
@@ -2280,10 +2333,7 @@ mod tests {
         session.dirty = Some(Instant::now());
         session.dispatch().await.unwrap();
         assert_eq!(session.status()["latestBuildSourceRevision"], 2);
-        let AdapterState::Running(adapter) = session.adapter else {
-            unreachable!();
-        };
-        adapter.stop().await;
+        stop_running(session).await;
     }
 
     #[tokio::test]
@@ -2291,28 +2341,14 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let source = temp.path().join("edit.video.ts");
         fs::write(&source, "before").unwrap();
-        let launch = Launch {
-            node: PathBuf::new(),
-            script: PathBuf::new(),
-            settings: String::new(),
-            directory: temp.path().into(),
-        };
-        let (mut session, _) = Session::new(launch, vec![source.clone()], "test".into()).unwrap();
+        let (mut session, _) =
+            Session::new(test_launch(&temp), vec![source.clone()], "test".into()).unwrap();
         session.snapshot.generation = 1;
         session.dirty = None;
         session
             .inputs
             .insert(source.clone(), watch::identity(&source));
-        session.active = Some(Active {
-            id: 1,
-            generation: 1,
-            started: Instant::now(),
-            cancelled: None,
-            job: Job::Evaluate,
-            phase: ActivePhase::Adapter,
-            sources: vec![],
-            full_slot: None,
-        });
+        session.active = Some(active_job(1, 1, Job::Evaluate));
         fs::write(source, "after the edit").unwrap();
 
         session
@@ -2338,28 +2374,17 @@ mod tests {
     #[tokio::test]
     async fn status_remains_responsive_during_publication_checks() {
         let temp = tempfile::tempdir().unwrap();
-        let launch = Launch {
-            node: PathBuf::new(),
-            script: PathBuf::new(),
-            settings: String::new(),
-            directory: temp.path().into(),
-        };
-        let (mut session, changes) = Session::new(launch, vec![], "test".into()).unwrap();
+        let (mut session, changes) =
+            Session::new(test_launch(&temp), vec![], "test".into()).unwrap();
         session.snapshot.generation = 1;
         session.dirty = None;
         let (release, waiting) = oneshot::channel::<()>();
         session.active = Some(Active {
-            id: 1,
-            generation: 1,
-            started: Instant::now(),
-            cancelled: None,
-            job: Job::Evaluate,
             phase: ActivePhase::Verifying {
                 event: Box::new(Event::Done { result: None }),
                 inputs: tokio::spawn(async { waiting.await.is_ok() }),
             },
-            sources: vec![],
-            full_slot: None,
+            ..active_job(1, 1, Job::Evaluate)
         });
         let (control, controls) = mpsc::channel(1);
         let (stop, shutdown) = oneshot::channel();
@@ -2381,14 +2406,7 @@ mod tests {
     #[test]
     fn clip_preview_keeps_an_earlier_revision_pinned_until_decode_finishes() {
         let temp = tempfile::tempdir().unwrap();
-        let launch = Launch {
-            node: PathBuf::new(),
-            script: PathBuf::new(),
-            settings: String::new(),
-            directory: temp.path().into(),
-        };
-        let (mut session, _) = Session::new(launch, vec![], "test".into()).unwrap();
-        resolve_revision(&mut session, 1);
+        let mut session = playback_session(&temp);
         let old = session.revisions.get_mut(&1).unwrap();
         let timeline = Arc::make_mut(&mut old.version.timeline);
         timeline.tracks.push(model::Track {
@@ -2440,13 +2458,7 @@ mod tests {
     }
 
     fn playback_session(temp: &tempfile::TempDir) -> Session {
-        let launch = Launch {
-            node: PathBuf::new(),
-            script: PathBuf::new(),
-            settings: String::new(),
-            directory: temp.path().into(),
-        };
-        let (mut session, _) = Session::new(launch, vec![], "test".into()).unwrap();
+        let (mut session, _) = Session::new(test_launch(temp), vec![], "test".into()).unwrap();
         resolve_revision(&mut session, 1);
         session
     }
@@ -2522,13 +2534,7 @@ mod tests {
         for i in [5, 6, 2, 0, 1, 3] {
             let (generation, key) = session.next_section().unwrap();
             assert_eq!(key, parts[i].window());
-            session
-                .revisions
-                .get_mut(&generation)
-                .unwrap()
-                .plan
-                .attempted
-                .insert(key.start);
+            mark_attempted(&mut session, generation, key.start);
             finish_output(
                 &mut session,
                 i as u64 + 1,
@@ -2569,23 +2575,8 @@ mod tests {
         assert_eq!(status["ranges"][1]["reason"], "audio");
         let job = Job::Render(RenderJob::Warm(key.clone()));
         assert_eq!(session.picture_sources(2, &job).len(), 1);
-        session
-            .revisions
-            .get_mut(&2)
-            .unwrap()
-            .plan
-            .attempted
-            .insert(100);
-        session.background = Some(Active {
-            id: 8,
-            generation: 2,
-            job,
-            started: Instant::now(),
-            cancelled: None,
-            phase: ActivePhase::Adapter,
-            sources: vec![],
-            full_slot: None,
-        });
+        mark_attempted(&mut session, 2, 100);
+        session.background = Some(active_job(8, 2, job));
         assert!(session.next_section().is_none());
         assert_eq!(session.cache_status().unwrap()["activeWorkers"], 1);
         let active = session.background.take().unwrap();
@@ -2657,14 +2648,8 @@ mod tests {
             .set_len(MEDIA_BYTES)
             .unwrap();
         let active = Active {
-            id: 3,
-            generation: 1,
-            job,
             sources,
-            started: Instant::now(),
-            cancelled: None,
-            phase: ActivePhase::Adapter,
-            full_slot: None,
+            ..active_job(3, 1, job)
         };
         session
             .complete_reply(
@@ -2685,7 +2670,6 @@ mod tests {
         let original = make_key(&session.revisions[&1].version, Kind::Window, 0, None).unwrap();
         finish_output(&mut session, 1, 1, RenderJob::Warm(original.clone()), 128);
         let resource = session.lookup(&original).unwrap().0;
-        let client_id = "1111111111111111";
 
         for (id, generation, kind, frame, reused) in [
             (1, 1, Kind::Window, 60, true),
@@ -2697,23 +2681,7 @@ mod tests {
             if generation == 2 {
                 resolve_revision(&mut session, 2);
             }
-            let (answer, mut received) = oneshot::channel();
-            session
-                .enqueue(
-                    PreviewRequest {
-                        protocol: PROTOCOL,
-                        client_id: client_id.into(),
-                        request_id: id,
-                        generation,
-                        kind,
-                        frame,
-                        lead_frames: None,
-                        wait_for_full_ms: None,
-                    },
-                    answer,
-                )
-                .await
-                .unwrap();
+            let mut received = enqueue(&mut session, preview(id, generation, kind, frame)).await;
             if reused {
                 let media = received.try_recv().unwrap().unwrap();
                 assert_eq!((media.start, media.end), (0, 210));
@@ -2768,33 +2736,15 @@ mod tests {
         let opening = make_key(version, Kind::Window, 60, Some(0)).unwrap();
         let longer = make_key(version, Kind::Window, 60, Some(10)).unwrap();
         finish_output(&mut session, 1, 1, RenderJob::Warm(opening.clone()), 128);
-        session.active = Some(Active {
-            id: 2,
-            generation: 1,
-            started: Instant::now(),
-            cancelled: None,
-            job: Job::Render(RenderJob::Warm(longer)),
-            phase: ActivePhase::Adapter,
-            sources: vec![],
-            full_slot: None,
-        });
-        let (answer, mut received) = oneshot::channel();
-        session
-            .enqueue(
-                PreviewRequest {
-                    protocol: PROTOCOL,
-                    client_id: "1111111111111111".into(),
-                    request_id: 1,
-                    generation: 1,
-                    kind: Kind::Window,
-                    frame: 60,
-                    lead_frames: Some(0),
-                    wait_for_full_ms: None,
-                },
-                answer,
-            )
-            .await
-            .unwrap();
+        session.active = Some(active_job(2, 1, Job::Render(RenderJob::Warm(longer))));
+        let mut received = enqueue(
+            &mut session,
+            PreviewRequest {
+                lead_frames: Some(0),
+                ..preview(1, 1, Kind::Window, 60)
+            },
+        )
+        .await;
         let media = received.try_recv().unwrap().unwrap();
         assert_eq!(media.resource, session.lookup(&opening).unwrap().0);
         assert!(session.queue.is_empty());
@@ -2802,15 +2752,7 @@ mod tests {
     }
 
     fn running_session(temp: &tempfile::TempDir) -> Session {
-        let script = temp.path().join("reader.sh");
-        fs::write(&script, "exec /bin/cat >/dev/null\n").unwrap();
-        let launch = Launch {
-            node: "/bin/sh".into(),
-            script,
-            settings: String::new(),
-            directory: temp.path().into(),
-        };
-        let (mut session, _) = Session::new(launch, vec![], "test".into()).unwrap();
+        let (mut session, _) = Session::new(reader_launch(temp), vec![], "test".into()).unwrap();
         session.adapter = AdapterState::Running(Box::new(Adapter::start(&session.launch).unwrap()));
         session.dirty = None;
 
@@ -2840,10 +2782,7 @@ mod tests {
                 .to_string()
                 .contains("did not cancel")
         );
-        let AdapterState::Running(adapter) = session.adapter else {
-            unreachable!()
-        };
-        adapter.stop().await;
+        stop_running(session).await;
     }
 
     #[tokio::test]
@@ -2866,23 +2805,7 @@ mod tests {
             let full = session.active.as_ref().unwrap();
             assert_eq!(full.job.op(), Op::Full);
             assert_eq!(full.sources.is_empty(), preempt);
-            let (answer, _response) = oneshot::channel();
-            session
-                .enqueue(
-                    PreviewRequest {
-                        protocol: PROTOCOL,
-                        client_id: "1111111111111111".into(),
-                        request_id: 1,
-                        generation: 1,
-                        kind: Kind::Frame,
-                        lead_frames: None,
-                        frame: 210,
-                        wait_for_full_ms: None,
-                    },
-                    answer,
-                )
-                .await
-                .unwrap();
+            let _response = enqueue(&mut session, preview(1, 1, Kind::Frame, 210)).await;
             assert_eq!(
                 session.active.as_ref().unwrap().cancelled.is_some(),
                 preempt
@@ -2894,10 +2817,7 @@ mod tests {
                 session.dispatch().await.unwrap();
                 assert_eq!(session.active.as_ref().unwrap().job.op(), Op::Frame);
             }
-            let AdapterState::Running(adapter) = session.adapter else {
-                unreachable!()
-            };
-            adapter.stop().await;
+            stop_running(session).await;
         }
     }
 
@@ -2909,23 +2829,14 @@ mod tests {
             resolve_revision(&mut session, generation);
             session.dispatch().await.unwrap();
             assert_eq!(session.active.as_ref().unwrap().job.op(), Op::Full);
-            let (answer, mut response) = oneshot::channel();
-            session
-                .enqueue(
-                    PreviewRequest {
-                        protocol: PROTOCOL,
-                        client_id: "1111111111111111".into(),
-                        request_id: generation,
-                        generation,
-                        kind: Kind::Window,
-                        lead_frames: None,
-                        frame: 210,
-                        wait_for_full_ms: Some(2500),
-                    },
-                    answer,
-                )
-                .await
-                .unwrap();
+            let mut response = enqueue(
+                &mut session,
+                PreviewRequest {
+                    wait_for_full_ms: Some(2500),
+                    ..preview(generation, generation, Kind::Window, 210)
+                },
+            )
+            .await;
             session.dispatch().await.unwrap();
             assert!(session.active.as_ref().unwrap().cancelled.is_none());
             assert!(matches!(
@@ -2959,10 +2870,7 @@ mod tests {
                 assert_eq!(session.active.as_ref().unwrap().job.op(), Op::Window);
             }
         }
-        let AdapterState::Running(adapter) = session.adapter else {
-            unreachable!();
-        };
-        adapter.stop().await;
+        stop_running(session).await;
     }
 
     #[tokio::test]
@@ -2972,10 +2880,7 @@ mod tests {
         session.snapshot.review = true;
         let bytes = 400 * 1024 * 1024;
         let render = |session: &mut Session, generation, size| {
-            let (Job::Render(job), actual, _) = session.next_full_render().unwrap() else {
-                panic!("Expected full playback");
-            };
-            assert_eq!(actual, generation);
+            let job = next_full(session, generation);
             finish_output(session, generation, generation, job, size);
             let used: u64 = session
                 .resources
@@ -2988,16 +2893,7 @@ mod tests {
             used
         };
         assert_eq!(render(&mut session, 1, bytes), bytes);
-        let first = session
-            .snapshot
-            .last_good
-            .as_ref()
-            .unwrap()
-            .full
-            .as_ref()
-            .unwrap()
-            .resource
-            .clone();
+        let first = full_resource(&session);
         let stream = session.resources.lock().unwrap()[&first].clone();
         resolve_revision(&mut session, 2);
         assert_eq!(render(&mut session, 2, bytes), 2 * bytes);
@@ -3031,21 +2927,10 @@ mod tests {
         assert!(session.next_full_render().is_none());
         assert_eq!(session.revisions[&1].full, FullPlayback::Pending);
         drop(busy);
-        let (Job::Render(first), 1, _) = session.next_full_render().unwrap() else {
-            panic!("Expected the first full playback job");
-        };
+        let first = next_full(&mut session, 1);
         let full_bytes = MEDIA_BYTES * 2 / 3;
         finish_output(&mut session, 1, 1, first, full_bytes);
-        let old = session
-            .snapshot
-            .last_good
-            .as_ref()
-            .unwrap()
-            .full
-            .as_ref()
-            .unwrap()
-            .resource
-            .clone();
+        let old = full_resource(&session);
         let stream = session.resources.lock().unwrap()[&old].clone();
         let reader = "1111111111111111";
         session
@@ -3061,9 +2946,7 @@ mod tests {
             .unwrap();
 
         resolve_revision(&mut session, 2);
-        let (Job::Render(blocked), 2, _) = session.next_full_render().unwrap() else {
-            panic!("Expected an initial attempt for the new full preview");
-        };
+        let blocked = next_full(&mut session, 2);
         finish_output(&mut session, 2, 2, blocked, full_bytes);
         assert_eq!(
             session.revisions[&2].full,
@@ -3075,23 +2958,14 @@ mod tests {
 
         let mut shorts = Vec::new();
         for (id, kind) in [(3, Kind::Frame), (4, Kind::Window)] {
-            let (answer, received) = oneshot::channel();
-            session
-                .enqueue(
-                    PreviewRequest {
-                        protocol: PROTOCOL,
-                        client_id: "2222222222222222".into(),
-                        request_id: id,
-                        generation: 2,
-                        kind,
-                        frame: 20,
-                        lead_frames: None,
-                        wait_for_full_ms: None,
-                    },
-                    answer,
-                )
-                .await
-                .unwrap();
+            let received = enqueue(
+                &mut session,
+                PreviewRequest {
+                    client_id: "2222222222222222".into(),
+                    ..preview(id, 2, kind, 20)
+                },
+            )
+            .await;
             let request = session.queue.pop().unwrap();
             finish_output(&mut session, id, 2, RenderJob::Interactive(request), 128);
             let media = received.await.unwrap().unwrap();
@@ -3116,9 +2990,7 @@ mod tests {
         assert!(session.next_full_render().is_none());
         drop(stream);
 
-        let (Job::Render(retry), 2, _) = session.next_full_render().unwrap() else {
-            panic!("Expected the same generation to retry once storage frees up");
-        };
+        let retry = next_full(&mut session, 2);
         finish_output(&mut session, 5, 2, retry, full_bytes);
         assert!(session.snapshot.candidate.as_ref().unwrap().full.is_some());
         assert!(session.snapshot.error.is_none());

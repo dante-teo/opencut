@@ -1,5 +1,6 @@
+import { waveHeader } from './wave.js';
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, type Stats } from 'node:fs';
 import {
   link,
   lstat,
@@ -15,7 +16,6 @@ import { setImmediate as yieldTurn } from 'node:timers/promises';
 import { inferStem } from './stem-io.js';
 import { stemModels, type StemBackend } from './stem-worker.js';
 import { accountRenderBytes, checkRenderBudget } from './render-budget.js';
-import type { Stats } from 'node:fs';
 
 const roles = ['voice', 'accompaniment'] as const;
 const algorithm = 'opencut-stems-v1';
@@ -29,27 +29,6 @@ export function possibleStemIds(sourceSha256: string) {
   return Object.values(stemModels).flatMap((model) =>
     roles.map((role) => stemId(sourceSha256, model.sha256, role)),
   );
-}
-
-function header(frames: number, channels: number, rate: number) {
-  const data = Buffer.alloc(56);
-  const bytes = frames * channels * 4;
-  data.write('RIFF', 0);
-  data.writeUInt32LE(bytes + 48, 4);
-  data.write('WAVEfmt ', 8);
-  data.writeUInt32LE(16, 16);
-  data.writeUInt16LE(3, 20);
-  data.writeUInt16LE(channels, 22);
-  data.writeUInt32LE(rate, 24);
-  data.writeUInt32LE(rate * channels * 4, 28);
-  data.writeUInt16LE(channels * 4, 32);
-  data.writeUInt16LE(32, 34);
-  data.write('fact', 36);
-  data.writeUInt32LE(4, 40);
-  data.writeUInt32LE(frames, 44);
-  data.write('data', 48);
-  data.writeUInt32LE(bytes, 52);
-  return data;
 }
 
 // Look for a common integer lag in the differentiated signal. A periodic or
@@ -189,7 +168,7 @@ export async function separateStems(job: StemJob) {
     errorEnergy += (x - (v + a)) ** 2;
   }
   const count = frames * channels;
-  const wav = header(frames, channels, rate);
+  const wav = waveHeader(frames, channels, rate);
   const buffers = [voice, accompaniment];
   const stems = roles.map((role, i) => {
     const energy = i === 0 ? vocalEnergy : backingEnergy;
@@ -428,7 +407,7 @@ export async function verifyStemManifest(
     sampleCount > sampleRateHz * 600
   )
     throw stale();
-  const wav = header(sampleCount, channels, sampleRateHz);
+  const wav = waveHeader(sampleCount, channels, sampleRateHz);
   for (const [i, role] of roles.entries()) {
     const stem = body.stems[i];
     if (

@@ -18,7 +18,7 @@ import { maxVisualGroupBlur } from './visual-groups.js';
 import { clipIdAt, trackIdResolver } from './video-compiler.js';
 import {
   parseVideoDefinition,
-  VideoDefinitionError,
+  failDefinition,
   type ParsedVideoDefinition,
   type VideoAssetDefinition,
   type VideoDefinition,
@@ -51,11 +51,9 @@ export function create4K60Delivery(
   const multiplier = (60 * rate.denominator) / rate.numerator;
   const portrait = canvas.height * 9 === canvas.width * 16;
   if (!portrait && canvas.width * 9 !== canvas.height * 16)
-    throw new VideoDefinitionError(
-      '4K60 delivery requires a 16:9 or 9:16 canvas.',
-    );
+    failDefinition('4K60 delivery requires a 16:9 or 9:16 canvas.');
   if (!Number.isSafeInteger(multiplier) || multiplier < 1)
-    throw new VideoDefinitionError(
+    failDefinition(
       '4K60 delivery requires a canvas frame rate that divides 60 so every cut stays on its approved time.',
     );
   const width = portrait ? 2160 : 3840;
@@ -66,14 +64,14 @@ export function create4K60Delivery(
   for (const id of native) {
     const asset = Object.hasOwn(assets, id) && assets[id];
     if (!asset || asset.kind !== 'video' || asset.freezeFrame)
-      throw new VideoDefinitionError(`Unknown timed video source '${id}'.`);
+      failDefinition(`Unknown timed video source '${id}'.`);
   }
   const pending = new Set(interpolateShots);
   const frameNumber = (value: number) => value * multiplier;
   if (definition.timing) {
     const graph = definition.timing;
     if (compareTimes(authoredFrameRate(graph.deliveryRate), rate) !== 0)
-      throw new VideoDefinitionError('Timing delivery rate must match canvas.');
+      failDefinition('Timing delivery rate must match canvas.');
     graph.markerRate ??= graph.deliveryRate;
     graph.deliveryRate = 60;
     for (const entry of graph.entries) {
@@ -128,15 +126,15 @@ export function create4K60Delivery(
             asset.kind !== 'video' ||
             asset.freezeFrame
           )
-            throw new VideoDefinitionError(
+            failDefinition(
               `Clip '${id}' must be a timed video shot to interpolate.`,
             );
           if (native.has(clip.asset))
-            throw new VideoDefinitionError(
+            failDefinition(
               `Clip '${id}' uses native source '${clip.asset}' and was also selected for interpolation.`,
             );
           if (asset.recipe?.some(({ type }) => type === 'beauty'))
-            throw new VideoDefinitionError(
+            failDefinition(
               `Clip '${id}' uses an asset-specific beauty recipe. Apply shot interpolation in that asset's recipe.`,
             );
           selected.set(id, {
@@ -174,7 +172,7 @@ export function create4K60Delivery(
     }
   }
   if (pending.size)
-    throw new VideoDefinitionError(
+    failDefinition(
       `Unknown interpolation shot IDs: ${[...pending].join(', ')}.`,
     );
 
@@ -185,7 +183,7 @@ export function create4K60Delivery(
         Math.floor(transition.frames / 2) * multiplier !==
         Math.floor(targetFrames / 2)
       )
-        throw new VideoDefinitionError(
+        failDefinition(
           `Transition '${transition.id}' needs an even frame count to preserve its cut window at 60 fps.`,
         );
       if (selected.has(transition.from) || selected.has(transition.to)) {
@@ -322,8 +320,7 @@ export function create4K60Delivery(
         : [];
     }),
   );
-  if (unsupportedBlur?.length)
-    throw new VideoDefinitionError(unsupportedBlur.join('\n'));
+  if (unsupportedBlur?.length) failDefinition(unsupportedBlur.join('\n'));
   const layoutAssertions = definition.layoutAssertions?.map((assertion) => ({
     ...assertion,
     tolerance: assertion.tolerance * scale,

@@ -1,9 +1,10 @@
+import { waveLayout } from './wave.js';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setImmediate as yieldTurn } from 'node:timers/promises';
 import type { AudioEffect } from './audio-effects.js';
 import { discoverAudioBackends } from './audio-discovery.js';
-import { MediaError, runMediaTool } from './process.js';
+import { MediaError, failMedia, runMediaTool } from './process.js';
 import { accountRenderBytes, checkRenderBudget } from './render-budget.js';
 import type { RoomControl } from './room-restoration.js';
 
@@ -32,22 +33,18 @@ resource.setrlimit(resource.RLIMIT_FSIZE,(limit,limit))
 os.environ.update(RAYON_NUM_THREADS='1',OMP_NUM_THREADS='1',OPENBLAS_NUM_THREADS='1')
 os.execv(sys.argv[2],sys.argv[2:])`;
 
-function wave(count: number, stereo: boolean) {
-  const frame = stereo ? 8 : 2;
-  const data = Buffer.alloc(44 + count * frame);
-  data.write('RIFF', 0);
-  data.writeUInt32LE(data.length - 8, 4);
-  data.write('WAVEfmt ', 8);
-  data.writeUInt32LE(16, 16);
-  data.writeUInt16LE(stereo ? 3 : 1, 20);
-  data.writeUInt16LE(stereo ? 2 : 1, 22);
-  data.writeUInt32LE(48000, 24);
-  data.writeUInt32LE(frame * 48000, 28);
-  data.writeUInt16LE(frame, 32);
-  data.writeUInt16LE(stereo ? 32 : 16, 34);
-  data.write('data', 36);
-  data.writeUInt32LE(count * frame, 40);
-  return data;
+export function denoiseScratch(count: number) {
+  const padded = Math.ceil(count / 480) * 480 + 4800;
+  const limit = 2 * padded + 4096;
+  const input = waveLayout(padded, 1, 48000, 'pcm16');
+  const output = waveLayout(count, 2, 48000, 'float-scratch');
+  return {
+    padded,
+    limit,
+    input,
+    output,
+    bytes: input.fileBytes + limit + output.fileBytes,
+  };
 }
 
 function wetSamples(data: Buffer, padded: number) {
@@ -112,9 +109,7 @@ export async function denoisePcm(
   try {
     signal.throwIfAborted();
     if (audio.channels !== 1)
-      throw new MediaError(
-        'UNSUPPORTED_LAYOUT: DeepFilterNet requires a mono source.',
-      );
+      failMedia('UNSUPPORTED_LAYOUT: DeepFilterNet requires a mono source.');
     if (
       effect.backend !== 'deepfilternet' ||
       !['builtin', 'local'].includes(modelId) ||
@@ -123,22 +118,16 @@ export async function denoisePcm(
       strength > 1 ||
       effect.enabled === false
     )
-      throw new MediaError(
-        'INVALID_REQUEST: Expected an active DeepFilterNet stage.',
-      );
+      failMedia('INVALID_REQUEST: Expected an active DeepFilterNet stage.');
     if (!control.scratch)
-      throw new MediaError(
-        'UNAVAILABLE: Denoise requires private render scratch space.',
-      );
+      failMedia('UNAVAILABLE: Denoise requires private render scratch space.');
     if (
       !Number.isSafeInteger(count) ||
       count < 1 ||
       count > 28800000 ||
       count * 32 + 67108864 > (control.maxMemoryBytes ?? 1073741824)
     )
-      throw new MediaError(
-        'BUDGET: Denoise exceeds memory or duration limits.',
-      );
+      failMedia('BUDGET: Denoise exceeds memory or duration limits.');
     const binary = process.env.OPENCUT_DEEPFILTER;
     const python = process.env.OPENCUT_AUDIO_PYTHON;
     const model = local ? process.env.OPENCUT_DEEPFILTER_MODEL : undefined;
@@ -148,23 +137,23 @@ export async function denoisePcm(
       local,
     );
     if (local && (!model || !configured?.modelSha256))
-      throw new MediaError(
+      failMedia(
         'MODEL_MISSING: Configure an absolute readable OPENCUT_DEEPFILTER_MODEL.',
       );
     if (configured?.state === 'incompatible')
-      throw new MediaError('MODEL_INCOMPATIBLE: ' + configured.reason);
+      failMedia('MODEL_INCOMPATIBLE: ' + configured.reason);
     if (!binary || !python || engine?.state !== 'available' || !engine.sha256)
-      throw new MediaError(
+      failMedia(
         'UNAVAILABLE: ' + (engine?.reason ?? 'DeepFilterNet unavailable.'),
       );
     const modelSha256 = configured?.modelSha256 ?? engine.sha256;
-    const padded = Math.ceil(count / 480) * 480 + 4800;
-    const limit = 2 * padded + 4096;
-    accountRenderBytes(44 + padded * 2 + limit + 44 + count * 8);
+    const scratch = denoiseScratch(count);
+    const { padded, limit } = scratch;
+    accountRenderBytes(scratch.bytes);
     const dry = await measure();
     if (dry.length !== count * 2)
-      throw new MediaError('INFERENCE_FAILED: Incomplete input.');
-    const input = wave(padded, false);
+      failMedia('INFERENCE_FAILED: Incomplete input.');
+    const input = scratch.input.allocate();
     let peak = 1;
     for (let i = 0; i < count; i++) {
       if (!(i % 262144)) {
@@ -173,7 +162,7 @@ export async function denoisePcm(
       }
       const value = dry[i * 2]!;
       if (!Number.isFinite(value) || value !== dry[i * 2 + 1])
-        throw new MediaError(
+        failMedia(
           'UNSUPPORTED_LAYOUT: Expected identical finite mono channels.',
         );
       peak = Math.max(peak, Math.abs(value));
@@ -183,13 +172,16 @@ export async function denoisePcm(
         await yieldTurn();
         signal.throwIfAborted();
       }
-      input.writeInt16LE(Math.round((dry[i * 2]! / peak) * 32767), 44 + 2 * i);
+      input.samples.writeInt16LE(
+        Math.round((dry[i * 2]! / peak) * 32767),
+        2 * i,
+      );
     }
     const folder = await mkdtemp(join(await control.scratch(), 'denoise-'));
     const out = join(folder, 'wet');
     const speech = join(folder, 'speech.wav');
     await mkdir(out);
-    await writeFile(speech, input, { flag: 'wx', signal });
+    await writeFile(speech, input.file, { flag: 'wx', signal });
     try {
       await runMediaTool(
         python,
@@ -219,8 +211,8 @@ export async function denoisePcm(
           'SCRATCH_BUDGET_EXCEEDED' ||
         /budget|file too large|timed out/i.test(detail)
       )
-        throw new MediaError('BUDGET: ' + detail, { cause });
-      throw new MediaError(
+        failMedia('BUDGET: ' + detail, { cause });
+      failMedia(
         local
           ? 'MODEL_INVALID: DeepFilterNet could not process the selected local model. ' +
               detail
@@ -240,7 +232,7 @@ export async function denoisePcm(
       binary !== process.env.OPENCUT_DEEPFILTER ||
       (local && model !== process.env.OPENCUT_DEEPFILTER_MODEL)
     )
-      throw new MediaError(
+      failMedia(
         'STALE_INPUT: DeepFilterNet identity changed during inference.',
       );
     // -D removes the STFT and lookahead delay. Do not shift the result again.
@@ -248,7 +240,7 @@ export async function denoisePcm(
       await readFile(join(out, 'speech.wav'), { signal }),
       padded,
     );
-    const mixed = wave(count, true);
+    const mixed = scratch.output.allocate();
     for (let i = 0; i < count; i++) {
       if (!(i % 262144)) {
         await yieldTurn();
@@ -258,12 +250,12 @@ export async function denoisePcm(
         (1 - strength) * dry[2 * i]! +
         strength * (wet.readInt16LE(i * 2) / 32767) * peak;
       if (!Number.isFinite(Math.fround(value)))
-        throw new MediaError('INFERENCE_FAILED: Non-finite blend.');
-      mixed.writeFloatLE(value, 44 + 8 * i);
-      mixed.writeFloatLE(value, 48 + 8 * i);
+        failMedia('INFERENCE_FAILED: Non-finite blend.');
+      mixed.samples.writeFloatLE(value, 8 * i);
+      mixed.samples.writeFloatLE(value, 8 * i + 4);
     }
     const path = join(folder, 'aligned.wav');
-    await writeFile(path, mixed, { flag: 'wx', signal });
+    await writeFile(path, mixed.file, { flag: 'wx', signal });
     signal.throwIfAborted();
     control.denoiseReports?.push({
       stageId: effect.id ?? null,

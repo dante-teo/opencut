@@ -1,4 +1,4 @@
-import { runMediaTool, MediaError } from './process.js';
+import { runMediaTool, failMedia } from './process.js';
 import type { AudioEffect } from './audio-effects.js';
 
 export type RoomEffect = Extract<
@@ -410,11 +410,9 @@ export async function readRoomPcm(
     count > rate * 600 ||
     bytes * 4 + 8 * 1024 * 1024 > (control.maxMemoryBytes ?? 1073741824)
   )
-    throw new MediaError(
-      'Room processing exceeds memory budget or 600-second limit.',
-    );
+    failMedia('Room processing exceeds memory budget or 600-second limit.');
   if (Buffer.byteLength(graph) > 120000)
-    throw new MediaError('Room filter graph exceeds the bounded command size.');
+    failMedia('Room filter graph exceeds the bounded command size.');
   const data = await runMediaTool(
     'ffmpeg',
     [
@@ -444,13 +442,13 @@ export async function readRoomPcm(
     { signal: control.signal },
   );
   if (data.length !== bytes)
-    throw new MediaError(
+    failMedia(
       `Incomplete room PCM. Expected ${bytes} bytes, received ${data.length}.`,
     );
   const pcm = new Float32Array(count * 2);
   for (let i = 0; i < pcm.length; i++) {
     const value = data.readFloatLE(i * 4);
-    if (!Number.isFinite(value)) throw new MediaError('Non-finite room PCM.');
+    if (!Number.isFinite(value)) failMedia('Non-finite room PCM.');
     pcm[i] = value;
   }
   return pcm;

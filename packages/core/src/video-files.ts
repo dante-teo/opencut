@@ -24,7 +24,7 @@ import {
   isVideoDefinitionPath,
   parseVideoDefinition,
   validateVideoParameters,
-  VideoDefinitionError,
+  failDefinition,
   type ParsedVideoDefinition,
   type VideoParameters,
 } from './video-definition.js';
@@ -290,7 +290,7 @@ export async function compileCachedVideo(
     recipePlan: { pendingSources, steps: [] },
   });
   if (pendingSources.size)
-    throw new VideoDefinitionError(
+    failDefinition(
       `Preflight requires existing processed media for ${[...pendingSources.values()].join(', ')}. Run the revision without --preflight to process these recipes.`,
     );
   return video;
@@ -379,7 +379,7 @@ export async function readVideoInput(
   trace?: (edge: ScriptImport) => void,
 ) {
   if (!isVideoDefinitionPath(file))
-    throw new VideoDefinitionError('Expected a .video.ts file.');
+    failDefinition('Expected a .video.ts file.');
   options.signal?.throwIfAborted();
   const resolved = resolve(file);
   record?.(identifyVideoInput(resolved, 'source'));
@@ -388,14 +388,11 @@ export async function readVideoInput(
   const physical = await realpath(
     isPackageEntry ? dirname(resolved) : resolved,
   ).catch((cause: unknown) => {
-    throw new VideoDefinitionError(
-      `Cannot open video definition '${resolved}'.`,
-      { cause },
-    );
+    failDefinition(`Cannot open video definition '${resolved}'.`, { cause });
   });
   const path = isPackageEntry ? join(physical, packageEntryName) : physical;
   if (!isVideoDefinitionPath(path))
-    throw new VideoDefinitionError('Expected a .video.ts file.');
+    failDefinition('Expected a .video.ts file.');
   if (path !== resolved) record?.(identifyVideoInput(path, 'source'));
   const params =
     options.params === undefined
@@ -403,7 +400,7 @@ export async function readVideoInput(
       : validateVideoParameters(options.params);
   if (basename(path) === packageEntryName) {
     if (params !== undefined)
-      throw new VideoDefinitionError(
+      failDefinition(
         'A packaged build uses its recorded parameters. Package the authored definition again for a different variant.',
       );
     const packaged = await verifyPackageContents(dirname(path), options.signal);

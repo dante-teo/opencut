@@ -1,3 +1,4 @@
+import { fraction } from '../../../tests/fixture-values.js';
 import { expect, it } from 'vitest';
 import type { GraphicLayer, VisualTimelineClip } from '@opencut/media';
 import {
@@ -5,7 +6,7 @@ import {
   graphicFrameSamples,
 } from './graphic-sampling.js';
 
-const rate = { numerator: 30000, denominator: 1001 };
+const rate = fraction(30000, 1001);
 const clip = {
   clipId: 'card',
   path: '/card.tsx',
@@ -13,11 +14,11 @@ const clip = {
   timelineStartFrame: 10,
   sourceStartFrame: 0,
   retiming: {
-    timelineStart: { numerator: 1001, denominator: 3000 },
-    timelineEnd: { numerator: 1001, denominator: 300 },
-    sourceIn: { numerator: 1001, denominator: 1500 },
-    sourceOut: { numerator: 13013, denominator: 6000 },
-    speed: { numerator: 1, denominator: 2 },
+    timelineStart: fraction(1001, 3000),
+    timelineEnd: fraction(1001, 300),
+    sourceIn: fraction(1001, 1500),
+    sourceOut: fraction(13013, 6000),
+    speed: fraction(1, 2),
   },
   graphic: {
     key: 'sample',
@@ -35,7 +36,7 @@ const sample = { ...clip, retiming: { ...clip.retiming, sourceOriginNs: 0 } };
 
 it('preserves exact source mapping across trim and half-speed at 30000/1001', () => {
   expect(graphicFrameSamples(sample, 11, rate)).toEqual([
-    { numerator: 41041, denominator: 60000 },
+    fraction(41041, 60000),
   ]);
   const legacy: GraphicLayer = { ...sample.graphic };
   delete legacy.sampling;
@@ -68,10 +69,7 @@ it('uses a declared hold only when all exposure samples stay inside it', () => {
   expect(
     declaredGraphicHold(
       graphic,
-      [
-        { numerator: 47047, denominator: 60000 },
-        { numerator: 49049, denominator: 60000 },
-      ],
+      [fraction(47047, 60000), fraction(49049, 60000)],
       rate,
     ),
   ).toBeUndefined();

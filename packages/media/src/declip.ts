@@ -1,3 +1,4 @@
+import { waveLayout } from './wave.js';
 import { setImmediate as yieldTurn } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
@@ -109,7 +110,8 @@ export function cropClipping(
 // The caller owns the private render directory and its cleanup. Charge the
 // entire known extent before creating the file, including the WAV header.
 export async function writeDeclipPcm(pcm: Float32Array, control: RoomControl) {
-  const bytes = 44 + pcm.byteLength;
+  const layout = waveLayout(pcm.length / 2, 2, 48000, 'float-scratch');
+  const bytes = layout.fileBytes;
   if (!control.scratch)
     throw new Error(
       'UNSUPPORTED: Declip requires private render scratch space.',
@@ -124,25 +126,13 @@ export async function writeDeclipPcm(pcm: Float32Array, control: RoomControl) {
   }
   accountRenderBytes(bytes);
   const path = join(await control.scratch(), `declip-${randomUUID()}.wav`);
-  const data = Buffer.allocUnsafe(bytes);
-  data.write('RIFF', 0);
-  data.writeUInt32LE(bytes - 8, 4);
-  data.write('WAVEfmt ', 8);
-  data.writeUInt32LE(16, 16);
-  data.writeUInt16LE(3, 20);
-  data.writeUInt16LE(2, 22);
-  data.writeUInt32LE(48000, 24);
-  data.writeUInt32LE(384000, 28);
-  data.writeUInt16LE(8, 32);
-  data.writeUInt16LE(32, 34);
-  data.write('data', 36);
-  data.writeUInt32LE(pcm.byteLength, 40);
+  const { file: data, samples } = layout.allocate();
   for (let i = 0; i < pcm.length; i++) {
     if (i % 131072 === 0) {
       await yieldTurn();
       control.signal?.throwIfAborted();
     }
-    data.writeFloatLE(pcm[i]!, 44 + i * 4);
+    samples.writeFloatLE(pcm[i]!, i * 4);
   }
   await writeFile(path, data, {
     flag: 'wx',

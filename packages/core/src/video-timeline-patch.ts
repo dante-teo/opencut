@@ -29,6 +29,7 @@ import type { CompiledVideo } from './video-compiler.js';
 import {
   parseVideoDefinition,
   VideoDefinitionError,
+  failDefinition,
 } from './video-definition.js';
 import { inspectVideoLayout, VideoLayoutError } from './video-layout.js';
 import {
@@ -111,7 +112,7 @@ function projectFrame(
   const n = BigInt(time.numerator) * BigInt(rate.numerator);
   const d = BigInt(time.denominator) * BigInt(rate.denominator);
   if (rounding === 'exact' && n % d)
-    throw new VideoDefinitionError(
+    failDefinition(
       'Ripple requires the edited clip end to stay on a project frame.',
     );
   return frame.parse(Number((n + (rounding === 'ceil' ? d - 1n : 0n)) / d));
@@ -209,7 +210,7 @@ function bindIds(definition: Definition, project: Project) {
       const clip = project.clips[index++]!;
       item.id ??= clip.id;
       if (authored.has(item.id))
-        throw new VideoDefinitionError(`Clip ID '${item.id}' is ambiguous.`);
+        failDefinition(`Clip ID '${item.id}' is ambiguous.`);
       authored.set(item.id, item);
     }
   }
@@ -636,7 +637,7 @@ export async function patchVideoTimeline(
         track.audioBus.effects = operation.effects;
         for (const item of track.clips) touched.add(item.id!);
       }
-      if (!found) throw new VideoDefinitionError(`Unknown audio bus '${id}'.`);
+      if (!found) failDefinition(`Unknown audio bus '${id}'.`);
       const range = { startFrame: 0, endFrame: video.frameCount };
       steps.push({ ...operation, before: range, after: range });
       continue;
@@ -654,7 +655,7 @@ export async function patchVideoTimeline(
           ...captions.map((cue) => projectFrame(cue.end, rate)),
         );
       if (at > currentDuration)
-        throw new VideoDefinitionError(
+        failDefinition(
           'Insert dialogue at a frame within or at the end of the timeline.',
         );
       const insertStart = frameTime(at, rate);
@@ -662,7 +663,7 @@ export async function patchVideoTimeline(
       const captionStart = caption.start ?? 0;
       const captionEnd = caption.end ?? duration;
       if (captionStart >= captionEnd || captionEnd > duration)
-        throw new VideoDefinitionError(
+        failDefinition(
           'The caption must have a nonempty range inside the inserted dialogue.',
         );
       const newIds = [id, audio.id, caption.id];
@@ -678,7 +679,7 @@ export async function patchVideoTimeline(
             ),
         )
       )
-        throw new VideoDefinitionError(
+        failDefinition(
           'Choose unused IDs for the inserted picture, audio and caption.',
         );
       const pictureTrack = definition.tracks.find(
@@ -693,7 +694,7 @@ export async function patchVideoTimeline(
         !audioTrack ||
         audioTrack.type !== 'audio'
       )
-        throw new VideoDefinitionError(
+        failDefinition(
           'Choose a video track for the picture and an audio track for the dialogue.',
         );
       const videoAsset = definition.assets?.[picture.asset];
@@ -704,7 +705,7 @@ export async function patchVideoTimeline(
         !audioAsset ||
         !['audio', 'video'].includes(audioAsset.kind)
       )
-        throw new VideoDefinitionError(
+        failDefinition(
           'Choose a declared timed video asset and an asset with the cleaned audio.',
         );
       const moved = ripple(insertStart, duration);
@@ -762,12 +763,10 @@ export async function patchVideoTimeline(
         operation.start === undefined &&
         operation.end === undefined
       )
-        throw new VideoDefinitionError(
-          'A caption edit requires text, start, or end.',
-        );
+        failDefinition('A caption edit requires text, start, or end.');
       const matches = captions.filter((cue) => cue.id === id);
       if (matches.length !== 1)
-        throw new VideoDefinitionError(`Expected one caption with ID '${id}'.`);
+        failDefinition(`Expected one caption with ID '${id}'.`);
       const cue = matches[0]!;
       const before = frameRange(cue.start, cue.end, rate);
       const wordTimingsCleared =
@@ -789,8 +788,7 @@ export async function patchVideoTimeline(
     }
     const item = authored.get(id);
     const clip = current.get(id);
-    if (!item || !clip)
-      throw new VideoDefinitionError(`Unknown clip ID '${id}'.`);
+    if (!item || !clip) failDefinition(`Unknown clip ID '${id}'.`);
     const oldEnd = clipTimelineEnd(clip);
     const before = frameRange(clip.timelineStart, oldEnd, rate);
     const needsNewAsset = [
@@ -832,18 +830,14 @@ export async function patchVideoTimeline(
       clip.assetId === undefined ? undefined : assets.get(clip.assetId);
     if (operation.operation === 'audio-effects') {
       if (!asset?.mediaTypes.includes('audio'))
-        throw new VideoDefinitionError(
-          `Clip '${id}' requires a source with audio.`,
-        );
+        failDefinition(`Clip '${id}' requires a source with audio.`);
       item.effects = clip.effects = operation.effects;
       steps.push({ ...operation, before, after: before });
       continue;
     }
     if (operation.operation === 'graphic') {
       if (asset?.metadata?.kind !== 'graphic')
-        throw new VideoDefinitionError(
-          `Clip '${id}' is not a graphic placement.`,
-        );
+        failDefinition(`Clip '${id}' is not a graphic placement.`);
       item.at = operation.at;
       clip.timelineStart = frameTime(operation.at, rate);
       steps.push({
@@ -861,12 +855,12 @@ export async function patchVideoTimeline(
         asset.metadata?.kind !== 'video' ||
         track?.type !== 'video'
       )
-        throw new VideoDefinitionError(
+        failDefinition(
           `Clip '${id}' must be a timed picture clip on a video track.`,
         );
       const next = assets.get(operation.asset);
       if (next?.metadata?.kind !== 'video')
-        throw new VideoDefinitionError(
+        failDefinition(
           `Replacement asset '${operation.asset}' must be a declared timed video asset. Check the assets in the definition.`,
         );
       const sourceIn =
@@ -893,7 +887,7 @@ export async function patchVideoTimeline(
         audible &&
         (asset.metadata.hasAudio || next.metadata.hasAudio);
       if (changesEmbedded && !operation.audio)
-        throw new VideoDefinitionError(
+        failDefinition(
           `Replacing '${id}' can change its embedded audio. Set audio to 'replace' or 'mute'.`,
         );
       if (
@@ -901,7 +895,7 @@ export async function patchVideoTimeline(
         changesEmbedded &&
         !next.metadata.hasAudio
       )
-        throw new VideoDefinitionError(
+        failDefinition(
           `Replacement asset '${next.id}' has no audio stream. Set audio to 'mute'.`,
         );
       const transitionIds = (project.transitions ?? [])
@@ -945,22 +939,16 @@ export async function patchVideoTimeline(
       continue;
     }
     if (operation.sourceIn === undefined && operation.sourceOut === undefined)
-      throw new VideoDefinitionError(
-        `Trim '${id}' requires sourceIn or sourceOut.`,
-      );
+      failDefinition(`Trim '${id}' requires sourceIn or sourceOut.`);
     if (asset?.metadata?.kind !== 'video' && asset?.metadata?.kind !== 'audio')
-      throw new VideoDefinitionError(
-        `Trim '${id}' requires timed audio or video footage.`,
-      );
+      failDefinition(`Trim '${id}' requires timed audio or video footage.`);
     const originalSource = frameRange(clip.sourceIn, clip.sourceOut, rate);
     if (operation.sourceIn !== undefined)
       clip.sourceIn = frameTime(operation.sourceIn, rate);
     if (operation.sourceOut !== undefined)
       clip.sourceOut = frameTime(operation.sourceOut, rate);
     if (compareTimes(clip.sourceIn, clip.sourceOut) >= 0)
-      throw new VideoDefinitionError(
-        `Trim '${id}' must leave a nonempty source range.`,
-      );
+      failDefinition(`Trim '${id}' must leave a nonempty source range.`);
     const bound = media.get(id);
     const videoDuration = asset.metadata.videoDuration;
     const duration =
@@ -988,7 +976,7 @@ export async function patchVideoTimeline(
       !clip.detachedAudio &&
       (!duration || exceedsSourceDuration(clip.sourceOut, duration))
     )
-      throw new VideoDefinitionError(
+      failDefinition(
         sourceLimit === null
           ? `Cannot determine source availability for '${id}'.`
           : `Insufficient source footage for '${id}'. Last whole project-frame boundary is ${sourceLimit}.`,
@@ -1048,7 +1036,7 @@ export async function patchVideoTimeline(
         resolveTiming(graph);
       } catch (error) {
         if (!(error instanceof VideoDefinitionError)) throw error;
-        throw new VideoDefinitionError(error.message, {
+        failDefinition(error.message, {
           cause: new ProjectFormatError([
             { path: '/timing', code: 'invalid_timing', message: error.message },
           ]),

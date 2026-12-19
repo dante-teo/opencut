@@ -6,7 +6,7 @@ import { fileFingerprintSchema } from './video-integrity.js';
 import { parseSubtitleTime } from './subtitle-formats.js';
 import { validSubtitleWords } from './subtitles.js';
 import type { NarrationSegment } from './narration.js';
-import { VideoDefinitionError } from './video-definition.js';
+import { failDefinition } from './video-definition.js';
 import type { VideoDefinition } from './video-definition.js';
 
 const seconds = z.number().nonnegative();
@@ -59,13 +59,10 @@ export function validateTranscriptWindows(transcript: Transcript) {
       end > transcript.interval.end ||
       end - start > 300
     )
-      throw new VideoDefinitionError(
+      failDefinition(
         `Segment '${id}' must be in order, within the selected source interval and at most five minutes long.`,
       );
-    if (ids.has(id))
-      throw new VideoDefinitionError(
-        `Duplicate transcript segment ID '${id}'.`,
-      );
+    if (ids.has(id)) failDefinition(`Duplicate transcript segment ID '${id}'.`);
     ids.add(id);
     previousEnd = end;
   }
@@ -168,7 +165,7 @@ export function transcriptTake(input: Transcript) {
     let previous = segment.start;
     for (const { start, end } of segment.words) {
       if (start < previous || end <= start || end > segment.end)
-        throw new VideoDefinitionError(
+        failDefinition(
           `Transcript segment '${segment.id}' has invalid word timing. Keep words in order and inside the segment.`,
         );
       previous = end;
@@ -194,7 +191,7 @@ export function transcriptCue(
   const start = words[0]?.start ?? segment.start;
   const end = words.at(-1)?.end ?? segment.end;
   if (compareTimes(exact(start), exact(end)) >= 0)
-    throw new VideoDefinitionError(
+    failDefinition(
       `Transcript segment '${segment.id}' has no playable duration.`,
     );
   const cue = {
@@ -212,11 +209,11 @@ export function transcriptCue(
     }),
   };
   if (!validSubtitleWords(cue, subtractTimes(cue.end, cue.start)))
-    throw new VideoDefinitionError(
+    failDefinition(
       `Transcript segment '${segment.id}' has invalid word timing. Realign it before exporting.`,
     );
   if ((cue.words?.length ?? 0) > 128)
-    throw new VideoDefinitionError(
+    failDefinition(
       `Transcript segment '${segment.id}' has more than 128 timed words. Split the segment before exporting.`,
     );
   return cue;

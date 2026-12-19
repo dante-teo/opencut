@@ -1,7 +1,15 @@
-import { cliEntry as entry } from './cli-entry.js';
+import { writeVideo } from './write-fixture.js';
+import { fraction, testTrack } from '../fixture-values.js';
+import {
+  countStreams,
+  lavfi,
+  quietFfmpeg,
+  singleThreadH264,
+  quietInput,
+} from './media-args.js';
+import { invokeCli, previewFrame, renderTo } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import {
   copyFile,
   mkdir,
@@ -23,7 +31,7 @@ import {
   renderTimelineFrame,
   renderVideoTimeline,
 } from '../../packages/media/src/index.js';
-import { decodeFrames } from './media-comparison.js';
+import { decodeFrames, fileHash as hash } from './media-comparison.js';
 import { requireTool, runTool, type Probe } from '../../scripts/fixture-lib.js';
 import {
   testDirectory,
@@ -32,13 +40,8 @@ import {
 } from '../fixture-paths.js';
 
 const example = videoExample('showcase.video.ts');
-const hash = async (path: string) =>
-  createHash('sha256')
-    .update(await readFile(path))
-    .digest('hex');
 
 test('source preparation reports the first invalid asset in stable order', async (t) => {
-  await mkdir(fixtureDirectory, { recursive: true });
   const directory = await testDirectory(t, 'probe-order-');
   await writeFile(join(directory, 'corrupt.mp4'), 'invalid video fixture');
   await writeFile(
@@ -57,14 +60,9 @@ test('source preparation reports the first invalid asset in stable order', async
     tracks: [{ type: 'video', clips: [{ asset: 'a', at: 0, sourceOut: 12 }] }]
   };`,
   );
-  const result = spawnSync(
-    process.execPath,
-    [entry, 'validate', project, '--json'],
-    {
-      encoding: 'utf8',
-      timeout: 30_000,
-    },
-  );
+  const result = invokeCli(['validate', project, '--json'], {
+    timeout: 30_000,
+  });
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stderr, /assets\.a\.path: Cannot probe/);
 });
@@ -81,11 +79,7 @@ test('T44 public CLI renders and previews a 20-second TypeScript definition', as
   ];
   const before = await Promise.all(sources.map(hash));
   const run = (...args: string[]) =>
-    spawnSync(process.execPath, [entry, ...args, '--json'], {
-      cwd: directory,
-      encoding: 'utf8',
-      timeout: 30_000,
-    });
+    invokeCli([...args, '--json'], { cwd: directory, timeout: 30_000 });
   const cli = (...args: string[]) => {
     const result = run(...args);
     assert.equal(result.status, 0, result.stderr);
@@ -98,14 +92,10 @@ test('T44 public CLI renders and previews a 20-second TypeScript definition', as
     assert.deepEqual(cli('inspect', alias), inspected);
     await rm(alias);
     cli('validate', example);
-    cli('render', example, '--output', 'ts.mp4');
+    cli(...renderTo(example, 'ts.mp4'));
     for (const frame of [30, 96, 414, 479])
       cli(
-        'preview',
-        'frame',
-        example,
-        '--frame',
-        String(frame),
+        ...previewFrame(example, String(frame)),
         '--output',
         `ts-${frame}.png`,
       );
@@ -115,16 +105,7 @@ test('T44 public CLI renders and previews a 20-second TypeScript definition', as
       await hash(join(directory, 'ts-479.png')),
     );
     const probe: Probe = JSON.parse(
-      runTool('ffprobe', [
-        '-v',
-        'error',
-        '-count_frames',
-        '-show_streams',
-        '-show_format',
-        '-of',
-        'json',
-        join(directory, 'ts.mp4'),
-      ]),
+      runTool('ffprobe', [...countStreams, join(directory, 'ts.mp4')]),
     );
     const video = probe.streams?.find(
       ({ codec_type }) => codec_type === 'video',
@@ -163,21 +144,13 @@ test('T44 public CLI renders and previews a 20-second TypeScript definition', as
     const clip = footage.clips[1];
     assert.ok(clip && 'sourceOut' in clip);
     clip.sourceOut = 132;
-    await writeFile(
-      join(directory, 'invalid.video.ts'),
-      `export default ${JSON.stringify(tooLong)};\n`,
-    );
-    const invalid = run(
-      'render',
-      'invalid.video.ts',
-      '--output',
-      'invalid.mp4',
-    );
+    await writeVideo(join(directory, 'invalid.video.ts'), tooLong, ';\n');
+    const invalid = run(...renderTo('invalid.video.ts', 'invalid.mp4'));
     assert.equal(invalid.status, 1, invalid.stderr);
     assert.match(invalid.stderr, /Out point exceeds the duration/);
     assert.ok(!(await readdir(directory)).includes('invalid.mp4'));
 
-    const replaced = run('render', example, '--output', 'ts.mp4');
+    const replaced = run(...renderTo(example, 'ts.mp4'));
     assert.equal(replaced.status, 1, replaced.stderr);
     assert.match(replaced.stderr, /Refusing to overwrite/);
     assert.equal(await hash(join(directory, 'ts.mp4')), outputBeforeOverwrite);
@@ -193,10 +166,7 @@ test('T44 public CLI renders and previews a 20-second TypeScript definition', as
 
 function decodeRgb(path: string, frame?: number) {
   const result = spawnSync('ffmpeg', [
-    '-v',
-    'error',
-    '-i',
-    path,
+    ...quietInput(path),
     ...(frame === undefined ? [] : ['-vf', `select=eq(n\\,${frame})`]),
     '-frames:v',
     '1',
@@ -219,16 +189,15 @@ test('TypeScript definitions render mixed tracks, subtitles, grading, effects an
   const titleFont = fileURLToPath(
     new URL('../../packages/media/fonts/NotoEmoji.ttf', import.meta.url),
   );
-  const rate = { numerator: 24, denominator: 1 };
+  const rate = fraction(24);
   const frame = (numerator: number) => ({ numerator, denominator: 24 });
   const exact = (numerator: number, denominator = 1) => ({
     numerator,
     denominator,
   });
   const run = (...args: string[]) => {
-    const result = spawnSync(process.execPath, [entry, ...args, '--json'], {
+    const result = invokeCli([...args, '--json'], {
       cwd: directory,
-      encoding: 'utf8',
       timeout: 30_000,
     });
     assert.equal(result.status, 0, result.stderr);
@@ -312,28 +281,25 @@ test('TypeScript definitions render mixed tracks, subtitles, grading, effects an
             },
           ],
         },
-        {
-          id: 'titles',
-          type: 'text',
-          clips: [
-            {
-              id: 'heading',
-              at: frame(2),
-              sourceIn: frame(2),
-              sourceOut: frame(15),
-              text: {
-                content: '☺',
-                font: 'emoji',
-                canvasFill: '#00000020',
-                fontSize: 24,
-                rotation: 8,
-                fontWeight: 700,
-                emphasis: ['☺'],
-              },
-              visual: { y: -40, opacity: 0.8 },
+        testTrack(
+          { id: 'titles', type: 'text' },
+          {
+            id: 'heading',
+            at: frame(2),
+            sourceIn: frame(2),
+            sourceOut: frame(15),
+            text: {
+              content: '☺',
+              font: 'emoji',
+              canvasFill: '#00000020',
+              fontSize: 24,
+              rotation: 8,
+              fontWeight: 700,
+              emphasis: ['☺'],
             },
-          ],
-        },
+            visual: { y: -40, opacity: 0.8 },
+          },
+        ),
         {
           id: 'audio',
           type: 'audio',
@@ -424,22 +390,14 @@ test('TypeScript definitions render mixed tracks, subtitles, grading, effects an
     );
     assert.equal(compiled.project.subtitles?.style.embeddedFont, embeddedFont);
 
-    run('render', ts, '--output', 'typescript.mp4');
+    run(...renderTo(ts, 'typescript.mp4'));
 
     const frames = [2, 5, 14, 17, 29, 35, 39];
     for (const index of frames) {
       const sdkFrame = join(directory, `sdk-${index}.png`);
       const cliFrame = join(directory, `cli-${index}.png`);
       await previewVideo(compiled).frame(index, sdkFrame);
-      run(
-        'preview',
-        'frame',
-        ts,
-        '--frame',
-        String(index),
-        '--output',
-        cliFrame,
-      );
+      run(...previewFrame(ts, String(index)), '--output', cliFrame);
       assert.equal(await hash(cliFrame), await hash(sdkFrame));
     }
     assert.equal(await readFile(ts, 'utf8'), `export default ${authored};\n`);
@@ -457,18 +415,12 @@ test('T54 indexed seeks and sequential decoding agree on fractional project tick
     runTool('ffmpeg', [
       '-v',
       'error',
-      '-f',
-      'lavfi',
-      '-i',
-      'testsrc2=s=160x90:r=24:d=8',
+      ...lavfi('testsrc2=s=160x90:r=24:d=8'),
       '-vf',
       "select='not(between(n,149,152))'",
       '-fps_mode',
       'vfr',
-      '-c:v',
-      'libx264',
-      '-threads',
-      '1',
+      ...singleThreadH264,
       '-g',
       '24',
       indexed,
@@ -480,35 +432,30 @@ test('T54 indexed seeks and sequential decoding agree on fractional project tick
         canvas: {
           width: 160,
           height: 90,
-          frameRate: { numerator: 24000, denominator: 1001 },
+          frameRate: fraction(24000, 1001),
           durationFrames: 72,
         },
         assets: { video: { kind: 'video', path: name } },
         tracks: [
-          {
-            type: 'video',
-            clips: [
-              {
-                asset: 'video',
-                at: 0,
-                sourceIn: 96,
-                sourceOut: 168,
-                ...(graded && {
-                  grade: {
-                    exposure: 0,
-                    contrast: 1,
-                    saturation: 0.6,
-                    temperature: 0,
-                    tint: 0,
-                    curve: [],
-                  },
-                }),
+          testTrack('video', {
+            asset: 'video',
+            at: 0,
+            sourceIn: 96,
+            sourceOut: 168,
+            ...(graded && {
+              grade: {
+                exposure: 0,
+                contrast: 1,
+                saturation: 0.6,
+                temperature: 0,
+                tint: 0,
+                curve: [],
               },
-            ],
-          },
+            }),
+          }),
         ],
       };
-      await writeFile(file, `export default ${JSON.stringify(body)};\n`);
+      await writeVideo(file, body, ';\n');
       return previewVideo(await compileVideo(file, { preview: true }));
     };
     const seek = await preview('indexed.mp4');
@@ -551,18 +498,12 @@ test('transformed layers decode sequentially when an indexed seek skips over a V
     runTool('ffmpeg', [
       '-v',
       'error',
-      '-f',
-      'lavfi',
-      '-i',
-      'testsrc2=s=160x90:r=24:d=9',
+      ...lavfi('testsrc2=s=160x90:r=24:d=9'),
       '-vf',
       "select='not(between(n,72,191))'",
       '-fps_mode',
       'vfr',
-      '-c:v',
-      'libx264',
-      '-threads',
-      '1',
+      ...singleThreadH264,
       '-g',
       '240',
       '-sc_threshold',
@@ -578,7 +519,7 @@ test('transformed layers decode sequentially when an indexed seek skips over a V
     const timeline = (path: string, output: string) => ({
       width: 160,
       height: 90,
-      frameRate: { numerator: 24, denominator: 1 },
+      frameRate: fraction(24),
       frameCount: 84,
       visualClips: [
         {
@@ -627,11 +568,9 @@ test('T45 source-backed freezes match the corresponding extracted image and supp
   const directory = await mkdtemp(join(fixtureDirectory, 't45-held-'));
   try {
     const video = await probeMedia(join(fixtureDirectory, 'video-long.mp4'));
-    const frameTime = { numerator: 1, denominator: 2 };
+    const frameTime = fraction(1, 2);
     runTool('ffmpeg', [
-      '-v',
-      'error',
-      '-nostdin',
+      ...quietFfmpeg,
       '-n',
       '-i',
       join(fixtureDirectory, 'audio-tone.wav'),
@@ -670,59 +609,54 @@ test('T45 source-backed freezes match the corresponding extracted image and supp
       },
       fonts: { emoji: { path: 'font.ttf' } },
       tracks: [
-        {
-          type: 'image',
-          id: 'freeze',
-          clips: [{ at: 2, duration: 8, asset: 'frame' }],
-        },
-        {
-          type: 'image',
-          id: 'graded',
-          clips: [
-            {
-              at: 3,
-              duration: 6,
-              asset: 'frame',
-              grade: {
-                exposure: 0.5,
-                contrast: 1.5,
-                saturation: 0.8,
-                temperature: 0.04,
-                tint: -0.1,
-                curve: [],
-              },
-              visual: {
-                scale: 0.5,
-                x: 25,
-                opacity: 0.7,
-                crop: { left: 0.1, top: 0.15, right: 0, bottom: 0 },
-              },
-              keyframes: {
-                rotation: [
-                  {
-                    time: { numerator: 0, denominator: 1 },
-                    value: -10,
-                    easing: 'linear',
-                  },
-                  {
-                    time: { numerator: 1, denominator: 4 },
-                    value: 10,
-                    easing: 'linear',
-                  },
-                ],
-              },
+        testTrack(
+          { type: 'image', id: 'freeze' },
+          { at: 2, duration: 8, asset: 'frame' },
+        ),
+        testTrack(
+          { type: 'image', id: 'graded' },
+          {
+            at: 3,
+            duration: 6,
+            asset: 'frame',
+            grade: {
+              exposure: 0.5,
+              contrast: 1.5,
+              saturation: 0.8,
+              temperature: 0.04,
+              tint: -0.1,
+              curve: [],
             },
-          ],
-        },
-        {
-          type: 'text',
-          clips: [
-            { at: 3, duration: 6, text: { content: '☺', font: 'emoji' } },
-          ],
-        },
+            visual: {
+              scale: 0.5,
+              x: 25,
+              opacity: 0.7,
+              crop: { left: 0.1, top: 0.15, right: 0, bottom: 0 },
+            },
+            keyframes: {
+              rotation: [
+                {
+                  time: fraction(0),
+                  value: -10,
+                  easing: 'linear',
+                },
+                {
+                  time: fraction(1, 4),
+                  value: 10,
+                  easing: 'linear',
+                },
+              ],
+            },
+          },
+        ),
+        testTrack('text', {
+          at: 3,
+          duration: 6,
+          text: { content: '☺', font: 'emoji' },
+        }),
       ],
     });
-    await writeFile(path, `export default ${JSON.stringify(definition)};\n`);
+    await writeVideo(path, definition, ';\n');
     const compiled = await compileVideo(path);
     assert.equal(
       compiled.project.clips.at(-1)?.text?.embeddedFont,
@@ -751,12 +685,13 @@ test('T45 source-backed freezes match the corresponding extracted image and supp
     }
     async function writeStillDefinition() {
       const path = join(directory, 'still.video.ts');
-      await writeFile(
+      await writeVideo(
         path,
-        `export default ${JSON.stringify({
+        {
           ...definition,
           assets: { frame: { kind: 'image', path: 'held.png' } },
-        })};\n`,
+        },
+        ';\n',
       );
       return path;
     }
@@ -784,24 +719,10 @@ test('T45 single-frame previews support definitions above the full-render subtit
       },
     });
     const input = 'captions.video.ts';
-    await writeFile(
-      join(directory, input),
-      `export default ${JSON.stringify(definition)};\n`,
-    );
-    const result = spawnSync(
-      process.execPath,
-      [
-        entry,
-        'preview',
-        'frame',
-        input,
-        '--frame',
-        '256',
-        '--output',
-        'captions.png',
-        '--json',
-      ],
-      { cwd: directory, encoding: 'utf8', timeout: 30_000 },
+    await writeVideo(join(directory, input), definition, ';\n');
+    const result = invokeCli(
+      [...previewFrame(input, '256'), '--output', 'captions.png', '--json'],
+      { cwd: directory, timeout: 30_000 },
     );
     assert.equal(result.status, 0, result.stderr);
     assert.equal(JSON.parse(result.stdout).frame, 256);

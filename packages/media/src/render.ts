@@ -1,19 +1,6 @@
 import { inspectMixFile } from './mix-inspection.js';
 import { estimates } from './export-estimate.js';
-import {
-  errorMessage,
-  opaqueCanvasColor,
-  pictureRetiming,
-  visualGeometry,
-  usesLayerTransform,
-  type RenderTimeMapping,
-  type ProfessionalMix,
-  type TextLayer,
-  type VisualAnimation,
-  type VisualGroup,
-  type TransitionRamp,
-  maxRenderedSubtitleCues,
-} from '@opencut/shared';
+import * as Shared from '@opencut/shared';
 import { ifPresent } from './file-status.js';
 import { playbackTiming } from './playback-timing.js';
 import { previewLayers } from './preview-layers.js';
@@ -65,7 +52,12 @@ import {
   pictureColorDiagnostic,
   pictureInputMatrix,
 } from './picture-color.js';
-import { checkRenderSignal, MediaError, runMediaTool } from './process.js';
+import {
+  checkRenderSignal,
+  MediaError,
+  failMedia,
+  runMediaTool,
+} from './process.js';
 import {
   copyVerifiedSource,
   findSourceChange,
@@ -148,7 +140,7 @@ interface VisualTimelineProperties {
   timelineStartFrame: number;
   sourceStartFrame: number;
   frameCount: number;
-  retiming?: RenderTimeMapping & {
+  retiming?: Shared.RenderTimeMapping & {
     sourceOriginNs: number;
     localSourceOriginNs?: number;
   };
@@ -157,7 +149,7 @@ interface VisualTimelineProperties {
   scale?: number;
   opacity?: number;
   rotation?: number;
-  animation?: VisualAnimation;
+  animation?: Shared.VisualAnimation;
   fit?: 'contain' | 'cover' | 'stretch';
 }
 export type VisualTimelineClip = VisualTimelineProperties &
@@ -171,7 +163,7 @@ export type VisualTimelineClip = VisualTimelineProperties &
         subtitleCueId?: never;
       }
     | {
-        text: TextLayer;
+        text: Shared.TextLayer;
         path?: never;
         graphic?: never;
         subtitle?: true;
@@ -180,7 +172,7 @@ export type VisualTimelineClip = VisualTimelineProperties &
   );
 
 type TransitionLayer = Extract<VisualTimelineClip, { path: string }> & {
-  ramp: TransitionRamp;
+  ramp: Shared.TransitionRamp;
 };
 export interface VisualTransition {
   afterClipId: string;
@@ -292,7 +284,7 @@ export interface VideoTimelineOptions extends RenderControls {
   frameCount: number;
   backgroundColor?: string;
   visualClips?: VisualTimelineClip[];
-  visualGroups?: readonly VisualGroup[];
+  visualGroups?: readonly Shared.VisualGroup[];
   visualTransitions?: VisualTransition[];
   /** Legacy sequential plan; supply either segments or visualClips. */
   segments?: Array<
@@ -306,7 +298,7 @@ export interface VideoTimelineOptions extends RenderControls {
       }
   >;
   audioClips?: AudioRenderClip[];
-  professionalMix?: ProfessionalMix;
+  professionalMix?: Shared.ProfessionalMix;
   musicComparison?: {
     candidates: string[];
     selected: string;
@@ -348,7 +340,7 @@ export interface VideoTimelineResult {
   };
 }
 
-type Rational = RenderTimeMapping['sourceIn'];
+type Rational = Shared.RenderTimeMapping['sourceIn'];
 
 function validRational(time: Rational | undefined): time is Rational {
   return (
@@ -381,9 +373,9 @@ export function validateSubtitleBurnIn(
   const ids = new Set<string>();
   for (const clip of clips) {
     if (clip.subtitle) ids.add(clip.subtitleCueId ?? clip.clipId);
-    if (ids.size > maxRenderedSubtitleCues)
-      throw new MediaError(
-        `Burn-in supports up to ${maxRenderedSubtitleCues} visible subtitle cues per render. Shorten the render range or export a sidecar.`,
+    if (ids.size > Shared.maxRenderedSubtitleCues)
+      failMedia(
+        `Burn-in supports up to ${Shared.maxRenderedSubtitleCues} visible subtitle cues per render. Shorten the render range or export a sidecar.`,
       );
   }
 }
@@ -440,9 +432,7 @@ async function protectSourceFiles(
     checkRenderSignal(options.signal);
     const source = await ifPresent(stat(path));
     if (source?.dev === destination.dev && source.ino === destination.ino)
-      throw new MediaError(
-        `Render output must not replace source media '${path}'.`,
-      );
+      failMedia(`Render output must not replace source media '${path}'.`);
   }
 }
 
@@ -506,7 +496,7 @@ function deliveryGeometry(options: VideoTimelineOptions, singleFrame = false) {
       audioChannels: options.audioChannels ?? 2,
     });
   } catch (cause) {
-    throw new MediaError(errorMessage(cause), { cause });
+    failMedia(Shared.errorMessage(cause), { cause });
   }
 }
 
@@ -532,7 +522,7 @@ async function prepareTimeline(
     !renderQualities.includes(quality) ||
     !renderResolutions.includes(resolution)
   )
-    throw new MediaError('Unknown render codec, quality or resolution preset.');
+    failMedia('Unknown render codec, quality or resolution preset.');
   const {
     width: projectWidth,
     height: projectHeight,
@@ -570,12 +560,10 @@ async function prepareTimeline(
   const rate = `${numerator}/${denominator}`;
   const path = resolve(options.output);
   if (extname(path).toLowerCase() !== (png ? '.png' : '.mp4'))
-    throw new MediaError(
-      `Render output must have a ${png ? '.png' : '.mp4'} extension.`,
-    );
+    failMedia(`Render output must have a ${png ? '.png' : '.mp4'} extension.`);
   const existing = await ifPresent(lstat(path));
   if (existing && (!options.overwrite || !existing.isFile()))
-    throw new MediaError(
+    failMedia(
       `Refusing to overwrite existing output '${path}'. Use --overwrite for a regular file.`,
     );
   await protectSourceFiles(options, existing, options.audioFrom?.path);
@@ -588,7 +576,7 @@ async function prepareTimeline(
       inspect ? constants.X_OK : constants.W_OK | constants.X_OK,
     );
   } catch (cause) {
-    throw new MediaError(
+    failMedia(
       inspect
         ? 'Cannot inspect render output; use an existing directory.'
         : 'Cannot create render output; use an existing writable directory.',
@@ -692,8 +680,8 @@ async function prepareTimeline(
         source = await probeMedia(clip.path, options.signal);
       } catch (cause) {
         checkRenderSignal(options.signal);
-        throw new MediaError(
-          `Clip '${clip.clipId}' cannot read/probe media '${clip.path}'. Restore a readable source file. ${errorMessage(cause)}`,
+        failMedia(
+          `Clip '${clip.clipId}' cannot read/probe media '${clip.path}'. Restore a readable source file. ${Shared.errorMessage(cause)}`,
           { cause },
         );
       }
@@ -747,7 +735,7 @@ async function prepareTimeline(
     if (color.diagnostic) warnings.push(color.diagnostic);
     if (color.issue) {
       const diagnostic = pictureColorDiagnostic(color);
-      if (!inspect) throw new MediaError(diagnostic);
+      if (!inspect) failMedia(diagnostic);
       warnings.push(diagnostic);
     }
   }
@@ -763,9 +751,7 @@ async function prepareTimeline(
       ? {
           backend: 'ffv1-bounded',
           sourceIdentity() {
-            throw new MediaError(
-              'Temporary picture ranges do not need source hashing.',
-            );
+            failMedia('Temporary picture ranges do not need source hashing.');
           },
           async materialize(_key, encode) {
             const directory = await pictureScratch.open();
@@ -774,7 +760,7 @@ async function prepareTimeline(
             scratchBytes += (await stat(path)).size;
             await accountRenderFile(path);
             if (scratchBytes > 8 * 1024 * 1024 * 1024)
-              throw new MediaError(
+              failMedia(
                 'Temporary picture ranges exceeded 8 GiB. Render a shorter range.',
               );
             return { path, reused: false };
@@ -793,9 +779,7 @@ async function prepareTimeline(
       options.pictureWorkers < 1 ||
       options.pictureWorkers > 4)
   )
-    throw new MediaError(
-      'Use a picture cache and request 1–4 picture workers.',
-    );
+    failMedia('Use a picture cache and request 1–4 picture workers.');
   // Lossless range sizes are unknown until encoding. Only one range can
   // borrow the remaining scratch allowance until its writes are charged.
   const pictureWorkers = hasRenderWriteLimit()
@@ -804,14 +788,14 @@ async function prepareTimeline(
   const pictureVersion = mode === 'mp4' ? options.pictureVersion : undefined;
   const encodedCache = options.pictureCache?.encoded;
   if (external && pictureVersion)
-    throw new MediaError('Choose one picture source for a render.');
+    failMedia('Choose one picture source for a render.');
   if (
     pictureVersion !== undefined &&
     (!(encodedCache || inspect?.cache) ||
       (pictureVersion !== 'save' &&
         !/^[a-f0-9]{64}\.[a-f0-9]{64}$/.test(pictureVersion)))
   )
-    throw new MediaError(
+    failMedia(
       'Use a picture cache and select `save` or a saved picture version ID.',
     );
   if (options.pictureCache) encoders.add('ffv1');
@@ -819,7 +803,7 @@ async function prepareTimeline(
   const compositor = openPictureCompositor(filters, width, height, clock);
   if (!pictureCache && !copyVideo)
     compositor.background(
-      opaqueCanvasColor(options.backgroundColor ?? '#000000'),
+      Shared.opaqueCanvasColor(options.backgroundColor ?? '#000000'),
     );
   const heldFrames = new Map<string, HeldFrame>();
   const { parallelism, nativeBudgetBytes } = renderNativeResources();
@@ -838,7 +822,7 @@ async function prepareTimeline(
     );
   const transformsLayer = (clip: VisualTimelineClip) =>
     !!(clip.grade || clip.crop) ||
-    usesLayerTransform(clip.rotation, !!clip.animation);
+    Shared.usesLayerTransform(clip.rotation, !!clip.animation);
   const heldLayerPng = (clip: VisualTimelineClip) => {
     if (!useRustPicture() || clip.animation) return false;
     if (clip.text || clip.freezeFrame) return true;
@@ -847,7 +831,7 @@ async function prepareTimeline(
     return source !== undefined && isStillImage(source);
   };
   const rasterize = (
-    clip: VisualTimelineClip & { text: TextLayer },
+    clip: VisualTimelineClip & { text: Shared.TextLayer },
     transformed = transformsLayer(clip),
   ) =>
     (options.rasterizeText ?? rasterizeTextLayer)(
@@ -953,7 +937,7 @@ async function prepareTimeline(
     clip: VisualTimelineClip,
     label: string,
     scratchName: string,
-    ramp?: TransitionRamp,
+    ramp?: Shared.TransitionRamp,
   ) => {
     const transformed = !!ramp || transformsLayer(clip);
     const first = Math.max(startFrame, clip.timelineStartFrame);
@@ -1081,7 +1065,7 @@ async function prepareTimeline(
       const readRaster = async () => {
         const { png } = await rasterize(clip, transformed);
         if (!png)
-          throw new MediaError(
+          failMedia(
             `Clip '${clip.clipId}' lost its text raster during export.`,
           );
         return png;
@@ -1139,7 +1123,7 @@ async function prepareTimeline(
         still: durationFrames === undefined,
         rasterize(frame, signal, onCacheHit) {
           if (!options.renderGraphic)
-            throw new MediaError(
+            failMedia(
               `Clip '${clip.clipId}' requires an OpenCut graphics renderer.`,
             );
           return options.renderGraphic(sourceClip, frame, signal, onCacheHit);
@@ -1152,11 +1136,11 @@ async function prepareTimeline(
     const freeze = clip.freezeFrame;
     const still = !!freeze || isStillImage(source);
     if (!video || video.isAttachedPicture || (!still && !video.frameRate))
-      throw new MediaError(
+      failMedia(
         `Clip '${clip.clipId}' requires timed video or a still image on the video track.`,
       );
     if (ramp && !still && !clip.retiming)
-      throw new MediaError(
+      failMedia(
         `Transition clip '${clip.clipId}' requires timed source mapping for video. Re-import the source if a photo has been replaced with a video.`,
       );
     let held: HeldFrame | undefined;
@@ -1167,7 +1151,7 @@ async function prepareTimeline(
         !validRational(freeze) ||
         (duration !== null && seconds(freeze) >= duration)
       )
-        throw new MediaError(
+        failMedia(
           `Clip '${clip.clipId}' requires a freeze time inside a timed video.`,
         );
       if (first >= last) return;
@@ -1241,7 +1225,7 @@ async function prepareTimeline(
         duration <= 0 ||
         sourceOutSeconds > duration + 0.000001)
     )
-      throw new MediaError(
+      failMedia(
         `Clip '${clip.clipId}' source out exceeds the current video duration or its duration is unknown. Re-import the media and trim to a known video range.`,
       );
     const { retiming } = clip;
@@ -1261,7 +1245,7 @@ async function prepareTimeline(
           source.startTimeSeconds === 0 &&
           video.startTimeSeconds === 0 &&
           /\.(mp4|mov)$/i.test(source.path),
-        ...(retiming && { retiming: pictureRetiming(retiming) }),
+        ...(retiming && { retiming: Shared.pictureRetiming(retiming) }),
       },
       png || transformed,
     );
@@ -1282,7 +1266,7 @@ async function prepareTimeline(
         ...(!still && { sampling }),
       });
     }
-    const geometry = visualGeometry(
+    const geometry = Shared.visualGeometry(
       width,
       height,
       displayWidth,
@@ -1478,8 +1462,7 @@ async function prepareTimeline(
     // clock and run the audio graph once for the requested range.
     const list = sections
       .map(({ path, frames }) => {
-        if (/[\r\n]/.test(path))
-          throw new MediaError('Invalid preview section path.');
+        if (/[\r\n]/.test(path)) failMedia('Invalid preview section path.');
         return (
           "file '" +
           path.replaceAll("'", "'\\''") +
@@ -1537,12 +1520,12 @@ async function prepareTimeline(
         prepared.savePicture = { key, cache: encodedCache };
       else {
         if (!pictureVersion.startsWith(`${key}.`))
-          throw new MediaError(
+          failMedia(
             'Picture or video export settings changed. Rebuild the picture with --picture-version save.',
           );
         const cached = await encodedCache.find(pictureVersion);
         if (!cached)
-          throw new MediaError(
+          failMedia(
             'Saved picture is missing or corrupt. Use the original picture cache or rebuild with --picture-version save.',
           );
         await protectSourceFiles(options, existing, cached);
@@ -1888,7 +1871,7 @@ export async function checkRenderEncoders(
     { signal },
   ).catch((cause: unknown) => {
     checkRenderSignal(signal);
-    const detail = errorMessage(cause);
+    const detail = Shared.errorMessage(cause);
     throw new EncoderProbeError(
       `Could not query FFmpeg encoders. ${detail}`,
       {
@@ -2046,7 +2029,7 @@ async function executeVideoTimeline(
         cause instanceof MediaError &&
         /allocat|memory|SIGKILL|no space|disk budget/i.test(cause.message)
       )
-        throw new MediaError(
+        failMedia(
           `${cause.message} Free memory or disk space, or reduce the export size.`,
           { cause },
         );
@@ -2107,9 +2090,7 @@ async function executeVideoTimeline(
               await inspectPicturePackets(rendered, options.signal),
             );
         }
-        throw new MediaError(
-          'Mux changed the encoded video packets or timing.',
-        );
+        failMedia('Mux changed the encoded video packets or timing.');
       }
       encodedPicture = actual;
     }
@@ -2131,7 +2112,7 @@ async function executeVideoTimeline(
     let audioReuse: Awaited<ReturnType<typeof compareAudioPackets>> | undefined;
     if (options.audioFrom) {
       if (!prepared.externalAudioPath)
-        throw new MediaError('The approved audio snapshot is missing.');
+        failMedia('The approved audio snapshot is missing.');
       audioReuse = await compareAudioPackets(
         prepared.externalAudioPath,
         rendered,
@@ -2139,7 +2120,7 @@ async function executeVideoTimeline(
         { includeTiming: true },
       );
       if (!audioReuse.passed)
-        throw new MediaError(
+        failMedia(
           'The approved audio packets did not survive the mux. ' +
             audioPacketMismatch(audioReuse),
         );
@@ -2203,9 +2184,7 @@ async function executeVideoTimeline(
         if (options.overwrite) {
           const destination = await ifPresent(lstat(path));
           if (destination && !destination.isFile())
-            throw new MediaError(
-              `Refusing to overwrite non-regular output '${path}'.`,
-            );
+            failMedia(`Refusing to overwrite non-regular output '${path}'.`);
           await protectSourceFiles(
             options,
             destination,
@@ -2221,7 +2200,7 @@ async function executeVideoTimeline(
         } else await link(rendered, path);
       } catch (cause) {
         if (cause instanceof MediaError) throw cause;
-        throw new MediaError(
+        failMedia(
           cause instanceof Error && 'code' in cause && cause.code === 'EEXIST'
             ? `Refusing to overwrite existing output '${path}'.`
             : `Cannot publish render '${path}'; check destination permissions and filesystem support for ${options.overwrite ? 'atomic rename' : 'hard links'}.`,
@@ -2249,7 +2228,7 @@ export async function preflightTimelineAudio(
   const identity = info && fileIdentity(info);
   const stage = 'approved audio preflight';
   if (!info || !identity)
-    throw new MediaError('Cannot read approved audio source ' + path + '.');
+    failMedia('Cannot read approved audio source ' + path + '.');
   const checkSource = () => assertSourceIdentity(path, identity, stage);
   const source = await probeMedia(path, options.signal, { stage });
   checkSource();
@@ -2259,23 +2238,19 @@ export async function preflightTimelineAudio(
     audio.codec !== 'aac' ||
     source.streams.filter(({ type }) => type === 'audio').length !== 1
   )
-    throw new MediaError(
-      'The approved source must contain exactly one AAC audio stream.',
-    );
+    failMedia('The approved source must contain exactly one AAC audio stream.');
   const { sampleRate, channels } = audio;
   if (
     (sampleRate !== 44100 && sampleRate !== 48000) ||
     (channels !== 1 && channels !== 2)
   )
-    throw new MediaError(
-      'Approved AAC must be mono or stereo at 44.1 or 48 kHz.',
-    );
+    failMedia('Approved AAC must be mono or stereo at 44.1 or 48 kHz.');
   if (
     (options.audioSampleRate !== undefined &&
       options.audioSampleRate !== sampleRate) ||
     (options.audioChannels !== undefined && options.audioChannels !== channels)
   )
-    throw new MediaError(
+    failMedia(
       'The requested audio sample rate or channel count differs from the approved AAC stream.',
     );
 
@@ -2290,14 +2265,12 @@ export async function preflightTimelineAudio(
   };
   const geometry = deliveryGeometry(candidate);
   if (audio.startTimeSeconds !== 0)
-    throw new MediaError(
-      'The approved audio must start at zero on the audio clock.',
-    );
+    failMedia('The approved audio must start at zero on the audio clock.');
   if (
     audio.durationSeconds === null ||
     Math.abs(audio.durationSeconds - geometry.durationSeconds) > 0.0011
   )
-    throw new MediaError(
+    failMedia(
       'Approved audio duration is ' +
         (audio.durationSeconds ?? 'unavailable') +
         ' seconds. The requested delivery needs ' +
@@ -2329,7 +2302,7 @@ export async function preflightTimelineAudio(
     },
   );
   if (!comparison.passed || comparison.tracks[0]?.expectedPackets === 0)
-    throw new MediaError(
+    failMedia(
       'The timeline mix could not be matched to the approved audio. ' +
         audioPacketMismatch(comparison),
     );
@@ -2364,7 +2337,7 @@ export async function analyzeTimelineAudioMix(options: VideoTimelineOptions) {
   validateRenderOptions(options);
   const mix = options.professionalMix;
   if (!mix || mix.enabled === false)
-    throw new MediaError('Enable Professional Dialogue Mix before analyzing.');
+    failMedia('Enable Professional Dialogue Mix before analyzing.');
   return withRenderScratch(options, '.opencut-mix-', async (scratch) => {
     const base = audioSampleAtFrame(options.frameCount, options.frameRate);
     const sources = new Map(options.sourceMetadata);
@@ -2412,7 +2385,7 @@ export async function renderTimelineFrame(options: VideoTimelineOptions) {
       metadata.width !== prepared.outputWidth ||
       metadata.height !== prepared.outputHeight
     )
-      throw new MediaError(
+      failMedia(
         'Frame verification failed: unexpected PNG dimensions or codec.',
       );
     // Metadata reads the header. Decode the pixels before publishing so a
@@ -2421,14 +2394,14 @@ export async function renderTimelineFrame(options: VideoTimelineOptions) {
       .raw()
       .toBuffer()
       .catch((cause: unknown) => {
-        throw new MediaError('Frame verification failed: cannot decode PNG.', {
+        failMedia('Frame verification failed: cannot decode PNG.', {
           cause,
         });
       });
     checkRenderSignal(options.signal);
     checkRenderBudget();
     await link(rendered, prepared.path).catch((cause: unknown) => {
-      throw new MediaError(
+      failMedia(
         `Cannot publish frame '${prepared.path}'; use a new path in a writable directory.`,
         { cause },
       );

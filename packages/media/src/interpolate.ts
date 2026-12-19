@@ -1,6 +1,6 @@
 import { release } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { MediaError } from './process.js';
+import { failMedia } from './process.js';
 import { recipeInputArguments, type MediaMetadata } from './probe.js';
 import { nativeRecipeFingerprint, runRecipeProcess } from './recipe-process.js';
 import {
@@ -33,7 +33,7 @@ export async function interpolationBackendVersion(
     process.arch !== 'arm64' ||
     Number(release().split('.')[0]) < (offline ? 24 : 25)
   )
-    throw new MediaError(
+    failMedia(
       `VideoToolbox ${backend} interpolation requires Apple Silicon and macOS ${offline ? '15.4' : '26'} or later. Run opencut system inspect --json.`,
     );
   return nativeRecipeFingerprint(
@@ -69,25 +69,21 @@ export async function runInterpolation(
   const audio = plan.preserveAudio ? input.audio : null;
   const origin = (input.startTimeSeconds ?? 0) + plan.originShiftSeconds;
   if (input.hasAudio && video.durationSeconds === null)
-    throw new MediaError(
+    failMedia(
       'AI interpolation needs a declared video stream duration when audio is present. Remux to MOV with explicit stream timing.',
     );
   if (!supportsVideoToolboxInput(video))
-    throw new MediaError(
+    failMedia(
       'VideoToolbox interpolation requires progressive, 8-bit, video-range SDR 4:2:0 input.',
     );
   const rotation = Math.abs(video.rotation ?? 0);
   if (rotation % 90 !== 0)
-    throw new MediaError(
-      'AI interpolation requires a right-angle display rotation.',
-    );
+    failMedia('AI interpolation requires a right-angle display rotation.');
   const rotated = rotation % 180 === 90;
   const width = (rotated ? video.height : video.width)!;
   const height = (rotated ? video.width : video.height)!;
   if (limits.maxBufferedFrames < 3)
-    throw new MediaError(
-      'AI interpolation requires a buffer limit of at least 3 frames.',
-    );
+    failMedia('AI interpolation requires a buffer limit of at least 3 frames.');
 
   const { numerator, denominator, timing } = plan;
   const { scale, frame, duration, frameCount } = timing;
@@ -101,7 +97,7 @@ export async function runInterpolation(
   const matrix =
     colorSpace === 'bt601' ? 'bt601' : recipeScaleMatrices[colorSpace];
   if (offline && !matrix)
-    throw new MediaError(
+    failMedia(
       'Offline interpolation cannot round-trip this SDR color matrix. Convert to BT.709 or explicitly select fast.',
     );
   const colorOptions = [
@@ -228,6 +224,6 @@ export function interpolationTiming(
   const frame = (scale / numerator) * denominator;
   const duration = Math.round(seconds * scale);
   if (!Number.isSafeInteger(duration) || duration < 1)
-    throw new MediaError('AI interpolation output duration is out of range.');
+    failMedia('AI interpolation output duration is out of range.');
   return { scale, frame, duration, frameCount: Math.ceil(duration / frame) };
 }

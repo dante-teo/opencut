@@ -1,3 +1,4 @@
+import { fraction } from '../fixture-values.js';
 import { it, expect } from 'vitest';
 import {
   planPlayback,
@@ -9,7 +10,7 @@ const settings: Parameters<typeof planPlayback>[2] = {
   file: 'test',
   renderer: 'build',
   size: 640,
-  frameRateLimit: { numerator: 30, denominator: 1 },
+  frameRateLimit: fraction(30),
   quality: 'fast',
   quick: true,
   audioComparison: undefined,
@@ -17,7 +18,7 @@ const settings: Parameters<typeof planPlayback>[2] = {
 const base: Plan = {
   width: 3840,
   height: 2160,
-  frameRate: { numerator: 60, denominator: 1 },
+  frameRate: fraction(60),
   frameCount: 10800,
   backgroundColor: '#111111',
   sourceMetadata: new Map(),
@@ -159,7 +160,7 @@ it('aligns preview boundaries to the capped cadence and ignores private snapshot
     planPlayback(
       { ...base, audioClips: base.audioClips.map((c) => ({ ...c, path })) },
       (p) => p,
-      { ...settings, frameRateLimit: { numerator: 15, denominator: 2 } },
+      { ...settings, frameRateLimit: fraction(15, 2) },
       new Map([[path, id]]),
     ).sections;
   const sections = snapshots('first', 'source');
@@ -191,7 +192,7 @@ it('uses one cadence for section boundaries and packet copy eligibility', () => 
   expect(render(301).canJoin).toBe(false);
   expect(render(302).canJoin).toBe(true);
   const fractional = planPlayback(
-    { ...base, frameRate: { numerator: 60000, denominator: 1001 } },
+    { ...base, frameRate: fraction(60000, 1001) },
     (p) => p,
     settings,
   );

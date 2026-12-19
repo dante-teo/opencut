@@ -433,42 +433,7 @@ fn find_ripples(before: &Timeline, current: &TimelineIndex<'_>, diff: &Diff) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{ClipSource, Rate};
-
-    fn example(start: u64, end: u64, stable: bool) -> Timeline {
-        Timeline {
-            scrub_key: None,
-            name: "Preview".into(),
-            frame_rate: Rate {
-                numerator: 30_000,
-                denominator: 1001,
-            },
-            frame_count: 3000,
-            width: 640,
-            height: 360,
-            tracks: vec![Track {
-                id: "video".into(),
-                name: "Video".into(),
-                kind: "video".into(),
-                stable: true,
-                signature: "track".into(),
-                items: vec![Item {
-                    id: "clip:a".into(),
-                    label: "A".into(),
-                    kind: "clip".into(),
-                    stable,
-                    start,
-                    end,
-                    anchor: None,
-                    signature: "clip".into(),
-                    source: None,
-                    thumbnail: None,
-                    waveform: None,
-                }],
-            }],
-            markers: vec![],
-        }
-    }
+    use crate::model::{ClipSource, example_timeline as example, rate};
 
     #[test]
     fn diff_classifies_only_explicit_movement_and_keeps_noop_quiet() {
@@ -489,19 +454,12 @@ mod tests {
     }
 
     fn source(start: u64, end: u64) -> ClipSource {
-        let time = |numerator| Rate {
-            numerator,
-            denominator: 30,
-        };
         ClipSource {
             asset: "footage".into(),
             identity: None,
-            start: time(start),
-            end: time(end),
-            speed: Rate {
-                numerator: 1,
-                denominator: 1,
-            },
+            start: rate(start, 30),
+            end: rate(end, 30),
+            speed: rate(1, 1),
         }
     }
 
@@ -517,10 +475,7 @@ mod tests {
         right.start = 35;
         right.end = 60;
         let mut right_source = source(115, 140);
-        right_source.start = Rate {
-            numerator: 23,
-            denominator: 6,
-        };
+        right_source.start = rate(23, 6);
         right.source = Some(right_source);
         after.tracks[0].items.push(right);
         let mut expected = CutPair {

@@ -1,4 +1,5 @@
-import { cliEntry as entry } from './cli-entry.js';
+import { lavfi, quietInput } from './media-args.js';
+import { cliEntry as entry, cachedDelivery } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { Changes, holdEncoder, observeChild } from './lifecycle.js';
@@ -22,11 +23,9 @@ import {
   inspectVideoRecipes,
   probeMedia,
   watchVideo,
-} from '@opencut/sdk';
-import type {
-  VideoDefinition,
-  VideoProcessingProgress,
-  VideoWatchRevision,
+  type VideoDefinition,
+  type VideoProcessingProgress,
+  type VideoWatchRevision,
 } from '@opencut/sdk';
 import recipes from '../../examples/video/recipes.video.ts';
 import { assertSimilarExports } from './conformance-support.js';
@@ -72,10 +71,7 @@ async function runExample(directory: string, cache: string, output: string) {
   return cli(
     'render',
     example,
-    '--output',
-    join(directory, output),
-    '--recipe-cache',
-    cache,
+    ...cachedDelivery(join(directory, output), cache),
     '--recipe-workers',
     '2',
   );
@@ -115,19 +111,7 @@ test('T48 concurrent foreground renders share seven cache entries and preserve t
     assert.equal(audio?.startTimeSeconds, 0);
     const { stdout: pcm } = await exec(
       'ffmpeg',
-      [
-        '-v',
-        'error',
-        '-i',
-        path,
-        '-map',
-        '0:a:0',
-        '-ac',
-        '1',
-        '-f',
-        'f32le',
-        '-',
-      ],
+      [...quietInput(path), '-map', '0:a:0', '-ac', '1', '-f', 'f32le', '-'],
       { encoding: 'buffer' },
     );
     const firstPulse = new Float32Array(Uint8Array.from(pcm).buffer).findIndex(
@@ -256,15 +240,7 @@ test('T48 CLI cancellation and worker budget failures clean staging and preserve
     const output = join(directory, 'cancelled.mp4');
     const child = spawn(
       process.execPath,
-      [
-        entry,
-        'render',
-        file,
-        '--output',
-        output,
-        '--recipe-cache',
-        cacheDirectory,
-      ],
+      [entry, 'render', file, ...cachedDelivery(output, cacheDirectory)],
       { stdio: ['ignore', 'ignore', 'pipe'] },
     );
     const observer = observeChild(child);
@@ -357,16 +333,10 @@ test('T48 extraction preserves delayed audio relative to the trimmed picture', a
     await exec('ffmpeg', [
       '-v',
       'error',
-      '-f',
-      'lavfi',
-      '-i',
-      'testsrc2=s=160x90:r=25:d=1',
+      ...lavfi('testsrc2=s=160x90:r=25:d=1'),
       '-itsoffset',
       '0.2',
-      '-f',
-      'lavfi',
-      '-i',
-      'sine=frequency=1000:sample_rate=48000:duration=0.8',
+      ...lavfi('sine=frequency=1000:sample_rate=48000:duration=0.8'),
       '-c:v',
       'libx264',
       '-c:a',
@@ -410,7 +380,7 @@ test('T48 extraction preserves delayed audio relative to the trimmed picture', a
     assert.equal(sound.durationSeconds, 0.8);
     const { stdout: pcm } = await exec(
       'ffmpeg',
-      ['-v', 'error', '-i', sound.path, '-f', 'f32le', '-'],
+      [...quietInput(sound.path), '-f', 'f32le', '-'],
       { encoding: 'buffer' },
     );
     const onset = new Float32Array(Uint8Array.from(pcm).buffer).findIndex(
@@ -435,14 +405,8 @@ test('T48 trims delayed picture and shorter audio on the container clock', async
       'error',
       '-itsoffset',
       '0.2',
-      '-f',
-      'lavfi',
-      '-i',
-      'testsrc2=s=160x90:r=25:d=0.8',
-      '-f',
-      'lavfi',
-      '-i',
-      'sine=frequency=1000:sample_rate=48000:duration=0.4',
+      ...lavfi('testsrc2=s=160x90:r=25:d=0.8'),
+      ...lavfi('sine=frequency=1000:sample_rate=48000:duration=0.4'),
       '-c:v',
       'libx264',
       '-c:a',
@@ -623,10 +587,7 @@ test('T48 recipe inspection and rendering accept BMP and TIFF inputs', async () 
       const file = join(directory, `${format}.video.ts`);
       const output = join(directory, `${format}.mp4`);
       await exec('ffmpeg', [
-        '-v',
-        'error',
-        '-i',
-        join(fixtureDirectory, 'still.png'),
+        ...quietInput(join(fixtureDirectory, 'still.png')),
         '-frames:v',
         '1',
         '-update',
@@ -652,10 +613,7 @@ test('T48 recipe inspection and rendering accept BMP and TIFF inputs', async () 
       await cli(
         'render',
         file,
-        '--output',
-        output,
-        '--recipe-cache',
-        join(directory, 'cache'),
+        ...cachedDelivery(output, join(directory, 'cache')),
       );
       const { video } = await probeMedia(output);
       assert.deepEqual(

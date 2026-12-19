@@ -1,3 +1,4 @@
+import { fraction, testTrack } from '../../../tests/fixture-values.js';
 import { describe, expect, it } from 'vitest';
 import { compileDeclaredTimeline } from './video-compiler.js';
 import { create4K60Delivery } from './video-delivery.js';
@@ -32,40 +33,33 @@ describe('4K60 delivery', () => {
     },
     tracks: [
       { type: 'video', clips: shots },
-      {
-        type: 'video',
-        clips: [
-          {
-            id: 'sweep-overlay',
-            asset: 'sweep',
-            at: 1188,
-            duration: 15,
-            visual: { x: 24, y: -48, scale: 0.65 },
-          },
-          { id: 'native-shot', asset: 'native', at: 1203, sourceOut: 3 },
-        ],
-      },
-      {
-        type: 'audio',
-        clips: [
-          {
-            id: 'music-bed',
-            asset: 'music',
-            at: 0,
-            sourceOut: 1623,
-            fadeIn: 12,
-            fadeOut: 30,
-          },
-        ],
-      },
+      testTrack(
+        'video',
+        {
+          id: 'sweep-overlay',
+          asset: 'sweep',
+          at: 1188,
+          duration: 15,
+          visual: { x: 24, y: -48, scale: 0.65 },
+        },
+        { id: 'native-shot', asset: 'native', at: 1203, sourceOut: 3 },
+      ),
+      testTrack('audio', {
+        id: 'music-bed',
+        asset: 'music',
+        at: 0,
+        sourceOut: 1623,
+        fadeIn: 12,
+        fadeOut: 30,
+      }),
     ],
     subtitles: {
       style: { fontSize: 54, y: 650 },
       cues: [
         {
           id: 'reveal-caption',
-          start: { numerator: 198, denominator: 5 },
-          end: { numerator: 41, denominator: 1 },
+          start: fraction(198, 5),
+          end: fraction(41),
           text: 'Reveal',
         },
       ],
@@ -89,7 +83,7 @@ describe('4K60 delivery', () => {
     expect(plan).toMatchObject({
       width: 2160,
       height: 3840,
-      frameRate: { numerator: 60, denominator: 1 },
+      frameRate: fraction(60),
       frameCount: 3246,
     });
     expect(plan.frameCount / plan.frameRate.numerator).toBe(54.1);
@@ -110,8 +104,8 @@ describe('4K60 delivery', () => {
       plan.audioClips.find(({ clipId }) => clipId === 'music-bed'),
     ).toMatchObject({
       frameCount: 3246,
-      fadeIn: { duration: { numerator: 2, denominator: 5 } },
-      fadeOut: { duration: { numerator: 1, denominator: 1 } },
+      fadeIn: { duration: fraction(2, 5) },
+      fadeOut: { duration: fraction(1) },
     });
     expect(delivery.assets?.native).toEqual(approved.assets?.native);
     expect(delivery.markers?.[0]?.frame).toBe(2376);
@@ -161,7 +155,7 @@ describe('4K60 delivery', () => {
     });
     expect(delivery.tracks[0]?.clips[1]).toMatchObject({
       at: 300,
-      sourceIn: { numerator: 1, denominator: 10 },
+      sourceIn: fraction(1, 10),
     });
   });
 
@@ -174,19 +168,17 @@ describe('4K60 delivery', () => {
           camera: { kind: 'video', path: 'camera.mp4' },
         },
         tracks: [
-          {
-            type: 'video',
-            clips: [
-              { id: 'intro', asset: 'still', at: 0, duration: 30 },
-              {
-                id: 'reveal',
-                asset: 'camera',
-                at: 30,
-                sourceIn: 6,
-                sourceOut: 36,
-              },
-            ],
-          },
+          testTrack(
+            'video',
+            { id: 'intro', asset: 'still', at: 0, duration: 30 },
+            {
+              id: 'reveal',
+              asset: 'camera',
+              at: 30,
+              sourceIn: 6,
+              sourceOut: 36,
+            },
+          ),
         ],
         transitions: [
           {
@@ -210,7 +202,7 @@ describe('4K60 delivery', () => {
     });
     expect(delivery.tracks[0]?.clips[1]).toMatchObject({
       at: 60,
-      sourceIn: { numerator: 1, denominator: 10 },
+      sourceIn: fraction(1, 10),
     });
   });
 

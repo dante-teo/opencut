@@ -9,17 +9,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import {
-  auditPicture,
-  auditAudio,
-  pictureDefaults,
-  probeRecipeMedia,
-  readMp4FrameIndex,
-  sourceIdentity,
-  findSourceChange,
-  MediaError,
-  type Mp4FrameIndex,
-} from '@opencut/media';
+import * as Media from '@opencut/media';
 import {
   dialogueReportSchema,
   type ExportSourceMapping,
@@ -81,7 +71,8 @@ export const auditOptionsSchema = z
   })
   .refine(
     (v) =>
-      (v.black ?? pictureDefaults.black) < (v.white ?? pictureDefaults.white),
+      (v.black ?? Media.pictureDefaults.black) <
+      (v.white ?? Media.pictureDefaults.white),
   );
 const reportSchema = dialogueReportSchema.extend({
   width: z.int().positive().optional(),
@@ -125,7 +116,7 @@ type AuditOptions = {
 
 function verifiedReport(
   raw: string,
-  fingerprint: Mp4FrameIndex['fingerprint'],
+  fingerprint: Media.Mp4FrameIndex['fingerprint'],
   frameCount: number,
 ) {
   let value: unknown;
@@ -146,7 +137,7 @@ function verifiedReport(
 
 async function resolveEvidence(
   path: string,
-  fingerprint: Mp4FrameIndex['fingerprint'],
+  fingerprint: Media.Mp4FrameIndex['fingerprint'],
   n: number,
   options: AuditOptions,
 ) {
@@ -202,7 +193,7 @@ async function resolveEvidence(
       }
     } catch (e) {
       signal.throwIfAborted();
-      if (findSourceChange(e)) throw e;
+      if (Media.findSourceChange(e)) throw e;
       definitionError = String(e);
     }
   }
@@ -218,7 +209,7 @@ async function resolveEvidence(
   };
 }
 
-function presentationClock(index: Mp4FrameIndex | undefined) {
+function presentationClock(index: Media.Mp4FrameIndex | undefined) {
   const n = index?.ticks.length ?? 0;
   const at = (i: number) =>
     index ? (index.ticks[i] ?? index.end) * seconds(index.timeBase) : 0;
@@ -331,7 +322,7 @@ function seamReason(
     before: number;
     after: number;
   },
-  limits: typeof pictureDefaults,
+  limits: typeof Media.pictureDefaults,
   discontinuous: boolean,
   cut: boolean,
   jump: number | undefined,
@@ -360,16 +351,16 @@ export async function auditDelivery(file: string, options: AuditOptions) {
     audioReview,
     ...overrides
   } = options.checks ?? auditOptionsSchema.parse({});
-  const limits = Object.assign({}, pictureDefaults, overrides);
+  const limits = Object.assign({}, Media.pictureDefaults, overrides);
   progress('index', 0);
-  const identity = sourceIdentity(path);
-  const media = await probeRecipeMedia(path, signal);
+  const identity = Media.sourceIdentity(path);
+  const media = await Media.probeRecipeMedia(path, signal);
   const { video, audio } = media;
   const index = video
-    ? await readMp4FrameIndex(path, signal).catch((error) => {
+    ? await Media.readMp4FrameIndex(path, signal).catch((error) => {
         if (String(error).includes('ordered presentation timestamps'))
           throw Object.assign(
-            new MediaError(
+            new Media.MediaError(
               'Missing or backward presentation clock prevents indexing.',
               { cause: error },
             ),
@@ -643,7 +634,8 @@ export async function auditDelivery(file: string, options: AuditOptions) {
       },
     );
   }
-  let seams: Awaited<ReturnType<typeof auditPicture>>['seams'] | undefined;
+  let seams:
+    Awaited<ReturnType<typeof Media.auditPicture>>['seams'] | undefined;
   const discontinuities = new Set<number>();
   let pacingCount = 0;
   let omittedSpans = 0,
@@ -669,7 +661,7 @@ export async function auditDelivery(file: string, options: AuditOptions) {
         { deltaSeconds: delta, nominalSeconds: 1 / fps },
       );
     });
-    const scan = await auditPicture(
+    const scan = await Media.auditPicture(
       index,
       new Set(boundaries.keys()),
       limits,
@@ -718,7 +710,7 @@ export async function auditDelivery(file: string, options: AuditOptions) {
   let jumps: Map<number, number> | undefined;
   if (audio) {
     progress('audio', 0);
-    const result = await auditAudio(
+    const result = await Media.auditAudio(
       media,
       clips,
       rate,
@@ -902,8 +894,8 @@ export async function auditDelivery(file: string, options: AuditOptions) {
   signal.throwIfAborted();
   recheck?.();
   await index?.checkSource();
-  if (identity !== sourceIdentity(path))
-    throw new MediaError('Delivery changed during audit.');
+  if (identity !== Media.sourceIdentity(path))
+    throw new Media.MediaError('Delivery changed during audit.');
   const status = summary.fail
     ? 'fail'
     : summary.warning
@@ -978,7 +970,7 @@ export async function auditDelivery(file: string, options: AuditOptions) {
 }
 
 export function inspectClock(
-  index: Pick<Mp4FrameIndex, 'ticks' | 'frameClock' | 'timeBase'>,
+  index: Pick<Media.Mp4FrameIndex, 'ticks' | 'frameClock' | 'timeBase'>,
   fps: number,
   issue: (i: number, reason: string, delta: number) => void,
 ) {

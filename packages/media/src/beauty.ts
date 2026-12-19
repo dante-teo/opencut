@@ -1,7 +1,7 @@
 import { recipeColorSpace } from './recipe-encoding.js';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
-import { MediaError, runMediaTool } from './process.js';
+import { failMedia, runMediaTool } from './process.js';
 import type { MediaMetadata } from './probe.js';
 import { isStillImage, videoSourceDuration } from './probe.js';
 import { orientedSource } from './source-window.js';
@@ -49,7 +49,7 @@ export function beautySource(media: MediaMetadata) {
     !duration ||
     !video.timeBase
   )
-    throw new MediaError(
+    failMedia(
       'Beauty requires timed video with a known duration and presentation time base.',
     );
   const { width, height, sar } = orientedSource(video);
@@ -64,7 +64,7 @@ export function beautySource(media: MediaMetadata) {
     rotation % 90 !== 0 ||
     (video.fieldOrder && !['progressive', 'unknown'].includes(video.fieldOrder))
   )
-    throw new MediaError(
+    failMedia(
       'Beauty requires progressive square-pixel video, 32 pixels or larger per side and up to 8,294,400 pixels.',
     );
   const timeScale = Number(video.timeBase.split('/')[1]);
@@ -73,9 +73,7 @@ export function beautySource(media: MediaMetadata) {
     timeScale < 1 ||
     timeScale > 2_147_483_647
   )
-    throw new MediaError(
-      'Beauty cannot preserve this source time base in a MOV.',
-    );
+    failMedia('Beauty cannot preserve this source time base in a MOV.');
   const pixelFormat = video.pixelFormat ?? '';
   const matrix = recipeColorSpace(video);
   if (
@@ -105,7 +103,7 @@ export function beautySource(media: MediaMetadata) {
       video.colorRange,
     )
   )
-    throw new MediaError(
+    failMedia(
       'Beauty supports 8-bit SDR BT.709, BT.601, and sRGB inputs. Convert unsupported color configurations explicitly before analysis.',
     );
   return {
@@ -136,7 +134,7 @@ export async function runBeautyWorker(
 ): Promise<unknown> {
   const python = process.env.OPENCUT_BEAUTY_PYTHON;
   if (!python?.trim())
-    throw new MediaError(
+    failMedia(
       'Required executable for beauty is unconfigured. ' + beautyRuntimeHint,
     );
   let line = '';
@@ -189,6 +187,6 @@ export async function runBeautyWorker(
     },
   );
   if (result === undefined)
-    throw new MediaError('Beauty worker did not return its structured result.');
+    failMedia('Beauty worker did not return its structured result.');
   return result;
 }

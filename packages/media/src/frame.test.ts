@@ -3,8 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createEmbeddedMediaSampler, extractFrame } from './frame.js';
-import { probeMedia } from './probe.js';
-import type { MediaMetadata, MediaStream } from './probe.js';
+import { probeMedia, type MediaMetadata, type MediaStream } from './probe.js';
 import { runMediaTool } from './process.js';
 
 vi.mock('./probe.js', () => ({ probeMedia: vi.fn() }));

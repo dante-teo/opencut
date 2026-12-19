@@ -1,6 +1,6 @@
 import { timingGraphSchema } from './named-timing.js';
 import { z } from 'zod';
-import { VideoDefinitionError } from './video-authoring-result.js';
+import { failDefinition } from './video-authoring-result.js';
 import { nativeKernels } from '@opencut/media/native-kernels';
 import {
   assetSchema,
@@ -201,6 +201,7 @@ export {
 } from './video-authoring.js';
 export {
   definitionLoadError,
+  failDefinition,
   VideoDefinitionError,
 } from './video-authoring-result.js';
 export type { VideoParameters } from './video-authoring.js';
@@ -228,16 +229,15 @@ export function parseVideoDefinition(value: unknown) {
       try {
         checkGraphicScene(asset.scene);
       } catch (cause) {
-        throw new VideoDefinitionError(
-          `assets.${id}.scene: ${(cause as Error).message}`,
-          { cause },
-        );
+        failDefinition(`assets.${id}.scene: ${(cause as Error).message}`, {
+          cause,
+        });
       }
     }
   }
   const parsed = videoDefinitionSchema.safeParse(value);
   if (!parsed.success)
-    throw new VideoDefinitionError(
+    failDefinition(
       parsed.error.issues
         .map(
           ({ path, message }) =>
@@ -252,13 +252,11 @@ export function parseVideoDefinition(value: unknown) {
   );
   if (graphics.some((renderer) => renderer !== 'react' && renderer !== 'svg')) {
     if (definition.version !== undefined && definition.version < 3)
-      throw new VideoDefinitionError(
-        'version: Built-in graphic assets require version 3.',
-      );
+      failDefinition('version: Built-in graphic assets require version 3.');
     return { ...definition, version: 3 as const };
   }
   if (graphics.length && definition.version === 1)
-    throw new VideoDefinitionError('version: Graphics require version 2 or 3.');
+    failDefinition('version: Graphics require version 2 or 3.');
   if (graphics.length && definition.version === undefined)
     return { ...definition, version: 2 as const };
   return definition;
@@ -301,7 +299,7 @@ function expandGraphicPropSpans(
             graphic.motionBlur ||
             transitionClips.has(id)
           )
-            throw new VideoDefinitionError(
+            failDefinition(
               `${location}: Use a React placement with a stable id, sourceOut, normal speed and no fades, keyframes, transitions or motion blur.`,
             );
           let start: number;
@@ -312,7 +310,7 @@ function expandGraphicPropSpans(
             first = graphicFrameIndex(sourceIn, rate);
             end = graphicFrameIndex(sourceOut, rate);
           } catch (cause) {
-            throw new VideoDefinitionError(
+            failDefinition(
               `${location}: Placement boundaries must be on whole project frames.`,
               { cause },
             );
@@ -326,16 +324,14 @@ function expandGraphicPropSpans(
                 startFrame >= endFrame || endFrame > frames,
             )
           )
-            throw new VideoDefinitionError(
+            failDefinition(
               `${location}: Each span must be nonempty and within the placement.`,
             );
           const parts = nativeKernels()
             .picturePartitions(propSpans, 0, frames)
             .map(({ startFrame, endFrame, active }) => {
               if (active.length > 1)
-                throw new VideoDefinitionError(
-                  `${location}: Spans must not overlap.`,
-                );
+                failDefinition(`${location}: Spans must not overlap.`);
               const scoped = propSpans[active[0]!];
               return {
                 ...placement,

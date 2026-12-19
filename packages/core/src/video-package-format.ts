@@ -3,16 +3,11 @@ import { lstat, readFile, realpath } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import {
-  enhancementBackendId,
-  swiftVRBackendId,
-  inspectGraphicsRuntime,
-  interpolationBackendId,
-} from '@opencut/media';
+import * as Media from '@opencut/media';
 import {
   isVideoDefinitionPath,
   parseVideoDefinition,
-  VideoDefinitionError,
+  failDefinition,
 } from './video-definition.js';
 import type { ParsedVideoDefinition } from './video-definition.js';
 import { fingerprintFile } from './video-integrity.js';
@@ -39,7 +34,7 @@ function parsePackageEntry(source: string) {
       throw new Error('Expected a static default export.');
     value = JSON.parse(source.slice(entryPrefix.length, -entrySuffix.length));
   } catch (cause) {
-    throw new VideoDefinitionError('Invalid packaged TypeScript entry.', {
+    failDefinition('Invalid packaged TypeScript entry.', {
       cause,
     });
   }
@@ -133,9 +128,9 @@ const maxGraphicsBytes = 160 * 1024 * 1024;
 export const staticGraphicsBackend = 'svg-sharp-v1';
 
 const nativeContracts = {
-  interpolation: interpolationBackendId,
-  enhancement: enhancementBackendId,
-  swiftvr: swiftVRBackendId,
+  interpolation: Media.interpolationBackendId,
+  enhancement: Media.enhancementBackendId,
+  swiftvr: Media.swiftVRBackendId,
 };
 
 export function packageRecipes(definition: ParsedVideoDefinition) {
@@ -170,27 +165,23 @@ export function packageRecipes(definition: ParsedVideoDefinition) {
 /** Check individual components so a link may not redirect traversal. */
 export async function packageFile(root: string, path: string) {
   const parsed = packagePath.safeParse(path);
-  if (!parsed.success)
-    throw new VideoDefinitionError(`Unsafe package path '${path}'.`);
+  if (!parsed.success) failDefinition(`Unsafe package path '${path}'.`);
   const parts = parsed.data.split('/');
   let absolute = root;
   for (const [index, part] of parts.entries()) {
     absolute = join(absolute, part);
     const info = await lstat(absolute).catch((cause: unknown) => {
-      throw new VideoDefinitionError(
-        `Missing or unreadable package file '${path}'.`,
-        { cause },
-      );
+      failDefinition(`Missing or unreadable package file '${path}'.`, {
+        cause,
+      });
     });
     if (!(index === parts.length - 1 ? info.isFile() : info.isDirectory()))
-      throw new VideoDefinitionError(
+      failDefinition(
         `Package path '${path}' contains a symlink or non-regular entry.`,
       );
   }
   if ((await realpath(absolute)) !== absolute)
-    throw new VideoDefinitionError(
-      `Package file '${path}' escaped its declared root.`,
-    );
+    failDefinition(`Package file '${path}' escaped its declared root.`);
   return absolute;
 }
 
@@ -205,7 +196,7 @@ export function assertUniquePackagePaths(paths: Iterable<string>) {
       const file = i === parts.length;
       const previous = spellings.get(key);
       if (previous && (file || previous.file || previous.path !== prefix))
-        throw new VideoDefinitionError(
+        failDefinition(
           `Package destination collision: '${previous.path}' and '${path}'.`,
         );
       spellings.set(key, { path: prefix, file });
@@ -220,9 +211,7 @@ export async function verifyPackageContents(
   signal?.throwIfAborted();
   const requested = resolve(directory);
   if (!(await lstat(requested)).isDirectory())
-    throw new VideoDefinitionError(
-      'Choose a package directory, not a symlink.',
-    );
+    failDefinition('Choose a package directory, not a symlink.');
   const root = await realpath(requested);
   const path = await packageFile(root, packageManifestName);
   const read = await readFile(path, { encoding: 'utf8', signal });
@@ -230,11 +219,11 @@ export async function verifyPackageContents(
   try {
     value = JSON.parse(read);
   } catch (cause) {
-    throw new VideoDefinitionError('Invalid package manifest JSON.', { cause });
+    failDefinition('Invalid package manifest JSON.', { cause });
   }
   const parsed = manifestSchema.safeParse(value);
   if (!parsed.success)
-    throw new VideoDefinitionError(
+    failDefinition(
       `Invalid OpenCut package manifest: ${parsed.error.issues[0]?.path.join('.') || 'format'}.`,
     );
   const { data: manifest } = parsed;
@@ -243,9 +232,7 @@ export async function verifyPackageContents(
   const paths = new Set(inventory);
   const sourceName = manifest.source;
   if (!isVideoDefinitionPath(sourceName))
-    throw new VideoDefinitionError(
-      'Package source must be a .video.ts definition.',
-    );
+    failDefinition('Package source must be a .video.ts definition.');
   if (
     !paths.has(manifest.entry) ||
     !paths.has(sourceName) ||
@@ -255,15 +242,11 @@ export async function verifyPackageContents(
         !paths.has(from) || !paths.has(to) || !/^\.{1,2}\//.test(specifier),
     )
   )
-    throw new VideoDefinitionError(
-      'Package manifest contains a missing entry or dependency.',
-    );
+    failDefinition('Package manifest contains a missing entry or dependency.');
   if (
     manifest.bytes !== manifest.files.reduce((sum, item) => sum + item.bytes, 0)
   )
-    throw new VideoDefinitionError(
-      'Package size does not match its inventory.',
-    );
+    failDefinition('Package size does not match its inventory.');
 
   const fingerprints = new Map<
     string,
@@ -283,26 +266,20 @@ export async function verifyPackageContents(
       (path) => !path.startsWith('graphics/') || !paths.has(path),
     )
   )
-    throw new VideoDefinitionError(
-      'Package contains an invalid graphics bundle inventory.',
-    );
+    failDefinition('Package contains an invalid graphics bundle inventory.');
   const graphicsBytes = manifest.files.reduce(
     (total, item) => total + (bundles.has(item.path) ? item.bytes : 0),
     0,
   );
   if (graphicsBytes > maxGraphicsBytes)
-    throw new VideoDefinitionError(
-      'Package graphics payload exceeds its size limit.',
-    );
+    failDefinition('Package graphics payload exceeds its size limit.');
   for (const item of manifest.files) {
     const file = await packageFile(root, item.path);
     const digest = await fingerprintFile(file, signal);
     const { bytes, sha256 } = digest;
     fingerprints.set(file, digest);
     if (item.sha256 !== sha256 || item.bytes !== bytes)
-      throw new VideoDefinitionError(
-        `Package integrity check failed for '${item.path}'.`,
-      );
+      failDefinition(`Package integrity check failed for '${item.path}'.`);
     const bundle = bundles.get(item.path);
     if (item.path === manifest.entry || bundle) {
       const content = await readFile(file, { encoding: 'utf8', signal });
@@ -310,7 +287,7 @@ export async function verifyPackageContents(
       // Read the entry and verify the bytes actually parsed, even if it changed
       // after the streaming inventory check.
       if (entryHash !== item.sha256)
-        throw new VideoDefinitionError(
+        failDefinition(
           'Package build entry or graphics bundle changed during verification.',
         );
       if (bundle) {
@@ -318,16 +295,11 @@ export async function verifyPackageContents(
         try {
           payload = JSON.parse(content);
         } catch (cause) {
-          throw new VideoDefinitionError(
-            `Invalid graphics bundle '${item.path}'.`,
-            { cause },
-          );
+          failDefinition(`Invalid graphics bundle '${item.path}'.`, { cause });
         }
         const parsed = reactBundle.safeParse(payload);
         if (!parsed.success || parsed.data.backend !== bundle.backend)
-          throw new VideoDefinitionError(
-            `Invalid graphics bundle '${item.path}'.`,
-          );
+          failDefinition(`Invalid graphics bundle '${item.path}'.`);
         graphics.set(bundle.id, { ...parsed.data, key: entryHash });
       } else valueBytes = content;
     }
@@ -342,7 +314,7 @@ export async function verifyPackageContents(
       item.path !== undefined &&
       (!item.path.startsWith('project/') || !paths.has(item.path))
     )
-      throw new VideoDefinitionError(
+      failDefinition(
         `Package build entry references an unpackaged file '${item.path}'.`,
       );
   }
@@ -358,9 +330,7 @@ export async function verifyPackageContents(
           (path) => !path.startsWith('project/') || !paths.has(path),
         )
       )
-        throw new VideoDefinitionError(
-          `Package is missing a static SVG font for '${id}'.`,
-        );
+        failDefinition(`Package is missing a static SVG font for '${id}'.`);
       backends.add(staticGraphicsBackend);
       continue;
     }
@@ -376,7 +346,7 @@ export async function verifyPackageContents(
         (path) => !path.startsWith('project/') || !paths.has(path),
       )
     )
-      throw new VideoDefinitionError(
+      failDefinition(
         `Package is missing a graphics bundle or resource for '${id}'.`,
       );
     backends.add(bundle.backend);
@@ -390,7 +360,7 @@ export async function verifyPackageContents(
     JSON.stringify([...backends].sort()) !==
       JSON.stringify(manifest.requirements.graphics ?? [])
   )
-    throw new VideoDefinitionError(
+    failDefinition(
       'Package graphics requirements do not match the build entry.',
     );
   const recorded = packageRecipes(definition);
@@ -399,7 +369,7 @@ export async function verifyPackageContents(
     JSON.stringify(recorded.native.map(({ kind }) => kind)) !==
       JSON.stringify(manifest.requirements.native.map(({ kind }) => kind))
   )
-    throw new VideoDefinitionError(
+    failDefinition(
       'Package recipes or backend requirements do not match the build entry.',
     );
   return {
@@ -420,16 +390,16 @@ export async function checkPackagedBackends({
     (backend) => backend !== staticGraphicsBackend,
   );
   if (react.length) {
-    const { backend } = await inspectGraphicsRuntime();
+    const { backend } = await Media.inspectGraphicsRuntime();
     for (const required of react)
       if (required !== backend)
-        throw new VideoDefinitionError(
+        failDefinition(
           `Package requires graphics backend '${required}', but this OpenCut provides '${backend}'. Install a matching OpenCut build.`,
         );
   }
   for (const { kind, version } of requirements.native) {
     if (nativeContracts[kind] !== version)
-      throw new VideoDefinitionError(
+      failDefinition(
         `Package requires ${kind} backend '${version}'; this OpenCut provides '${nativeContracts[kind]}'. Install a matching OpenCut build.`,
       );
   }
@@ -437,7 +407,7 @@ export async function checkPackagedBackends({
 
 export function portableRelativePath(root: string, path: string) {
   if (!path.startsWith(root.endsWith(sep) ? root : root + sep))
-    throw new VideoDefinitionError(
+    failDefinition(
       `Dependency '${path}' is outside the project root '${root}'. Choose a shared --root or move the dependency inside it.`,
     );
   const portable = path
@@ -445,8 +415,6 @@ export function portableRelativePath(root: string, path: string) {
     .split(sep)
     .join('/');
   if (!packagePath.safeParse(portable).success)
-    throw new VideoDefinitionError(
-      `Dependency '${path}' does not have a portable filename.`,
-    );
+    failDefinition(`Dependency '${path}' does not have a portable filename.`);
   return portable;
 }

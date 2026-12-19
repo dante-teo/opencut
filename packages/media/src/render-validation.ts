@@ -1,11 +1,4 @@
-import {
-  animatedProperties,
-  canvasColorPattern,
-  maximumVisualScale,
-  maxTimelineClips,
-  visualDefaults,
-  visualRanges,
-} from '@opencut/shared';
+import * as Shared from '@opencut/shared';
 import type { RenderTimeMapping, TransitionRamp } from '@opencut/shared';
 import type { AudioRenderClip } from './audio-graph.js';
 import { MediaError } from './media-error.js';
@@ -17,9 +10,9 @@ function inRange(value: number, min: number, max: number) {
 }
 
 function validTransform(clip: VisualTimelineClip) {
-  return animatedProperties.every((property) => {
-    const [min, max] = visualRanges[property];
-    return inRange(clip[property] ?? visualDefaults[property], min, max);
+  return Shared.animatedProperties.every((property) => {
+    const [min, max] = Shared.visualRanges[property];
+    return inRange(clip[property] ?? Shared.visualDefaults[property], min, max);
   });
 }
 
@@ -67,7 +60,7 @@ function validVisualPlan(options: VideoTimelineOptions) {
     const segments = options.segments ?? [];
     return (
       segments.length > 0 &&
-      segments.length <= maxTimelineClips &&
+      segments.length <= Shared.maxTimelineClips &&
       segments.every(validSegment) &&
       segments.reduce((sum, segment) => sum + segment.frameCount, 0) ===
         frameCount
@@ -75,7 +68,7 @@ function validVisualPlan(options: VideoTimelineOptions) {
   }
   if (options.segments !== undefined) return false;
   const layers = options.visualClips;
-  if (layers.filter((clip) => !clip.subtitle).length > maxTimelineClips)
+  if (layers.filter((clip) => !clip.subtitle).length > Shared.maxTimelineClips)
     return false;
   return layers.every((clip) => {
     if (!validFrameRange(clip, frameCount, 1)) return false;
@@ -93,7 +86,7 @@ function validVisualPlan(options: VideoTimelineOptions) {
     if (
       !clip.text &&
       Math.max(width, height) *
-        maximumVisualScale(clip, clip.animation?.keyframes) >
+        Shared.maximumVisualScale(clip, clip.animation?.keyframes) >
         8192
     )
       return false;
@@ -118,9 +111,9 @@ export function validateRenderOptions(options: VideoTimelineOptions): void {
   if (
     !nativeKernels().validRenderCanvas(options) ||
     (options.backgroundColor !== undefined &&
-      !canvasColorPattern.test(options.backgroundColor)) ||
+      !Shared.canvasColorPattern.test(options.backgroundColor)) ||
     !validVisualPlan(options) ||
-    (options.audioClips?.length ?? 0) > maxTimelineClips ||
+    (options.audioClips?.length ?? 0) > Shared.maxTimelineClips ||
     options.audioClips?.some(
       (clip) => !validAudioClip(clip, options.frameCount),
     ) ||

@@ -1,6 +1,9 @@
-import { cliEntry as entry } from './cli-entry.js';
+import { writeVideo } from './write-fixture.js';
+import { fraction } from '../fixture-values.js';
+import { lavfi, singleThreadH264, firstVideoInput } from './media-args.js';
+import { invokeCli, cachedDelivery } from './cli-entry.js';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+
 import { unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import {
   copyFile,
@@ -37,13 +40,10 @@ import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
 import { decodeAudio, sampleOnsets } from './audio-comparison.js';
 import { ffmpeg, verifyVideoTimestamps } from './media-comparison.js';
 
-const rate = { numerator: 60, denominator: 1 };
+const rate = fraction(60);
 const picture = (path: string) =>
   ffmpeg([
-    '-i',
-    path,
-    '-map',
-    '0:v:0',
+    ...firstVideoInput(path),
     '-c:v',
     'rawvideo',
     '-threads',
@@ -60,44 +60,37 @@ test('CLI saves verified picture packets and stream copies them into an audio-on
   const file = join(directory, 'edit.video.ts');
   const cache = join(directory, 'cache');
   const writeEdit = (volume: number, scale: number) =>
-    writeFile(
+    writeVideo(
       file,
-      'export default ' +
-        JSON.stringify(
-          defineVideo({
-            canvas: {
-              width: 160,
-              height: 90,
-              frameRate: rate,
-              durationFrames: 24,
-            },
-            assets: {
-              shot: { path: '../video-medium.mp4', kind: 'video' },
-              song: { path: '../audio-tone.wav', kind: 'audio' },
-            },
-            tracks: [
-              {
-                type: 'video',
-                muted: true,
-                clips: [
-                  { asset: 'shot', at: 0, sourceOut: 24, visual: { scale } },
-                ],
-              },
-              {
-                type: 'audio',
-                volume,
-                clips: [{ asset: 'song', at: 0, sourceOut: 24 }],
-              },
-            ],
-          }),
-        ),
+      defineVideo({
+        canvas: {
+          width: 160,
+          height: 90,
+          frameRate: rate,
+          durationFrames: 24,
+        },
+        assets: {
+          shot: { path: '../video-medium.mp4', kind: 'video' },
+          song: { path: '../audio-tone.wav', kind: 'audio' },
+        },
+        tracks: [
+          {
+            type: 'video',
+            muted: true,
+            clips: [{ asset: 'shot', at: 0, sourceOut: 24, visual: { scale } }],
+          },
+          {
+            type: 'audio',
+            volume,
+            clips: [{ asset: 'song', at: 0, sourceOut: 24 }],
+          },
+        ],
+      }),
     );
   const run = (version: string, name: string) => {
     const path = join(directory, `${name}.mp4`);
-    const result = spawnSync(
-      process.execPath,
+    const result = invokeCli(
       [
-        entry,
         'render',
         file,
         '--output',
@@ -108,7 +101,7 @@ test('CLI saves verified picture packets and stream copies them into an audio-on
         version,
         '--json',
       ],
-      { encoding: 'utf8', timeout: 60_000 },
+      { timeout: 60_000 },
     );
     return { path, result };
   };
@@ -126,10 +119,7 @@ test('CLI saves verified picture packets and stream copies them into an audio-on
   });
   const packetHash = (path: string) =>
     ffmpeg([
-      '-i',
-      path,
-      '-map',
-      '0:v:0',
+      ...firstVideoInput(path),
       '-c:v',
       'copy',
       '-f',
@@ -148,11 +138,13 @@ test('CLI saves verified picture packets and stream copies them into an audio-on
     ['120/2', 0],
     ['30', 1],
   ] as const) {
-    const probe = spawnSync(
-      process.execPath,
-      [entry, 'probe', revised.path, '--expect-fps', expected, '--json'],
-      { encoding: 'utf8' },
-    );
+    const probe = invokeCli([
+      'probe',
+      revised.path,
+      '--expect-fps',
+      expected,
+      '--json',
+    ]);
     assert.equal(probe.status, status, probe.stderr);
     assert.deepEqual(
       JSON.parse(probe.stdout).frameRateCheck.passed,
@@ -187,32 +179,29 @@ test('an audio source change after composition preserves verified cached picture
   const audio = await readFile(join(fixtureDirectory, 'audio-tone.wav'));
   await writeFile(wav, audio);
   const writeEdit = (audioRole: 'music' | 'dialogue') =>
-    writeFile(
+    writeVideo(
       file,
-      'export default ' +
-        JSON.stringify(
-          defineVideo({
-            canvas: {
-              width: 160,
-              height: 90,
-              frameRate: 60,
-              durationFrames: 24,
-            },
-            assets: { music: { path: 'music.wav', kind: 'audio' } },
-            tracks: [
-              {
-                type: 'text',
-                clips: [{ at: 0, duration: 24, text: { content: 'Picture' } }],
-              },
-              {
-                type: 'audio',
-                audioRole,
-                clips: [{ asset: 'music', at: 0, sourceOut: 24 }],
-              },
-            ],
-            professionalMix: { preset: 'natural-cinematic' },
-          }),
-        ),
+      defineVideo({
+        canvas: {
+          width: 160,
+          height: 90,
+          frameRate: 60,
+          durationFrames: 24,
+        },
+        assets: { music: { path: 'music.wav', kind: 'audio' } },
+        tracks: [
+          {
+            type: 'text',
+            clips: [{ at: 0, duration: 24, text: { content: 'Picture' } }],
+          },
+          {
+            type: 'audio',
+            audioRole,
+            clips: [{ asset: 'music', at: 0, sourceOut: 24 }],
+          },
+        ],
+        professionalMix: { preset: 'natural-cinematic' },
+      }),
     );
   await writeEdit('music');
   const options = {
@@ -309,19 +298,9 @@ test('CLI picture cache reuses shifted 60 fps picture and preserves caption and 
   const recipeCache = join(directory, 'recipes');
   const render = (name: string, options: string[]) => {
     const output = join(directory, name + '.mp4');
-    const result = spawnSync(
-      process.execPath,
-      [
-        entry,
-        'render',
-        file,
-        '--output',
-        output,
-        '--recipe-cache',
-        recipeCache,
-        ...options,
-      ],
-      { cwd: directory, encoding: 'utf8', timeout: 60_000 },
+    const result = invokeCli(
+      ['render', file, ...cachedDelivery(output, recipeCache), ...options],
+      { cwd: directory, timeout: 60_000 },
     );
     assert.equal(result.status, 0, result.error?.message ?? result.stderr);
     return { output, stdout: result.stdout };
@@ -353,112 +332,107 @@ test('CLI picture cache reuses shifted 60 fps picture and preserves caption and 
       prop = false,
     } = {},
   ) =>
-    writeFile(
+    writeVideo(
       file,
-      'export default ' +
-        JSON.stringify(
-          defineVideo({
-            canvas: { width: 160, height: 90, frameRate: rate },
-            assets: {
-              processed: {
-                path: '../video-medium.mp4',
-                kind: 'video',
-                recipe: [{ type: 'frameRate', numerator: 60 }],
-              },
-              next: { path: 'next.mp4', kind: 'video' },
-              ...(prop && {
-                prop: {
-                  kind: 'graphic' as const,
-                  renderer: 'svg' as const,
-                  path: 'prop.svg',
-                },
-              }),
-              voice: { path: '../audio-tone.wav', kind: 'audio' },
-            },
-            tracks: [
-              {
-                type: 'video',
-                clips: [
-                  {
-                    at: 0,
-                    duration: 12 + shift,
-                    text: { content: 'Analysis', fontSize: 16 },
-                  },
-                  {
-                    id: 'shot',
-                    at: 12 + shift,
-                    asset: 'processed',
-                    sourceIn,
-                    sourceOut: sourceIn + 54,
-                    speed: { numerator: 3, denominator: 2 },
-                    muted: true,
-                    visual: { scale },
-                    grade: {
-                      exposure,
-                      saturation: 1,
-                      contrast: 1,
-                      temperature: 0,
-                      tint: 0,
-                      curve: [],
-                    },
-                    keyframes: {
-                      x: [
-                        { time: frame(0), value: 0, easing: 'linear' },
-                        { time: frame(36), value: 10, easing: 'linear' },
-                      ],
-                    },
-                  },
-                  {
-                    id: 'next-shot',
-                    at: 48 + shift,
-                    asset: 'next',
-                    sourceIn: 4,
-                    sourceOut: 36,
-                    muted: true,
-                  },
-                ],
-              },
-              ...(prop
-                ? [
-                    {
-                      type: 'video' as const,
-                      clips: [
-                        {
-                          id: 'prop',
-                          asset: 'prop',
-                          at: 28 + shift,
-                          sourceOut: 20,
-                        },
-                      ],
-                    },
-                  ]
-                : []),
-              {
-                type: 'audio',
-                clips: [
-                  ...(dialogue
-                    ? [{ at: 12, asset: 'voice', sourceOut: 60 }]
-                    : []),
-                  { at: 18 + shift, asset: 'voice', sourceOut: 60, volume },
-                ],
-              },
-            ],
-            transitions: [
-              { id: 'fade', kind: 'fade-in', clipId: 'shot', frames: fade },
-            ],
-            subtitles: {
-              style: { fontSize: 18, y: 25 },
-              cues: [
-                {
-                  id: 'voice-cue',
-                  text: caption,
-                  start: frame(18 + shift),
-                  end: frame(28 + shift),
-                },
-              ],
+      defineVideo({
+        canvas: { width: 160, height: 90, frameRate: rate },
+        assets: {
+          processed: {
+            path: '../video-medium.mp4',
+            kind: 'video',
+            recipe: [{ type: 'frameRate', numerator: 60 }],
+          },
+          next: { path: 'next.mp4', kind: 'video' },
+          ...(prop && {
+            prop: {
+              kind: 'graphic' as const,
+              renderer: 'svg' as const,
+              path: 'prop.svg',
             },
           }),
-        ),
+          voice: { path: '../audio-tone.wav', kind: 'audio' },
+        },
+        tracks: [
+          {
+            type: 'video',
+            clips: [
+              {
+                at: 0,
+                duration: 12 + shift,
+                text: { content: 'Analysis', fontSize: 16 },
+              },
+              {
+                id: 'shot',
+                at: 12 + shift,
+                asset: 'processed',
+                sourceIn,
+                sourceOut: sourceIn + 54,
+                speed: fraction(3, 2),
+                muted: true,
+                visual: { scale },
+                grade: {
+                  exposure,
+                  saturation: 1,
+                  contrast: 1,
+                  temperature: 0,
+                  tint: 0,
+                  curve: [],
+                },
+                keyframes: {
+                  x: [
+                    { time: frame(0), value: 0, easing: 'linear' },
+                    { time: frame(36), value: 10, easing: 'linear' },
+                  ],
+                },
+              },
+              {
+                id: 'next-shot',
+                at: 48 + shift,
+                asset: 'next',
+                sourceIn: 4,
+                sourceOut: 36,
+                muted: true,
+              },
+            ],
+          },
+          ...(prop
+            ? [
+                {
+                  type: 'video' as const,
+                  clips: [
+                    {
+                      id: 'prop-clip',
+                      asset: 'prop',
+                      at: 28 + shift,
+                      sourceOut: 20,
+                    },
+                  ],
+                },
+              ]
+            : []),
+          {
+            type: 'audio',
+            clips: [
+              ...(dialogue ? [{ at: 12, asset: 'voice', sourceOut: 60 }] : []),
+              { at: 18 + shift, asset: 'voice', sourceOut: 60, volume },
+            ],
+          },
+        ],
+        transitions: [
+          { id: 'fade', kind: 'fade-in', clipId: 'shot', frames: fade },
+        ],
+        subtitles: {
+          style: { fontSize: 18, y: 25 },
+          cues: [
+            {
+              id: 'voice-cue',
+              text: caption,
+              start: frame(18 + shift),
+              end: frame(28 + shift),
+            },
+          ],
+        },
+      }),
     );
   const spans = (ranges: PictureRange[]) =>
     ranges.map(({ startFrame, endFrame, status }) => [
@@ -588,11 +562,7 @@ test('CLI picture cache reuses shifted 60 fps picture and preserves caption and 
     const fps = ['--fps', '30000/1001', '--width', '128', '--height', '72'];
     const resampled = cached('resampled', fps);
     const resampledReference = render('resampled-reference', fps);
-    verifyVideoTimestamps(
-      resampled.output,
-      { numerator: 30000, denominator: 1001 },
-      75,
-    );
+    verifyVideoTimestamps(resampled.output, fraction(30000, 1001), 75);
     assert.ok(
       picture(resampled.output).equals(picture(resampledReference.output)),
     );
@@ -609,55 +579,52 @@ test('picture cache preserves cross-dissolves when shifted on a fractional proje
   const directory = await mkdtemp(join(fixtureDirectory, 'picture-dissolve-'));
   const file = join(directory, 'edit.video.ts');
   const pictureCacheDirectory = join(directory, 'cache');
-  const frameRate = { numerator: 30000, denominator: 1001 };
+  const frameRate = fraction(30000, 1001);
   const writeEdit = (shift: number) =>
-    writeFile(
+    writeVideo(
       file,
-      'export default ' +
-        JSON.stringify(
-          defineVideo({
-            canvas: { width: 160, height: 90, frameRate },
-            assets: { camera: { path: '../video-medium.mp4', kind: 'video' } },
-            tracks: [
+      defineVideo({
+        canvas: { width: 160, height: 90, frameRate },
+        assets: { camera: { path: '../video-medium.mp4', kind: 'video' } },
+        tracks: [
+          {
+            type: 'video',
+            clips: [
               {
-                type: 'video',
-                clips: [
-                  {
-                    at: 0,
-                    duration: 8 + shift,
-                    text: { content: 'Intro', fontSize: 14 },
-                  },
-                  {
-                    id: 'outgoing',
-                    asset: 'camera',
-                    at: 8 + shift,
-                    sourceIn: 10,
-                    sourceOut: 34,
-                    muted: true,
-                    speed: { numerator: 3, denominator: 2 },
-                  },
-                  {
-                    id: 'incoming',
-                    asset: 'camera',
-                    at: 24 + shift,
-                    sourceIn: 50,
-                    sourceOut: 66,
-                    muted: true,
-                  },
-                ],
+                at: 0,
+                duration: 8 + shift,
+                text: { content: 'Intro', fontSize: 14 },
+              },
+              {
+                id: 'outgoing',
+                asset: 'camera',
+                at: 8 + shift,
+                sourceIn: 10,
+                sourceOut: 34,
+                muted: true,
+                speed: fraction(3, 2),
+              },
+              {
+                id: 'incoming',
+                asset: 'camera',
+                at: 24 + shift,
+                sourceIn: 50,
+                sourceOut: 66,
+                muted: true,
               },
             ],
-            transitions: [
-              {
-                id: 'dissolve',
-                kind: 'cross-dissolve',
-                from: 'outgoing',
-                to: 'incoming',
-                frames: 6,
-              },
-            ],
-          }),
-        ),
+          },
+        ],
+        transitions: [
+          {
+            id: 'dissolve',
+            kind: 'cross-dissolve',
+            from: 'outgoing',
+            to: 'incoming',
+            frames: 6,
+          },
+        ],
+      }),
     );
   try {
     await writeEdit(0);
@@ -692,14 +659,8 @@ test('late export seeks preserve fractional frame boundaries and the original au
   const directory = await testDirectory(t, 'late-export-');
   const source = join(directory, 'source.mp4');
   ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=s=160x90:r=24:d=16',
-    '-f',
-    'lavfi',
-    '-i',
-    'sine=frequency=433:sample_rate=48000:duration=16',
+    ...lavfi('testsrc2=s=160x90:r=24:d=16'),
+    ...lavfi('sine=frequency=433:sample_rate=48000:duration=16'),
     '-c:v',
     'libx264',
     '-g',
@@ -724,7 +685,7 @@ test('late export seeks preserve fractional frame boundaries and the original au
     return renderVideoTimeline({
       width: 160,
       height: 90,
-      frameRate: { numerator: 24000, denominator: 1001 },
+      frameRate: fraction(24000, 1001),
       frameCount: clip.frameCount,
       visualClips: [clip],
       audioClips: [{ ...clip, muted: false, volume: 1, required: true }],
@@ -740,21 +701,15 @@ test('late export seeks preserve fractional frame boundaries and the original au
 test('ordinary footage uses the same frames in cached and sequential renders across a VFR gap', async () => {
   const directory = await mkdtemp(join(fixtureDirectory, 'picture-seek-'));
   const path = join(directory, 'gap.mp4');
-  const frameRate = { numerator: 24000, denominator: 1001 };
+  const frameRate = fraction(24000, 1001);
   try {
     ffmpeg([
-      '-f',
-      'lavfi',
-      '-i',
-      'testsrc2=s=160x90:r=24:d=12',
+      ...lavfi('testsrc2=s=160x90:r=24:d=12'),
       '-vf',
       "select='not(between(n,72,191))'",
       '-fps_mode',
       'vfr',
-      '-c:v',
-      'libx264',
-      '-threads',
-      '1',
+      ...singleThreadH264,
       '-g',
       '240',
       '-sc_threshold',

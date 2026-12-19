@@ -1,10 +1,7 @@
 import { errorMessage } from '@opencut/shared';
 import { basename, dirname } from 'node:path';
-import { beautySource } from '@opencut/media';
-import { isActiveBeautyEffect, isActiveBeautyStep } from './beauty-schema.js';
-import type { BeautyRenderReport } from './beauty-report.js';
-import { addTimes, rationalTime, type RationalTime } from './time.js';
 import {
+  beautySource,
   interpolationTiming,
   isStillImage,
   findErrorCause,
@@ -16,12 +13,13 @@ import {
   renderQualityProfiles,
   videoSourceDuration,
   validateEnhancementOutput,
+  type InterpolationPlan,
+  type MediaMetadata,
+  type RenderQuality,
 } from '@opencut/media';
-import type {
-  InterpolationPlan,
-  MediaMetadata,
-  RenderQuality,
-} from '@opencut/media';
+import { isActiveBeautyEffect, isActiveBeautyStep } from './beauty-schema.js';
+import type { BeautyRenderReport } from './beauty-report.js';
+import { addTimes, rationalTime, type RationalTime } from './time.js';
 import type { IdentifiedMedia } from './video-input.js';
 import {
   isEnhancementStep,

@@ -14,7 +14,7 @@ import {
   type ProfessionalMix,
 } from '@opencut/shared';
 import { clamp } from './dialogue-analysis.js';
-import { quietFfmpeg, MediaError, runMediaTool } from './process.js';
+import { quietFfmpeg, failMedia, runMediaTool } from './process.js';
 import { accountRenderBytes, accountRenderFile } from './render-budget.js';
 import type { RenderControls } from './render.js';
 
@@ -124,8 +124,7 @@ async function measure(
       signal,
       onDiagnostics(diagnostics) {
         const block = diagnostics.match(/\{\s*"input_i"[^}]*\}/)?.[0];
-        if (!block)
-          throw new MediaError('FFmpeg did not return loudness measurements.');
+        if (!block) failMedia('FFmpeg did not return loudness measurements.');
         result = JSON.parse(block) as Record<string, string>;
       },
     },
@@ -166,12 +165,12 @@ async function readMasterPcm(
     length < frames ||
     length > frames + padding
   )
-    throw new MediaError(
+    failMedia(
       'INVALID_MEASUREMENT: Incomplete or excessive master PCM duration.',
     );
   const bytes = await readFile(path, { signal });
   if (bytes.byteLength !== size)
-    throw new MediaError('STALE_INPUT: Master PCM changed while reading.');
+    failMedia('STALE_INPUT: Master PCM changed while reading.');
   return new Float32Array(bytes.buffer, bytes.byteOffset, frames * channels);
 }
 
@@ -191,7 +190,7 @@ export async function meterEngineeringPcm(
     samples.length > 2 * 48000 * 600 ||
     !samples.every(Number.isFinite)
   )
-    throw new MediaError(
+    failMedia(
       'INVALID_MEASUREMENT: Expected finite stereo PCM of at most 600 seconds.',
     );
   const path = join(folder, 'analysis-' + randomUUID() + '.f32');
@@ -335,7 +334,7 @@ export async function renderDeliveryMaster(
     timelineSamples < 1 ||
     timelineSamples > 48000 * 600
   )
-    throw new MediaError(
+    failMedia(
       'BUDGET: Mastering requires a nonempty timeline of at most 600 seconds.',
     );
   if (
@@ -345,9 +344,7 @@ export async function renderDeliveryMaster(
     bitrate < 32 ||
     bitrate > 320
   )
-    throw new MediaError(
-      'INVALID_REQUEST: Unsupported master delivery format.',
-    );
+    failMedia('INVALID_REQUEST: Unsupported master delivery format.');
   const prefix = join(folder, 'master-' + randomUUID());
   const expected = Math.round((timelineSamples * rate) / 48000);
   const save = async (path: string, samples: Float32Array) => {
@@ -373,9 +370,7 @@ export async function renderDeliveryMaster(
     input = await decode(['-i', source], premasterPath, expected, 1);
   } else {
     if (source.length !== timelineSamples * 2)
-      throw new MediaError(
-        'INVALID_MEASUREMENT: Expected full 48 kHz stereo premaster.',
-      );
+      failMedia('INVALID_MEASUREMENT: Expected full 48 kHz stereo premaster.');
     if (rate === 48000 && channels === 2) {
       input = source;
       await save(premasterPath, input);
@@ -454,7 +449,7 @@ export async function deliverMasterRange(
     to <= from ||
     to > 48000 * 600
   )
-    throw new MediaError('INVALID_REQUEST: Empty or invalid master range.');
+    failMedia('INVALID_REQUEST: Empty or invalid master range.');
   const selected = await renderDeliveryMaster(
     source,
     folder,
@@ -466,7 +461,7 @@ export async function deliverMasterRange(
   if (master.outcome !== 'met') {
     const code =
       master.outcome === 'unmeasurable' ? 'UNMEASURABLE' : 'INFEASIBLE_TARGET';
-    throw new MediaError(
+    failMedia(
       `${code}: Full mix failed delivery verification. ${master.compromises.join(' ')}`,
     );
   }
@@ -474,7 +469,7 @@ export async function deliverMasterRange(
   const start = Math.round((from * rate) / 48000);
   const end = Math.round((to * rate) / 48000);
   if (start < 0 || start >= selected.frames || end <= start)
-    throw new MediaError('INVALID_REQUEST: Empty or invalid master range.');
+    failMedia('INVALID_REQUEST: Empty or invalid master range.');
   let path = selected.path;
   const legacy = (reading: MasterReading): LoudnessMeasurement => ({
     integratedLufs: reading.integratedLufs,
@@ -524,7 +519,7 @@ export async function deliverMasterRange(
     const { decoded } = encoded;
     for (const reading of [pcm, decoded]) {
       if (reading.samplePeakDbfs !== null && reading.truePeakDbtp === null)
-        throw new MediaError(
+        failMedia(
           'UNMEASURABLE: Missing true peak for a non-silent master range.',
         );
       if (
@@ -532,7 +527,7 @@ export async function deliverMasterRange(
         (reading.truePeakDbtp !== null &&
           reading.truePeakDbtp > target.truePeakDbtp)
       )
-        throw new MediaError(
+        failMedia(
           'INFEASIBLE_TARGET: Master range clips or exceeds the true-peak ceiling.',
         );
     }
@@ -750,9 +745,7 @@ export async function masterAudioMix(
     const over = (output.truePeakDbtp ?? -Infinity) - target.truePeakDbtp;
     if (over <= 0) break;
     if (attempt >= 3)
-      throw new MediaError(
-        'AAC audio could not pass the configured true-peak ceiling.',
-      );
+      failMedia('AAC audio could not pass the configured true-peak ceiling.');
     trim += over + 0.25;
   }
   if (comparison === 'after' && from === 0 && to >= base) {

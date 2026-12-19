@@ -1,3 +1,5 @@
+import { fraction, testTrack } from '../fixture-values.js';
+import { lavfi, singleFrame } from './media-args.js';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { symlink } from 'node:fs/promises';
@@ -35,7 +37,7 @@ import {
   toneAmplitude,
 } from './conformance-support.js';
 
-const rate = { numerator: 24, denominator: 1 };
+const rate = fraction(24);
 
 function pixel(rgb: Buffer, width: number, x: number, y: number) {
   const offset = (y * width + x) * 3;
@@ -62,24 +64,15 @@ test(
     const width = 160,
       height = 96;
     ffmpeg([
-      '-f',
-      'lavfi',
-      '-i',
-      'color=red:s=160x96:r=24:d=2',
-      '-f',
-      'lavfi',
-      '-i',
-      'color=lime:s=8x8:r=24:d=2',
+      ...lavfi('color=red:s=160x96:r=24:d=2'),
+      ...lavfi('color=lime:s=8x8:r=24:d=2'),
       '-filter_complex',
       "[0:v][1:v]overlay=x='8+4*n':y=76",
       ...losslessH264,
       run.path('red.mov'),
     ]);
     ffmpeg([
-      '-f',
-      'lavfi',
-      '-i',
-      'color=blue:s=64x96:r=30:d=2',
+      ...lavfi('color=blue:s=64x96:r=30:d=2'),
       '-vf',
       "geq=lum='if(between(X,8,19)*between(Y,34,45),32+8*mod(N,25),lum(X,Y))':cb='if(between(X,4,9)*between(Y,17,22),128,cb(X,Y))':cr='if(between(X,4,9)*between(Y,17,22),128,cr(X,Y))',setpts='N+3*gte(N,12)'",
       '-fps_mode',
@@ -88,14 +81,8 @@ test(
       run.path('portrait.mov'),
     ]);
     ffmpeg([
-      '-f',
-      'lavfi',
-      '-i',
-      'color=yellow:s=40x32',
-      '-frames:v',
-      '1',
-      '-threads',
-      '1',
+      ...lavfi('color=yellow:s=40x32'),
+      ...singleFrame,
       '-update',
       '1',
       run.path('layer.png'),
@@ -114,77 +101,65 @@ test(
         layer: { kind: 'image', path: 'layer.png' },
       },
       tracks: [
-        {
-          type: 'video',
-          clips: [
-            {
-              id: 'red-clip',
-              asset: 'red',
-              at: 0,
-              sourceOut: 12,
-              speed: { numerator: 1, denominator: 2 },
+        testTrack(
+          'video',
+          {
+            id: 'red-clip',
+            asset: 'red',
+            at: 0,
+            sourceOut: 12,
+            speed: fraction(1, 2),
+          },
+          {
+            id: 'portrait-clip',
+            asset: 'portrait',
+            at: 24,
+            sourceIn: 6,
+            sourceOut: 24,
+            visual: { fit: 'cover' },
+          },
+          {
+            id: 'graded-clip',
+            asset: 'red',
+            at: 44,
+            sourceOut: 3,
+            grade: {
+              exposure: 0,
+              contrast: 1,
+              saturation: 0,
+              temperature: 0,
+              tint: 0,
+              curve: [],
             },
-            {
-              id: 'portrait-clip',
-              asset: 'portrait',
-              at: 24,
-              sourceIn: 6,
-              sourceOut: 24,
-              visual: { fit: 'cover' },
-            },
-            {
-              id: 'graded-clip',
-              asset: 'red',
-              at: 44,
-              sourceOut: 3,
-              grade: {
-                exposure: 0,
-                contrast: 1,
-                saturation: 0,
-                temperature: 0,
-                tint: 0,
-                curve: [],
+          },
+        ),
+        testTrack('image', {
+          id: 'yellow',
+          asset: 'layer',
+          at: 8,
+          duration: 12,
+          visual: { scale: 0.25, rotation: 8 },
+          keyframes: {
+            x: [
+              {
+                time: fraction(0),
+                value: -40,
+                easing: 'linear',
               },
-            },
-          ],
-        },
-        {
-          type: 'image',
-          clips: [
-            {
-              id: 'yellow',
-              asset: 'layer',
-              at: 8,
-              duration: 12,
-              visual: { scale: 0.25, rotation: 8 },
-              keyframes: {
-                x: [
-                  {
-                    time: { numerator: 0, denominator: 1 },
-                    value: -40,
-                    easing: 'linear',
-                  },
-                  {
-                    time: { numerator: 1, denominator: 3 },
-                    value: 40,
-                    easing: 'linear',
-                  },
-                ],
+              {
+                time: fraction(1, 3),
+                value: 40,
+                easing: 'linear',
               },
-            },
-          ],
-        },
-        {
-          type: 'text',
-          clips: [
-            {
-              at: 3,
-              duration: 3,
-              text: { content: 'TITLE', fontSize: 18, color: '#FFFFFF' },
-              visual: { y: -28 },
-            },
-          ],
-        },
+            ],
+          },
+        }),
+        testTrack('text', {
+          at: 3,
+          duration: 3,
+          text: { content: 'TITLE', fontSize: 18, color: '#FFFFFF' },
+          visual: { y: -28 },
+        }),
       ],
       transitions: [
         {
@@ -201,8 +176,8 @@ test(
           {
             id: 'caption',
             text: 'SUBTITLE',
-            start: { numerator: 30, denominator: 24 },
-            end: { numerator: 35, denominator: 24 },
+            start: fraction(30, 24),
+            end: fraction(35, 24),
           },
         ],
       },
@@ -213,7 +188,7 @@ test(
     const inspect = preview.inspectFrame(12);
     assert.deepEqual(
       inspect.visualClips.find(({ id }) => id === 'red-clip')?.sourceTime,
-      { numerator: 1, denominator: 4 },
+      fraction(1, 4),
     );
     assert.equal(
       inspect.visualClips.find(({ id }) => id === 'yellow')?.visual.x,
@@ -429,24 +404,17 @@ test(
       seconds = 120;
     const clock = 'lt(mod(t+14,15),0.125)';
     ffmpeg([
-      '-f',
-      'lavfi',
-      '-i',
-      `color=black:s=${width}x${height}:r=24:d=${seconds},drawbox=x=0:y=0:w=24:h=24:color=white:t=fill:enable='${clock}'`,
-      '-f',
-      'lavfi',
-      '-i',
-      `aevalsrc='0.2*sin(2*PI*440*t)*${clock}':s=48000:d=${seconds}`,
+      ...lavfi(
+        `color=black:s=${width}x${height}:r=24:d=${seconds},drawbox=x=0:y=0:w=24:h=24:color=white:t=fill:enable='${clock}'`,
+      ),
+      ...lavfi(`aevalsrc='0.2*sin(2*PI*440*t)*${clock}':s=48000:d=${seconds}`),
       ...losslessH264,
       '-c:a',
       'pcm_s16le',
       run.path('clock.mov'),
     ]);
     ffmpeg([
-      '-f',
-      'lavfi',
-      '-i',
-      'aevalsrc=0.1*sin(2*PI*880*t):s=48000:d=4',
+      ...lavfi('aevalsrc=0.1*sin(2*PI*880*t):s=48000:d=4'),
       '-c:a',
       'pcm_s16le',
       run.path('bed.wav'),
@@ -458,24 +426,16 @@ test(
         bed: { kind: 'audio', path: 'bed.wav' },
       },
       tracks: [
-        {
-          type: 'video',
-          clips: [{ asset: 'clock', at: 0, sourceOut: seconds * 24 }],
-        },
-        {
-          type: 'audio',
-          clips: [
-            {
-              asset: 'bed',
-              at: 14 * 24,
-              sourceOut: 4 * 24,
-              fadeIn: 24,
-              fadeOut: 24,
-              volume: 0.2,
-              effects: [{ type: 'eq', frequency: 880, db: 6 }],
-            },
-          ],
-        },
+        testTrack('video', { asset: 'clock', at: 0, sourceOut: seconds * 24 }),
+        testTrack('audio', {
+          asset: 'bed',
+          at: 14 * 24,
+          sourceOut: 4 * 24,
+          fadeIn: 24,
+          fadeOut: 24,
+          volume: 0.2,
+          effects: [{ type: 'eq', frequency: 880, db: 6 }],
+        }),
       ],
     };
     const compiled = await compileVideo(await run.definition(value));
@@ -587,10 +547,7 @@ test(
 test('audio effect ordering has the expected noncommutative gain', async (t) => {
   const run = await conformanceWorkspace(t, 'effect-order');
   ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    'aevalsrc=0.09*sin(2*PI*440*t):s=48000:d=1',
+    ...lavfi('aevalsrc=0.09*sin(2*PI*440*t):s=48000:d=1'),
     '-c:a',
     'pcm_s16le',
     run.path('tone.wav'),
@@ -608,12 +565,12 @@ test('audio effect ordering has the expected noncommutative gain', async (t) => 
         canvas: { width: 64, height: 64, frameRate: 24, durationFrames: 24 },
         assets: { tone: { kind: 'audio', path: 'tone.wav' } },
         tracks: [
-          {
-            type: 'audio',
-            clips: [
-              { asset: 'tone', at: 0, sourceOut: 24, effects: [...effects] },
-            ],
-          },
+          testTrack('audio', {
+            asset: 'tone',
+            at: 0,
+            sourceOut: 24,
+            effects: [...effects],
+          }),
         ],
       },
       name,
@@ -637,10 +594,7 @@ test('audio effect ordering has the expected noncommutative gain', async (t) => 
 test('a definition edited during recipe processing publishes a single revision', async (t) => {
   const run = await conformanceWorkspace(t, 'compile-revision');
   ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    'color=red:s=64x64:r=24:d=1',
+    ...lavfi('color=red:s=64x64:r=24:d=1'),
     ...losslessH264,
     run.path('source.mov'),
   ]);

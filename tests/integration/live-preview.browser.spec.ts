@@ -1,12 +1,25 @@
+import { writeVideo } from './write-fixture.js';
+import { fraction, testCanvas, testTrack } from '../fixture-values.js';
+import {
+  lavfi,
+  rgbPipe,
+  singleFrame,
+  singleThreadH264,
+  h264Yuv420,
+  quietInput,
+} from './media-args.js';
 import assert from 'node:assert/strict';
-import { execFile, spawn } from 'node:child_process';
+import {
+  execFile,
+  spawn,
+  type ChildProcessWithoutNullStreams,
+} from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import {
   appendFile,
   copyFile,
   mkdir,
-  mkdtemp,
   readFile,
   readdir,
   stat,
@@ -25,7 +38,7 @@ import { chromium, webkit } from 'playwright-core';
 import { consumer } from './svg-consumer.js';
 import type { Page, Response as BrowserResponse, Route } from 'playwright-core';
 import type { Snapshot, Version } from '../../apps/preview-web/src/protocol.js';
-import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
+import { testDirectory, makeFixtureDirectory } from '../fixture-paths.js';
 import { dragUntilScrub } from './scrub-drag.js';
 
 async function beginScrub(page: Page, x: number, y: number) {
@@ -84,21 +97,61 @@ async function launchBrowser(
 }
 
 function writePreviewTitle(file: string, content: string, duration = 15) {
-  return writeFile(
+  return writeVideo(file, {
+    canvas: testCanvas(128, 72, 30, duration),
+    tracks: [{ type: 'text', clips: [{ at: 0, duration, text: { content } }] }],
+  });
+}
+
+function previewEvents(
+  t: TestContext,
+  child: ChildProcessWithoutNullStreams,
+  directory?: string,
+  stop = () => {
+    child.kill();
+  },
+) {
+  const exited = once(child, 'close');
+  const lines = createInterface({ input: child.stdout });
+  const events = lines[Symbol.asyncIterator]();
+  let stderr = '';
+  child.stderr.on('data', (chunk: Buffer) => {
+    stderr += chunk.toString();
+  });
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) stop();
+    await exited;
+    lines.close();
+    if (directory) await rm(directory, { recursive: true, force: true });
+  });
+  async function readEvent() {
+    const { value } = await events.next();
+    assert.ok(value, stderr);
+    return JSON.parse(value);
+  }
+  return { readEvent, exited, diagnostics: () => stderr };
+}
+
+async function openPreview(
+  t: TestContext,
+  file: string,
+  directory: string | undefined,
+  flags: string[] = [],
+) {
+  const child = spawn(process.execPath, [
+    cli,
+    'preview',
     file,
-    'export default ' +
-      JSON.stringify({
-        canvas: {
-          width: 128,
-          height: 72,
-          frameRate: 30,
-          durationFrames: duration,
-        },
-        tracks: [
-          { type: 'text', clips: [{ at: 0, duration, text: { content } }] },
-        ],
-      }),
-  );
+    '--watch',
+    '--ui',
+    '--no-open',
+    ...flags,
+    '--json',
+  ]);
+  const { readEvent, diagnostics } = previewEvents(t, child, directory);
+  const { url, statusUrl }: { url: string; statusUrl: string } =
+    await readEvent();
+  return { url, statusUrl, diagnostics };
 }
 
 function statusPoller(statusUrl: string, diagnostics: () => string) {
@@ -127,46 +180,30 @@ test(
   'restarts restore only intact sections and preserve the mix offset',
   { timeout: 60000 },
   async (t) => {
-    await mkdir(fixtureDirectory, { recursive: true });
-    const root = await mkdtemp(join(fixtureDirectory, 'live-restart-'));
-    t.after(() => rm(root, { recursive: true, force: true }));
+    const root = await testDirectory(t, 'live-restart-');
     const file = join(root, 'mix.video.ts'),
       cache = join(root, 'opencut', 'live-v1');
     await run('ffmpeg', [
       '-v',
       'error',
-      '-f',
-      'lavfi',
-      '-i',
-      "sine=duration=12:sample_rate=48000,volume=enable='not(between(t,5,10))':volume=0",
+      ...lavfi(
+        "sine=duration=12:sample_rate=48000,volume=enable='not(between(t,5,10))':volume=0",
+      ),
       join(root, 'tone.wav'),
     ]);
     async function save(content: string) {
-      await writeFile(
-        file,
-        'export default ' +
-          JSON.stringify({
-            canvas: {
-              width: 640,
-              height: 360,
-              frameRate: 30,
-              durationFrames: 360,
-            },
-            assets: { tone: { kind: 'audio', path: 'tone.wav' } },
-            tracks: [
-              {
-                type: 'text',
-                clips: [
-                  { at: 150, duration: 150, text: { content, fontSize: 40 } },
-                ],
-              },
-              {
-                type: 'audio',
-                clips: [{ asset: 'tone', at: 0, sourceOut: 360 }],
-              },
-            ],
+      await writeVideo(file, {
+        canvas: testCanvas(640, 360, 30, 360),
+        assets: { tone: { kind: 'audio', path: 'tone.wav' } },
+        tracks: [
+          testTrack('text', {
+            at: 150,
+            duration: 150,
+            text: { content, fontSize: 40 },
           }),
-      );
+          testTrack('audio', { asset: 'tone', at: 0, sourceOut: 360 }),
+        ],
+      });
     }
     async function launch(expected: number) {
       const child = spawn(
@@ -264,43 +301,15 @@ test(
   'status reports the built and browser-displayed generations independently',
   { timeout: 45_000 },
   async (t) => {
-    await mkdir(fixtureDirectory, { recursive: true });
-    const directory = await mkdtemp(join(fixtureDirectory, 'live-status-'));
+    const directory = await makeFixtureDirectory('live-status-');
     const edit = join(directory, 'edit.video.ts');
     await writePreviewTitle(edit, 'Original opening');
-    const child = spawn(process.execPath, [
-      cli,
-      'preview',
+    const { url, statusUrl, diagnostics } = await openPreview(
+      t,
       edit,
-      '--watch',
-      '--ui',
-      '--no-open',
-      '--json',
-    ]);
-    const exited = once(child, 'exit');
-    let diagnostics = '';
-    child.stderr.on('data', (chunk: Buffer) => {
-      diagnostics += chunk.toString();
-    });
-    t.after(async () => {
-      child.kill('SIGTERM');
-      await exited;
-      await rm(directory, { recursive: true, force: true });
-    });
-    const { url, statusUrl } = await Promise.race([
-      new Promise<{ url: string; statusUrl: string }>((resolve) => {
-        let stdout = '';
-        child.stdout.on('data', (chunk: Buffer) => {
-          stdout += chunk.toString();
-          if (stdout.includes('\n'))
-            resolve(JSON.parse(stdout.split('\n')[0]!));
-        });
-      }),
-      exited.then(() => {
-        throw new Error(diagnostics);
-      }),
-    ]);
-    const waitForStatus = statusPoller(statusUrl, () => diagnostics);
+      directory,
+    );
+    const waitForStatus = statusPoller(statusUrl, diagnostics);
     const disconnected = await waitForStatus(
       (state) => state.buildStatus === 'succeeded',
     );
@@ -524,8 +533,7 @@ test(
   'Live Preview recovers repeated stuck cancellations in the same browser',
   { timeout: 55_000 },
   async (t) => {
-    await mkdir(fixtureDirectory, { recursive: true });
-    const directory = await mkdtemp(join(fixtureDirectory, 'live-recovery-'));
+    const directory = await makeFixtureDirectory('live-recovery-');
     const file = join(directory, 'edit.video.ts');
     const adapter = join(directory, 'adapter.mjs');
     const stuck = join(directory, 'stuck');
@@ -566,25 +574,14 @@ test(
         processing: {},
       }),
     ]);
-    const exited = once(child, 'close');
-    const lines = createInterface({ input: child.stdout });
-    t.after(async () => {
-      child.stdin.end();
-      await exited;
-      lines.close();
-      await rm(directory, { recursive: true, force: true });
-    });
-    let stderr = '';
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString();
-    });
-    const { value } = await lines[Symbol.asyncIterator]().next();
-    assert.ok(value, stderr);
-    const { url, statusUrl } = JSON.parse(value);
+    const { readEvent, diagnostics } = previewEvents(t, child, directory, () =>
+      child.stdin.end(),
+    );
+    const { url, statusUrl } = await readEvent();
     const browser = await launchBrowser(t);
     const page = await browser.newPage();
     await page.goto(url);
-    const until = statusPoller(statusUrl, () => stderr);
+    const until = statusPoller(statusUrl, diagnostics);
     let displayed = (
       await until((state) => state.viewers[0]?.displayedGeneration > 0)
     ).viewers[0].displayedGeneration;
@@ -642,8 +639,7 @@ test(
   'Live Preview plays 100 edits in order even when a later save changes queued clips',
   { timeout: 45_000 },
   async (t) => {
-    await mkdir(fixtureDirectory, { recursive: true });
-    const directory = await mkdtemp(join(fixtureDirectory, 'live-edit-queue-'));
+    const directory = await makeFixtureDirectory('live-edit-queue-');
     const file = join(directory, 'edit.video.ts');
     const save = join(directory, 'save.tmp');
     const clips = Array.from({ length: 100 }, (_, index) => ({
@@ -653,43 +649,16 @@ test(
       text: { content: 'Caption ' + index },
     }));
     async function write(items: typeof clips) {
-      await writeFile(
-        save,
-        'export default ' +
-          JSON.stringify({
-            canvas: { width: 128, height: 72, frameRate: 30 },
-            tracks: items.length
-              ? [{ id: 'captions', type: 'text', clips: items }]
-              : [],
-          }),
-      );
+      await writeVideo(save, {
+        canvas: { width: 128, height: 72, frameRate: 30 },
+        tracks: items.length
+          ? [{ id: 'captions', type: 'text', clips: items }]
+          : [],
+      });
       await rename(save, file);
     }
     await write([]);
-    const child = spawn(process.execPath, [
-      cli,
-      'preview',
-      file,
-      '--watch',
-      '--ui',
-      '--no-open',
-      '--json',
-    ]);
-    const exited = once(child, 'close');
-    const lines = createInterface({ input: child.stdout });
-    t.after(async () => {
-      child.kill();
-      await exited;
-      lines.close();
-      await rm(directory, { recursive: true, force: true });
-    });
-    let stderr = '';
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString();
-    });
-    const { value } = await lines[Symbol.asyncIterator]().next();
-    assert.ok(value, stderr);
-    const { url } = JSON.parse(value);
+    const { url } = await openPreview(t, file, directory);
     const browser = await launchBrowser(t);
     const page = await browser.newPage({
       reducedMotion: 'no-preference',
@@ -798,44 +767,39 @@ test(
   'preview record captures marked browser revisions and timeline animations',
   { timeout: 45_000 },
   async (t) => {
-    await mkdir(fixtureDirectory, { recursive: true });
-    const directory = await mkdtemp(join(fixtureDirectory, 'live-recording-'));
+    const directory = await makeFixtureDirectory('live-recording-');
     const file = join(directory, 'edit.video.ts');
     const output = join(directory, 'walkthrough.mp4');
     const write = (duration: number, card: boolean) =>
-      writeFile(
-        file,
-        'export default ' +
-          JSON.stringify({
-            canvas: { width: 128, height: 72, frameRate: 30 },
-            tracks: duration
-              ? [
+      writeVideo(file, {
+        canvas: { width: 128, height: 72, frameRate: 30 },
+        tracks: duration
+          ? [
+              {
+                id: 'titles',
+                type: 'text',
+                clips: [
                   {
-                    id: 'titles',
-                    type: 'text',
-                    clips: [
-                      {
-                        id: 'opening',
-                        at: 0,
-                        duration: duration * 30,
-                        text: { content: 'Studio demo' },
-                      },
-                      ...(card
-                        ? [
-                            {
-                              id: 'card',
-                              at: duration * 30,
-                              duration: 150,
-                              text: { content: 'End card' },
-                            },
-                          ]
-                        : []),
-                    ],
+                    id: 'opening',
+                    at: 0,
+                    duration: duration * 30,
+                    text: { content: 'Studio demo' },
                   },
-                ]
-              : [],
-          }),
-      );
+                  ...(card
+                    ? [
+                        {
+                          id: 'card',
+                          at: duration * 30,
+                          duration: 150,
+                          text: { content: 'End card' },
+                        },
+                      ]
+                    : []),
+                ],
+              },
+            ]
+          : [],
+      });
     await write(0, false);
     const child = spawn(process.execPath, [
       cli,
@@ -846,23 +810,13 @@ test(
       output,
       '--json',
     ]);
-    const exited = once(child, 'close');
-    const lines = createInterface({ input: child.stdout });
-    t.after(async () => {
-      if (child.exitCode === null && child.signalCode === null) child.kill();
-      await exited;
-      lines.close();
-      await rm(directory, { recursive: true, force: true });
-    });
-    let stderr = '';
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString();
-    });
-    const events = lines[Symbol.asyncIterator]();
+    const { readEvent, exited, diagnostics } = previewEvents(
+      t,
+      child,
+      directory,
+    );
     async function event(expected: string) {
-      const { value } = await events.next();
-      assert.ok(value, stderr);
-      const result = JSON.parse(value);
+      const result = await readEvent();
       assert.equal(result.event, expected, JSON.stringify(result));
       return result;
     }
@@ -915,7 +869,7 @@ test(
     const completed = await event('preview-recording-completed');
     assert.equal(completed.marks, 4);
     assert.equal(completed.frames, 90);
-    assert.equal((await exited)[0], 0, stderr);
+    assert.equal((await exited)[0], 0, diagnostics());
     const probe = await run('ffprobe', [
       '-v',
       'error',
@@ -938,10 +892,7 @@ test(
       [1280, 720, '30/1', '90', 3],
     );
     const decode = await run('ffmpeg', [
-      '-v',
-      'error',
-      '-i',
-      output,
+      ...quietInput(output),
       '-vf',
       'crop=1100:200:20:494',
       '-f',
@@ -1146,35 +1097,13 @@ async function startFpsPreview(
   review = false,
   size = '64',
 ) {
-  const child = spawn(process.execPath, [
-    cli,
-    'preview',
-    edit,
-    '--watch',
-    '--ui',
-    '--no-open',
+  const { url, diagnostics } = await openPreview(t, edit, directory, [
     '--size',
     size,
     '--fps',
     fps,
     ...(review ? ['--review'] : []),
-    '--json',
   ]);
-  const exited = once(child, 'close');
-  const lines = createInterface({ input: child.stdout });
-  t.after(async () => {
-    child.kill();
-    await exited;
-    lines.close();
-    await rm(directory, { recursive: true, force: true });
-  });
-  let diagnostics = '';
-  child.stderr.on('data', (chunk: Buffer) => {
-    diagnostics += chunk.toString();
-  });
-  const { value } = await lines[Symbol.asyncIterator]().next();
-  assert.ok(value, diagnostics);
-  const { url } = JSON.parse(value) as { url: string };
   const waitForFull = async () => {
     const limit = Date.now() + 45_000;
     for (;;) {
@@ -1182,7 +1111,10 @@ async function startFpsPreview(
       assert.ok(response.ok);
       const state = (await response.json()) as Snapshot;
       if (state.lastGood?.full) return state.lastGood.full;
-      assert.ok(Date.now() < limit, JSON.stringify(state) + '\n' + diagnostics);
+      assert.ok(
+        Date.now() < limit,
+        JSON.stringify(state) + '\n' + diagnostics(),
+      );
       await delay(100);
     }
   };
@@ -1293,8 +1225,7 @@ test(
 );
 
 test('review prepares a full video before playback and reuses it across seeks and reloads', async (t) => {
-  await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(join(fixtureDirectory, 'live-review-'));
+  const directory = await makeFixtureDirectory('live-review-');
   const edit = join(directory, 'edit.video.ts');
   await writePreviewTitle(edit, 'First', 240);
   const { url, waitForFull } = await startFpsPreview(
@@ -1386,17 +1317,10 @@ async function checkCappedPlayback(
   const { stdout } = await run(
     process.env.FFMPEG_PATH ?? 'ffmpeg',
     [
-      '-v',
-      'error',
-      '-i',
-      new URL('media/' + full.resource, url).href,
+      ...quietInput(new URL('media/' + full.resource, url).href),
       '-vf',
       'scale=2:2',
-      '-pix_fmt',
-      'rgb24',
-      '-f',
-      'rawvideo',
-      'pipe:1',
+      ...rgbPipe,
     ],
     { encoding: 'buffer' },
   );
@@ -1408,38 +1332,31 @@ async function checkCappedPlayback(
 }
 
 test('capped playback shows the SVG at frame 4 and omits off-grid overlays', async (t) => {
-  await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(join(fixtureDirectory, 'live-svg-'));
+  const directory = await makeFixtureDirectory('live-svg-');
   const edit = join(directory, 'edit.video.ts');
   await writeFile(
     join(directory, 'blue.svg'),
     '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="blue"/></svg>',
   );
-  await writeFile(
-    edit,
-    'export default ' +
-      JSON.stringify({
-        canvas: {
-          width: 64,
-          height: 64,
-          frameRate: 60,
-          durationFrames: 12,
-          backgroundColor: '#ff0000',
-        },
-        assets: {
-          blue: { kind: 'graphic', renderer: 'svg', path: 'blue.svg' },
-        },
-        tracks: [
-          {
-            type: 'video',
-            clips: [
-              { asset: 'blue', at: 4, duration: 1 },
-              { asset: 'blue', at: 9, duration: 2 },
-            ],
-          },
-        ],
-      }),
-  );
+  await writeVideo(edit, {
+    canvas: {
+      width: 64,
+      height: 64,
+      frameRate: 60,
+      durationFrames: 12,
+      backgroundColor: '#ff0000',
+    },
+    assets: {
+      blue: { kind: 'graphic', renderer: 'svg', path: 'blue.svg' },
+    },
+    tracks: [
+      testTrack(
+        'video',
+        { asset: 'blue', at: 4, duration: 1 },
+        { asset: 'blue', at: 9, duration: 2 },
+      ),
+    ],
+  });
   await checkCappedPlayback(t, directory, edit);
 });
 
@@ -1448,8 +1365,7 @@ test('capped playback captures only the visible React frames in order', async (t
   // requires an unprivileged user. The macOS release tests the packaged renderer.
   if (process.platform === 'linux' && process.getuid?.() === 0)
     return t.skip('Sandboxed React graphics require a non-root user');
-  await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(join(fixtureDirectory, 'live-graphic-'));
+  const directory = await makeFixtureDirectory('live-graphic-');
   const edit = join(directory, 'edit.video.ts');
   await writeFile(
     join(directory, 'Scene.tsx'),
@@ -1462,31 +1378,25 @@ test('capped playback captures only the visible React frames in order', async (t
     }
   `,
   );
-  await writeFile(
-    edit,
-    'export default ' +
-      JSON.stringify({
-        canvas: { width: 64, height: 64, frameRate: 60, durationFrames: 12 },
-        assets: {
-          scene: {
-            kind: 'graphic',
-            renderer: 'react',
-            path: 'Scene.tsx',
-            durationFrames: 12,
-          },
-        },
-        tracks: [
-          { type: 'video', clips: [{ asset: 'scene', at: 0, sourceOut: 12 }] },
-          {
-            type: 'video',
-            clips: [
-              { asset: 'scene', at: 3, sourceIn: 3, sourceOut: 6 },
-              { asset: 'scene', at: 9, sourceIn: 1, sourceOut: 3 },
-            ],
-          },
-        ],
-      }),
-  );
+  await writeVideo(edit, {
+    canvas: testCanvas(64, 64, 60, 12),
+    assets: {
+      scene: {
+        kind: 'graphic',
+        renderer: 'react',
+        path: 'Scene.tsx',
+        durationFrames: 12,
+      },
+    },
+    tracks: [
+      { type: 'video', clips: [{ asset: 'scene', at: 0, sourceOut: 12 }] },
+      testTrack(
+        'video',
+        { asset: 'scene', at: 3, sourceIn: 3, sourceOut: 6 },
+        { asset: 'scene', at: 9, sourceIn: 1, sourceOut: 3 },
+      ),
+    ],
+  });
   await checkCappedPlayback(t, directory, edit);
 });
 
@@ -1494,33 +1404,20 @@ test(
   'full preview keeps the FPS cap when its exact frame rate exceeds the encoder time base',
   { timeout: 60_000 },
   async (t) => {
-    await mkdir(fixtureDirectory, { recursive: true });
-    const directory = await mkdtemp(
-      join(fixtureDirectory, 'live-preview-long-'),
-    );
+    const directory = await makeFixtureDirectory('live-preview-long-');
     const edit = join(directory, 'edit.video.ts');
     const frameCount = 71_927;
-    const frameRate = { numerator: 120_000, denominator: 1001 };
-    await writeFile(
-      edit,
-      'export default ' +
-        JSON.stringify({
-          canvas: {
-            width: 64,
-            height: 64,
-            frameRate,
-            durationFrames: frameCount,
-          },
-          tracks: [
-            {
-              type: 'text',
-              clips: [
-                { at: 0, duration: frameCount, text: { content: 'FPS cap' } },
-              ],
-            },
-          ],
+    const frameRate = fraction(120_000, 1001);
+    await writeVideo(edit, {
+      canvas: testCanvas(64, 64, frameRate, frameCount),
+      tracks: [
+        testTrack('text', {
+          at: 0,
+          duration: frameCount,
+          text: { content: 'FPS cap' },
         }),
-    );
+      ],
+    });
     const { url, waitForFull } = await startFpsPreview(
       t,
       directory,
@@ -1552,39 +1449,19 @@ test(
   'pausing a 1 fps preview resumes at the paused audio time',
   { timeout: 35_000 },
   async (t) => {
-    await mkdir(fixtureDirectory, { recursive: true });
-    const directory = await mkdtemp(
-      join(fixtureDirectory, 'live-preview-pause-'),
-    );
+    const directory = await makeFixtureDirectory('live-preview-pause-');
     const edit = join(directory, 'edit.video.ts');
     await run(process.env.FFMPEG_PATH ?? 'ffmpeg', [
       '-v',
       'error',
-      '-f',
-      'lavfi',
-      '-i',
-      'sine=frequency=440:duration=4',
+      ...lavfi('sine=frequency=440:duration=4'),
       join(directory, 'tone.wav'),
     ]);
-    await writeFile(
-      edit,
-      'export default ' +
-        JSON.stringify({
-          canvas: {
-            width: 128,
-            height: 72,
-            frameRate: 60,
-            durationFrames: 240,
-          },
-          assets: { tone: { kind: 'audio', path: 'tone.wav' } },
-          tracks: [
-            {
-              type: 'audio',
-              clips: [{ asset: 'tone', at: 0, sourceOut: 240 }],
-            },
-          ],
-        }),
-    );
+    await writeVideo(edit, {
+      canvas: testCanvas(128, 72, 60, 240),
+      assets: { tone: { kind: 'audio', path: 'tone.wav' } },
+      tracks: [testTrack('audio', { asset: 'tone', at: 0, sourceOut: 240 })],
+    });
     const { url, waitForFull } = await startFpsPreview(t, directory, edit, '1');
     await waitForFull();
     const browserType =
@@ -1648,68 +1525,38 @@ test(
   'cold playback honors the size and FPS settings and loops with either playback source',
   { timeout: 35_000 },
   async (t) => {
-    await mkdir(fixtureDirectory, { recursive: true });
-    const directory = await mkdtemp(
-      join(fixtureDirectory, 'live-preview-loop-'),
-    );
+    const directory = await makeFixtureDirectory('live-preview-loop-');
     const file = join(directory, 'edit.video.ts');
     const ffmpeg = process.env.FFMPEG_PATH ?? 'ffmpeg';
     await run(ffmpeg, [
       '-v',
       'error',
-      '-f',
-      'lavfi',
-      '-i',
-      "color=red:s=128x72:r=60:d=1,drawbox=c=blue:t=fill:enable='mod(n,2)'",
-      '-c:v',
-      'libx264',
-      '-pix_fmt',
-      'yuv420p',
+      ...lavfi(
+        "color=red:s=128x72:r=60:d=1,drawbox=c=blue:t=fill:enable='mod(n,2)'",
+      ),
+      ...h264Yuv420,
       join(directory, 'source.mp4'),
     ]);
-    await writeFile(
-      file,
-      'export default ' +
-        JSON.stringify({
-          canvas: {
-            width: 3840,
-            height: 2160,
-            frameRate: 60,
-            durationFrames: 31,
-          },
-          assets: { source: { kind: 'video', path: 'source.mp4' } },
-          tracks: [
-            {
-              type: 'video',
-              clips: [{ asset: 'source', at: 0, sourceIn: 0, sourceOut: 31 }],
-            },
-          ],
+    await writeVideo(file, {
+      canvas: testCanvas(3840, 2160, 60, 31),
+      assets: { source: { kind: 'video', path: 'source.mp4' } },
+      tracks: [
+        testTrack('video', {
+          asset: 'source',
+          at: 0,
+          sourceIn: 0,
+          sourceOut: 31,
         }),
-    );
-    const child = spawn(process.execPath, [
-      cli,
-      'preview',
-      file,
-      '--watch',
-      '--ui',
-      '--no-open',
-      '--size',
-      '1920',
-      '--fps',
-      '30',
-      '--json',
-    ]);
-    const exited = once(child, 'close');
-    const lines = createInterface({ input: child.stdout });
-    t.after(async () => {
-      child.kill();
-      await exited;
-      lines.close();
-      await rm(directory, { recursive: true, force: true });
+      ],
     });
-    const { value } = await lines[Symbol.asyncIterator]().next();
-    assert.ok(value);
-    const { url } = JSON.parse(value);
+    const { url } = await startFpsPreview(
+      t,
+      directory,
+      file,
+      '30',
+      false,
+      '1920',
+    );
     const browserType =
       process.env.OPENCUT_LIVE_BROWSER === 'webkit' ? webkit : chromium;
     const browser = await launchBrowser(t, browserType);
@@ -1793,17 +1640,10 @@ test(
     const { stdout: pixels } = await run(
       ffmpeg,
       [
-        '-v',
-        'error',
-        '-i',
-        new URL('media/' + openings[0].resource, url).href,
+        ...quietInput(new URL('media/' + openings[0].resource, url).href),
         '-vf',
         'scale=2:2',
-        '-pix_fmt',
-        'rgb24',
-        '-f',
-        'rawvideo',
-        'pipe:1',
+        ...rgbPipe,
       ],
       { encoding: 'buffer' },
     );
@@ -1855,73 +1695,28 @@ test(
   'window playback stages the next range and preserves frame and audio continuity',
   { timeout: 65_000 },
   async (t) => {
-    await mkdir(fixtureDirectory, { recursive: true });
     const directory = await testDirectory(t, 'live-window-playback-');
     await run('ffmpeg', [
       '-v',
       'error',
-      '-f',
-      'lavfi',
-      '-i',
-      'sine=frequency=480:sample_rate=48000:duration=25',
+      ...lavfi('sine=frequency=480:sample_rate=48000:duration=25'),
       join(directory, 'tone.wav'),
     ]);
     const file = join(directory, 'window.video.ts');
-    await writeFile(
-      file,
-      'export default ' +
-        JSON.stringify({
-          canvas: {
-            width: 128,
-            height: 72,
-            frameRate: { numerator: 30_000, denominator: 1001 },
-            durationFrames: 740,
-          },
-          assets: { tone: { kind: 'audio', path: 'tone.wav' } },
-          tracks: [
-            {
-              type: 'audio',
-              clips: [{ asset: 'tone', at: 0, sourceOut: 740 }],
-            },
-          ],
-        }),
-    );
-    const child = spawn(process.execPath, [
-      cli,
-      'preview',
-      file,
-      '--watch',
-      '--ui',
-      '--no-open',
+    await writeVideo(file, {
+      canvas: testCanvas(128, 72, fraction(30_000, 1001), 740),
+      assets: { tone: { kind: 'audio', path: 'tone.wav' } },
+      tracks: [testTrack('audio', { asset: 'tone', at: 0, sourceOut: 740 })],
+    });
+    const { url, diagnostics: stderr } = await openPreview(t, file, undefined, [
       '--size',
       '128',
-      '--json',
     ]);
-    const exited = once(child, 'exit');
-    let diagnostics = '';
-    child.stderr.on('data', (chunk: Buffer) => {
-      diagnostics += chunk.toString();
-    });
-    t.after(async () => {
-      child.kill('SIGTERM');
-      await exited;
-    });
-    const { url } = await Promise.race([
-      new Promise<{ url: string }>((resolve) => {
-        let text = '';
-        child.stdout.on('data', (chunk: Buffer) => {
-          text += chunk.toString();
-          if (text.includes('\n')) resolve(JSON.parse(text.split('\n')[0]!));
-        });
-      }),
-      exited.then(() => {
-        throw new Error(diagnostics);
-      }),
-    ]);
+    let pageErrors = '';
     const browser = await launchBrowser(t);
     const page = await browser.newPage();
     page.on('pageerror', (error) => {
-      diagnostics += `\n${error.message}`;
+      pageErrors += `\n${error.message}`;
     });
     await hideFullPlayback(page);
     const fourth = gate();
@@ -2138,7 +1933,7 @@ test(
     assert.deepEqual(
       evidence.presentation.map(({ start }) => start),
       [10, 150, 300],
-      diagnostics,
+      stderr() + pageErrors,
     );
     const firstFrameMs =
       evidence.presentation[0]!.firstAt - evidence.requestedAt;
@@ -2151,7 +1946,7 @@ test(
       evidence.audible.indexOf(true),
       evidence.audible.lastIndexOf(true) + 1,
     );
-    assert.ok(audible.length > 1000, diagnostics);
+    assert.ok(audible.length > 1000, stderr() + pageErrors);
     let gapBlocks = 0;
     let longest = 0;
     for (const heard of audible) {
@@ -2399,7 +2194,6 @@ test(
     timeout: 240_000,
   },
   async (t) => {
-    await mkdir(fixtureDirectory, { recursive: true });
     const directory = await testDirectory(t, 'live-preview-');
     const file = join(directory, 'edit.video.ts');
     const source = join(directory, 'source.mp4');
@@ -2411,14 +2205,8 @@ test(
         '-hide_banner',
         '-loglevel',
         'error',
-        '-f',
-        'lavfi',
-        '-i',
-        'testsrc2=size=1920x1080:rate=' + rate,
-        '-f',
-        'lavfi',
-        '-i',
-        'sine=frequency=330:sample_rate=48000',
+        ...lavfi('testsrc2=size=1920x1080:rate=' + rate),
+        ...lavfi('sine=frequency=330:sample_rate=48000'),
         '-t',
         '60',
         '-threads',
@@ -2443,24 +2231,17 @@ test(
         'error',
         '-itsoffset',
         '0.5',
-        '-f',
-        'lavfi',
-        '-i',
-        "color=red:s=64x64:r=2:d=1.5,drawbox=c=blue:t=fill:enable='gte(t,1)'",
-        '-f',
-        'lavfi',
-        '-i',
-        'anullsrc=r=48000:cl=mono:d=2',
+        ...lavfi(
+          "color=red:s=64x64:r=2:d=1.5,drawbox=c=blue:t=fill:enable='gte(t,1)'",
+        ),
+        ...lavfi('anullsrc=r=48000:cl=mono:d=2'),
         '-map',
         '0:v',
         '-map',
         '1:a',
         '-fps_mode',
         'passthrough',
-        '-c:v',
-        'libx264',
-        '-threads',
-        '1',
+        ...singleThreadH264,
         '-bf',
         '0',
         '-c:a',
@@ -2470,23 +2251,16 @@ test(
       run(ffmpeg, [
         '-v',
         'error',
-        '-f',
-        'lavfi',
-        '-i',
-        'color=lime:s=64x64',
-        '-frames:v',
-        '1',
-        '-threads',
-        '1',
+        ...lavfi('color=lime:s=64x64'),
+        ...singleFrame,
         join(directory, 'still.png'),
       ]),
       run(ffmpeg, [
         '-v',
         'error',
-        '-f',
-        'lavfi',
-        '-i',
-        "aevalsrc='if(between(t,1,2),0.7*sin(2*PI*330*t),if(between(t,2,3),0.7*sin(2*PI*6000*t),0))':s=48000:d=5",
+        ...lavfi(
+          "aevalsrc='if(between(t,1,2),0.7*sin(2*PI*330*t),if(between(t,2,3),0.7*sin(2*PI*6000*t),0))':s=48000:d=5",
+        ),
         join(directory, 'tone.wav'),
       ]),
     ]);
@@ -2500,12 +2274,7 @@ test(
       '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40"><rect width="120" height="40" fill="#6ccb82"/></svg>',
     );
     const definition = {
-      canvas: {
-        width: 1920,
-        height: 1080,
-        frameRate: { numerator: 30000, denominator: 1001 },
-        durationFrames: 1700,
-      },
+      canvas: testCanvas(1920, 1080, fraction(30000, 1001), 1700),
       assets: {
         movie: { kind: 'video', path: 'source.mp4' },
         tone: { kind: 'audio', path: 'tone.wav' },
@@ -2552,8 +2321,8 @@ test(
         cues: [
           {
             id: 'intro',
-            start: { numerator: 0, denominator: 1 },
-            end: { numerator: 8, denominator: 1 },
+            start: fraction(0),
+            end: fraction(8),
             text: 'Placeholder',
           },
         ],
@@ -3275,8 +3044,8 @@ exec "$OPENCUT_TEST_FFMPEG" "$@"
               id: 'tail-thumbnail',
               asset: 'offset',
               at: 139,
-              sourceIn: { numerator: 1, denominator: 1 },
-              sourceOut: { numerator: 3, denominator: 2 },
+              sourceIn: fraction(1),
+              sourceOut: fraction(3, 2),
             },
             { id: 'still-thumbnail', asset: 'still', at: 206, duration: 75 },
           ],
@@ -3434,19 +3203,12 @@ exec "$OPENCUT_TEST_FFMPEG" "$@"
         const { stdout: rgb } = await run(
           ffmpeg,
           [
-            '-v',
-            'error',
-            '-i',
-            path,
+            ...quietInput(path),
             '-frames:v',
             '1',
             '-vf',
             'scale=1:1',
-            '-pix_fmt',
-            'rgb24',
-            '-f',
-            'rawvideo',
-            'pipe:1',
+            ...rgbPipe,
           ],
           { encoding: 'buffer' },
         );
@@ -3482,8 +3244,7 @@ test(
   'review gestures leave the source untouched and selection follows stable IDs',
   { timeout: 60000 },
   async (t) => {
-    await mkdir(fixtureDirectory, { recursive: true });
-    const directory = await mkdtemp(join(fixtureDirectory, 'review-only-'));
+    const directory = await makeFixtureDirectory('review-only-');
     const edit = join(directory, 'review.video.ts');
     const initial = `// @opencut-edit
 export default {
@@ -3598,17 +3359,13 @@ test(
   'muted scrub handoff survives a continuous split and rejects a changed layer',
   { timeout: 90000 },
   async (t) => {
-    await mkdir(fixtureDirectory, { recursive: true });
-    const dir = await mkdtemp(join(fixtureDirectory, 'scrub-handoff-'));
+    const dir = await makeFixtureDirectory('scrub-handoff-');
     const file = join(dir, 'split.video.ts');
     const ffmpeg = process.env.FFMPEG_PATH ?? 'ffmpeg';
     await run(ffmpeg, [
       '-v',
       'error',
-      '-f',
-      'lavfi',
-      '-i',
-      'testsrc2=size=160x90:rate=30:duration=4',
+      ...lavfi('testsrc2=size=160x90:rate=30:duration=4'),
       '-vf',
       "select='if(lt(t,2),1,not(mod(n,2)))'",
       '-fps_mode',
@@ -3630,47 +3387,35 @@ test(
       muted: true,
     };
     const write = (split: boolean, overlay = false) =>
-      writeFile(
-        file,
-        'export default ' +
-          JSON.stringify({
-            canvas: {
-              width: 160,
-              height: 90,
-              frameRate: 30,
-              durationFrames: 90,
-            },
-            assets: { main: { path: 'vfr.mp4', kind: 'video' } },
-            tracks: [
-              {
-                id: 'base',
-                type: 'video',
-                clips: split
-                  ? [
-                      { ...shot, sourceOut: 45 },
-                      { ...shot, id: 'b', at: 45, sourceIn: 45 },
-                    ]
-                  : [shot],
-              },
-              ...(overlay
-                ? [
-                    {
-                      id: 'title',
-                      type: 'text',
-                      clips: [
-                        {
-                          id: 'layer',
-                          text: { content: 'Layer' },
-                          at: 0,
-                          duration: 90,
-                        },
-                      ],
-                    },
-                  ]
-                : []),
-            ],
-          }),
-      );
+      writeVideo(file, {
+        canvas: testCanvas(160, 90, 30, 90),
+        assets: { main: { path: 'vfr.mp4', kind: 'video' } },
+        tracks: [
+          {
+            id: 'base',
+            type: 'video',
+            clips: split
+              ? [
+                  { ...shot, sourceOut: 45 },
+                  { ...shot, id: 'b', at: 45, sourceIn: 45 },
+                ]
+              : [shot],
+          },
+          ...(overlay
+            ? [
+                testTrack(
+                  { id: 'title', type: 'text' },
+                  {
+                    id: 'layer',
+                    text: { content: 'Layer' },
+                    at: 0,
+                    duration: 90,
+                  },
+                ),
+              ]
+            : []),
+        ],
+      });
     await write(false);
     const { url, waitForFull } = await startFpsPreview(t, dir, file, '15');
     const browser = await launchBrowser(t);

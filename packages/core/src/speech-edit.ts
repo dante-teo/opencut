@@ -9,7 +9,7 @@ import {
 } from './transcript.js';
 import { addTimes, subtractTimes, type RationalTime } from './time.js';
 import { parseSubtitleTime } from './subtitle-formats.js';
-import { VideoDefinitionError } from './video-definition.js';
+import { failDefinition } from './video-definition.js';
 
 type Segment = Transcript['segments'][number];
 const exact = (seconds: number) => parseSubtitleTime(seconds.toFixed(6));
@@ -70,7 +70,7 @@ export function transcriptDigest(
     Number.isFinite(gap) &&
     gap >= 0
   ))
-    throw new VideoDefinitionError(
+    failDefinition(
       'Choose an increasing source range and a nonnegative phrase gap.',
     );
   // Match the half-open query to the same clock used for displayed rows.
@@ -158,31 +158,28 @@ export function buildSpeechEdit(
   let cursor = at;
   for (const pick of picksSchema.parse(picks)) {
     const { id, asset, segment, quote, before, after } = pick;
-    if (ids.has(id))
-      throw new VideoDefinitionError('Duplicate speech pick ' + id);
+    if (ids.has(id)) failDefinition('Duplicate speech pick ' + id);
     ids.add(id);
     let index = cache.get(asset);
     if (!index) {
       if (!Object.hasOwn(sources, asset))
-        throw new VideoDefinitionError('Missing transcript for ' + asset);
+        failDefinition('Missing transcript for ' + asset);
       index = new Map(checked(sources[asset]).segments.map((s) => [s.id, s]));
       cache.set(asset, index);
     }
     const s = index.get(segment);
-    if (!s) throw new VideoDefinitionError('Unknown segment ' + segment);
+    if (!s) failDefinition('Unknown segment ' + segment);
     const problem = alignmentIssue(s);
-    if (problem) throw new VideoDefinitionError(id + ': ' + problem);
+    if (problem) failDefinition(id + ': ' + problem);
     const { first, last } =
       'phrase' in pick ? locatePhrase(id, s.text, s.words, pick) : pick;
     if (first > last || last >= s.words.length || last - first >= 128)
-      throw new VideoDefinitionError(
+      failDefinition(
         id + ': Choose 1–128 consecutive timed words within one segment.',
       );
     const { text, from } = excerpt(s, first, last);
     if (quote !== undefined && text !== quote)
-      throw new VideoDefinitionError(
-        id + ': quote changed. Check the transcript selection.',
-      );
+      failDefinition(id + ': quote changed. Check the transcript selection.');
     const a = s.words[first]!,
       b = s.words[last]!;
     // Split shared air between adjacent selections so it never plays twice.

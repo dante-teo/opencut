@@ -1,3 +1,4 @@
+import { lavfi, monoPcm16, quietInput } from './media-args.js';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { compileVideo, previewVideo, videoId } from '@opencut/sdk';
@@ -69,10 +70,7 @@ it('renders the local clock and sequence gain through the normal audio pipeline'
     execFileSync('ffmpeg', [
       '-v',
       'error',
-      '-f',
-      'lavfi',
-      '-i',
-      'sine=frequency=440:sample_rate=48000:duration=2',
+      ...lavfi('sine=frequency=440:sample_rate=48000:duration=2'),
       join(dir, 'tone.wav'),
     ]);
     await writeFile(
@@ -87,21 +85,7 @@ it('renders the local clock and sequence gain through the normal audio pipeline'
     const compiled = await compileVideo(file);
     const mp4 = join(dir, 'mix.mp4');
     await renderCompiledVideo(compiled, mp4);
-    const samples = execFileSync('ffmpeg', [
-      '-v',
-      'error',
-      '-i',
-      mp4,
-      '-map',
-      '0:a',
-      '-ac',
-      '1',
-      '-ar',
-      '48000',
-      '-f',
-      's16le',
-      'pipe:1',
-    ]);
+    const samples = execFileSync('ffmpeg', [...quietInput(mp4), ...monoPcm16]);
     function rms(start: number) {
       let energy = 0;
       for (let n = 0; n < 24000; n++)

@@ -1,4 +1,6 @@
-import { cliEntry } from './cli-entry.js';
+import { writeJson, writeVideo } from './write-fixture.js';
+import { lavfi, h264Yuv420 } from './media-args.js';
+import { cliEntry, cachedDelivery } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -44,19 +46,12 @@ const fontPath = fileURLToPath(
   new URL('../../packages/media/fonts/NotoEmoji.ttf', import.meta.url),
 );
 
-async function scratch(t: TestContext) {
-  await mkdir(fixtureDirectory, { recursive: true });
-  const root = await testDirectory(t, 't53-');
-  return root;
-}
+const scratch = (t: TestContext) => testDirectory(t, 't53-');
 
 const renderArgs = (file: string, output: string, cache: string) => [
   'render',
   file,
-  '--output',
-  output,
-  '--recipe-cache',
-  cache,
+  ...cachedDelivery(output, cache),
 ];
 const absent = async (file: string) => {
   await assert.rejects(lstat(file), { code: 'ENOENT' });
@@ -70,10 +65,7 @@ test('exports share a private copy for hard-linked media and recheck each alias 
   await exec('ffmpeg', [
     '-v',
     'error',
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=s=512x288:r=24:d=1,noise=alls=32:allf=t+u',
+    ...lavfi('testsrc2=s=512x288:r=24:d=1,noise=alls=32:allf=t+u'),
     '-c:v',
     'ffv1',
     '-threads',
@@ -103,7 +95,7 @@ test('exports share a private copy for hard-linked media and recheck each alias 
         },
       ],
     };
-    await writeFile(file, 'export default ' + JSON.stringify(definition));
+    await writeVideo(file, definition);
     return file;
   };
   const measure = async (file: string, output: string) => {
@@ -231,9 +223,9 @@ test('T53 reuses verified stages, rejects corruption, and rerenders an interrupt
     join(fixtureDirectory, 'video-medium.mp4'),
     join(root, 'picture.mp4'),
   );
-  await writeFile(
+  await writeVideo(
     file,
-    `export default ${JSON.stringify({
+    {
       canvas: { width: 128, height: 72, frameRate: 24, durationFrames: 12 },
       assets: {
         picture: {
@@ -251,7 +243,8 @@ test('T53 reuses verified stages, rejects corruption, and rerenders an interrupt
           clips: [{ asset: 'picture', at: 0, sourceOut: 12, muted: true }],
         },
       ],
-    } satisfies VideoDefinition)};\n`,
+    } satisfies VideoDefinition,
+    ';\n',
   );
   await writeFile(
     join(tools, 'ffmpeg'),
@@ -390,12 +383,13 @@ test('T53 keeps the last published render receipt through failed retries', async
   const file = join(root, 'edit.video.ts');
   const output = join(root, 'out.mp4');
   const processing = { cacheDirectory: join(root, 'cache') };
-  await writeFile(
+  await writeVideo(
     file,
-    `export default ${JSON.stringify({
+    {
       canvas: { width: 64, height: 64, frameRate: 24, durationFrames: 4 },
       tracks: [],
-    } satisfies VideoDefinition)};\n`,
+    } satisfies VideoDefinition,
+    ';\n',
   );
 
   const inspect = async () =>
@@ -503,16 +497,10 @@ async function sample(t: TestContext, ai = false) {
     await exec('ffmpeg', [
       '-v',
       'error',
-      '-f',
-      'lavfi',
-      '-i',
-      'testsrc2=s=640x360:r=24:d=0.5',
+      ...lavfi('testsrc2=s=640x360:r=24:d=0.5'),
       '-vf',
       'setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709',
-      '-c:v',
-      'libx264',
-      '-pix_fmt',
-      'yuv420p',
+      ...h264Yuv420,
       '-crf',
       '16',
       join(assets, 'picture.mp4'),
@@ -585,7 +573,7 @@ test('T53 packages TypeScript imports, media, fonts and resources, and renders f
   });
   const bundle = join(root, 'bundle');
   const paramsFile = join(root, 'params.json');
-  await writeFile(paramsFile, JSON.stringify(chosen));
+  await writeJson(paramsFile, chosen);
   await cli([
     'package',
     definition,
@@ -711,15 +699,12 @@ test('T53 rejects escaped or unresolved dependencies, collisions, and malicious 
     ...manifest,
     files: [{ ...item, path: '../escape' }, ...manifest.files.slice(1)],
   };
-  await writeFile(manifestFile, JSON.stringify(altered));
+  await writeJson(manifestFile, altered);
   await assert.rejects(verifyVideoPackage(bundle), /Invalid.*manifest/);
-  await writeFile(
-    manifestFile,
-    JSON.stringify({
-      ...manifest,
-      files: [...manifest.files, { ...item, path: item.path.toUpperCase() }],
-    }),
-  );
+  await writeJson(manifestFile, {
+    ...manifest,
+    files: [...manifest.files, { ...item, path: item.path.toUpperCase() }],
+  });
   await assert.rejects(verifyVideoPackage(bundle), /collision/);
 
   const entrySource = await readFile(entry, 'utf8');
@@ -727,16 +712,13 @@ test('T53 rejects escaped or unresolved dependencies, collisions, and malicious 
   const bytes = Buffer.byteLength(script);
   const sha256 = createHash('sha256').update(script).digest('hex');
   await writeFile(entry, script);
-  await writeFile(
-    manifestFile,
-    JSON.stringify({
-      ...manifest,
-      bytes: manifest.bytes + bytes - Buffer.byteLength(entrySource),
-      files: manifest.files.map((file) =>
-        file.path === manifest.entry ? { ...file, bytes, sha256 } : file,
-      ),
-    }),
-  );
+  await writeJson(manifestFile, {
+    ...manifest,
+    bytes: manifest.bytes + bytes - Buffer.byteLength(entrySource),
+    files: manifest.files.map((file) =>
+      file.path === manifest.entry ? { ...file, bytes, sha256 } : file,
+    ),
+  });
   await assert.rejects(
     verifyVideoPackage(bundle),
     /Invalid packaged TypeScript entry/,
@@ -746,7 +728,7 @@ test('T53 rejects escaped or unresolved dependencies, collisions, and malicious 
     /Invalid packaged TypeScript entry/,
   );
   await writeFile(entry, entrySource);
-  await writeFile(manifestFile, JSON.stringify(manifest));
+  await writeJson(manifestFile, manifest);
   await rm(join(bundle, item.path));
   await symlink(
     join(project, item.path.slice('project/'.length)),
@@ -792,16 +774,13 @@ test('T53 records AI requirements and rejects a backend version mismatch before 
   assert.match(native.version, /^videotoolbox-/);
   assert.match(native.model, /system model/);
   await verifyVideoPackage(bundle);
-  await writeFile(
-    join(bundle, 'opencut-package.json'),
-    JSON.stringify({
-      ...manifest,
-      requirements: {
-        ...manifest.requirements,
-        native: [{ ...native, version: 'missing-model-version' }],
-      },
-    }),
-  );
+  await writeJson(join(bundle, 'opencut-package.json'), {
+    ...manifest,
+    requirements: {
+      ...manifest.requirements,
+      native: [{ ...native, version: 'missing-model-version' }],
+    },
+  });
   await assert.rejects(
     renderVideo(entry, join(root, 'missing.mp4')),
     /missing-model-version.*Install a matching OpenCut/,

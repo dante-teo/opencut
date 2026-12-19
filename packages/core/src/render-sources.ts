@@ -2,14 +2,7 @@ import { errorMessage } from '@opencut/shared';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
-import {
-  accountRenderFile,
-  createEmbeddedMediaSampler,
-  exposeGraphic,
-  MediaError,
-  openGraphicsRenderer,
-  withDefaultRenderBudget,
-} from '@opencut/media';
+import * as Media from '@opencut/media';
 import type { GraphicLayer, VideoTimelineOptions } from '@opencut/media';
 import { bindGraphicAudio } from './graphic-audio.js';
 import type { GraphicAudioControls } from './graphic-audio.js';
@@ -60,7 +53,7 @@ export async function withRenderSources<T>(
   }: RenderSourceOptions = {},
 ) {
   const compiled = pinnedPlan ?? (await compiledExecutionPlan(video));
-  return withDefaultRenderBudget(signal, async () => {
+  return Media.withDefaultRenderBudget(signal, async () => {
     const staged = new Map<string, Promise<string>>();
     const sources = new Map<string, string>();
     const plan = {
@@ -83,7 +76,7 @@ export async function withRenderSources<T>(
       ]) {
         const identity = plan.boundSourceIdentity(file);
         if (!identity)
-          throw new MediaError(
+          throw new Media.MediaError(
             `MISSING_ASSET: Missing compiled input '${file}'.`,
           );
         assertSourceIdentity(file, identity, 'stem render');
@@ -126,7 +119,7 @@ export async function withRenderSources<T>(
         const index = sourceCount++;
         const snapshot = join(await open(), `${index}${extension}`);
         try {
-          await accountRenderFile(path);
+          await Media.accountRenderFile(path);
         } catch (error) {
           check();
           throw error;
@@ -154,7 +147,8 @@ export async function withRenderSources<T>(
     const sourceSnapshot = pinnedPlan
       ? async (path: string) => path
       : snapshotSource;
-    let sampleMedia: ReturnType<typeof createEmbeddedMediaSampler> | undefined;
+    let sampleMedia:
+      ReturnType<typeof Media.createEmbeddedMediaSampler> | undefined;
     const decodeMedia = async (
       graphic: GraphicLayer,
       sample: number | import('./time.js').RationalTime,
@@ -169,7 +163,7 @@ export async function withRenderSources<T>(
         const info = plan.sourceMetadata.get(path);
         const identity = video.sourceIdentity(path);
         if (!info || !identity)
-          throw new MediaError(
+          throw new Media.MediaError(
             `Missing pinned source for media frame '${id}'.`,
           );
         const denominator = BigInt(time.denominator);
@@ -181,7 +175,8 @@ export async function withRenderSources<T>(
           denominator: denominator * offsetDenominator,
         };
         const snapshot = await sourceSnapshot(path);
-        resources[id] = await (sampleMedia ??= createEmbeddedMediaSampler())(
+        resources[id] = await (sampleMedia ??=
+          Media.createEmbeddedMediaSampler())(
           { ...info, path: snapshot },
           identity,
           timestamp,
@@ -243,7 +238,7 @@ export function bindGraphicFrames(
   ) => Promise<Record<string, string>>,
   stats?: GraphicSamplingStats,
 ) {
-  const graphics = openGraphicsRenderer();
+  const graphics = Media.openGraphicsRenderer();
   const cache = pictureCacheDirectory
     ? graphicsFrameCache(pictureCacheDirectory)
     : undefined;
@@ -259,7 +254,7 @@ export function bindGraphicFrames(
     const { graphic, path, clipId } = clip;
     const bundle = video.graphicSource(graphic.bundleKey);
     if (!bundle)
-      throw new MediaError(`No compiled graphic source for '${path}'.`);
+      throw new Media.MediaError(`No compiled graphic source for '${path}'.`);
     const { durationFrames } = graphic;
     let sampleDescription = '';
     let sampleContext = 'source sample';
@@ -285,7 +280,7 @@ export function bindGraphicFrames(
             : compareTimes(sample, frameTime(durationFrames, frameRate)) >= 0,
         )
       )
-        throw new MediaError('Sample is outside the graphics source.');
+        throw new Media.MediaError('Sample is outside the graphics source.');
       const hold = declaredGraphicHold(graphic, samples, frameRate);
       if (hold) {
         const key = graphic.key + ':hold:' + hold.startFrame;
@@ -313,7 +308,7 @@ export function bindGraphicFrames(
       }
       const audio = await audioAt(graphic, timelineFrame, clipId);
       const rasterize = () =>
-        exposeGraphic(
+        Media.exposeGraphic(
           graphic.width,
           graphic.height,
           samples.length,
@@ -341,7 +336,7 @@ export function bindGraphicFrames(
         : rasterize());
     } catch (cause) {
       signal?.throwIfAborted();
-      throw new MediaError(
+      throw new Media.MediaError(
         `Clip '${clipId}' ${graphic.provider ? 'provider' : 'graphic'} '${path}', timeline frame ${timelineFrame}, ${sampleContext}: ${errorMessage(cause)}`,
         { cause },
       );

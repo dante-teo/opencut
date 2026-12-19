@@ -1,3 +1,4 @@
+import { lavfi } from './media-args.js';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -18,10 +19,7 @@ test('music candidates match their authored excerpts, retain dialogue, and reuse
     ['soft', 0.02, 900],
   ] as const) {
     ffmpeg([
-      '-f',
-      'lavfi',
-      '-i',
-      `aevalsrc=${gain}*sin(2*PI*${hz}*t):s=48000:d=4`,
+      ...lavfi(`aevalsrc=${gain}*sin(2*PI*${hz}*t):s=48000:d=4`),
       '-c:a',
       'pcm_f32le',
       join(directory, `${name}.wav`),

@@ -1,7 +1,7 @@
 import { countDecodedVideo, scanPicturePackets } from './media-engine.js';
 import { writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { quietFfmpeg, MediaError, runMediaTool } from './process.js';
+import { quietFfmpeg, MediaError, failMedia, runMediaTool } from './process.js';
 import { probeMedia, sameFrameRate, type MediaMetadata } from './probe.js';
 import { rasterizeTextLayer } from './text.js';
 import { renderProgress, type RenderProgress } from './render-progress.js';
@@ -180,13 +180,13 @@ async function inspectProbedPicture(
     !video.height ||
     !video.frameRateRatio
   )
-    throw new MediaError(
+    failMedia(
       'Picture needs a video stream with a valid frame rate and time base.',
     );
   verifyStreamStartTime('Video', video.startTimeSeconds);
   const [n, d] = video.timeBase.split('/').map(Number) as [number, number];
   if (!Number.isSafeInteger(n) || !Number.isSafeInteger(d) || n <= 0 || d <= 0)
-    throw new MediaError(`Invalid video time base '${video.timeBase}'.`);
+    failMedia(`Invalid video time base '${video.timeBase}'.`);
   const result = await verifiedPacketScan(
     path,
     video.timeBase,
@@ -232,9 +232,7 @@ export async function inspectPicturePackets(
     signal,
   );
   if (!packets)
-    throw new MediaError(
-      'OpenCut returned an incomplete picture packet index.',
-    );
+    failMedia('OpenCut returned an incomplete picture packet index.');
   return {
     ...picture,
     packets,
@@ -282,7 +280,7 @@ export function verifyMuxedPictureTiming(
 ) {
   if (actual.timingHash === expected.timingHash) return;
   if (actual.frameCount !== expected.frameCount)
-    throw new MediaError(
+    failMedia(
       `The final delivery has ${actual.frameCount} video packets. Expected ${expected.frameCount}.`,
     );
   if (actual.metadata.timeBase !== expected.metadata.timeBase)
@@ -327,13 +325,9 @@ export async function randomAccessFrames(
     scanned.packetHash !== picture.packetHash ||
     scanned.timingHash !== picture.timingHash
   )
-    throw new MediaError(
-      'Picture packets changed during random access inspection.',
-    );
+    failMedia('Picture packets changed during random access inspection.');
   if (!scanned.randomAccess)
-    throw new MediaError(
-      'OpenCut returned an incomplete picture access index.',
-    );
+    failMedia('OpenCut returned an incomplete picture access index.');
   return scanned.randomAccess;
 }
 
@@ -398,7 +392,7 @@ export async function renderReviewClip(options: ReviewClipOptions) {
       { x: 0, y: 0 },
       signal,
     );
-    if (!png) throw new MediaError('Could not rasterize the review label.');
+    if (!png) failMedia('Could not rasterize the review label.');
     const basename = 'label-' + at + '.png';
     context.clearRect(0, 0, overlay.width, overlay.height);
     const image = await loadImage(png);
@@ -482,7 +476,7 @@ export async function renderReviewClip(options: ReviewClipOptions) {
   const { video } = await probeMedia(output, signal);
   const count = await countDecodedVideo(output, signal);
   if (video?.width !== width || video.height !== height || count !== frameCount)
-    throw new MediaError(
+    failMedia(
       'Review clip failed its dimensions or decoded frame-count check.',
     );
   stage.update(frameCount);

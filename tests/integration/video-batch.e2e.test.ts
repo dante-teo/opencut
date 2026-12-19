@@ -1,6 +1,6 @@
 import { cancelAtMarker } from './lifecycle.js';
-import { cliEntry as cli } from './cli-entry.js';
-import { spawnSync } from 'node:child_process';
+import { invokeCli } from './cli-entry.js';
+
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { batchRenderVideo, compileVideo, videoId } from '@opencut/sdk';
@@ -133,22 +133,14 @@ describe('T52 parameterized video definitions', () => {
   it('supports --params with a JSON file and preserves CLI usage errors', async () => {
     const params = join(directory, 'params.json');
     await writeFile(params, '{"title":"With parameters"}');
-    const result = spawnSync(
-      process.execPath,
-      [cli, 'validate', file, '--params', params, '--json'],
-      { encoding: 'utf8' },
-    );
+    const result = invokeCli(['validate', file, '--params', params, '--json']);
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({
       ok: true,
       frameCount: 24,
     });
     await writeFile(params, '{');
-    const invalid = spawnSync(
-      process.execPath,
-      [cli, 'validate', file, '--params', params, '--json'],
-      { encoding: 'utf8' },
-    );
+    const invalid = invokeCli(['validate', file, '--params', params, '--json']);
     expect(invalid.status).toBe(2);
     expect(JSON.parse(invalid.stderr)).toMatchObject({
       error: { code: 'INVALID_ARGUMENTS' },

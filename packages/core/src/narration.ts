@@ -6,8 +6,7 @@ import {
   validSubtitleWords,
 } from './subtitles.js';
 import { addTimes, timeSchema } from './time.js';
-import { VideoDefinitionError } from './video-definition.js';
-import type { VideoDefinition } from './video-definition.js';
+import { failDefinition, type VideoDefinition } from './video-definition.js';
 
 const segmentSchema = z.strictObject({
   id: entityIdSchema,
@@ -33,7 +32,7 @@ export function buildNarration(segments: readonly NarrationSegment[]) {
     const parsed = segmentSchema.safeParse(input);
     if (!parsed.success) {
       const issue = parsed.error.issues[0]!;
-      throw new VideoDefinitionError(
+      failDefinition(
         `Narration segment ${index + 1} ${issue.path.join('.')}: ${issue.message}`,
       );
     }
@@ -41,11 +40,9 @@ export function buildNarration(segments: readonly NarrationSegment[]) {
       parsed.data;
     const asset = `narration-audio-${id}`;
     if (Object.hasOwn(assets, asset))
-      throw new VideoDefinitionError(`Duplicate narration segment '${id}'.`);
+      failDefinition(`Duplicate narration segment '${id}'.`);
     if (!duration.numerator)
-      throw new VideoDefinitionError(
-        `Narration segment '${id}' requires a positive duration.`,
-      );
+      failDefinition(`Narration segment '${id}' requires a positive duration.`);
     const cue = {
       id: `narration-cue-${id}`,
       start: at,
@@ -54,7 +51,7 @@ export function buildNarration(segments: readonly NarrationSegment[]) {
       ...(timings && { words: timings }),
     };
     if (!validSubtitleWords(cue, duration))
-      throw new VideoDefinitionError(
+      failDefinition(
         `Narration segment '${id}' has invalid timings. Use ordered, nonoverlapping text ranges and times within the segment duration.`,
       );
     assets[asset] = { kind: 'audio', path: audio };

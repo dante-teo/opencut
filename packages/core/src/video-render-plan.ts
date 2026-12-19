@@ -3,23 +3,13 @@ import { estimateStorage, storageStages } from './render-storage.js';
 import { lstat, realpath, statfs } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import {
-  inspectTimelineRender,
-  checkRenderEncoders,
-  recipeBackendVersion,
-  probeMedia,
-  isStillImage,
-  orientedSource,
-  MediaError,
-  outputScratchRoot,
-  SourceChangedError,
-} from '@opencut/media';
+import * as Media from '@opencut/media';
 import { compileVideoInput } from './video-files.js';
 import { compiledExecutionPlan } from './video-compiler.js';
 import { findMediaEntry, mediaCacheMissReason } from './video-media-cache.js';
 import { deliveryWork, inspectPictureRanges } from './render-range-plan.js';
 import { hashJson, ifPresent, missing } from './video-integrity.js';
-import { videoInputIdentity } from './video-input.js';
+import { requireSourceIdentity } from './video-input.js';
 import { processingSettings, type RecipePlanStep } from './video-processing.js';
 import { clipSpeed } from './clip-timing.js';
 import { isInterpolationStep } from './video-recipe-schema.js';
@@ -146,8 +136,10 @@ export async function planVideoRender(
       throw error;
     }));
   if (cache && /[\r\n]/.test(cache))
-    throw new MediaError('Picture cache paths cannot contain line breaks.');
-  const timeline = await inspectTimelineRender(
+    throw new Media.MediaError(
+      'Picture cache paths cannot contain line breaks.',
+    );
+  const timeline = await Media.inspectTimelineRender(
     {
       ...plan,
       ...controls,
@@ -161,19 +153,14 @@ export async function planVideoRender(
       skipEncoderProbe: skipEncoderProbe || audioBlocked,
       ...(cache && {
         cache: {
-          backend: await recipeBackendVersion(signal),
+          backend: await Media.recipeBackendVersion(signal),
           sourceIdentity(path: string) {
             if (pendingSources.has(path)) return path;
-            const identity = video.sourceIdentity(path);
-            const observed = videoInputIdentity(path);
-            if (!identity || identity !== observed)
-              throw new SourceChangedError(
-                path,
-                'picture render planning',
-                identity ?? null,
-                observed,
-              );
-            return identity;
+            return requireSourceIdentity(
+              path,
+              video.sourceIdentity(path),
+              'picture render planning',
+            );
           },
         },
       }),
@@ -250,7 +237,7 @@ export async function planVideoRender(
   );
   const checkEncoders = !deliveryBlocked && !skipEncoderProbe;
   if (checkEncoders)
-    await checkRenderEncoders(
+    await Media.checkRenderEncoders(
       [
         ...(work.videoEncoding === 'encode' ? [timeline.encoder.name] : []),
         ...(work.audio === 'mix-and-encode' ? ['aac'] : []),
@@ -262,7 +249,7 @@ export async function planVideoRender(
     );
   const recipeRoot = processingSettings(processing ?? {}).directory;
   const outputDirectory = dirname(resolve(output));
-  const scratchDirectory = await outputScratchRoot(
+  const scratchDirectory = await Media.outputScratchRoot(
     outputDirectory,
     dirname(video.path),
   );
@@ -384,7 +371,7 @@ export async function planVideoRender(
           frame >= outputFrameCount,
       ))
   )
-    throw new MediaError(
+    throw new Media.MediaError(
       `Choose 1 to 128 source sample frames within [0, ${outputFrameCount}).`,
     );
   const untraced = new Set(requested);
@@ -400,7 +387,7 @@ export async function planVideoRender(
     );
   const originalMetadata = new Map<
     string,
-    Awaited<ReturnType<typeof probeMedia>>
+    Awaited<ReturnType<typeof Media.probeMedia>>
   >();
   const shots = [];
   const stills = [];
@@ -408,8 +395,8 @@ export async function planVideoRender(
     if (!layer.path || layer.graphic || layer.freezeFrame) continue;
     const clip = clips.get(layer.clipId);
     const media = plan.sourceMetadata.get(layer.path);
-    if (media?.video && isStillImage(media) && clip?.assetId) {
-      const oriented = orientedSource(media.video);
+    if (media?.video && Media.isStillImage(media) && clip?.assetId) {
+      const oriented = Media.orientedSource(media.video);
       const frames = [layer.timelineStartFrame];
       if (layer.animation && layer.frameCount > 1)
         frames.push(layer.timelineStartFrame + layer.frameCount - 1);
@@ -522,7 +509,7 @@ export async function planVideoRender(
     ) {
       let original = originalMetadata.get(recipe.source);
       if (!original) {
-        original = await probeMedia(recipe.source, signal);
+        original = await Media.probeMedia(recipe.source, signal);
         originalMetadata.set(recipe.source, original);
       }
       originalSource = sourceWindowReport(

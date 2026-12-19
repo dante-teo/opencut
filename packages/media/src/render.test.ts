@@ -1,3 +1,4 @@
+import { fraction } from '../../../tests/fixture-values.js';
 import {
   link,
   mkdtemp,
@@ -15,11 +16,12 @@ import {
   renderTimelineFrame,
   renderVideoTimeline,
   validateVideoTimeline,
+  type VideoTimelineOptions,
 } from './render.js';
+import { groupAudioRuns, type AudioRenderClip } from './audio-graph.js';
+import type { AudioEffect } from './audio-effects.js';
 import type { RenderProgress } from './render-progress.js';
-import type { VideoTimelineOptions } from './render.js';
-import { probeMedia } from './probe.js';
-import type { MediaMetadata, MediaStream } from './probe.js';
+import { probeMedia, type MediaMetadata, type MediaStream } from './probe.js';
 import { MediaError, runMediaTool } from './process.js';
 import { nativeKernels } from './native-kernels.js';
 import {
@@ -82,7 +84,7 @@ beforeEach(async () => {
   options = {
     width: 320,
     height: 180,
-    frameRate: { numerator: 30000, denominator: 1001 },
+    frameRate: fraction(30000, 1001),
     frameCount: 12,
     segments: [
       { kind: 'gap', frameCount: 2 },
@@ -215,12 +217,12 @@ describe('video timeline executor safety', () => {
           volume: 0.25,
           ...(faded && {
             fadeIn: {
-              duration: { numerator: 4004, denominator: 30000 },
+              duration: fraction(4004, 30000),
               from: 0,
               to: 1,
             },
             fadeOut: {
-              duration: { numerator: 1001, denominator: 30000 },
+              duration: fraction(1001, 30000),
               from: 1,
               to: 0,
             },
@@ -247,13 +249,7 @@ describe('video timeline executor safety', () => {
     },
   );
 
-  it('fits a shared tempo run before applying independent piece gain and fades', async () => {
-    const audio = { ...verified.audio!, index: 4, durationSeconds: 2 };
-    vi.mocked(probeMedia).mockImplementation(async (path) =>
-      path.endsWith('render.mp4')
-        ? { ...verified, path }
-        : { ...source, path, audio },
-    );
+  function splitTempoClips(): [AudioRenderClip, AudioRenderClip] {
     const at = (ticks: number) => ({
       numerator: ticks * 1001,
       denominator: 30000,
@@ -265,8 +261,8 @@ describe('video timeline executor safety', () => {
       frameCount: 5,
       required: false,
     };
-    const speed = { numerator: 1, denominator: 2 };
-    options.audioClips = [
+    const speed = fraction(1, 2);
+    return [
       {
         ...base,
         clipId: 'clip',
@@ -278,7 +274,7 @@ describe('video timeline executor safety', () => {
           timelineStart: at(2),
           timelineEnd: at(7),
           sourceIn: at(1),
-          sourceOut: { numerator: 7007, denominator: 60000 },
+          sourceOut: fraction(7007, 60000),
           speed,
         },
       },
@@ -291,12 +287,40 @@ describe('video timeline executor safety', () => {
         retiming: {
           timelineStart: at(7),
           timelineEnd: at(12),
-          sourceIn: { numerator: 7007, denominator: 60000 },
+          sourceIn: fraction(7007, 60000),
           sourceOut: at(6),
           speed,
         },
       },
     ];
+  }
+
+  it('keeps zero-strength pitch in the tempo run key while ignoring bypassed stages', () => {
+    const runCount = (effect: AudioEffect) => {
+      const clips = splitTempoClips();
+      clips[1].effects = [effect];
+      return groupAudioRuns(clips, () => true).length;
+    };
+    const pitch: AudioEffect = {
+      type: 'pitch',
+      target: { mode: 'notes', notes: [60] },
+      strength: 0,
+    };
+    expect(runCount(pitch)).toBe(2);
+    expect(runCount({ ...pitch, enabled: false })).toBe(1);
+    expect(runCount({ type: 'dereverb', strength: 0 })).toBe(1);
+    expect(runCount({ type: 'dereverb', strength: 1 })).toBe(2);
+    expect(runCount({ type: 'level', maxGainDb: 0 })).toBe(1);
+  });
+
+  it('fits a shared tempo run before applying independent piece gain and fades', async () => {
+    const audio = { ...verified.audio!, index: 4, durationSeconds: 2 };
+    vi.mocked(probeMedia).mockImplementation(async (path) =>
+      path.endsWith('render.mp4')
+        ? { ...verified, path }
+        : { ...source, path, audio },
+    );
+    options.audioClips = splitTempoClips();
     await renderVideoTimeline(options);
     const args = vi.mocked(runMediaTool).mock.calls[0]![1];
     const graph = args[args.indexOf('-filter_complex') + 1]!;
@@ -366,11 +390,11 @@ describe('video timeline executor safety', () => {
       { sourceStartFrame: -1 },
       { timelineStartFrame: 0.5 },
       {
-        fadeIn: { duration: { numerator: 1, denominator: 1 }, from: 0, to: 1 },
+        fadeIn: { duration: fraction(1), from: 0, to: 1 },
       },
       {
         fadeOut: {
-          duration: { numerator: 1, denominator: 10 },
+          duration: fraction(1, 10),
           from: 0.5,
           to: 0,
         },
@@ -423,11 +447,7 @@ describe('video timeline executor safety', () => {
       visualClips: [original, alias, original].map((path, index) => ({
         clipId: `held-${index}`,
         path,
-        freezeFrame: [
-          { numerator: 1, denominator: 4 },
-          { numerator: 2, denominator: 8 },
-          { numerator: 1, denominator: 2 },
-        ][index]!,
+        freezeFrame: [fraction(1, 4), fraction(2, 8), fraction(1, 2)][index]!,
         timelineStartFrame: index * 4,
         sourceStartFrame: 0,
         frameCount: 4,
@@ -748,7 +768,7 @@ describe('video timeline executor safety', () => {
     await expect(
       renderVideoTimeline({
         ...options,
-        frameRate: { numerator: 0, denominator: 1 },
+        frameRate: fraction(0),
       }),
     ).rejects.toThrow(/Invalid video render plan/);
     await expect(
@@ -884,11 +904,11 @@ describe('export preflight', () => {
     const summary = await validateVideoTimeline({
       ...options,
       codec: 'hevc',
-      outputFrameRate: { numerator: 24, denominator: 1 },
+      outputFrameRate: fraction(24),
     });
     expect(summary).toMatchObject({
       codec: 'hevc',
-      frameRate: { numerator: 24, denominator: 1 },
+      frameRate: fraction(24),
       frameCount: 10,
     });
     expect(summary.durationSeconds).toBeCloseTo(10 / 24);
@@ -945,7 +965,7 @@ describe('export preflight', () => {
     await expect(
       validateVideoTimeline({
         ...options,
-        outputFrameRate: { numerator: 121, denominator: 1 },
+        outputFrameRate: fraction(121),
       }),
     ).rejects.toThrow('Output frame rate');
     vi.mocked(probeMedia).mockRejectedValue(
@@ -1029,7 +1049,7 @@ it('rejects preview range resampling and oversized previews before execution', a
     renderVideoTimeline({
       ...options,
       range: { startFrame: 0, endFrame: 2 },
-      outputFrameRate: { numerator: 24, denominator: 1 },
+      outputFrameRate: fraction(24),
     }),
   ).rejects.toThrow('range and outputFrameRate');
   await expect(

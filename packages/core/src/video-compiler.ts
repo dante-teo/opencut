@@ -1,6 +1,12 @@
 import { errorMessage, type VideoMixEdit } from '@opencut/shared';
 import { videoMixEditSchema } from './professional-mix.js';
-import { appendAudioStages, effectiveMaster } from './audio-processing.js';
+import {
+  appendAudioStages,
+  effectiveMaster,
+  audioEntityIds,
+  isEffectStage,
+  stageEffect,
+} from './audio-processing.js';
 import { resolveVocalRoutes, type VocalPath } from './vocal-routing.js';
 import { createHash } from 'node:crypto';
 import { basename, dirname, resolve } from 'node:path';
@@ -39,7 +45,7 @@ import type { FrameRate, RationalTime } from './time.js';
 import {
   definitionLoadError,
   isStillAsset,
-  VideoDefinitionError,
+  failDefinition,
   type ParsedVideoDefinition,
   type VideoDefinition,
 } from './video-definition.js';
@@ -184,9 +190,7 @@ export async function compileDefinition(
   } = options;
   signal?.throwIfAborted();
   if (!renderQualities.includes(quality))
-    throw new VideoDefinitionError(
-      'Choose fast, quality, or maximum render quality.',
-    );
+    failDefinition('Choose fast, quality, or maximum render quality.');
   const definition = freeze(sources.definition);
   const audioMixEdit =
     options.audioMixEdit === undefined
@@ -279,7 +283,7 @@ export async function compileDefinition(
               (assetId) => {
                 const media = assets.get(assetId)?.media;
                 if (!media?.metadata.video)
-                  throw new VideoDefinitionError(
+                  failDefinition(
                     `Graphic '${id}' references '${assetId}', which has no timed video stream.`,
                   );
                 return { path: media.metadata.path, identity: media.identity };
@@ -289,7 +293,7 @@ export async function compileDefinition(
         : { path: assets.get(id)!.media!.metadata.path };
     });
   } catch (cause) {
-    throw new VideoDefinitionError(errorMessage(cause), { cause });
+    failDefinition(errorMessage(cause), { cause });
   }
   signal?.throwIfAborted();
   const sourceMetadata = new Map<string, MediaMetadata>();
@@ -314,14 +318,24 @@ export async function compileDefinition(
     ),
   );
   const stages = definition.audioProcessing?.stages ?? [];
+  const mixes = stages.filter(
+    (stage) => stage.type === 'vocal-mix' && stage.enabled !== false,
+  );
+  const alignedMix = mixes.some(
+    (mix) =>
+      mix.type === 'vocal-mix' &&
+      mix.settings.routes.some((route) => route.enabled !== false),
+  );
+  type Clip = NonNullable<
+    import('@opencut/media').VideoTimelineOptions['audioClips']
+  >[number];
+  const clips: readonly Clip[] = renderPlan.audioClips;
   const routed = new Set<string>();
   const stemIds = new Set<string>();
   const sourceHashes = new Map<string, string>();
   for (const [position, stage] of stages.entries()) {
     if (stage.type !== 'stems') continue;
-    const clip = renderPlan.audioClips.find(
-      (item) => item.clipId === stage.scope.id,
-    );
+    const clip = clips.find((item) => item.clipId === stage.scope.id);
     if (stage.enabled === false) {
       if (
         clip &&
@@ -331,9 +345,7 @@ export async function compileDefinition(
       ) {
         const original = sourceIdentities.get(clip.path);
         if (!original)
-          throw new VideoDefinitionError(
-            'MISSING_ASSET: Expected an original stem source.',
-          );
+          failDefinition('MISSING_ASSET: Expected an original stem source.');
         assertSourceIdentity(clip.path, original, 'bypassed stem source');
         const digest =
           sourceHashes.get(clip.path) ??
@@ -344,28 +356,22 @@ export async function compileDefinition(
       }
       continue;
     }
-    if (!clip)
-      throw new VideoDefinitionError(
-        `Missing audio route for '${stage.scope.id}'.`,
-      );
+    if (!clip) failDefinition(`Missing audio route for '${stage.scope.id}'.`);
     if (routed.has(clip.clipId))
-      throw new VideoDefinitionError(
+      failDefinition(
         `DUPLICATE_ROUTE: Multiple replacements for '${clip.clipId}'.`,
       );
     routed.add(clip.clipId);
-    if (
-      stages
-        .slice(0, position)
-        .some(
-          (item) =>
-            item.enabled !== false &&
-            item.scope.kind === 'clip' &&
-            item.scope.id === clip.clipId,
-        )
-    )
-      throw new VideoDefinitionError(
-        'Place the stems stage before clip processing.',
-      );
+    // A stem effect must be between its separator and the first clip stage.
+    const firstClipStage = stages.findIndex(
+      (item, index) =>
+        index !== position &&
+        item.enabled !== false &&
+        item.scope.kind === 'clip' &&
+        item.scope.id === clip.clipId,
+    );
+    if (firstClipStage >= 0 && firstClipStage < position)
+      failDefinition('Place the stems stage before clip processing.');
     const manifest = resolve(dirname(path), stage.settings.manifest);
     const files = [
       manifest,
@@ -375,21 +381,15 @@ export async function compileDefinition(
     for (const file of files) {
       const identity = videoInputIdentity(file);
       if (identity === null)
-        throw new VideoDefinitionError(
-          `MISSING_ASSET: Cannot identify stem input '${file}'.`,
-        );
+        failDefinition(`MISSING_ASSET: Cannot identify stem input '${file}'.`);
       if (sourceIdentities.has(file) && sourceIdentities.get(file) !== identity)
-        throw new VideoDefinitionError(
-          'STALE_INPUT: A stem input changed during compilation.',
-        );
+        failDefinition('STALE_INPUT: A stem input changed during compilation.');
       sourceIdentities.set(file, identity);
     }
     const original = sourceIdentities.get(clip.path);
     const audio = sourceMetadata.get(clip.path)?.audio;
     if (!original || !audio)
-      throw new VideoDefinitionError(
-        'MISSING_ASSET: Expected an original audio stream.',
-      );
+      failDefinition('MISSING_ASSET: Expected an original audio stream.');
     assertSourceIdentity(clip.path, original, 'stem source verification');
     const digest =
       sourceHashes.get(clip.path) ??
@@ -406,7 +406,7 @@ export async function compileDefinition(
       asset.channels !== audio.channels ||
       asset.sampleRateHz !== audio.sampleRate
     )
-      throw new VideoDefinitionError(
+      failDefinition(
         'STALE_INPUT: Stem stream or layout differs from the original.',
       );
     for (const file of [...files, clip.path])
@@ -422,61 +422,37 @@ export async function compileDefinition(
         project.tracks.some((item) => item.id === stem.id) ||
         project.assets.some((item) => item.id === stem.id)
       )
-        throw new VideoDefinitionError(`Duplicate audio entity '${stem.id}'.`);
+        failDefinition(`Duplicate audio entity '${stem.id}'.`);
       stemIds.add(stem.id);
       const effects = stages.flatMap<import('./audio.js').AudioEffect>(
         (item, index) => {
           if (
-            item.type === 'stems' ||
-            item.type === 'master' ||
-            item.type === 'vocal-mix' ||
+            !isEffectStage(item) ||
             item.scope.kind !== 'stem' ||
             item.scope.id !== stem.id ||
             item.enabled === false
           )
             return [];
           if (item.type === 'denoise' && stem.role !== 'voice')
-            throw new VideoDefinitionError(
+            failDefinition(
               `UNSUPPORTED: Denoise '${item.id}' requires a voice stem.`,
             );
           if (
             index < position ||
-            stages
-              .slice(position + 1, index)
-              .some(
-                (prior) =>
-                  prior.enabled !== false &&
-                  prior.scope.kind === 'clip' &&
-                  prior.scope.id === clip.clipId,
-              )
+            (firstClipStage >= 0 && firstClipStage < index)
           )
-            throw new VideoDefinitionError(
+            failDefinition(
               'Place stem effects after separation and before clip processing.',
             );
-          if (item.type === 'pitch') {
-            if (stem.role !== 'voice')
-              throw new VideoDefinitionError(
-                `UNSUPPORTED: Pitch '${item.id}' requires a voice stem.`,
-              );
-            return [{ ...item.settings, type: 'pitch', id: item.id }];
-          }
-          if (item.type === 'tone')
-            return [{ ...item.settings, type: 'tone', id: item.id }];
-          if (item.type === 'level')
-            return [{ ...item.settings, type: 'level', id: item.id }];
-          if (item.type === 'echo-reduction')
-            return [{ ...item.settings, type: 'echo-reduction', id: item.id }];
-          if (item.type === 'dereverb')
-            return [{ ...item.settings, type: 'dereverb', id: item.id }];
-          if (item.type === 'declip')
-            return [{ ...item.settings, type: 'declip', id: item.id }];
-          if (item.type === 'denoise')
-            return [{ ...item.settings, type: 'denoise', id: item.id }];
-          return [{ ...item.settings, id: item.id }];
+          if (item.type === 'pitch' && stem.role !== 'voice')
+            failDefinition(
+              `UNSUPPORTED: Pitch '${item.id}' requires a voice stem.`,
+            );
+          return [stageEffect(item)];
         },
       );
       if (effects.length > 12)
-        throw new VideoDefinitionError('A stem supports at most 12 effects.');
+        failDefinition('A stem supports at most 12 effects.');
       return {
         id: stem.id,
         role: stem.role,
@@ -489,26 +465,15 @@ export async function compileDefinition(
         effects,
       };
     });
-    const target: NonNullable<
-      import('@opencut/media').VideoTimelineOptions['audioClips']
-    >[number] = clip;
-    target.stemRoute = {
+    clip.stemRoute = {
       manifest,
       manifestId: asset.manifestId,
       mode: stage.settings.mode ?? 'both',
       inputs,
     };
     // An active vocal mix checks overlap on the aligned sample clock below.
-    if (
-      stages.some(
-        (item) =>
-          item.type === 'vocal-mix' &&
-          item.enabled !== false &&
-          item.settings.routes.some((route) => route.enabled !== false),
-      )
-    )
-      continue;
-    for (const other of renderPlan.audioClips) {
+    if (alignedMix) continue;
+    for (const other of clips) {
       if (
         other === clip ||
         other.muted ||
@@ -527,7 +492,7 @@ export async function compileDefinition(
             sourceIdentities.get(other.path),
         )
       )
-        throw new VideoDefinitionError(
+        failDefinition(
           `DUPLICATE_ROUTE: '${other.clipId}' overlaps the replacement for '${clip.clipId}'.`,
         );
     }
@@ -538,21 +503,12 @@ export async function compileDefinition(
       stage.enabled !== false &&
       !stemIds.has(stage.scope.id)
     )
-      throw new VideoDefinitionError(`Unknown stem '${stage.scope.id}'.`);
+      failDefinition(`Unknown stem '${stage.scope.id}'.`);
   }
-  const mixes = stages.filter(
-    (stage) => stage.type === 'vocal-mix' && stage.enabled !== false,
-  );
   if (mixes.length > 1)
-    throw new VideoDefinitionError(
-      'DUPLICATE_ROUTE: Only one vocal mix can own the timeline.',
-    );
+    failDefinition('DUPLICATE_ROUTE: Only one vocal mix can own the timeline.');
   const mix = mixes[0];
   if (mix?.type === 'vocal-mix') {
-    type Clip = NonNullable<
-      import('@opencut/media').VideoTimelineOptions['audioClips']
-    >[number];
-    const clips: readonly Clip[] = renderPlan.audioClips;
     const buses = project.tracks.flatMap((track) =>
       track.audioBus ? [track.audioBus] : [],
     );
@@ -576,7 +532,7 @@ export async function compileDefinition(
           (effect) => effect.type === 'pitch' && effect.enabled !== false,
         ).length;
         if (clipPitchCount + stemPitchCount > 1)
-          throw new VideoDefinitionError(
+          failDefinition(
             `TARGET_CONFLICT: Multiple active pitch processors on '${input?.id ?? clip.clipId}'. Bypass one before mixing.`,
           );
         paths.push({
@@ -618,9 +574,7 @@ export async function compileDefinition(
         const start = at(clip.timelineStartFrame) + shift,
           end = at(clip.timelineStartFrame + clip.frameCount) + shift;
         if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end))
-          throw new VideoDefinitionError(
-            'INVALID_REQUEST: Unsafe aligned sample position.',
-          );
+          failDefinition('INVALID_REQUEST: Unsafe aligned sample position.');
         return {
           clip,
           stemId: paths[index]!.stemId,
@@ -633,9 +587,7 @@ export async function compileDefinition(
       const contentDigest = async (file: string) => {
         const identity = sourceIdentities.get(file);
         if (!identity)
-          throw new VideoDefinitionError(
-            'MISSING_ASSET: Cannot identify vocal mix input.',
-          );
+          failDefinition('MISSING_ASSET: Cannot identify vocal mix input.');
         assertSourceIdentity(file, identity, 'vocal mix ownership');
         const hash =
           sourceHashes.get(file) ??
@@ -679,7 +631,7 @@ export async function compileDefinition(
               )
             : otherOriginal === original || identities.has(otherOriginal);
           if (duplicate)
-            throw new VideoDefinitionError(
+            failDefinition(
               `DUPLICATE_ROUTE: '${other.clip.clipId}' overlaps replacement '${clip.clipId}' after alignment.`,
             );
         }
@@ -707,13 +659,11 @@ export async function compileDefinition(
       project.professionalMix.enabled !== false &&
       project.professionalMix.delivery !== undefined
     )
-      throw new VideoDefinitionError(
+      failDefinition(
         'DUPLICATE_MASTER: Remove explicit professional mix delivery or bypass the master stage.',
       );
     if (!renderPlan.audioClips.length)
-      throw new VideoDefinitionError(
-        'UNMEASURABLE: Mastering requires an audio timeline.',
-      );
+      failDefinition('UNMEASURABLE: Mastering requires an audio timeline.');
     const deliveryMaster = effectiveMaster(deliveryStage.settings);
     for (const clip of renderPlan.audioClips)
       Object.assign(clip, { deliveryMaster });
@@ -744,9 +694,7 @@ export async function compileDefinition(
     ) {
       signal?.throwIfAborted();
       if (!renderQualities.includes(next))
-        throw new VideoDefinitionError(
-          'Choose fast, quality, or maximum render quality.',
-        );
+        failDefinition('Choose fast, quality, or maximum render quality.');
       const qualityChanged =
         qualitySensitive && (next === 'fast') !== (quality === 'fast');
       if (!qualityChanged && (!deliverySensitive || nextDelivery === delivery))
@@ -836,9 +784,7 @@ async function buildAuthoredTimeline(
     options.musicSelection &&
     musicSelectionSchema.parse(options.musicSelection);
   if (selection && !definition.musicComparison)
-    throw new VideoDefinitionError(
-      'Declare music candidates before selecting one.',
-    );
+    failDefinition('Declare music candidates before selecting one.');
   const musicComparison = definition.musicComparison && {
     ...definition.musicComparison,
     selected: selection?.candidate ?? definition.musicComparison.selected,
@@ -851,9 +797,7 @@ async function buildAuthoredTimeline(
       ({ trackId }) => trackId === musicComparison.selected,
     )
   )
-    throw new VideoDefinitionError(
-      `Unknown music candidate '${musicComparison.selected}'.`,
-    );
+    failDefinition(`Unknown music candidate '${musicComparison.selected}'.`);
   const { frameRate: authoredRate, ...settings } = canvas;
   const frameRate = authoredFrameRate(authoredRate);
   const project: Project = {
@@ -875,9 +819,7 @@ async function buildAuthoredTimeline(
         location: string,
       ) => {
         if (font !== undefined && !Object.hasOwn(definition.fonts ?? {}, font))
-          throw new VideoDefinitionError(
-            `${location}.font: Unknown font '${font}'.`,
-          );
+          failDefinition(`${location}.font: Unknown font '${font}'.`);
         return style;
       }
     : await loadFonts(
@@ -906,33 +848,12 @@ async function buildAuthoredTimeline(
   const resolveTrackId = trackIdResolver();
   const clipLocations: string[] = [];
   if (definition.audioProcessing) {
-    const targets = new Set<string>();
-    const occupied = new Set<string>([id, ...Object.keys(assets)]);
-    for (const track of tracks) {
-      if (track.id) occupied.add(track.id);
-      if ('audioBus' in track && track.audioBus) {
-        occupied.add(track.audioBus.id);
-        for (const effect of track.audioBus.effects)
-          if (effect.id) occupied.add(effect.id);
-      }
-      for (const item of track.clips) {
-        if (item.id) occupied.add(item.id);
-        if ('effects' in item)
-          for (const effect of item.effects ?? [])
-            if (effect.id) occupied.add(effect.id);
-        if (!item.id || !('asset' in item)) continue;
-        const asset = assets[item.asset];
-        if (asset && (asset.kind === 'audio' || asset.kind === 'video'))
-          targets.add(item.id);
-      }
-    }
+    const { occupied, targets } = audioEntityIds(definition, id);
     for (const stage of definition.audioProcessing.stages) {
       if (occupied.has(stage.id))
-        throw new VideoDefinitionError(
-          `Audio stage ID '${stage.id}' is already in use.`,
-        );
+        failDefinition(`Audio stage ID '${stage.id}' is already in use.`);
       if (stage.scope.kind === 'clip' && !targets.has(stage.scope.id))
-        throw new VideoDefinitionError(
+        failDefinition(
           `Unknown audio clip '${stage.scope.id}'. Use an explicit clip ID.`,
         );
       occupied.add(stage.id);
@@ -950,9 +871,7 @@ async function buildAuthoredTimeline(
     const role =
       roles && Object.hasOwn(roles, trackId) ? roles[trackId] : undefined;
     if (role && type !== 'audio' && type !== 'video')
-      throw new VideoDefinitionError(
-        `Track '${trackId}' does not support audio routing.`,
-      );
+      failDefinition(`Track '${trackId}' does not support audio routing.`);
     project.tracks.push({
       ...properties,
       ...(role && { audioRole: role }),
@@ -973,7 +892,7 @@ async function buildAuthoredTimeline(
         (asset?.kind !== 'graphic' ||
           !['react', 'template', 'provider'].includes(asset.renderer))
       )
-        throw new VideoDefinitionError(
+        failDefinition(
           `${location}.props: Only React graphics, providers and templates accept placement props.`,
         );
       if (
@@ -982,7 +901,7 @@ async function buildAuthoredTimeline(
         asset.animation
       ) {
         if (clip.speed && clip.speed.numerator !== clip.speed.denominator)
-          throw new VideoDefinitionError(
+          failDefinition(
             `${location}.speed: Anime.js compositions support normal speed only.`,
           );
         try {
@@ -1001,7 +920,7 @@ async function buildAuthoredTimeline(
           clip.effects?.length ||
           clip.detachedAudio)
       )
-        throw new VideoDefinitionError(
+        failDefinition(
           `${location}: Graphics require a video track and have no audio stream.`,
         );
       if (
@@ -1011,7 +930,7 @@ async function buildAuthoredTimeline(
           (type === 'video' && asset.kind === 'audio') ||
           (type === 'image' && asset.kind !== 'image'))
       )
-        throw new VideoDefinitionError(
+        failDefinition(
           `${location}.asset: Expected a named ${type} asset compatible with the track; received '${clip.asset}'.`,
         );
       clipLocations.push(location);
@@ -1030,7 +949,7 @@ async function buildAuthoredTimeline(
 
   for (const id of Object.keys(audioMixEdit?.roles ?? {}))
     if (!project.tracks.some((track) => track.id === id))
-      throw new VideoDefinitionError(`Unknown audio track '${id}'.`);
+      failDefinition(`Unknown audio track '${id}'.`);
   if (definition.timing)
     project.timing = resolveTiming(definition.timing).timing;
   return { project, clipLocations };
@@ -1043,7 +962,7 @@ function validateAuthoredTimeline(
 ) {
   const validated = validate(project);
   if (!validated.success)
-    throw new VideoDefinitionError(
+    failDefinition(
       validated.error.issues
         .map(
           ({ path, message }) =>
@@ -1134,7 +1053,7 @@ async function buildProject(
   for (const [id, graphic] of graphics)
     for (const { asset } of Object.values(graphic.react?.mediaFrames ?? {})) {
       if (mediaAssets[asset]?.kind !== 'video')
-        throw new VideoDefinitionError(
+        failDefinition(
           `Graphic '${id}' requires a non-graphic video asset for media-frame reference '${asset}'.`,
         );
       clipAssets.add(asset);
@@ -1169,7 +1088,7 @@ function validateSourceBounds(
     const source = media!.metadata;
     const audio = trackTypes.get(clip.trackId) === 'audio';
     if (audio && !source.audio)
-      throw new VideoDefinitionError(
+      failDefinition(
         `${clipLocations[index]}.asset: '${clip.assetId}' has no audio stream.`,
       );
     if (clip.detachedAudio) continue;
@@ -1180,7 +1099,7 @@ function validateSourceBounds(
       !(duration !== null && duration > 0) ||
       exceedsSourceDuration(clip.sourceOut, duration)
     )
-      throw new VideoDefinitionError(
+      failDefinition(
         `${clipLocations[index]}.sourceOut: Out point exceeds the duration of '${clip.assetId}' or its duration is unknown.`,
       );
   }
@@ -1231,9 +1150,7 @@ async function loadFonts(
     }
     const embeddedFont = fonts.get(font);
     if (embeddedFont === undefined)
-      throw new VideoDefinitionError(
-        `${location}.font: Unknown font '${font}'.`,
-      );
+      failDefinition(`${location}.font: Unknown font '${font}'.`);
     return { ...properties, embeddedFont };
   };
 }
@@ -1263,9 +1180,7 @@ export function describeAuthoredClips(
     return track.clips.map((clip) => {
       const start = time(clip.at);
       if (clip.duration === undefined && clip.sourceOut === undefined)
-        throw new VideoDefinitionError(
-          'Clip must specify duration or sourceOut.',
-        );
+        failDefinition('Clip must specify duration or sourceOut.');
       return {
         id: clip.id ?? clipIdAt(trackId, start),
         start,
@@ -1315,7 +1230,7 @@ async function compileClip(
     try {
       return frameTime(value, frameRate);
     } catch (cause) {
-      throw new VideoDefinitionError(
+      failDefinition(
         `${location}.${field}: Frame position exceeds the supported rational time range.`,
         { cause },
       );
@@ -1335,11 +1250,11 @@ async function compileClip(
     (sourceOut === undefined) === (duration === undefined) ||
     (duration !== undefined && (!still || sourceIn !== undefined))
   )
-    throw new VideoDefinitionError(
+    failDefinition(
       `${location}: Specify sourceOut with optional sourceIn, or duration alone for an image or text clip.`,
     );
   if (still && (clip.speed || clip.gainKeys || clip.effects?.length))
-    throw new VideoDefinitionError(
+    failDefinition(
       `${location}: Playback speed, audio effects and volume keyframes require timed media.`,
     );
   const timelineStart = time(at, 'at');

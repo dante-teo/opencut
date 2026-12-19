@@ -1,11 +1,13 @@
+import { writeJson } from './write-fixture.js';
+import { fraction, testTrack } from '../fixture-values.js';
+import { lavfi, singleFrame } from './media-args.js';
 import { chromium } from 'playwright-core';
 import { probeCapture } from './capture-probe.js';
 import { observeChild } from './lifecycle.js';
-import { cliEntry as cli } from './cli-entry.js';
+import { cliEntry as cli, renderTo } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import {
-  mkdir,
   mkdtemp,
   copyFile,
   readFile,
@@ -25,7 +27,11 @@ import {
   ffmpeg,
   verifyVideoTimestamps,
 } from './media-comparison.js';
-import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
+import {
+  testDirectory,
+  makeFixtureDirectory,
+  fixtureDirectory,
+} from '../fixture-paths.js';
 
 const exec = promisify(execFile);
 const readFont = (name: string) =>
@@ -88,8 +94,7 @@ test(
   'provider overlays footage in preview and export; failed replacement preserves delivery',
   { timeout: 180_000 },
   async () => {
-    await mkdir(fixtureDirectory, { recursive: true });
-    const directory = await mkdtemp(join(fixtureDirectory, 'provider-'));
+    const directory = await makeFixtureDirectory('provider-');
     const at = (name: string) => join(directory, name);
     try {
       const source = at('overlay.video.ts');
@@ -99,13 +104,7 @@ test(
         new URL('../../examples/provider/stripe.ts', import.meta.url),
         at('stripe.ts'),
       );
-      ffmpeg([
-        '-f',
-        'lavfi',
-        '-i',
-        'color=c=blue:s=384x216:r=24:d=1',
-        at('plate.mp4'),
-      ]);
+      ffmpeg([...lavfi('color=c=blue:s=384x216:r=24:d=1'), at('plate.mp4')]);
       await writeFile(
         source,
         code({
@@ -121,14 +120,13 @@ test(
             },
           },
           tracks: [
-            {
-              type: 'video',
-              clips: [{ asset: 'plate', at: 0, sourceOut: 12 }],
-            },
-            {
-              type: 'video',
-              clips: [{ id: 'sweep', asset: 'stripe', at: 0, sourceOut: 12 }],
-            },
+            testTrack('video', { asset: 'plate', at: 0, sourceOut: 12 }),
+            testTrack('video', {
+              id: 'sweep',
+              asset: 'stripe',
+              at: 0,
+              sourceOut: 12,
+            }),
           ],
         }),
       );
@@ -136,7 +134,7 @@ test(
         6,
         at('preview.png'),
       );
-      await run('render', source, '--output', output);
+      await run(...renderTo(source, output));
       for (const image of [
         decodeFrames(at('preview.png'), [0], width, height).get(0)!,
         decodeFrames(output, [6], width, height).get(6)!,
@@ -152,7 +150,7 @@ test(
         `export default () => {throw new Error('broken stripe')}`,
       );
       await assert.rejects(
-        run('render', source, '--output', output, '--overwrite'),
+        run(...renderTo(source, output), '--overwrite'),
         /sweep.*stripe.ts.*timeline frame.*broken stripe/s,
       );
       assert.deepEqual(await readFile(output), original);
@@ -167,8 +165,7 @@ test(
   'G12 produces a ten-second graphic export with alpha, source timing, preview parity and a portable revision',
   { timeout: 180_000 },
   async (t) => {
-    await mkdir(fixtureDirectory, { recursive: true });
-    const directory = await mkdtemp(join(fixtureDirectory, 'graphics-10s-'));
+    const directory = await makeFixtureDirectory('graphics-10s-');
     try {
       const at = (name: string) => join(directory, name);
       const source = at('graphics.video.ts');
@@ -196,27 +193,25 @@ test(
         },
         tracks: [
           { ...baseTrack, clips: [...baseTrack.clips] },
-          {
-            type: 'video',
-            clips: [
-              {
-                id: 'card-placement',
-                asset: 'card',
-                at: 20,
-                sourceIn: 10,
-                sourceOut: 205,
-              },
-              {
-                asset: 'card',
-                at: 220,
-                sourceIn: 44,
-                sourceOut: 84,
-                speed: { numerator: 2, denominator: 1 },
-                props: { title: '第二幕 · Second look' },
-                visual: { x: 12, y: -4, scale: 0.84, rotation: -2 },
-              },
-            ],
-          },
+          testTrack(
+            'video',
+            {
+              id: 'card-placement',
+              asset: 'card',
+              at: 20,
+              sourceIn: 10,
+              sourceOut: 205,
+            },
+            {
+              asset: 'card',
+              at: 220,
+              sourceIn: 44,
+              sourceOut: 84,
+              speed: fraction(2),
+              props: { title: '第二幕 · Second look' },
+              visual: { x: 12, y: -4, scale: 0.84, rotation: -2 },
+            },
+          ),
           { type: 'video', clips: [{ asset: 'logo', at: 0, duration: 240 }] },
         ],
       };
@@ -226,14 +221,8 @@ test(
         tracks: [{ ...baseTrack, clips: [...baseTrack.clips] }],
       };
       ffmpeg([
-        '-f',
-        'lavfi',
-        '-i',
-        'color=c=0x223452:s=384x216:r=24:d=10',
-        '-f',
-        'lavfi',
-        '-i',
-        'testsrc2=size=384x20:r=24:d=10',
+        ...lavfi('color=c=0x223452:s=384x216:r=24:d=10'),
+        ...lavfi('testsrc2=size=384x20:r=24:d=10'),
         '-filter_complex',
         '[0:v][1:v]overlay=0:196',
         '-an',
@@ -246,14 +235,8 @@ test(
         at('background.mp4'),
       ]);
       ffmpeg([
-        '-f',
-        'lavfi',
-        '-i',
-        'color=c=0xffaa30:s=18x18',
-        '-frames:v',
-        '1',
-        '-threads',
-        '1',
+        ...lavfi('color=c=0xffaa30:s=18x18'),
+        ...singleFrame,
         at('icon.png'),
       ]);
       await Promise.all([
@@ -261,7 +244,7 @@ test(
         writeFile(at('Card.tsx'), card),
         writeFile(at('palette.ts'), "export const ink = '#f7fffa';"),
         writeFile(at('card.css'), css),
-        writeFile(at('words.json'), JSON.stringify({ mark: '📊' })),
+        writeJson(at('words.json'), { mark: '📊' }),
         writeFile(at('Badge.svg'), logo),
         writeFile(source, code(definition)),
         writeFile(plain, code(plainDefinition)),
@@ -294,14 +277,11 @@ test(
 
       const cache = at('picture-cache');
       const renderStart = stamp();
-      await run('render', source, '--output', output, '--picture-cache', cache);
+      await run(...renderTo(source, output), '--picture-cache', cache);
       const renderMs = stamp() - renderStart;
       const relaunched = stamp();
       const reuse = await run(
-        'render',
-        source,
-        '--output',
-        at('cached.mp4'),
+        ...renderTo(source, at('cached.mp4')),
         '--picture-cache',
         cache,
       );
@@ -312,11 +292,7 @@ test(
           ({ status }: { status: string }) => status === 'reused',
         ),
       );
-      const timestamps = verifyVideoTimestamps(
-        output,
-        { numerator: 24, denominator: 1 },
-        240,
-      );
+      const timestamps = verifyVideoTimestamps(output, fraction(24), 240);
       assert.equal(timestamps.at(-1), 239 / 24);
       const delivered = decodeFrames(output, [22, 65, 216, 229], width, height);
       const raw = (name: string) =>
@@ -373,7 +349,7 @@ test(
         await readFile(at('first.png')),
       );
       const resources = await readFile(at('words.json'));
-      await writeFile(at('words.json'), JSON.stringify({ mark: '新' }));
+      await writeJson(at('words.json'), { mark: '新' });
       assert.notEqual(
         (await compileVideo(source)).build?.graphics?.card,
         changed.build?.graphics?.card,
@@ -450,11 +426,10 @@ test(
         ...process.env,
         PLAYWRIGHT_BROWSERS_PATH: at('missing-browser-cache'),
       };
-      await exec(
-        process.execPath,
-        [cli, 'render', plain, '--output', at('plain.mp4')],
-        { ...options, env: noChromium },
-      );
+      await exec(process.execPath, [cli, ...renderTo(plain, at('plain.mp4'))], {
+        ...options,
+        env: noChromium,
+      });
       const withoutGraphics = decodeFrames(
         at('plain.mp4'),
         [65],
@@ -481,8 +456,7 @@ test(
   'cancelling a stalled Chromium graphic never publishes an MP4',
   { timeout: 40_000 },
   async () => {
-    await mkdir(fixtureDirectory, { recursive: true });
-    const directory = await mkdtemp(join(fixtureDirectory, 'graphics-cancel-'));
+    const directory = await makeFixtureDirectory('graphics-cancel-');
     try {
       const file = join(directory, 'cancel.video.ts');
       const output = join(directory, 'cancel.mp4');
@@ -503,10 +477,7 @@ test(
             },
           },
           tracks: [
-            {
-              type: 'video',
-              clips: [{ asset: 'stall', at: 0, sourceOut: 10 }],
-            },
+            testTrack('video', { asset: 'stall', at: 0, sourceOut: 10 }),
           ],
         }),
       );
@@ -559,16 +530,7 @@ test(
       );
       const child = spawn(
         process.execPath,
-        [
-          '--import',
-          preload,
-          cli,
-          'render',
-          file,
-          '--output',
-          output,
-          '--json',
-        ],
+        ['--import', preload, cli, ...renderTo(file, output), '--json'],
         {
           stdio: ['ignore', 'ignore', 'pipe'],
         },
@@ -628,8 +590,7 @@ test('graphic import failures retain source-change details through esbuild', asy
 test('direct templates match fresh React captures across seeks and prop changes', async (t) => {
   const { compileReactGraphic, openReactGraphics } =
     await import('../../packages/graphics/dist/renderer.js');
-  await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(join(fixtureDirectory, 'graphic-seeks-'));
+  const directory = await makeFixtureDirectory('graphic-seeks-');
   const renderer = () =>
     openReactGraphics(
       () => readFile(readFont('NotoSansSC.ttf')),
@@ -691,7 +652,7 @@ test('direct templates match fresh React captures across seeks and prop changes'
             timing: {
               frame,
               durationFrames: 24,
-              frameRate: { numerator: 24, denominator: 1 },
+              frameRate: fraction(24),
               seconds: frame / 24,
               width: 384,
               height: 216,
@@ -754,7 +715,7 @@ test(
         timing: {
           frame: 0,
           durationFrames: 4,
-          frameRate: { numerator: 24, denominator: 1 },
+          frameRate: fraction(24),
           seconds: 0,
           width: 96,
           height: 64,

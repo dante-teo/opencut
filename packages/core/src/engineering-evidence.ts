@@ -1,3 +1,4 @@
+import { inspectRoom, roomVersion } from '@opencut/media';
 import { createHash } from 'node:crypto';
 import type {
   EngineeringAnalysis,
@@ -9,6 +10,19 @@ import type {
 } from '@opencut/shared';
 
 export const engineeringVersion = 'engineering-4';
+
+// Metric order is part of the serialized finding ID.
+function metric(
+  method: Pick<EngineeringMetric, 'method' | 'methodVersion' | 'uncertainty'>,
+  name: string,
+  unit: EngineeringMetric['unit'],
+  ...reading: [value: number] | [value: number | null, reason: string]
+): EngineeringMetric {
+  const [value, reason] = reading;
+  return value === null
+    ? { ...method, name, unit, value, reason: reason! }
+    : { ...method, name, unit, value };
+}
 
 export function measureEngineeringNoise(
   blocks: readonly { sample: number; rmsDbfs: number; detail: number }[],
@@ -176,31 +190,18 @@ export function measureEngineeringDelivery(
       'Requires at least three seconds of gated programme material.',
     ],
   ] as const)
-    metrics.push({
-      ...method,
-      name,
-      unit,
-      ...(value === null ? { value: null, reason } : { value }),
-    });
+    metrics.push(metric(method, name, unit, value, reason));
   const delta =
     target && reading.integratedLufs !== null
       ? reading.integratedLufs - target.integratedLufs
       : null;
   const ceiling = target?.truePeakDbtp ?? 0;
   if (delta !== null)
-    metrics.push({
-      ...method,
-      name: 'loudnessErrorLu',
-      unit: 'LU',
-      value: delta,
-    });
+    metrics.push(metric(method, 'loudnessErrorLu', 'LU', delta));
   if (reading.truePeakDbtp !== null)
-    metrics.push({
-      ...method,
-      name: 'peakHeadroomDb',
-      unit: 'dB',
-      value: ceiling - reading.truePeakDbtp,
-    });
+    metrics.push(
+      metric(method, 'peakHeadroomDb', 'dB', ceiling - reading.truePeakDbtp),
+    );
   const concerns: string[] = [];
   if (delta !== null && Math.abs(delta) > (target?.toleranceLu ?? 0.5))
     concerns.push('integrated loudness outside target tolerance');
@@ -242,6 +243,90 @@ export function measureEngineeringDelivery(
       'A required delivery level could not be measured.',
     );
   else evidence.cover('delivery', 'measured');
+}
+
+export function measureEngineeringRoom(
+  category: 'echo' | 'reverb',
+  pcm: Float32Array,
+  { startSample, endSample }: EngineeringInterval,
+  evidence: ReturnType<typeof engineeringEvidence>,
+  signal: AbortSignal,
+  checkTime: (message: string) => void,
+) {
+  const sampleCount = endSample - startSample;
+  const echo = category === 'echo';
+  let insufficient = 0;
+  const blocks = Math.ceil(sampleCount / 120000);
+  for (let block = 0; block < blocks; block++) {
+    checkTime('Room analysis time budget exhausted.');
+    const from = Math.floor((block * sampleCount) / blocks);
+    const to = Math.floor(((block + 1) * sampleCount) / blocks);
+    const range = {
+      startSample: startSample + from,
+      endSample: startSample + to,
+    };
+    const report = inspectRoom(
+      pcm.subarray(from * 2, to * 2),
+      echo ? { type: 'echo-reduction' } : { type: 'dereverb' },
+      range.startSample,
+      category,
+      true,
+      signal,
+    ).report;
+    const method = {
+      method: echo ? 'delayed-correlation' : 'late-to-early-energy',
+      methodVersion: roomVersion,
+      uncertainty: report.reason,
+    };
+    const value = echo
+      ? report.delayedCorrelationBefore
+      : report.lateToEarlyBeforeDb;
+    const metrics: EngineeringMetric[] = [
+      metric(
+        method,
+        echo ? 'delayedCorrelation' : 'lateToEarlyDb',
+        echo ? 'ratio' : 'dB',
+        value,
+        report.reason,
+      ),
+    ];
+    if (echo)
+      for (const delay of report.estimatedDelaysMs)
+        metrics.push(metric(method, 'delayMs', 'ms', delay));
+    if (report.reason === 'INSUFFICIENT_CONTEXT') insufficient++;
+    evidence.measure(
+      category,
+      range,
+      metrics,
+      [
+        ...report.limitations,
+        'Window boundaries can separate a sound from its decay.',
+      ],
+      echo
+        ? 'Compare repeated transients at the estimated lag.'
+        : 'Inspect energy following isolated attacks.',
+      report.confidence >= 0.45 && value !== null
+        ? {
+            confidence: report.confidence,
+            suggestion: echo
+              ? 'Investigate a distinct delayed copy and check for intentional repeats.'
+              : 'Investigate diffuse room decay after attacks.',
+            limitations: [
+              echo
+                ? 'Rhythmic repeats can resemble an echo.'
+                : 'Sustained notes can resemble decay.',
+            ],
+          }
+        : undefined,
+    );
+  }
+  if (insufficient)
+    evidence.cover(
+      category,
+      insufficient === blocks ? 'unavailable' : 'partial',
+      'Insufficient room analysis context.',
+    );
+  else evidence.cover(category, 'measured');
 }
 
 export function measureEngineeringPitch(
@@ -306,28 +391,18 @@ export function measureEngineeringPitch(
     }
     voiced += count;
     const metrics: EngineeringMetric[] = [
-      { ...method, name: 'meanF0Hz', unit: 'Hz', value: hz / count },
-      {
-        ...method,
-        name: 'trackingConfidence',
-        unit: 'ratio',
-        value: confidence / count,
-      },
+      metric(method, 'meanF0Hz', 'Hz', hz / count),
+      metric(method, 'trackingConfidence', 'ratio', confidence / count),
     ];
     if (target !== null)
       metrics.push(
-        {
-          ...method,
-          name: 'targetHz',
-          unit: 'Hz',
-          value: 440 * 2 ** ((target - 69) / 12),
-        },
-        {
-          ...method,
-          name: 'deviationCents',
-          unit: 'cents',
-          value: 100 * (midi / count - target),
-        },
+        metric(method, 'targetHz', 'Hz', 440 * 2 ** ((target - 69) / 12)),
+        metric(
+          method,
+          'deviationCents',
+          'cents',
+          100 * (midi / count - target),
+        ),
       );
     evidence.measure(
       'pitch',
@@ -354,15 +429,7 @@ export function measureEngineeringPitch(
     evidence.measure(
       'pitch',
       scope,
-      [
-        {
-          ...method,
-          name: 'meanF0Hz',
-          unit: 'Hz',
-          value: null,
-          reason: 'No confidently voiced frames.',
-        },
-      ],
+      [metric(method, 'meanF0Hz', 'Hz', null, 'No confidently voiced frames.')],
       [method.uncertainty],
       'Inspect an isolated voiced interval.',
     );
@@ -422,19 +489,9 @@ export function measureEngineeringRoles(
     overlap++;
     const difference = 10 * Math.log10(v[0]! / b[0]!);
     const metrics: EngineeringMetric[] = [
-      { ...method, name: 'vocalMinusBedDb', unit: 'dB', value: difference },
-      {
-        ...method,
-        name: 'vocalRmsDbfs',
-        unit: 'dBFS',
-        value: 10 * Math.log10(v[0]!),
-      },
-      {
-        ...method,
-        name: 'bedRmsDbfs',
-        unit: 'dBFS',
-        value: 10 * Math.log10(b[0]!),
-      },
+      metric(method, 'vocalMinusBedDb', 'dB', difference),
+      metric(method, 'vocalRmsDbfs', 'dBFS', 10 * Math.log10(v[0]!)),
+      metric(method, 'bedRmsDbfs', 'dBFS', 10 * Math.log10(b[0]!)),
     ];
     let risk = Math.abs(difference) > 9;
     if (category === 'masking') {
@@ -445,14 +502,15 @@ export function measureEngineeringRoles(
         shared += Math.min(v[j]!, b[j]!);
       }
       const ratio = total > 0 ? shared / total : null;
-      metrics.push({
-        ...method,
-        name: 'sharedPresenceEnergy',
-        unit: 'ratio',
-        ...(ratio === null
-          ? { value: null, reason: 'No vocal presence-band energy.' }
-          : { value: ratio }),
-      });
+      metrics.push(
+        metric(
+          method,
+          'sharedPresenceEnergy',
+          'ratio',
+          ratio,
+          'No vocal presence-band energy.',
+        ),
+      );
       risk =
         ratio !== null &&
         ratio > 0.8 &&
@@ -801,24 +859,14 @@ export function measureEngineeringClipping(
           endSample: scope.startSample + i,
         },
         [
-          {
-            ...method,
-            name: 'fullScaleFrames',
-            unit: 'samples',
-            value: duration,
-          },
-          {
-            ...method,
-            name: 'samplePeakDbfs',
-            unit: 'dBFS',
-            value: 20 * Math.log10(peak),
-          },
-          {
-            ...method,
-            name: 'affectedChannels',
-            unit: 'count',
-            value: channelMask === 3 ? 2 : 1,
-          },
+          metric(method, 'fullScaleFrames', 'samples', duration),
+          metric(method, 'samplePeakDbfs', 'dBFS', 20 * Math.log10(peak)),
+          metric(
+            method,
+            'affectedChannels',
+            'count',
+            channelMask === 3 ? 2 : 1,
+          ),
         ],
         [
           'Stereo union of contiguous near-full-scale samples. Attenuated clipping may be missed.',
@@ -844,7 +892,7 @@ export function measureEngineeringClipping(
     evidence.measure(
       'clipping',
       scope,
-      [{ ...method, name: 'fullScaleFrames', unit: 'samples', value: 0 }],
+      [metric(method, 'fullScaleFrames', 'samples', 0)],
       ['This count excludes attenuated plateaus and intersample peaks.'],
       'Check the source before gain changes if distortion is audible.',
     );
@@ -880,20 +928,14 @@ export function measureEngineeringDynamics(
       energy += value * value;
     }
     const rms = Math.sqrt(energy / (2 * (end - offset)));
-    const level = (
-      name: string,
-      value: number,
-      unit: 'dBFS' | 'dB',
-    ): EngineeringMetric =>
-      value > 0
-        ? { ...method, name, unit, value: 20 * Math.log10(value) }
-        : {
-            ...method,
-            name,
-            unit,
-            value: null,
-            reason: 'Digital silence has no finite logarithmic level.',
-          };
+    const level = (name: string, value: number, unit: 'dBFS' | 'dB') =>
+      metric(
+        method,
+        name,
+        unit,
+        value > 0 ? 20 * Math.log10(value) : null,
+        'Digital silence has no finite logarithmic level.',
+      );
     const metrics = [
       level('samplePeakDbfs', peak, 'dBFS'),
       level('rmsDbfs', rms, 'dBFS'),

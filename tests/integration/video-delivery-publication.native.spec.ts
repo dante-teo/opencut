@@ -13,17 +13,13 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import type { TestContext } from 'node:test';
 import { runTool } from '../../scripts/fixture-lib.js';
-import { fixtureDirectory } from '../fixture-paths.js';
+import { makeFixtureDirectory, fixtureDirectory } from '../fixture-paths.js';
 
 async function project(t: TestContext) {
-  await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(
-    join(fixtureDirectory, 'delivery-publication-'),
-  );
+  const directory = await makeFixtureDirectory('delivery-publication-');
   const scratch = await mkdtemp(join(fixtureDirectory, 'delivery-scratch-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   t.after(() => rm(scratch, { recursive: true, force: true }));

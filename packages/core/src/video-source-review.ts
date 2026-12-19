@@ -3,19 +3,7 @@ import { withNewOutputDirectory } from '@opencut/media';
 import { writeReviewIndex } from './video-review-output.js';
 import { copyFile, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
-import {
-  withOutputScratch,
-  decodeStillFrame,
-  extractFrame,
-  isStillImage,
-  MediaError,
-  orientedSource,
-  probeMedia,
-  renderReviewClip,
-  renderVideoTimeline,
-  resolveSourceWindow,
-  sameFrameRate,
-} from '@opencut/media';
+import * as Media from '@opencut/media';
 import type {
   MediaMetadata,
   RenderProgress,
@@ -46,8 +34,8 @@ const decimal = (time: RationalTime) => time.numerator / time.denominator;
 
 function geometry(
   shot: Shot,
-  original: ReturnType<typeof orientedSource>,
-  processed: ReturnType<typeof orientedSource>,
+  original: ReturnType<typeof Media.orientedSource>,
+  processed: ReturnType<typeof Media.orientedSource>,
   recipe?: VideoRecipeInspection,
 ) {
   let x = 0;
@@ -68,12 +56,16 @@ function geometry(
       scaleY = height / media.height;
     }
   }
-  const window = resolveSourceWindow(processed, shot.clipId, shot.sourceWindow);
+  const window = Media.resolveSourceWindow(
+    processed,
+    shot.clipId,
+    shot.sourceWindow,
+  );
   const left = Math.round(x + window.x * scaleX);
   const top = Math.round(y + window.y * scaleY);
   const right = Math.round(x + (window.x + window.width) * scaleX);
   const bottom = Math.round(y + (window.y + window.height) * scaleY);
-  const sourceWindow = resolveSourceWindow(original, shot.clipId, {
+  const sourceWindow = Media.resolveSourceWindow(original, shot.clipId, {
     x: left,
     y: top,
     width: right - left,
@@ -124,8 +116,8 @@ async function stillPanels(
   const file = 'original.' + (extension ?? 'png');
   const source = join(stage, file);
   if (extension) await copyFile(original.path, source);
-  else await extractFrame(original.path, 0, source, signal);
-  const frame = await decodeStillFrame(
+  else await Media.extractFrame(original.path, 0, source, signal);
+  const frame = await Media.decodeStillFrame(
     delivered,
     {
       numerator: BigInt(deliveryTime.numerator),
@@ -142,7 +134,7 @@ async function stillPanels(
   const deliveryWidth = frame.readUInt32BE(16);
   const deliveryHeight = frame.readUInt32BE(20);
   const canvasScaleY = (deliveryHeight * width) / (deliveryWidth * height);
-  const oriented = orientedSource(original.video);
+  const oriented = Media.orientedSource(original.video);
   const scaleX = g.scaledWidth / sourceWindow.width;
   const scaleY = g.scaledHeight / sourceWindow.height;
   const percent = (n: number, d: number) => `${(n / d) * 100}%`;
@@ -210,19 +202,19 @@ export async function reviewSourcePicture(
     'checking source review delivery',
     true,
   );
-  const delivered = await probeMedia(deliveryPath, signal);
+  const delivered = await Media.probeMedia(deliveryPath, signal);
   const stream = delivered.video;
   if (
     !stream?.width ||
     !stream.height ||
     stream.startTimeSeconds !== 0 ||
-    !sameFrameRate(
+    !Media.sameFrameRate(
       stream.frameRateRatio,
       frameRate.numerator,
       frameRate.denominator,
     )
   )
-    throw new MediaError(
+    throw new Media.MediaError(
       'Source comparison requires a zero-based MP4 on the project frame grid.',
     );
   let mappingReason = 'No matching revision render report was supplied.';
@@ -244,11 +236,11 @@ export async function reviewSourcePicture(
   } else if (evidence)
     mappingReason = 'The supplied render report belongs to a different MP4.';
   if (!verified && !mapping)
-    throw new MediaError(
+    throw new Media.MediaError(
       `${mappingReason} Supply --source-mapping with an explicit clip and frame correspondence.`,
     );
   if (mapping && options.clipId && mapping.clipId !== options.clipId)
-    throw new MediaError(
+    throw new Media.MediaError(
       'The explicit mapping and --source-clip select different clips.',
     );
   const projectStart = mapping?.projectStartFrame ?? startFrame;
@@ -284,7 +276,7 @@ export async function reviewSourcePicture(
     decimal(frameTime(deliveryStart + frames, frameRate)) >
       stream.durationSeconds + 0.000002
   )
-    throw new MediaError(
+    throw new Media.MediaError(
       'Select a range of at most 20 seconds within both the delivery and project.',
     );
   const asset = clip?.assetId && video.definition.assets?.[clip.assetId];
@@ -296,15 +288,15 @@ export async function reviewSourcePicture(
     projectStart < shot.timelineStartFrame ||
     projectEnd > shot.timelineStartFrame + shot.frameCount
   )
-    throw new MediaError(
+    throw new Media.MediaError(
       'Select a range within one visible video or still clip. Use --source-clip when more than one clip is visible.',
     );
   const originalPath = resolve(dirname(video.path), asset.path);
   const processed = plan.sourceMetadata.get(shot.path);
-  const original = await probeMedia(originalPath, signal);
+  const original = await Media.probeMedia(originalPath, signal);
   const sourceVideo = original.video;
   if (!sourceVideo || !processed?.video)
-    throw new MediaError(
+    throw new Media.MediaError(
       'Both the original and processed sources must have a video stream.',
     );
   const identity = video.sourceIdentity(originalPath);
@@ -312,8 +304,8 @@ export async function reviewSourcePicture(
   const recipe = video.recipes.find(({ assetId }) => assetId === clip.assetId);
   const raw = geometry(
     shot,
-    orientedSource(sourceVideo),
-    orientedSource(processed.video),
+    Media.orientedSource(sourceVideo),
+    Media.orientedSource(processed.video),
     recipe,
   );
   const {
@@ -372,23 +364,23 @@ export async function reviewSourcePicture(
       videoInputIdentity(shot.path!) !== processedIdentity ||
       videoInputIdentity(deliveryPath) !== fingerprint.identity
     )
-      throw new MediaError(
+      throw new Media.MediaError(
         'A source or the delivery changed during review. Rerun the comparison.',
       );
   };
   check();
-  return withOutputScratch(
+  return Media.withOutputScratch(
     dirname(output),
     'opencut-source-review-',
     async (stage) => {
-      const still = isStillImage(original);
+      const still = Media.isStillImage(original);
       const timelineTime = frameTime(projectStart, frameRate);
       const deliveryTime = frameTime(deliveryStart, frameRate);
       const reviewedFraming = still
         ? resolvePictureFraming(
             plan.width,
             plan.height,
-            { ...orientedSource(sourceVideo), sar: raw.sar },
+            { ...Media.orientedSource(sourceVideo), sar: raw.sar },
             clip.id,
             { ...clip.visual, sourceWindow: raw.sourceWindow },
             !!shot.animation,
@@ -417,7 +409,7 @@ export async function reviewSourcePicture(
           metadata: typeof original,
           file: string,
         ) {
-          return renderVideoTimeline({
+          return Media.renderVideoTimeline({
             width: plan.width,
             height: plan.height,
             frameRate,
@@ -448,7 +440,7 @@ export async function reviewSourcePicture(
         for (const [i, [file, label]] of rows.entries()) {
           const folder = join(scratch, String(i));
           await mkdir(folder);
-          await renderReviewClip({
+          await Media.renderReviewClip({
             source: [rawPath, processedPath, deliveryPath][i]!,
             output: join(folder, file),
             startSeconds:

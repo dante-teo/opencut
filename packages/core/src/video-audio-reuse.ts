@@ -38,22 +38,19 @@ function audioInputKey(
   const { runs, loudnessClips } = audioReuseDependencies(plan);
   const clips = [...runs.flat(), ...loudnessClips];
   // An approved master has no binding to the external neural model bytes.
+  const enabled = new Set<string>();
   for (const clip of clips) {
-    const effects = [
+    for (const effect of [
       ...(clip.effects ?? []),
       ...(clip.stemRoute?.inputs.flatMap((input) => input.effects) ?? []),
-    ];
-    if (
-      effects.some(
-        (effect) =>
-          effect.type === 'denoise' &&
-          effect.enabled !== false &&
-          effect.strength !== 0,
-      )
-    )
-      throw new MediaError(
-        'Render denoised audio directly. Approved audio reuse cannot verify the DeepFilterNet model identity.',
-      );
+    ]) {
+      if (effect.enabled === false) continue;
+      if (effect.type === 'denoise' && effect.strength !== 0)
+        throw new MediaError(
+          'Render denoised audio directly. Approved audio reuse cannot verify the DeepFilterNet model identity.',
+        );
+      enabled.add(effect.type);
+    }
   }
   const inputs = new Map<string, string>();
   const missing = new Set<string>();
@@ -94,26 +91,10 @@ function audioInputKey(
   const describeClip = ({ path, ...clip }: (typeof clips)[number]) =>
     inputs.has(path) ? [clip, path, inputs.get(path)] : [clip, null];
   const dependencyKeys = [
-    ...(clips.some((clip) =>
-      [
-        ...(clip.effects ?? []),
-        ...(clip.stemRoute?.inputs.flatMap((input) => input.effects) ?? []),
-      ].some(
-        (effect) =>
-          (effect.type === 'tone' || effect.type === 'level') &&
-          effect.enabled !== false,
-      ),
-    )
+    ...(enabled.has('tone') || enabled.has('level')
       ? ['eq-k-weighted-level-48k-v1']
       : []),
-    ...(clips.some((clip) =>
-      [
-        ...(clip.effects ?? []),
-        ...(clip.stemRoute?.inputs.flatMap((input) => input.effects) ?? []),
-      ].some((effect) => effect.type === 'declip' && effect.enabled !== false),
-    )
-      ? [declipVersion]
-      : []),
+    ...(enabled.has('declip') ? [declipVersion] : []),
     runs.map((run) => run.map(describeClip)),
     loudnessClips.map(describeClip),
   ];

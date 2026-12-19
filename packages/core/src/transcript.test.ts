@@ -1,3 +1,4 @@
+import { fraction } from '../../../tests/fixture-values.js';
 import { describe, expect, it } from 'vitest';
 import { retargetSpeech } from './semantic-timing.js';
 import { buildNarration } from './narration.js';
@@ -56,7 +57,7 @@ describe('transcript timing', () => {
     expect(aligned.review).toHaveLength(2);
     const [cue] = transcriptCues(input(aligned));
     expect(cue).toMatchObject({
-      start: { numerator: 9, denominator: 1 },
+      start: fraction(9),
       text: segment.text,
     });
   });
@@ -73,22 +74,19 @@ describe('transcript timing', () => {
       true,
     );
     const narration = buildNarration(
-      transcriptNarrationSegments(input(aligned), 'voice.wav', {
-        numerator: 4,
-        denominator: 1,
-      }),
+      transcriptNarrationSegments(input(aligned), 'voice.wav', fraction(4)),
     );
     expect(narration.clips[0]).toMatchObject({
-      at: { numerator: 5, denominator: 1 },
-      sourceIn: { numerator: 10, denominator: 1 },
-      sourceOut: { numerator: 11, denominator: 1 },
+      at: fraction(5),
+      sourceIn: fraction(10),
+      sourceOut: fraction(11),
     });
     expect(narration.cues[0]?.words).toEqual([
       {
         from: 0,
         to: 7,
-        start: { numerator: 0, denominator: 1 },
-        end: { numerator: 1, denominator: 1 },
+        start: fraction(0),
+        end: fraction(1),
       },
     ]);
   });
@@ -124,7 +122,7 @@ it('uses the same clock for a replacement cue and its selected recording end', (
     { marker: { fixed: 60 } },
   ]);
   expect(take.cues[0]?.end).toEqual(take.duration);
-  expect(take.duration).toEqual({ numerator: 499989, denominator: 500000 });
+  expect(take.duration).toEqual(fraction(499989, 500000));
 });
 
 it('checks blank and reviewed words strictly only for replacement takes', () => {
@@ -137,15 +135,12 @@ it('checks blank and reviewed words strictly only for replacement takes', () => 
   expect(transcriptCues(data)[0]).toEqual({
     id: segment.id,
     text: segment.text,
-    start: { numerator: 9, denominator: 1 },
-    end: { numerator: 12, denominator: 1 },
+    start: fraction(9),
+    end: fraction(12),
   });
   expect(
-    transcriptNarrationSegments(data, 'voice.wav', {
-      numerator: 0,
-      denominator: 1,
-    })[0],
-  ).toMatchObject({ duration: { numerator: 3, denominator: 1 } });
+    transcriptNarrationSegments(data, 'voice.wav', fraction(0))[0],
+  ).toMatchObject({ duration: fraction(3) });
   expect(() => transcriptTake(data)).toThrow(/word timing/);
   data.segments[0]!.text = '  ';
   expect(() => transcriptTake(data)).toThrow(/word timing/);

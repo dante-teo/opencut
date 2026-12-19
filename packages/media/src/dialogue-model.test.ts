@@ -1,5 +1,4 @@
-import { createReadStream } from 'node:fs';
-import type { ReadStream } from 'node:fs';
+import { createReadStream, type ReadStream } from 'node:fs';
 import {
   mkdir,
   mkdtemp,

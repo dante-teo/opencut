@@ -1,3 +1,4 @@
+import { fraction } from '../../../tests/fixture-values.js';
 import { transitionProgress } from '@opencut/shared';
 import { expect, it } from 'vitest';
 import {
@@ -10,7 +11,7 @@ import {
   validateProject,
 } from './index.js';
 
-const rate = { numerator: 30000, denominator: 1001 };
+const rate = fraction(30000, 1001);
 const at = (frame: number) => frameTime(frame, rate);
 const dissolve = {
   kind: 'cross-dissolve',
@@ -37,7 +38,7 @@ function fixture() {
       timelineStart: at(0),
       sourceIn: at(8),
       sourceOut: at(48),
-      speed: { numerator: 2, denominator: 1 },
+      speed: fraction(2),
     },
     {
       id: 'right',
@@ -46,7 +47,7 @@ function fixture() {
       timelineStart: at(20),
       sourceIn: at(8),
       sourceOut: at(28),
-      speed: { numerator: 1, denominator: 2 },
+      speed: fraction(1, 2),
       keyframes: { opacity: [{ time: at(0), value: 0.5, easing: 'linear' }] },
     },
   ];
@@ -78,7 +79,7 @@ it('shares a project-frame window and speed-adjusted source handles while preser
     {
       clipId: 'right',
       in: at(6),
-      out: frameTime(21, { numerator: 60000, denominator: 1001 }),
+      out: frameTime(21, fraction(60000, 1001)),
       ramp: { startFrame: 16, endFrame: 25, direction: 'in' },
     },
   ]);
@@ -164,8 +165,8 @@ it('preserves exact subtitle timing when an unrelated transition exists', () => 
       {
         id: 'caption',
         text: 'Caption',
-        start: { numerator: 101, denominator: 1000 },
-        end: { numerator: 200, denominator: 1000 },
+        start: fraction(101, 1000),
+        end: fraction(200, 1000),
       },
     ],
   };
@@ -175,7 +176,7 @@ it('preserves exact subtitle timing when an unrelated transition exists', () => 
       { id: 'fade', kind: 'fade-out' as const, clipId: 'right', frames: 6 },
     ],
   };
-  const time = { numerator: 105, denominator: 1000 };
+  const time = fraction(105, 1000);
   const exact = evaluateTimeline(project, time).visualClips;
   expect(exact.some((clip) => clip.kind === 'text' && clip.subtitle)).toBe(
     true,
@@ -328,10 +329,7 @@ it('rejects missing handles, off-grid cuts, conflicts and unknown types', () => 
   expect(() => check(incoming)).toThrow(/before its in point/);
   const offGrid = fixture();
   offGrid.clips[0]!.sourceOut = at(47);
-  offGrid.clips[1]!.timelineStart = frameTime(39, {
-    numerator: 60000,
-    denominator: 1001,
-  });
+  offGrid.clips[1]!.timelineStart = frameTime(39, fraction(60000, 1001));
   expect(() => check(offGrid)).toThrow(/project frame/);
   expect(
     validateProject({

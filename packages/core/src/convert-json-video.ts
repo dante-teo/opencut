@@ -1,8 +1,5 @@
 import { z } from 'zod';
-import {
-  parseVideoDefinition,
-  VideoDefinitionError,
-} from './video-definition.js';
+import { parseVideoDefinition, failDefinition } from './video-definition.js';
 
 const maxParameters = 128;
 const maxBindings = 1024;
@@ -82,7 +79,7 @@ function requireProperty(
     (typeof key === 'number') !== Array.isArray(container) ||
     !Object.hasOwn(container, key)
   )
-    throw new VideoDefinitionError(`${path}: Binding target does not exist.`);
+    failDefinition(`${path}: Binding target does not exist.`);
   return container as Record<string | number, unknown>;
 }
 
@@ -126,22 +123,20 @@ function parameterSource(name: string, parameter: Parameter) {
   if (parameter.type === 'string' && parameter.choices) {
     const { choices, default: value } = parameter;
     if (value !== undefined && !choices.includes(value))
-      throw new VideoDefinitionError(
+      failDefinition(
         `parameters.${name}.default: Choose a value from choices.`,
       );
     schema = `enum(${JSON.stringify(choices)})`;
   } else if (parameter.type === 'integer' || parameter.type === 'number') {
     const { minimum, maximum, default: value } = parameter;
     if (minimum !== undefined && maximum !== undefined && minimum > maximum)
-      throw new VideoDefinitionError(
-        `parameters.${name}: Minimum exceeds maximum.`,
-      );
+      failDefinition(`parameters.${name}: Minimum exceeds maximum.`);
     if (
       value !== undefined &&
       ((minimum !== undefined && value < minimum) ||
         (maximum !== undefined && value > maximum))
     )
-      throw new VideoDefinitionError(
+      failDefinition(
         `parameters.${name}.default: Value is outside the allowed range.`,
       );
     if (minimum !== undefined) schema += `.min(${minimum})`;
@@ -161,19 +156,19 @@ function bindingTargets({
 }: z.output<typeof documentSchema>) {
   const used = new Set(bindings.map(({ path }) => JSON.stringify(path)));
   if (used.size !== bindings.length)
-    throw new VideoDefinitionError('bindings: Duplicate composition target.');
+    failDefinition('bindings: Duplicate composition target.');
 
   const targets: BindingTargets = new Map();
   for (const [index, { path, parameter }] of bindings.entries()) {
     const location = `bindings.${index}.path (${JSON.stringify(path)})`;
     if (!Object.hasOwn(parameters, parameter))
-      throw new VideoDefinitionError(
+      failDefinition(
         `bindings.${index}.parameter: Unknown parameter '${parameter}'.`,
       );
     let parent: unknown = composition;
     for (const [depth, key] of path.slice(0, -1).entries()) {
       if (used.has(JSON.stringify(path.slice(0, depth + 1))))
-        throw new VideoDefinitionError(`${location}: Binding targets overlap.`);
+        failDefinition(`${location}: Binding targets overlap.`);
       parent = requireProperty(parent, key, location)[key];
     }
     const key = path.at(-1)!;
@@ -195,9 +190,11 @@ export function convertJsonVideoDefinition(source: string): string {
       return value;
     });
   } catch (cause) {
-    throw new VideoDefinitionError(
+    failDefinition(
       `Invalid video definition JSON: ${(cause as Error).message}`,
-      { cause },
+      {
+        cause,
+      },
     );
   }
 
@@ -208,7 +205,7 @@ export function convertJsonVideoDefinition(source: string): string {
 
   const checked = documentSchema.safeParse(value);
   if (!checked.success)
-    throw new VideoDefinitionError(
+    failDefinition(
       checked.error.issues
         .map(
           ({ path, message }) =>

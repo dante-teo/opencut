@@ -206,6 +206,17 @@ Live Preview uses Playwright's Chromium by default. Set
 
 ### Testing conventions
 
+Use synthetic inputs. [Fixture values](../tests/fixture-values.ts) provides
+`fraction`, `testCanvas` and `testTrack` for building definitions. Keep invalid
+values intact in negative tests so the production validator sees the original
+input. For example, `fraction(30, 0)` preserves the zero denominator.
+
+For integration tests, [writeVideo and writeJson](../tests/integration/write-fixture.ts)
+write definitions and requests into your test directory. Reuse the
+[media arguments](../tests/integration/media-args.ts) when the stream selection
+and output format match. For example, `monoPcm16` maps all audio streams
+with `0:a`, while `firstAudioInput(path)` selects only `0:a:0`.
+
 Wait for the event under test and drain the resources your test owns. For a
 race, hold the competing operations behind explicit gates. The
 [lifecycle tests](https://github.com/dante-teo/opencut/blob/main/tests/integration/lifecycle.test.ts) exercise early

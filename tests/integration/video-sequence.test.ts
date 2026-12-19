@@ -1,28 +1,23 @@
+import { fraction, testTrack } from '../fixture-values.js';
 import { placeSequence, videoId, type VideoSequence } from '@opencut/sdk';
 import { expect, it } from 'vitest';
 
 const at = 30;
-const frameRate = { numerator: 30000, denominator: 1001 };
+const frameRate = fraction(30000, 1001);
 const placement = { scope: 'intro', at, frameRate };
 const time = (numerator: number) => ({ numerator, denominator: 1000 });
 const sequence: VideoSequence = {
   tracks: [
-    {
-      id: 'camera',
-      type: 'video',
-      clips: [
-        { id: 'a', asset: 'source', at: 0, sourceIn: 5, sourceOut: 35 },
-        { id: 'b', asset: 'source', at: 30, sourceIn: 40, sourceOut: 70 },
-      ],
-    },
+    testTrack(
+      { id: 'camera', type: 'video' },
+      { id: 'a', asset: 'source', at: 0, sourceIn: 5, sourceOut: 35 },
+      { id: 'b', asset: 'source', at: 30, sourceIn: 40, sourceOut: 70 },
+    ),
     { id: 'mask', type: 'video', clips: [] },
-    {
-      id: 'music',
-      type: 'audio',
-      clips: [
-        { id: 'sound', asset: 'tone', at: time(2), duration: 50, fadeIn: 5 },
-      ],
-    },
+    testTrack(
+      { id: 'music', type: 'audio' },
+      { id: 'sound', asset: 'tone', at: time(2), duration: 50, fadeIn: 5 },
+    ),
   ],
   transitions: [
     { id: 'fade', kind: 'fade-in', clipId: 'a', frames: 3 },
@@ -101,11 +96,10 @@ it('rejects missing IDs, duplicate clips, external references and unsafe shifts'
       ...sequence,
       tracks: [
         ...sequence.tracks,
-        {
-          id: 'other',
-          type: 'audio',
-          clips: [{ id: 'a', asset: 'tone', at: 0 }],
-        },
+        testTrack(
+          { id: 'other', type: 'audio' },
+          { id: 'a', asset: 'tone', at: 0 },
+        ),
       ],
     }),
   ).toThrow(/unique/);
@@ -125,21 +119,18 @@ it('rejects missing IDs, duplicate clips, external references and unsafe shifts'
 it('converts a local clock and playback rate without retiming source trims twice', () => {
   const local: VideoSequence = {
     tracks: [
-      {
-        id: 'picture',
-        type: 'video',
-        clips: [
-          {
-            id: 'shot',
-            at: 24,
-            asset: 'asset',
-            sourceIn: 12,
-            sourceOut: 60,
-            fadeIn: 6,
-            keyframes: { x: [{ time: time(500), value: 0, easing: 'linear' }] },
-          },
-        ],
-      },
+      testTrack(
+        { id: 'picture', type: 'video' },
+        {
+          id: 'shot',
+          at: 24,
+          asset: 'asset',
+          sourceIn: 12,
+          sourceOut: 60,
+          fadeIn: 6,
+          keyframes: { x: [{ time: time(500), value: 0, easing: 'linear' }] },
+        },
+      ),
       {
         id: 'audio',
         type: 'audio',
@@ -154,13 +145,10 @@ it('converts a local clock and playback rate without retiming source trims twice
           },
         ],
       },
-      {
-        id: 'title',
-        type: 'text',
-        clips: [
-          { id: 'card', at: 24, duration: 48, text: { content: 'Title' } },
-        ],
-      },
+      testTrack(
+        { id: 'title', type: 'text' },
+        { id: 'card', at: 24, duration: 48, text: { content: 'Title' } },
+      ),
     ],
     transitions: [{ kind: 'fade-in', id: 'fade', clipId: 'shot', frames: 8 }],
     markers: [{ id: 'middle', frame: 24, name: 'Middle' }],
@@ -179,18 +167,18 @@ it('converts a local clock and playback rate without retiming source trims twice
     at: 10,
     localFrameRate: 24,
     frameRate: 30,
-    speed: { numerator: 2, denominator: 1 },
+    speed: fraction(2),
     volume: 0.5,
   };
   const placed = placeSequence(local, options);
-  const half = { numerator: 1, denominator: 2 };
-  const quarter = { numerator: 1, denominator: 4 };
+  const half = fraction(1, 2);
+  const quarter = fraction(1, 4);
   expect(placed.tracks[0]?.clips[0]).toMatchObject({
-    at: { numerator: 5, denominator: 6 },
+    at: fraction(5, 6),
     sourceIn: half,
-    sourceOut: { numerator: 5, denominator: 2 },
+    sourceOut: fraction(5, 2),
     speed: options.speed,
-    fadeIn: { duration: { numerator: 1, denominator: 8 } },
+    fadeIn: { duration: fraction(1, 8) },
     keyframes: { x: [{ time: quarter }] },
   });
   expect(placed.tracks[1]).toMatchObject({
@@ -198,14 +186,11 @@ it('converts a local clock and playback rate without retiming source trims twice
     clips: [{ gainKeys: [{ time: quarter }] }],
   });
   expect(placed.tracks[2]?.clips[0]).toMatchObject({
-    duration: { numerator: 1, denominator: 1 },
+    duration: fraction(1),
   });
   expect(placed.markers[0]?.frame).toBe(25);
   expect(placed.transitions[0]?.frames).toBe(5);
-  expect(placed.cues[0]?.words?.[0]?.end).toEqual({
-    numerator: 1,
-    denominator: 5,
-  });
+  expect(placed.cues[0]?.words?.[0]?.end).toEqual(fraction(1, 5));
   expect(() =>
     placeSequence(
       { ...local, markers: [{ id: 'off', name: 'off', frame: 1 }] },
@@ -236,11 +221,11 @@ it('retimes shared animation keys only once per placement', () => {
       scope: 'fast',
       at: 0,
       frameRate: 30,
-      speed: { numerator: 2, denominator: 1 },
+      speed: fraction(2),
     },
   );
   expect(
     placed.tracks[0]!.clips.map((clip) => clip.gainKeys![0]!.time),
-  ).toEqual(Array(2).fill({ numerator: 1, denominator: 4 }));
+  ).toEqual(Array(2).fill(fraction(1, 4)));
   expect(gainKeys[0]!.time).toEqual(time(500));
 });

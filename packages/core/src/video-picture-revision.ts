@@ -3,24 +3,7 @@ import { createOutputScratch } from '@opencut/media';
 import { nativeKernels } from '@opencut/media/native-kernels';
 import { link, lstat, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import {
-  accountRenderBytes,
-  accountRenderFile,
-  compareAudioPackets,
-  inspectPicturePackets,
-  MediaError,
-  PictureTimestampError,
-  probeMedia,
-  randomAccessFrames,
-  renderVideoTimeline,
-  withExportProgress,
-  revisionProgress,
-  runMediaTool,
-  sameFrameRate,
-  SourceChangedError,
-  verifyDeliveryStreamTiming,
-  verifyMuxedPictureTiming,
-} from '@opencut/media';
+import * as Media from '@opencut/media';
 import type { PicturePackets, RenderProgress } from '@opencut/media';
 import { withRenderSources } from './render-sources.js';
 import { inspectVideoLayout, VideoLayoutError } from './video-layout.js';
@@ -44,7 +27,11 @@ import {
   missing,
 } from './video-integrity.js';
 import type { FileFingerprint } from './video-integrity.js';
-import { copyVideoInput, videoInputIdentity } from './video-input.js';
+import {
+  copyVideoInput,
+  requireSourceIdentity,
+  videoInputIdentity,
+} from './video-input.js';
 
 interface Range {
   startFrame: number;
@@ -54,14 +41,14 @@ type Segment = Range & { action: 'encode' | 'copy'; sourceStartFrame?: number };
 type TimingLocation =
   { stage: 'segment'; index: number } | { stage: 'join' | 'delivery' };
 
-export class PictureRevisionTimingError extends MediaError {
+export class PictureRevisionTimingError extends Media.MediaError {
   readonly details;
 
   constructor(
     stage: TimingLocation['stage'],
     frame: number,
     segment: (Segment & { index: number }) | undefined,
-    cause: PictureTimestampError,
+    cause: Media.PictureTimestampError,
   ) {
     const range = segment
       ? `, segment ${segment.index + 1} (${segment.action}), frames [${segment.startFrame}, ${segment.endFrame})`
@@ -156,7 +143,7 @@ export async function planPictureRevision(
     before.audioSettingsKey === timeline.audioSettingsKey &&
     !differences.some(({ affects }) => affects !== 'picture') &&
     before.frameCount === timeline.frameCount &&
-    sameFrameRate(
+    Media.sameFrameRate(
       before.frameRate.numerator + '/' + before.frameRate.denominator,
       timeline.frameRate.numerator,
       timeline.frameRate.denominator,
@@ -177,7 +164,7 @@ export async function planPictureRevision(
     evidence.width !== inspected.outputWidth ||
     evidence.height !== inspected.outputHeight ||
     evidence.frameCount !== before.frameCount ||
-    !sameFrameRate(
+    !Media.sameFrameRate(
       evidence.frameRate.numerator + '/' + evidence.frameRate.denominator,
       timeline.frameRate.numerator,
       timeline.frameRate.denominator,
@@ -223,14 +210,14 @@ export async function planPictureRevision(
   if (!reasons.length && baselineStable) {
     packetGrid = false;
     try {
-      picture = await inspectPicturePackets(baselinePath, signal, true);
+      picture = await Media.inspectPicturePackets(baselinePath, signal, true);
       if (!matchesRevisionPicture(picture, evidence))
-        throw new MediaError(
+        throw new Media.MediaError(
           'The baseline video stream or packet grid does not match the render report.',
         );
       packetGrid = true;
       randomAccess = false;
-      access = await randomAccessFrames(baselinePath, picture, signal);
+      access = await Media.randomAccessFrames(baselinePath, picture, signal);
       randomAccess = access[0] === 0;
       if (!randomAccess)
         reasons.push(
@@ -384,10 +371,10 @@ export async function renderPictureRevision(
   preflight: Preflight,
   options: RevisionOptions = {},
 ) {
-  return withExportProgress(
+  return Media.withExportProgress(
     options.onProgress,
     async (report, signal) => {
-      const progress = revisionProgress(
+      const progress = Media.revisionProgress(
         report,
         preflight.segments,
         preflight.timeline.frameCount,
@@ -413,11 +400,11 @@ async function executePictureRevision(
   evidence: RevisionEvidence,
   preflight: Preflight,
   options: RevisionOptions,
-  progress: ReturnType<typeof revisionProgress>,
+  progress: ReturnType<typeof Media.revisionProgress>,
 ) {
   const { report, picture, identity, segments } = preflight;
   if (report.status === 'blocked' || !picture)
-    throw new MediaError(
+    throw new Media.MediaError(
       'Picture revision preflight blocked encoded packet reuse.',
     );
   const { signal, onProgress } = options;
@@ -427,7 +414,9 @@ async function executePictureRevision(
       if (!missing(error)) throw error;
     })
   )
-    throw new MediaError(`Choose a new output path. '${path}' already exists.`);
+    throw new Media.MediaError(
+      `Choose a new output path. '${path}' already exists.`,
+    );
   const { baseline } = report;
   const settings = evidence.settings;
   const sourceCoverage = await inspectVideoSourceCoverage(video, {
@@ -455,20 +444,22 @@ async function executePictureRevision(
     'opencut-picture-revision-',
   );
   const run = async (args: string[], stage: string, writesFile = true) => {
-    const result = await runMediaTool(
+    const result = await Media.runMediaTool(
       'ffmpeg',
       ['-v', 'error', '-nostdin', '-xerror', ...args],
       8 * 1024 * 1024,
       600_000,
       { signal, stage, writesFile },
     );
-    if (writesFile) await accountRenderFile(args.at(-1)!);
+    if (writesFile) await Media.accountRenderFile(args.at(-1)!);
     return result;
   };
   const checkBaseline = () => {
     signal?.throwIfAborted();
     if (videoInputIdentity(baseline) !== identity)
-      throw new MediaError('Baseline MP4 changed during picture revision.');
+      throw new Media.MediaError(
+        'Baseline MP4 changed during picture revision.',
+      );
   };
   let timingLocation: TimingLocation | undefined;
   try {
@@ -478,7 +469,7 @@ async function executePictureRevision(
     preflight.checkInputs();
     checkBaseline();
     const approved = join(scratch, 'approved.mp4');
-    accountRenderBytes(preflight.baselineFingerprint.bytes);
+    Media.accountRenderBytes(preflight.baselineFingerprint.bytes);
     await copyVideoInput(
       baseline,
       identity,
@@ -519,7 +510,7 @@ async function executePictureRevision(
           video,
           signal,
           (plan) =>
-            renderVideoTimeline({
+            Media.renderVideoTimeline({
               ...plan,
               ...settings,
               // Visuals keep the entire timeline, including reactive analysis.
@@ -533,15 +524,15 @@ async function executePictureRevision(
             }),
           { ...settings, scratch },
         );
-      const encoded = await inspectPicturePackets(part, signal, true);
+      const encoded = await Media.inspectPicturePackets(part, signal, true);
       if (
         encoded.frameCount !== length(segment) ||
         encoded.extradataHash !== picture.extradataHash ||
         hashJson(streamSettings(encoded.metadata)) !==
           hashJson(streamSettings(picture.metadata)) ||
-        (await randomAccessFrames(part, encoded, signal))[0] !== 0
+        (await Media.randomAccessFrames(part, encoded, signal))[0] !== 0
       )
-        throw new MediaError(
+        throw new Media.MediaError(
           `Frames [${startFrame}, ${endFrame}) do not have compatible codec settings or an independent start. Use a full render.`,
         );
       const hashes = orderedHashes(encoded);
@@ -552,7 +543,7 @@ async function executePictureRevision(
             baselineHashes.slice(sourceStart, sourceStart + length(segment)),
           )
       )
-        throw new MediaError(
+        throw new Media.MediaError(
           `Packet copying changed frames [${startFrame}, ${endFrame}). Use a full render.`,
         );
       progress?.finish(segment);
@@ -563,7 +554,7 @@ async function executePictureRevision(
     timingLocation = { stage: 'join' };
     const list = join(scratch, 'parts.ffconcat');
     const concat = lists.join('\n') + '\n';
-    accountRenderBytes(Buffer.byteLength(concat));
+    Media.accountRenderBytes(Buffer.byteLength(concat));
     await writeFile(list, concat, { signal });
     const joined = join(scratch, 'joined.mp4');
     await run(
@@ -584,21 +575,21 @@ async function executePictureRevision(
       ],
       'joining coded video ranges',
     );
-    const joinedPicture = await inspectPicturePackets(joined, signal);
+    const joinedPicture = await Media.inspectPicturePackets(joined, signal);
     if (joinedPicture.frameCount !== count)
-      throw new MediaError(
+      throw new Media.MediaError(
         `Joined ranges have ${joinedPicture.frameCount} video packets. Expected ${count}.`,
       );
     const unit = `ticks (${picture.metadata.timeBase} seconds per tick)`;
     if (joinedPicture.step !== picture.step)
-      throw new PictureTimestampError({
+      throw new Media.PictureTimestampError({
         field: 'Joined video packet duration',
         expected: picture.step,
         actual: joinedPicture.step,
         unit,
       });
     if (joinedPicture.packets[0]!.dts !== picture.packets[0]!.dts)
-      throw new PictureTimestampError({
+      throw new Media.PictureTimestampError({
         field: 'First joined video decode timestamp (DTS)',
         expected: picture.packets[0]!.dts,
         actual: joinedPicture.packets[0]!.dts,
@@ -608,7 +599,7 @@ async function executePictureRevision(
       joinedPicture.extradataHash !== picture.extradataHash ||
       hashJson(orderedHashes(joinedPicture)) !== hashJson(expectedVideo)
     )
-      throw new MediaError(
+      throw new Media.MediaError(
         'Joined video failed packet identity verification. Use a full render.',
       );
     timingLocation = { stage: 'delivery' };
@@ -652,38 +643,35 @@ async function executePictureRevision(
     const deliveryIdentity = videoInputIdentity(staged);
     const checkDelivery = () => {
       signal?.throwIfAborted();
-      const observed = videoInputIdentity(staged);
-      if (!deliveryIdentity || observed !== deliveryIdentity)
-        throw new SourceChangedError(
-          staged,
-          'staged revision verification',
-          deliveryIdentity,
-          observed,
-        );
+      requireSourceIdentity(
+        staged,
+        deliveryIdentity,
+        'staged revision verification',
+      );
     };
     checkDelivery();
-    const delivery = await inspectPicturePackets(staged, signal);
-    verifyMuxedPictureTiming(joinedPicture, delivery);
-    const metadata = await probeMedia(staged, signal);
+    const delivery = await Media.inspectPicturePackets(staged, signal);
+    Media.verifyMuxedPictureTiming(joinedPicture, delivery);
+    const metadata = await Media.probeMedia(staged, signal);
     const durationSeconds = (count * denominator) / numerator;
-    verifyDeliveryStreamTiming(metadata, durationSeconds, count);
+    Media.verifyDeliveryStreamTiming(metadata, durationSeconds, count);
     if (
       delivery.packetHash !== joinedPicture.packetHash ||
       metadata.audio?.codec !== 'aac' ||
       metadata.audio.sampleRate !== settings.audioSampleRate ||
       metadata.audio.channels !== settings.audioChannels
     )
-      throw new MediaError(
+      throw new Media.MediaError(
         'Final delivery did not preserve packet timing or audio alignment.',
       );
     const audioIdentity =
       report.audio === 'reuse'
-        ? await compareAudioPackets(approved, staged, signal, {
+        ? await Media.compareAudioPackets(approved, staged, signal, {
             includeTiming: true,
           })
         : undefined;
     if (audioIdentity && !audioIdentity.passed)
-      throw new MediaError(
+      throw new Media.MediaError(
         'The approved audio packets did not survive the mux.',
       );
     if (audioIdentity) audioIdentity.approvedMaster = baseline;
@@ -727,7 +715,9 @@ async function executePictureRevision(
       hashes.length !== joinFrames.length ||
       hashes.some((hash) => !/^[a-f0-9]{32}$/.test(hash))
     )
-      throw new MediaError('Could not decode every frame beside a coded join.');
+      throw new Media.MediaError(
+        'Could not decode every frame beside a coded join.',
+      );
     const joinSamples = joinFrames.map((frame, i) => ({
       frame,
       decodedMd5: hashes[i],
@@ -782,7 +772,7 @@ async function executePictureRevision(
     else await publish();
     return result;
   } catch (error) {
-    if (!(error instanceof PictureTimestampError) || !timingLocation)
+    if (!(error instanceof Media.PictureTimestampError) || !timingLocation)
       throw error;
     const { stage } = timingLocation;
     const index =

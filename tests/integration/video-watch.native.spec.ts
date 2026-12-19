@@ -1,3 +1,6 @@
+import { writeVideo } from './write-fixture.js';
+import { testCanvas } from '../fixture-values.js';
+import { lavfi, singleFrame } from './media-args.js';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { Changes, observeChild } from './lifecycle.js';
@@ -73,7 +76,7 @@ test('watch falls back to authored music when an auditioned candidate is removed
   const { directory, onClose } = await watchFixture(t, 'watch-music-');
   const file = join(directory, 'music.video.ts');
   const definition = {
-    canvas: { width: 64, height: 64, frameRate: 24, durationFrames: 12 },
+    canvas: testCanvas(64, 64, 24, 12),
     assets: { tone: { kind: 'audio', path: '../audio-tone.wav' } },
     tracks: ['first', 'second', 'third'].map((id) => ({
       id,
@@ -89,8 +92,7 @@ test('watch falls back to authored music when an auditioned candidate is removed
       candidates: ['first', 'second', 'third'].map((trackId) => ({ trackId })),
     },
   };
-  const save = (value: unknown) =>
-    writeFile(file, `export default ${JSON.stringify(value)};\n`);
+  const save = (value: unknown) => writeVideo(file, value, ';\n');
   await save(withComparison);
   const changes = new Changes();
   let latest: VideoWatchStatus | undefined;
@@ -147,10 +149,10 @@ test('TypeScript watch preserves playback through truncation and follows atomic 
   const file = join(directory, 'blank.video.ts');
   const body = {
     name: 'First revision',
-    canvas: { width: 64, height: 64, frameRate: 24, durationFrames: 4 },
+    canvas: testCanvas(64, 64, 24, 4),
     tracks: [],
   };
-  await writeFile(file, `export default ${JSON.stringify(body)};\n`);
+  await writeVideo(file, body, ';\n');
   const changes = new Changes();
   let latest: VideoWatchStatus | undefined;
   const watcher = await watchVideo(file, {
@@ -171,10 +173,7 @@ test('TypeScript watch preserves playback through truncation and follows atomic 
   const failed = await waitFor('error');
   assert.equal(failed.current, before);
   const temporary = join(directory, 'editor-save');
-  await writeFile(
-    temporary,
-    `export default ${JSON.stringify({ ...body, name: 'Recovered revision' })};\n`,
-  );
+  await writeVideo(temporary, { ...body, name: 'Recovered revision' }, ';\n');
   await rename(temporary, file);
   const after = (await waitFor('ready')).current!;
   assert.equal(after.video.project.metadata.name, 'Recovered revision');
@@ -192,7 +191,7 @@ test('watch observes imports, missing files and in-place media changes without m
   await symlink(still, mediaAlias);
   const definition = {
     name: 'Original',
-    canvas: { width: 320, height: 180, frameRate: 24, durationFrames: 12 },
+    canvas: testCanvas(320, 180, 24, 12),
     assets: { still: { kind: 'image', path: 'media.png' } },
     tracks: [
       { type: 'image', clips: [{ asset: 'still', at: 0, duration: 12 }] },
@@ -245,14 +244,8 @@ test('watch observes imports, missing files and in-place media changes without m
   await promisify(execFile)('ffmpeg', [
     '-v',
     'error',
-    '-f',
-    'lavfi',
-    '-i',
-    'color=red:s=320x180',
-    '-frames:v',
-    '1',
-    '-threads',
-    '1',
+    ...lavfi('color=red:s=320x180'),
+    ...singleFrame,
     replacement,
   ]);
   const beforeMedia = performance.now();
@@ -447,10 +440,10 @@ test('definition previews stage media only when decoding it', async (t) => {
   const audio = join(directory, 'tone.wav');
   await copyFile(join(fixtureDirectory, 'still.png'), image);
   await copyFile(join(fixtureDirectory, 'audio-tone.wav'), audio);
-  await writeFile(
+  await writeVideo(
     file,
-    `export default ${JSON.stringify({
-      canvas: { width: 64, height: 64, frameRate: 24, durationFrames: 12 },
+    {
+      canvas: testCanvas(64, 64, 24, 12),
       assets: {
         insert: { kind: 'image', path: 'insert.png' },
         tone: { kind: 'audio', path: 'tone.wav' },
@@ -459,7 +452,8 @@ test('definition previews stage media only when decoding it', async (t) => {
         { type: 'image', clips: [{ asset: 'insert', at: 5, duration: 2 }] },
         { type: 'audio', clips: [{ asset: 'tone', at: 0, sourceOut: 12 }] },
       ],
-    })};\n`,
+    },
+    ';\n',
   );
   const preview = previewVideo(await compileVideo(file, { preview: true }));
   const changedSheet = join(directory, 'touched.png');

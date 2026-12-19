@@ -1,14 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { pictureRetiming } from '@opencut/shared';
-import {
-  interpolationSampleBytes,
-  MediaError,
-  readMp4FrameIndex,
-  videoSourceDuration,
-  type VisualTimelineClip,
-  type MediaMetadata,
-  type Mp4FrameIndex,
-} from '@opencut/media';
+import * as Media from '@opencut/media';
 import { nativeKernels } from '@opencut/media/native-kernels';
 import type { CompiledVideo } from './video-compiler.js';
 import type { VideoRecipeInspection } from './video-recipe.js';
@@ -22,7 +14,7 @@ import {
 import { videoInputIdentity } from './video-input.js';
 
 export function pictureSampleWindow(
-  layer: VisualTimelineClip,
+  layer: Media.VisualTimelineClip,
   rate: FrameRate,
 ) {
   const { timelineStartFrame: start, frameCount, retiming } = layer;
@@ -41,9 +33,9 @@ export function pictureSampleWindow(
 export function sourceWindowReport(
   start: RationalTime,
   end: RationalTime,
-  media: MediaMetadata | undefined,
+  media: Media.MediaMetadata | undefined,
 ) {
-  const durationSeconds = media ? videoSourceDuration(media) : null;
+  const durationSeconds = media ? Media.videoSourceDuration(media) : null;
   return {
     start,
     end,
@@ -58,11 +50,11 @@ export function sourceWindowReport(
 }
 
 export function cachePictureFrameIndices(signal?: AbortSignal) {
-  const indices = new Map<string, Promise<Mp4FrameIndex>>();
+  const indices = new Map<string, Promise<Media.Mp4FrameIndex>>();
   return (path: string) => {
     let index = indices.get(path);
     if (!index) {
-      index = readMp4FrameIndex(path, signal);
+      index = Media.readMp4FrameIndex(path, signal);
       indices.set(path, index);
     }
     return index;
@@ -97,7 +89,7 @@ export function planCutSamples(
     }
   }
   return async function sample(
-    layer: VisualTimelineClip & { path: string },
+    layer: Media.VisualTimelineClip & { path: string },
     {
       pending,
       recipe,
@@ -129,7 +121,7 @@ export function planCutSamples(
     if (pending) return { status: 'pending-recipe' as const, frames };
     const { ticks, timeBase, firstPts } = await frameIndex(path);
     if (video.sourceIdentity(path) !== videoInputIdentity(path))
-      throw new MediaError(
+      throw new Media.MediaError(
         `Picture source changed during cut sampling: '${path}'.`,
       );
     const entry = recipe?.interpolationSamples;
@@ -167,10 +159,10 @@ export function planCutSamples(
       firstSourcePts: firstPts,
       frames: selected.map(({ index, tick, held }, i) => {
         const position = frames[i]!;
-        const offset = index * interpolationSampleBytes;
+        const offset = index * Media.interpolationSampleBytes;
         const recorded =
           sourceSamples &&
-          offset + interpolationSampleBytes <= sourceSamples.length
+          offset + Media.interpolationSampleBytes <= sourceSamples.length
             ? sourceSamples
             : undefined;
         const kind = recorded

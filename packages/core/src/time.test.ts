@@ -1,3 +1,4 @@
+import { fraction } from '../../../tests/fixture-values.js';
 import { describe, expect, it } from 'vitest';
 import { nativeKernels } from '@opencut/media/native-kernels';
 import {
@@ -10,14 +11,12 @@ import {
 
 describe('exact rational time', () => {
   it.each([
-    [0, { numerator: 0, denominator: 1 }],
-    [1, { numerator: 1001, denominator: 30000 }],
-    [30, { numerator: 1001, denominator: 1000 }],
-    [30000, { numerator: 1001, denominator: 1 }],
+    [0, fraction(0)],
+    [1, fraction(1001, 30000)],
+    [30, fraction(1001, 1000)],
+    [30000, fraction(1001)],
   ])('converts frame %i at 30000/1001 without rounding', (frame, expected) => {
-    expect(frameTime(frame, { numerator: 30000, denominator: 1001 })).toEqual(
-      expected,
-    );
+    expect(frameTime(frame, fraction(30000, 1001))).toEqual(expected);
   });
 
   it.each([
@@ -36,24 +35,19 @@ describe('exact rational time', () => {
 
   it('reduces large exact values before checking JSON limits', () => {
     const max = BigInt(Number.MAX_SAFE_INTEGER);
-    expect(rationalTime(0n, max * max)).toEqual({
-      numerator: 0,
-      denominator: 1,
-    });
+    expect(rationalTime(0n, max * max)).toEqual(fraction(0));
     const expected = { numerator: Number(max), denominator: Number(max - 1n) };
     expect(rationalTime(max * max, (max - 1n) * max)).toEqual(expected);
     expect(() => rationalTime(max + 1n, 1n)).toThrow(RangeError);
     expect(() => rationalTime(1n, max + 1n)).toThrow(RangeError);
     expect(() => rationalTime(-1n, 3n)).toThrow(RangeError);
-    expect(() =>
-      subtractTimes({ numerator: 1, denominator: 3 }, expected),
-    ).toThrow(RangeError);
+    expect(() => subtractTimes(fraction(1, 3), expected)).toThrow(RangeError);
   });
 
   it('validates both denominators and safe integers when planning on a native clock', () => {
     const { framePosition } = nativeKernels();
-    const at = { numerator: 1001, denominator: 30_000 };
-    const rate = { numerator: 30_000, denominator: 1001 };
+    const at = fraction(1001, 30_000);
+    const rate = fraction(30_000, 1001);
     expect(framePosition(at, rate)).toMatchObject({
       floor: 1,
       ceil: 1,
@@ -71,7 +65,7 @@ describe('exact rational time', () => {
     for (let i = 1n; i <= 64n; i++) {
       const left = rationalTime(i * 31n, 127n * 31n);
       const right = rationalTime((i + 1n) * 11n, 127n * 11n);
-      const step = { numerator: 1, denominator: 127 };
+      const step = fraction(1, 127);
       expect(compareTimes(left, right)).toBe(-1);
       expect(
         compareTimes(left, {
@@ -85,33 +79,14 @@ describe('exact rational time', () => {
   });
 
   it('supports integral and other fractional frame rates', () => {
-    expect(frameTime(1, { numerator: 24, denominator: 1 })).toEqual({
-      numerator: 1,
-      denominator: 24,
-    });
-    expect(frameTime(1, { numerator: 60000, denominator: 1001 })).toEqual({
-      numerator: 1001,
-      denominator: 60000,
-    });
-    expect(frameTime(48000, { numerator: 48000, denominator: 1 })).toEqual({
-      numerator: 1,
-      denominator: 1,
-    });
+    expect(frameTime(1, fraction(24))).toEqual(fraction(1, 24));
+    expect(frameTime(1, fraction(60000, 1001))).toEqual(fraction(1001, 60000));
+    expect(frameTime(48000, fraction(48000))).toEqual(fraction(1));
   });
 
   it('compares unreduced fractions exactly', () => {
-    expect(
-      compareTimes(
-        { numerator: 2, denominator: 4 },
-        { numerator: 1, denominator: 2 },
-      ),
-    ).toBe(0);
-    expect(
-      compareTimes(
-        { numerator: 3, denominator: 4 },
-        { numerator: 1, denominator: 2 },
-      ),
-    ).toBe(1);
+    expect(compareTimes(fraction(2, 4), fraction(1, 2))).toBe(0);
+    expect(compareTimes(fraction(3, 4), fraction(1, 2))).toBe(1);
   });
 
   it('does not lose precision in large intermediate products', () => {
@@ -126,25 +101,21 @@ describe('exact rational time', () => {
       numerator: max - 1,
       denominator: 1,
     });
-    expect(() => frameTime(max, { numerator: 2, denominator: 3 })).toThrow(
-      RangeError,
-    );
+    expect(() => frameTime(max, fraction(2, 3))).toThrow(RangeError);
   });
 
   it.each([-1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])(
     'rejects invalid frame index %s',
     (frame) => {
-      expect(() =>
-        frameTime(frame, { numerator: 30, denominator: 1 }),
-      ).toThrow();
+      expect(() => frameTime(frame, fraction(30))).toThrow();
     },
   );
 
   it.each([
-    { numerator: 0, denominator: 1 },
-    { numerator: 30, denominator: 0 },
-    { numerator: -30, denominator: 1 },
-    { numerator: 29.97, denominator: 1 },
+    fraction(0),
+    fraction(30, 0),
+    fraction(-30),
+    fraction(29.97),
     { numerator: 30, denominator: Infinity },
   ])('rejects invalid frame rate %j', (rate) => {
     expect(() => frameTime(1, rate)).toThrow();

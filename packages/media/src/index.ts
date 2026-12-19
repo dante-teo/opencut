@@ -1,5 +1,6 @@
 /// <reference types="node" preserve="true" />
 export * from './reactive-audio.js';
+export { waveHeader, waveLayout } from './wave.js';
 export { audioReuseDependencies, renderLivePcm } from './timeline-audio.js';
 export {
   audioSampleAtFrame,
@@ -27,7 +28,7 @@ export type {
   RoomControl,
   RoomEffect,
 } from './room-restoration.js';
-export type { DenoiseReport } from './denoise.js';
+export { denoiseScratch, type DenoiseReport } from './denoise.js';
 export { discoverAudioBackends } from './audio-discovery.js';
 export {
   possibleStemIds,

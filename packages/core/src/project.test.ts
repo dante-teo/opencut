@@ -1,3 +1,4 @@
+import { fraction } from '../../../tests/fixture-values.js';
 import { describe, expect, it } from 'vitest';
 import {
   ProjectFormatError,
@@ -8,7 +9,7 @@ import {
 } from './index.js';
 import type { Project } from './index.js';
 
-const rate = { numerator: 30000, denominator: 1001 };
+const rate = fraction(30000, 1001);
 const at = (frame: number) => frameTime(frame, rate);
 
 it('reports exact subtitle timing, canvas and word errors in authored order', () => {
@@ -25,7 +26,7 @@ it('reports exact subtitle timing, canvas and word errors in authored order', ()
         id: 'valid',
         text: 'Exact',
         start: at(0),
-        end: { numerator: 2002, denominator: 60000 },
+        end: fraction(2002, 60000),
         words: [{ from: 0, to: 5, start: at(0), end: at(1) }],
       },
       { id: 'example', text: 'Reversed', start: at(32), end: at(31) },
@@ -113,8 +114,8 @@ function example(): Project {
       assetId: 'asset-music',
       trackId: 'track-music',
       timelineStart: at(30),
-      sourceIn: { numerator: 1, denominator: 48000 },
-      sourceOut: { numerator: 480001, denominator: 48000 },
+      sourceIn: fraction(1, 48000),
+      sourceOut: fraction(480001, 48000),
     },
   ];
   return project;
@@ -137,7 +138,7 @@ describe('compiled snapshot validation', () => {
     expect(first.settings).toEqual({
       width: 1920,
       height: 1080,
-      frameRate: { numerator: 30, denominator: 1 },
+      frameRate: fraction(30),
     });
     expect(first.assets).toEqual([]);
     expect(first.tracks).toEqual([]);
@@ -149,7 +150,7 @@ describe('compiled snapshot validation', () => {
   it('preserves array order, unreduced times and input data', () => {
     const project = example();
     project.clips.reverse();
-    project.clips[0]!.sourceIn = { numerator: 2, denominator: 4 };
+    project.clips[0]!.sourceIn = fraction(2, 4);
     const before = structuredClone(project);
     expect(validateProject(project)).toMatchObject({
       success: true,
@@ -334,7 +335,7 @@ describe('project structure and reference validation', () => {
 
   it('rejects zero known durations and missing required entity fields', () => {
     const project = example();
-    project.assets[0]!.duration = { numerator: 0, denominator: 1 };
+    project.assets[0]!.duration = fraction(0);
     expect(issues(project)[0]!.path).toBe('/assets/0/duration');
     const incomplete = { ...example(), clips: [{ id: 'clip' }] };
     expect(issues(incomplete).map((issue) => issue.path)).toEqual(

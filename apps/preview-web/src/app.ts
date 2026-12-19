@@ -7,13 +7,11 @@ import {
   preferredVersion,
   previewState,
   nextPlaybackFrame,
-} from './protocol.js';
-import type {
-  Media,
-  Position,
-  Snapshot,
-  Timeline,
-  Version,
+  type Media,
+  type Position,
+  type Snapshot,
+  type Timeline,
+  type Version,
 } from './protocol.js';
 import { reducedMotion } from './timeline-motion.js';
 import {

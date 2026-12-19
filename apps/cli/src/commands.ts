@@ -7,7 +7,7 @@ import {
   renderOptionHelp,
   renderOptionTypes,
 } from './render-options.js';
-import { stringOptions, UsageError } from './usage.js';
+import { stringOptions, failUsage } from './usage.js';
 
 export const mixOptions = [
   'mix-settings',
@@ -134,6 +134,13 @@ function command(args: string, additionalOptions: readonly string[] = []) {
     operandCount: args.startsWith('<') ? 1 : 0,
   };
 }
+
+const audioRequest = `${definition} ${params} --request <request.json>`;
+const audioAnalysis = command(audioRequest);
+const audioInspection = command(
+  `${definition} ${params} [--request <request.json>]`,
+);
+const audioDirectory = command(`${audioRequest} --output <new-directory>`);
 
 const commands = {
   'review audit': command(
@@ -275,36 +282,24 @@ const commands = {
   'skills show': command('[--reference <path>]'),
   doctor: command('[--json [--compact]]'),
   'audio capabilities': command(''),
-  'audio separate': command(
-    `${definition} ${params} --request <request.json> --output <new-directory>`,
-  ),
-  'audio inspect': command(
-    `${definition} ${params} [--request <request.json>]`,
-  ),
-  'audio room': command(`${definition} ${params} [--request <request.json>]`),
-  'audio clipping': command(
-    `${definition} ${params} [--request <request.json>]`,
-  ),
-  'audio enhance': command(`${definition} ${params} --request <request.json>`),
-  'audio pitch': command(`${definition} ${params} --request <request.json>`),
-  'audio master': command(`${definition} ${params} --request <request.json>`),
-  'audio analyze': command(`${definition} ${params} --request <request.json>`),
-  'audio recommend': command(
-    `${definition} ${params} --request <request.json>`,
-  ),
-  'audio verify': command(`${definition} ${params} --request <request.json>`),
-  'audio quality': command(`${definition} ${params} --request <request.json>`),
-  'audio compare': command(`${definition} ${params} --request <request.json>`),
-  'audio select': command(`${definition} ${params} --request <request.json>`),
-  'audio engineer': command(
-    `${definition} ${params} --request <request.json> --output <new-directory>`,
-  ),
+  'audio separate': audioDirectory,
+  'audio inspect': audioInspection,
+  'audio room': audioInspection,
+  'audio clipping': audioInspection,
+  'audio enhance': audioAnalysis,
+  'audio pitch': audioAnalysis,
+  'audio master': audioAnalysis,
+  'audio analyze': audioAnalysis,
+  'audio recommend': audioAnalysis,
+  'audio verify': audioAnalysis,
+  'audio quality': audioAnalysis,
+  'audio compare': audioAnalysis,
+  'audio select': audioAnalysis,
+  'audio engineer': audioDirectory,
   'audio render': command(
     `${definition} ${params} [--request <request.json>] --output <new.wav>`,
   ),
-  'audio revise': command(
-    `${definition} ${params} --request <request.json> [--output <new.video.ts>]`,
-  ),
+  'audio revise': command(`${audioRequest} [--output <new.video.ts>]`),
   'models inspect': command(''),
   'models install': command('<bandit-v2>'),
   'models remove': command('<bandit-v2>'),
@@ -343,7 +338,15 @@ function isCommand(name: string): name is Command {
   return Object.hasOwn(commands, name);
 }
 
-function isSubcommand(name: Command, group: string) {
+export type Subcommand<Group extends string> = Extract<
+  Command,
+  `${Group} ${string}`
+>;
+
+export function isSubcommand<Group extends string>(
+  name: Command,
+  group: Group,
+): name is Subcommand<Group> {
   return name.startsWith(group + ' ');
 }
 
@@ -351,31 +354,32 @@ export function commandUsage(command: Command) {
   return `opencut ${command} ${commands[command].usage}`;
 }
 
+// A known single-word command may be followed by its file operand.
+function commandName([group = '', sub]: string[]) {
+  if (sub === undefined) return group;
+  const qualified = `${group} ${sub}`;
+  return isCommand(qualified) ||
+    (!isCommand(group) &&
+      commandNames.some((name) => isSubcommand(name, group)))
+    ? qualified
+    : group;
+}
+
 export function resolveCommand(positionals: string[], options: CommandOptions) {
-  const [group] = positionals;
-  if (!group) throw new UsageError('Choose an OpenCut command.');
-  const qualified = positionals.slice(0, 2).join(' ');
-  const command = isCommand(qualified) ? qualified : group;
-  if (!isCommand(command))
-    throw new UsageError(
-      `Unknown command '${
-        commandNames.some((name) => isSubcommand(name, group))
-          ? qualified
-          : group
-      }'.`,
-    );
+  if (!positionals[0]) failUsage('Choose an OpenCut command.');
+  const command = commandName(positionals);
+  if (!isCommand(command)) failUsage(`Unknown command '${command}'.`);
 
   const allowed = commands[command].options;
   for (const key of Object.keys(options))
-    if (!allowed.has(key))
-      throw new UsageError(`--${key} does not apply to ${command}.`);
+    if (!allowed.has(key)) failUsage(`--${key} does not apply to ${command}.`);
 
   const operands = positionals.slice(command.includes(' ') ? 2 : 1);
   if (
     operands.length !== commands[command].operandCount ||
     operands.some((operand) => !operand.trim())
   )
-    throw new UsageError(`Usage: ${commandUsage(command)}`);
+    failUsage(`Usage: ${commandUsage(command)}`);
   return {
     command,
     file: operands[0] ?? '',
@@ -388,16 +392,7 @@ export function resolveCommand(positionals: string[], options: CommandOptions) {
 }
 
 export function printHelp(positionals: string[], json: boolean | undefined) {
-  const [group = ''] = positionals;
-  const qualified = positionals.slice(0, 2).join(' ');
-  // Help for an invocation ignores operands, including the preview filename.
-  const scope =
-    isCommand(qualified) ||
-    (positionals.length > 1 &&
-      !isCommand(group) &&
-      commandNames.some((name) => isSubcommand(name, group)))
-      ? qualified
-      : group;
+  const scope = commandName(positionals);
   const selected = commandNames
     .filter((name) => !scope || name === scope || isSubcommand(name, scope))
     .map((name) => ({
@@ -405,7 +400,7 @@ export function printHelp(positionals: string[], json: boolean | undefined) {
       usage: commandUsage(name),
       ...(commands[name].operandCount === 0 && { arguments: [] }),
     }));
-  if (!selected.length) throw new UsageError(`Unknown command '${scope}'.`);
+  if (!selected.length) failUsage(`Unknown command '${scope}'.`);
   const section = (visible: boolean, ...lines: string[]) =>
     visible ? lines : [];
   const help = [

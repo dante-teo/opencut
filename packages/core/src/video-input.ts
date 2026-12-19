@@ -3,6 +3,7 @@ import type { fingerprintSourceFile, MediaMetadata } from '@opencut/media';
 export { videoInputIdentity };
 export {
   assertSourceIdentity,
+  requireSourceIdentity,
   copyVerifiedSource as copyVideoInput,
 } from '@opencut/media/source-integrity';
 

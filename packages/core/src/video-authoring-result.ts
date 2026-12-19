@@ -30,6 +30,10 @@ export class VideoDefinitionError extends Error {
   readonly code = 'INVALID_VIDEO_DEFINITION';
 }
 
+export function failDefinition(message: string, options?: ErrorOptions): never {
+  throw new VideoDefinitionError(message, options);
+}
+
 export function definitionLoadError(path: string, cause: unknown) {
   return new VideoDefinitionError(
     `Cannot load '${path}': ${errorMessage(cause)}`,

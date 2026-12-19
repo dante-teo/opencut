@@ -1,6 +1,8 @@
 import { z } from 'zod';
+import { professionalMixSchema } from './professional-mix.js';
 import { editPitchCurves } from '@opencut/shared';
-import { resolveDeclip } from '@opencut/media';
+import type { ParsedVideoDefinition } from './video-definition.js';
+import { resolveDeclip, resolvePitch } from '@opencut/media';
 import {
   audioEffectSchema,
   pitchSettings,
@@ -94,14 +96,7 @@ const vocalRouteSchema = z.strictObject({
 export const vocalMixSettings = z.strictObject({
   routes: z.array(vocalRouteSchema).min(2).max(256),
   headroomDb: z.number().min(0).max(12).optional(),
-  ducking: z
-    .strictObject({
-      depthDb: z.number().min(0).max(36).optional(),
-      attackMs: z.number().min(20).max(2000).optional(),
-      holdMs: z.number().min(0).max(5000).optional(),
-      releaseMs: z.number().min(50).max(5000).optional(),
-    })
-    .optional(),
+  ducking: professionalMixSchema.shape.ducking,
 });
 export const masterSettings = z
   .strictObject({
@@ -477,20 +472,7 @@ export function resolveAudioStage(input: AudioStage) {
       },
     };
   if (stage.type === 'pitch')
-    return {
-      ...stage,
-      settings: {
-        target: stage.settings.target,
-        ...(stage.settings.curves !== undefined && {
-          curves: stage.settings.curves,
-        }),
-        tuningHz: stage.settings.tuningHz ?? 440,
-        strength: stage.settings.strength ?? 0.6,
-        transitionMs: stage.settings.transitionMs ?? 80,
-        preserveFormants: stage.settings.preserveFormants ?? true,
-        maxShiftCents: stage.settings.maxShiftCents ?? 200,
-      },
-    };
+    return { ...stage, settings: resolvePitch(stage.settings) };
   const effect = stage.settings;
   return {
     ...stage,
@@ -498,45 +480,72 @@ export function resolveAudioStage(input: AudioStage) {
   };
 }
 
+// Stage IDs share a namespace with authored entities. Only explicitly
+// identified audio and video clips may be addressed by a processing stage.
+export function audioEntityIds(
+  { tracks, assets = {}, id }: ParsedVideoDefinition,
+  videoId = id,
+) {
+  const targets = new Set<string>();
+  const occupied = new Set(Object.keys(assets));
+  if (videoId) occupied.add(videoId);
+  for (const track of tracks) {
+    if (track.id) occupied.add(track.id);
+    if ('audioBus' in track && track.audioBus) {
+      occupied.add(track.audioBus.id);
+      for (const effect of track.audioBus.effects)
+        if (effect.id) occupied.add(effect.id);
+    }
+    for (const item of track.clips) {
+      if (item.id) occupied.add(item.id);
+      if ('effects' in item)
+        for (const effect of item.effects ?? [])
+          if (effect.id) occupied.add(effect.id);
+      if (!item.id || !('asset' in item)) continue;
+      const asset = assets[item.asset];
+      if (asset && (asset.kind === 'audio' || asset.kind === 'video'))
+        targets.add(item.id);
+    }
+  }
+  return { occupied, targets };
+}
+
+type EffectStage = Exclude<
+  AudioStage,
+  { type: 'master' | 'vocal-mix' | 'stems' }
+>;
+
+export function isEffectStage(stage: AudioStage): stage is EffectStage {
+  return (
+    stage.type !== 'stems' &&
+    stage.type !== 'master' &&
+    stage.type !== 'vocal-mix'
+  );
+}
+
+export function stageEffect({ type, settings, id }: EffectStage): AudioEffect {
+  if (type === 'effect') return { ...settings, id };
+  // These three effects have required fields specific to their type.
+  if (type === 'pitch') return { ...settings, type: 'pitch', id };
+  if (type === 'tone') return { ...settings, type: 'tone', id };
+  if (type === 'denoise') return { ...settings, type: 'denoise', id };
+  return { ...settings, type, id };
+}
+
 export function appendAudioStages<
   T extends { id?: string | undefined; effects?: AudioEffect[] | undefined },
 >(clip: T, processing: AudioProcessing | undefined): T {
   if (!processing) return clip;
-  const additions = processing.stages.filter(
-    (
-      stage,
-    ): stage is Exclude<
-      AudioStage,
-      { type: 'stems' | 'vocal-mix' | 'master' }
-    > =>
-      stage.type !== 'stems' &&
-      stage.type !== 'master' &&
-      stage.type !== 'vocal-mix' &&
-      stage.scope.kind === 'clip' &&
-      stage.enabled !== false &&
-      stage.scope.id === clip.id,
+  const additions = processing.stages.flatMap((stage) =>
+    isEffectStage(stage) &&
+    stage.scope.kind === 'clip' &&
+    stage.enabled !== false &&
+    stage.scope.id === clip.id
+      ? [stageEffect(stage)]
+      : [],
   );
   if (!additions.length) return clip;
-  const effects = [
-    ...(clip.effects ?? []),
-    ...additions.map((stage): AudioEffect => {
-      if (stage.type === 'pitch')
-        return { ...stage.settings, type: 'pitch', id: stage.id };
-      if (stage.type === 'tone')
-        return { ...stage.settings, type: 'tone', id: stage.id };
-      if (stage.type === 'level')
-        return { ...stage.settings, type: 'level', id: stage.id };
-      if (stage.type === 'declip')
-        return { ...stage.settings, type: 'declip', id: stage.id };
-      if (stage.type === 'echo-reduction')
-        return { ...stage.settings, type: 'echo-reduction', id: stage.id };
-      if (stage.type === 'dereverb')
-        return { ...stage.settings, type: 'dereverb', id: stage.id };
-      if (stage.type === 'denoise')
-        return { ...stage.settings, type: 'denoise', id: stage.id };
-      return { ...stage.settings, id: stage.id };
-    }),
-  ];
+  const effects = [...(clip.effects ?? []), ...additions];
   if (effects.length > 12)
     throw new Error(`Clip '${clip.id}' exceeds the 12-effect limit.`);
   return { ...clip, effects };

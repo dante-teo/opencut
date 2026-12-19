@@ -107,13 +107,14 @@ checkout. The host results above apply to the identified candidate tree.
   the preview service and preserve cancellation during resolution.
 - `tests/reference-motion/examples.mjs` builds scenes and timed captions from
   shared constructors. The caption offsets use the source trim and 30 fps
-  canvas. Editing generated timing independently risks drift on regeneration.
-- The root `typecheck` and `test` scripts both build workspace packages.
-  Each can run independently on a clean checkout. Keep those prerequisites
-  until a shared build can guarantee fresh outputs. The default test command
-  builds the CLI and runs Vitest. Fixture, conformance, native media,
-  consistency and browser checks have separate entry points and require
-  separate results.
+  canvas. See [regeneration instructions](../examples/motion/README.md#regenerate-the-comparison-examples)
+  before editing generated timing.
+- In the audited 1.10.0 checkout, both `typecheck` and `test` built workspace
+  packages. The default test command built the CLI and ran Vitest. In the
+  [current test workflow](INSTALL.md#running-tests), `pnpm test` builds only
+  the Rust kernel addon before running Vitest. Use `pnpm test:e2e` for the
+  built CLI. Fixture, conformance, native media, consistency and browser
+  checks still require separate results.
 
 ### Synthetic fixtures, conformance and packaging
 

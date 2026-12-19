@@ -1,4 +1,11 @@
-import { cliEntry as cli } from './cli-entry.js';
+import { writeJson } from './write-fixture.js';
+import {
+  lavfi,
+  singleThreadH264,
+  firstVideoInput,
+  h264Yuv420,
+} from './media-args.js';
+import { cliEntry as cli, renderTo } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -79,11 +86,7 @@ const env = { ...process.env };
 delete env.OPENCUT_BEAUTY_PYTHON;
 delete env.OPENCUT_BEAUTY_MODELS;
 
-async function scratch(t: TestContext) {
-  await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await testDirectory(t, 'beauty-');
-  return directory;
-}
+const scratch = (t: TestContext) => testDirectory(t, 'beauty-');
 
 function ffmpeg(...args: string[]) {
   return exec('ffmpeg', ['-nostdin', '-hide_banner', '-v', 'error', ...args], {
@@ -159,16 +162,10 @@ test('neutral beauty bypasses model setup, analysis, and frame changes', async (
   const dir = await scratch(t);
   const source = join(dir, 'source.mp4');
   await ffmpeg(
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=size=320x180:rate=24',
+    ...lavfi('testsrc2=size=320x180:rate=24'),
     '-frames:v',
     '12',
-    '-c:v',
-    'libx264',
-    '-pix_fmt',
-    'yuv420p',
+    ...h264Yuv420,
     source,
   );
   const [plain, neutral] = await Promise.all([
@@ -180,16 +177,16 @@ test('neutral beauty bypasses model setup, analysis, and frame changes', async (
   const cache = join(dir, 'cache');
   const controls = ['--encoder', 'software', '--recipe-cache', cache];
   const result = await command(
-    ['render', neutral, '--output', bypass, ...controls],
+    [...renderTo(neutral, bypass), ...controls],
     env,
   );
-  await command(['render', plain, '--output', output, ...controls], env);
+  await command([...renderTo(plain, output), ...controls], env);
   assert.equal(result.beauty, undefined);
   assert.equal(result.recipeProcessing, undefined);
   assert.equal(existsSync(join(cache, 'beauty-analysis-v1')), false);
   const [original, processed] = await Promise.all([
-    ffmpeg('-i', output, '-map', '0:v:0', '-f', 'framemd5', '-'),
-    ffmpeg('-i', bypass, '-map', '0:v:0', '-f', 'framemd5', '-'),
+    ffmpeg(...firstVideoInput(output), '-f', 'framemd5', '-'),
+    ffmpeg(...firstVideoInput(bypass), '-f', 'framemd5', '-'),
   ]);
   assert.equal(original.stdout, processed.stdout);
   const active = await definition(
@@ -236,16 +233,10 @@ test(
     const dir = await scratch(t);
     const source = join(dir, 'empty-scene.mp4');
     await ffmpeg(
-      '-f',
-      'lavfi',
-      '-i',
-      'color=gray:size=128x96:rate=24000/1001',
+      ...lavfi('color=gray:size=128x96:rate=24000/1001'),
       '-frames:v',
       '12',
-      '-c:v',
-      'libx264',
-      '-threads',
-      '1',
+      ...singleThreadH264,
       '-pix_fmt',
       'yuv420p',
       '-colorspace',
@@ -315,10 +306,7 @@ test(
       'passthrough',
       '-t',
       '0.5',
-      '-c:v',
-      'libx264',
-      '-pix_fmt',
-      'yuv420p',
+      ...h264Yuv420,
       '-c:a',
       'aac',
       source,
@@ -393,13 +381,10 @@ test(
     assert.equal(otherBudget.recipes[0].status, 'rebuild');
 
     const mismatch = join(dir, 'wrong-runtime.json');
-    await writeFile(
-      mismatch,
-      JSON.stringify({
-        runtime: { ...a.identity.runtime, python: '0.0.0' },
-        output: join(dir, 'wrong-runtime.mov'),
-      }),
-    );
+    await writeJson(mismatch, {
+      runtime: { ...a.identity.runtime, python: '0.0.0' },
+      output: join(dir, 'wrong-runtime.mov'),
+    });
     await assert.rejects(
       exec(
         python!,
@@ -510,13 +495,7 @@ test(
     );
     const blockedPath = join(dir, 'blocked.mp4');
     await assert.rejects(
-      command([
-        'render',
-        protectedDefinition,
-        '--output',
-        blockedPath,
-        ...cacheArgs,
-      ]),
+      command([...renderTo(protectedDefinition, blockedPath), ...cacheArgs]),
       (error: unknown) =>
         String((error as { stderr?: string }).stderr).includes(
           'BEAUTY_COVERAGE_FAILED',
@@ -568,10 +547,7 @@ test(
         'fps=24',
         '-frames:v',
         '12',
-        '-c:v',
-        'libx264',
-        '-pix_fmt',
-        'yuv420p',
+        ...h264Yuv420,
         '-an',
         source,
       );
@@ -650,10 +626,7 @@ test(
       ...cacheArgs,
     ]);
     const params = join(dir, 'params.json');
-    await writeFile(
-      params,
-      JSON.stringify({ analysisRef: analysis.id, diagnostic: true }),
-    );
+    await writeJson(params, { analysisRef: analysis.id, diagnostic: true });
     const result = await command(
       [
         'render',
@@ -729,7 +702,7 @@ test(
       analysis.identity.context.sourceSha256,
     );
     const params = join(dir, 'params.json');
-    await writeFile(params, JSON.stringify({ analysisRef: analysis.id }));
+    await writeJson(params, { analysisRef: analysis.id });
     const output = join(dir, 'strict.mp4');
     const result = await command(
       [
@@ -965,7 +938,7 @@ test(
     await symlink(walking, source);
     const annotations = JSON.parse(await readFile(walkingAnnotations, 'utf8'));
     const edit = join(dir, 'corrections.json');
-    await writeFile(edit, JSON.stringify(annotations.corrections));
+    await writeJson(edit, annotations.corrections);
     const cacheArgs = ['--recipe-cache', join(dir, 'cache')];
     const analysis = await command([
       'beauty',
@@ -1032,10 +1005,7 @@ test(
       sourceOut: 161,
     });
     const rendered = await command([
-      'render',
-      project,
-      '--output',
-      join(dir, 'output.mp4'),
+      ...renderTo(project, join(dir, 'output.mp4')),
       ...cacheArgs,
     ]);
     const report = rendered.beauty[0];

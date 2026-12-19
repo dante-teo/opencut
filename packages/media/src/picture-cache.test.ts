@@ -1,6 +1,5 @@
 import { expect, it } from 'vitest';
-import { cachePicture } from './picture-cache.js';
-import type { PictureCache } from './picture-cache.js';
+import { cachePicture, type PictureCache } from './picture-cache.js';
 
 const rate = { numerator: 30, denominator: 1 };
 const ranges = Array.from({ length: 4 }, (_, index) => ({

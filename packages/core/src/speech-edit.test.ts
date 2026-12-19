@@ -1,3 +1,4 @@
+import { fraction } from '../../../tests/fixture-values.js';
 import { describe, expect, it } from 'vitest';
 import { buildSpeechEdit, transcriptDigest } from './speech-edit.js';
 import type { Transcript } from './transcript.js';
@@ -122,22 +123,22 @@ describe('speech selects', () => {
     const result = buildSpeechEdit(
       { a: fixture(), b: fixture() },
       [pick, { ...pick, asset: 'b', id: 'again' }],
-      { numerator: 1, denominator: 2 },
+      fraction(1, 2),
     );
     expect(result.cues[0]).toMatchObject({
       id: 'cue-greeting',
       text: pick.quote,
-      start: { numerator: 29, denominator: 50 },
+      start: fraction(29, 50),
       words: [
         { from: 0, to: 5 },
-        { from: 6, to: 8, start: { numerator: 17, denominator: 50 } },
+        { from: 6, to: 8, start: fraction(17, 50) },
       ],
     });
     expect(result.clips[1]).toMatchObject({
       id: 'clip-again',
-      at: { numerator: 8, denominator: 5 },
+      at: fraction(8, 5),
     });
-    expect(result.end).toEqual({ numerator: 27, denominator: 10 });
+    expect(result.end).toEqual(fraction(27, 10));
     expect(result.review).toEqual([]);
   });
   it('shares a tight gap without replay and reports both short handles', () => {

@@ -7,24 +7,7 @@ import { lstat, mkdir, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import {
-  accountRenderBytes,
-  MediaError,
-  SourceChangedError,
-  enhancementBackendVersion,
-  swiftVRVersion,
-  hostRenderResources,
-  interpolationBackendVersion,
-  interpolationSampleBytes,
-  interpolationSamplePath,
-  probeRecipeMedia,
-  recipeBackendVersion,
-  runEnhancement,
-  runInterpolation,
-  runRecipeProcess,
-  renderFileLimit,
-  sampleMemoryPressure,
-} from '@opencut/media';
+import * as Media from '@opencut/media';
 import type { InterpolationPlan, RecipeProcessLimits } from '@opencut/media';
 import { fingerprintFile, hashJson, missing } from './video-integrity.js';
 import { assertSourceIdentity, type IdentifiedMedia } from './video-input.js';
@@ -117,17 +100,17 @@ type ProcessingLimits = RecipeProcessLimits & {
 function recipeAdmission(budget: number, signal: AbortSignal) {
   let reserved = 0;
   let sampledAt = -Infinity;
-  let pressure: ReturnType<typeof sampleMemoryPressure>;
+  let pressure: ReturnType<typeof Media.sampleMemoryPressure>;
   return async (bytes: number) => {
     for (;;) {
       signal.throwIfAborted();
       if (performance.now() - sampledAt > 250) {
         sampledAt = performance.now();
-        pressure = sampleMemoryPressure(signal);
+        pressure = Media.sampleMemoryPressure(signal);
       }
       const level = await pressure;
       if (level === 'critical')
-        throw new MediaError(
+        throw new Media.MediaError(
           'System memory pressure is critical. Free memory and retry the recipe.',
         );
       if (reserved + bytes <= budget && (level !== 'warning' || reserved === 0))
@@ -172,24 +155,25 @@ export async function processVideoRecipes(
   const { concurrency, limits, directory, nativeBudget } =
     processingSettings(options);
   const admit = recipeAdmission(nativeBudget, processingSignal);
-  const ffmpeg = await recipeBackendVersion(processingSignal);
+  const ffmpeg = await Media.recipeBackendVersion(processingSignal);
   const interpolationVersions: Partial<
     Record<
       InterpolationPlan['backend'],
-      ReturnType<typeof interpolationBackendVersion>
+      ReturnType<typeof Media.interpolationBackendVersion>
     >
   > = {};
   let enhancementVersion:
-    ReturnType<typeof enhancementBackendVersion> | undefined;
-  let swiftVersion: ReturnType<typeof swiftVRVersion> | undefined;
+    ReturnType<typeof Media.enhancementBackendVersion> | undefined;
+  let swiftVersion: ReturnType<typeof Media.swiftVRVersion> | undefined;
   const backends = {
     ffmpeg,
     enhancement: (backend: EnhancementStep['backend']) =>
       backend === 'swiftvr'
-        ? (swiftVersion ??= swiftVRVersion(processingSignal))
-        : (enhancementVersion ??= enhancementBackendVersion(processingSignal)),
+        ? (swiftVersion ??= Media.swiftVRVersion(processingSignal))
+        : (enhancementVersion ??=
+            Media.enhancementBackendVersion(processingSignal)),
     interpolation: (backend: InterpolationPlan['backend']) =>
-      (interpolationVersions[backend] ??= interpolationBackendVersion(
+      (interpolationVersions[backend] ??= Media.interpolationBackendVersion(
         backend,
         processingSignal,
       )),
@@ -217,7 +201,7 @@ export async function processVideoRecipes(
     const digest = await pending;
     assertCurrent(input);
     if (digest.identity !== input.identity)
-      throw new SourceChangedError(
+      throw new Media.SourceChangedError(
         input.metadata.path,
         'recipe fingerprinting',
         input.identity,
@@ -258,10 +242,10 @@ async function processRecipe(
     ffmpeg: string;
     enhancement: (
       backend: EnhancementStep['backend'],
-    ) => ReturnType<typeof enhancementBackendVersion>;
+    ) => ReturnType<typeof Media.enhancementBackendVersion>;
     interpolation: (
       backend: InterpolationPlan['backend'],
-    ) => ReturnType<typeof interpolationBackendVersion>;
+    ) => ReturnType<typeof Media.interpolationBackendVersion>;
   },
   limits: ProcessingLimits,
   admit: ReturnType<typeof recipeAdmission>,
@@ -315,7 +299,7 @@ async function processRecipe(
         (enhancement && current.metadata.video?.hasHdrMetadata === undefined) ||
         (isInterpolationStep(parameters) &&
           current.metadata.video?.colorRange === undefined)
-          ? await probeRecipeMedia(current.metadata.path, signal)
+          ? await Media.probeRecipeMedia(current.metadata.path, signal)
           : current.metadata;
       const inputMedia = recipeMedia(source);
       inputMedia.frameRate = declaredCadence ?? inputMedia.frameRate;
@@ -398,7 +382,7 @@ async function processRecipe(
         if (entry.interpolationSamples)
           inspection.interpolationSamples = {
             ...entry.interpolationSamples,
-            path: interpolationSamplePath(entry.metadata.path),
+            path: Media.interpolationSamplePath(entry.metadata.path),
             step: index,
           };
         if (
@@ -527,7 +511,7 @@ async function processRecipe(
               (media) => pixels(media) > limits.maxPixels,
             )
           )
-            throw new MediaError(
+            throw new Media.MediaError(
               'Recipe step exceeds its decoded pixel limit.',
             );
           let beauty: BeautyRenderReport | undefined;
@@ -541,19 +525,19 @@ async function processRecipe(
               maxNativeBytes,
               maxTemporaryBytes: Math.min(
                 limits.maxTemporaryBytes,
-                renderFileLimit() ?? Infinity,
+                Media.renderFileLimit() ?? Infinity,
               ),
             };
             const execution = [stageLimits, signal, progress] as const;
             if (step.interpolation)
-              await runInterpolation(
+              await Media.runInterpolation(
                 source,
                 step.interpolation,
                 output,
                 ...execution,
               );
             else if (enhancement)
-              flaggedShots = await runEnhancement(
+              flaggedShots = await Media.runEnhancement(
                 source,
                 enhancement,
                 output,
@@ -569,7 +553,7 @@ async function processRecipe(
                 ...execution,
               );
             else
-              await runRecipeProcess(
+              await Media.runRecipeProcess(
                 recipeArguments(source, step, output, trim),
                 ...execution,
               );
@@ -582,30 +566,32 @@ async function processRecipe(
             !info.size ||
             info.size > limits.maxTemporaryBytes
           )
-            throw new MediaError(
+            throw new Media.MediaError(
               'Recipe output is empty or exceeds its temporary file limit.',
             );
-          const metadata = await probeRecipeMedia(output, signal);
+          const metadata = await Media.probeRecipeMedia(output, signal);
           validateRecipeOutput(source, metadata, step);
           let interpolationSamples:
             Awaited<ReturnType<typeof fingerprintFile>> | undefined;
           if (step.interpolation) {
             const samples = await fingerprintFile(
-              interpolationSamplePath(output),
+              Media.interpolationSamplePath(output),
               signal,
             );
             if (
               samples.bytes !==
                 step.interpolation.timing.frameCount *
-                  interpolationSampleBytes ||
+                  Media.interpolationSampleBytes ||
               samples.bytes > limits.maxTemporaryBytes - info.size
             )
-              throw new MediaError(
+              throw new Media.MediaError(
                 'Interpolation sample report has an invalid length or exceeds the temporary file limit.',
               );
             interpolationSamples = samples;
           }
-          accountRenderBytes(info.size + (interpolationSamples?.bytes ?? 0));
+          Media.accountRenderBytes(
+            info.size + (interpolationSamples?.bytes ?? 0),
+          );
           assertCurrent(current);
           return {
             metadata,
@@ -660,7 +646,7 @@ export function videoRecipeCacheDirectory(cacheDirectory?: string) {
 }
 
 export function processingSettings(options: VideoProcessingOptions) {
-  const host = hostRenderResources();
+  const host = Media.hostRenderResources();
   const concurrency = Math.min(
     positive('concurrency', options.concurrency ?? 1, 16),
     host.recipeWorkers,
@@ -679,7 +665,7 @@ export function processingSettings(options: VideoProcessingOptions) {
   );
   const perWorkerBytes = Math.floor(temporaryBytes / concurrency);
   if (perWorkerBytes < 1024)
-    throw new MediaError(
+    throw new Media.MediaError(
       'Recipe temporary budget must allow at least 1024 bytes per worker.',
     );
   const limits: ProcessingLimits = {
@@ -712,7 +698,7 @@ export function processingSettings(options: VideoProcessingOptions) {
 
 function positive(name: string, value: number, max = Number.MAX_SAFE_INTEGER) {
   if (!Number.isSafeInteger(value) || value < 1 || value > max)
-    throw new MediaError(
+    throw new Media.MediaError(
       `Recipe ${name} must be an integer between 1 and ${max}.`,
     );
   return value;

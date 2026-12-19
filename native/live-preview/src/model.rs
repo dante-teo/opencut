@@ -348,47 +348,53 @@ pub fn window(frame: u64, timeline: &Timeline, lead_frames: Option<u64>) -> (u64
 }
 
 #[cfg(test)]
+pub(crate) fn rate(numerator: u64, denominator: u64) -> Rate {
+    Rate {
+        numerator,
+        denominator,
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn example_timeline(start: u64, end: u64, stable: bool) -> Timeline {
+    Timeline {
+        scrub_key: None,
+        name: "Preview".into(),
+        frame_rate: rate(30_000, 1001),
+        frame_count: 3000,
+        width: 640,
+        height: 360,
+        tracks: vec![Track {
+            id: "video".into(),
+            name: "Video".into(),
+            kind: "video".into(),
+            stable: true,
+            signature: "track".into(),
+            items: vec![Item {
+                id: "clip:a".into(),
+                label: "A".into(),
+                kind: "clip".into(),
+                stable,
+                start,
+                end,
+                anchor: None,
+                signature: "clip".into(),
+                source: None,
+                thumbnail: None,
+                waveform: None,
+            }],
+        }],
+        markers: vec![],
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    fn timeline() -> Timeline {
-        Timeline {
-            scrub_key: None,
-            name: "Preview".into(),
-            frame_rate: Rate {
-                numerator: 30_000,
-                denominator: 1001,
-            },
-            frame_count: 3000,
-            width: 640,
-            height: 360,
-            tracks: vec![Track {
-                id: "video".into(),
-                name: "Video".into(),
-                kind: "video".into(),
-                stable: true,
-                signature: "track".into(),
-                items: vec![Item {
-                    id: "clip:a".into(),
-                    label: "A".into(),
-                    kind: "clip".into(),
-                    stable: true,
-                    start: 20,
-                    end: 60,
-                    anchor: None,
-                    signature: "clip".into(),
-                    source: None,
-                    thumbnail: None,
-                    waveform: None,
-                }],
-            }],
-            markers: vec![],
-        }
-    }
-
     #[test]
     fn fractional_windows_use_absolute_half_open_frame_ranges() {
-        let timeline = timeline();
+        let timeline = example_timeline(20, 60, true);
         assert_eq!(window(0, &timeline, None), (0, 209));
         assert_eq!(window(230, &timeline, None), (201, 439));
         assert_eq!(window(2999, &timeline, None), (2970, 3000));
@@ -402,7 +408,7 @@ mod tests {
     fn clip_preview_ranges_keep_sources_private() {
         let mut last_good = Version {
             generation: 3,
-            timeline: Arc::new(timeline()),
+            timeline: Arc::new(example_timeline(20, 60, true)),
             revision: Some("resolved".into()),
             base_generation: Some(2),
             diff: Arc::default(),
@@ -413,18 +419,9 @@ mod tests {
         item.source = Some(ClipSource {
             asset: "media".into(),
             identity: None,
-            start: Rate {
-                numerator: 1,
-                denominator: 1,
-            },
-            end: Rate {
-                numerator: 3,
-                denominator: 1,
-            },
-            speed: Rate {
-                numerator: 1,
-                denominator: 1,
-            },
+            start: rate(1, 1),
+            end: rate(3, 1),
+            speed: rate(1, 1),
         });
         item.thumbnail = Some(ThumbnailSource {
             path: "private-source".into(),
@@ -433,10 +430,7 @@ mod tests {
                 container_start: 0.0,
                 stream_start: 0.0,
                 freeze: None,
-                time_base: Rate {
-                    numerator: 1,
-                    denominator: 30,
-                },
+                time_base: rate(1, 30),
             },
         });
         let mut sound = item.clone();
@@ -488,7 +482,7 @@ mod tests {
 
     #[test]
     fn frozen_video_uses_the_authored_time_for_every_thumbnail() {
-        let mut timeline = timeline();
+        let mut timeline = example_timeline(20, 60, true);
         let item = &mut timeline.tracks[0].items[0];
         item.thumbnail = Some(ThumbnailSource {
             path: "pinned-video".into(),
@@ -496,14 +490,8 @@ mod tests {
             sampling: ThumbnailSampling::Video {
                 container_start: 0.0,
                 stream_start: 0.0,
-                time_base: Rate {
-                    numerator: 1,
-                    denominator: 30,
-                },
-                freeze: Some(Rate {
-                    numerator: 7,
-                    denominator: 4,
-                }),
+                time_base: rate(1, 30),
+                freeze: Some(rate(7, 4)),
             },
         });
         for slot in 0..3 {

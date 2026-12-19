@@ -1,15 +1,16 @@
-import { cliEntry as cli } from './cli-entry.js';
+import { writeJson } from './write-fixture.js';
+import { fraction, testCanvas, testTrack } from '../fixture-values.js';
+import {
+  lavfi,
+  quietFfmpeg,
+  singleThreadH264,
+  quietInput,
+} from './media-args.js';
+import { invokeCli, recipeDependencies, renderTo } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readdirSync, writeFileSync } from 'node:fs';
-import {
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  stat,
-  writeFile,
-} from 'node:fs/promises';
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { Script } from 'node:vm';
@@ -20,21 +21,17 @@ import {
 } from '../../packages/media/dist/index.js';
 import { sourceIdentity } from '../../packages/media/dist/source-integrity.js';
 import { maxRenderedSubtitleCues } from '../../packages/shared/dist/index.js';
-import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
+import { testDirectory, makeFixtureDirectory } from '../fixture-paths.js';
 import { runTool } from '../../scripts/fixture-lib.js';
 
 function command(args: string[], expected = 0) {
-  const result = spawnSync(process.execPath, [cli, ...args, '--json'], {
-    encoding: 'utf8',
-    timeout: 120_000,
-  });
+  const result = invokeCli([...args, '--json'], { timeout: 120_000 });
   assert.equal(result.status, expected, result.stderr || result.stdout);
   return JSON.parse(result.stdout || result.stderr.trim().split('\n').at(-1)!);
 }
 
 async function fixture(run: (directory: string) => Promise<void>) {
-  await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(join(fixtureDirectory, 'revision-test-'));
+  const directory = await makeFixtureDirectory('revision-test-');
   try {
     await run(directory);
   } finally {
@@ -42,7 +39,7 @@ async function fixture(run: (directory: string) => Promise<void>) {
   }
 }
 const ffmpeg = (...args: string[]) =>
-  runTool('ffmpeg', ['-v', 'error', '-nostdin', '-n', ...args]);
+  runTool('ffmpeg', [...quietFfmpeg, '-n', ...args]);
 const draft = (path: string, definition: unknown) =>
   writeFile(path, 'export default ' + JSON.stringify(definition) + ';\n');
 
@@ -84,23 +81,20 @@ exec "$OPENCUT_TEST_REAL_${tool.toUpperCase()}" "$@"
     }
     const definition = join(dir, 'edit.video.ts');
     await draft(definition, {
-      canvas: { width: 96, height: 64, frameRate: 24, durationFrames: 12 },
+      canvas: testCanvas(96, 64, 24, 12),
       tracks: [
-        {
-          type: 'text',
-          clips: [
-            { at: 0, duration: 12, text: { content: 'Picture evidence' } },
-          ],
-        },
+        testTrack('text', {
+          at: 0,
+          duration: 12,
+          text: { content: 'Picture evidence' },
+        }),
       ],
     });
     let hashes: string[] | undefined;
     for (const state of ['rendered', 'reused']) {
       await writeFile(journal, '');
-      const result = spawnSync(
-        process.execPath,
+      const result = invokeCli(
         [
-          cli,
           'render',
           definition,
           '--encoder',
@@ -114,7 +108,7 @@ exec "$OPENCUT_TEST_REAL_${tool.toUpperCase()}" "$@"
           join(dir, state + '.mp4'),
           '--json',
         ],
-        { env, encoding: 'utf8', timeout: 30_000 },
+        { env, timeout: 30_000 },
       );
       assert.equal(result.status, 0, result.stderr);
       const { revisionEvidence, pictureRanges } = JSON.parse(result.stdout);
@@ -149,22 +143,20 @@ test('approved picture and audio use private inputs and reject a changed source 
     runTool('ffmpeg', [
       '-v',
       'error',
-      '-f',
-      'lavfi',
-      '-i',
-      'sine=frequency=337:sample_rate=48000:d=1',
+      ...lavfi('sine=frequency=337:sample_rate=48000:d=1'),
       '-c:a',
       'pcm_s16le',
       join(dir, 'tone.wav'),
     ]);
     await draft(definition, {
-      canvas: { width: 96, height: 64, frameRate: 24, durationFrames: 24 },
+      canvas: testCanvas(96, 64, 24, 24),
       assets: { tone: { kind: 'audio', path: 'tone.wav' } },
       tracks: [
-        {
-          type: 'text',
-          clips: [{ at: 0, duration: 24, text: { content: 'Approved' } }],
-        },
+        testTrack('text', {
+          at: 0,
+          duration: 24,
+          text: { content: 'Approved' },
+        }),
         { type: 'audio', clips: [{ asset: 'tone', at: 0, sourceOut: 24 }] },
       ],
     });
@@ -185,7 +177,7 @@ test('approved picture and audio use private inputs and reject a changed source 
     const options = {
       width: 96,
       height: 64,
-      frameRate: { numerator: 24, denominator: 1 },
+      frameRate: fraction(24),
       frameCount: 24,
       segments: [{ kind: 'gap' as const, frameCount: 24 }],
       output,
@@ -215,7 +207,7 @@ test('approved picture and audio use private inputs and reject a changed source 
     const delivery60 = await renderVideoTimeline({
       ...options,
       output: join(dir, 'delivery-60.mp4'),
-      frameRate: { numerator: 60, denominator: 1 },
+      frameRate: fraction(60),
       frameCount: 60,
       segments: [{ kind: 'gap', frameCount: 60 }],
     });
@@ -258,7 +250,7 @@ test('a stage change after MP4 verification leaves the previous delivery in plac
         renderVideoTimeline({
           width: 96,
           height: 64,
-          frameRate: { numerator: 24, denominator: 1 },
+          frameRate: fraction(24),
           frameCount: 12,
           segments: [{ kind: 'gap', frameCount: 12 }],
           output,
@@ -291,16 +283,13 @@ test('render plan distinguishes holds from fresh samples on a slower delivery gr
     const media = join(dir, 'camera.mp4');
     const definition = join(dir, 'edit.video.ts');
     ffmpeg(
-      '-f',
-      'lavfi',
-      '-i',
-      'testsrc2=size=64x96:rate=24:duration=1',
+      ...lavfi('testsrc2=size=64x96:rate=24:duration=1'),
       '-c:v',
       'libx264',
       media,
     );
     await draft(definition, {
-      canvas: { width: 64, height: 96, frameRate: 60, durationFrames: 8 },
+      canvas: testCanvas(64, 96, 60, 8),
       assets: { camera: { kind: 'video', path: 'camera.mp4' } },
       tracks: [
         { type: 'video', clips: [{ asset: 'camera', at: 0, sourceOut: 8 }] },
@@ -343,10 +332,7 @@ test('linked dialogue can be planned, patched and reviewed with quick or cached 
   fixture(async (dir) => {
     const path = (file: string) => join(dir, file);
     ffmpeg(
-      '-f',
-      'lavfi',
-      '-i',
-      'testsrc2=size=72x128:rate=30:duration=2',
+      ...lavfi('testsrc2=size=72x128:rate=30:duration=2'),
       '-vf',
       'select=not(eq(mod(n\\,3)\\,1))',
       '-fps_mode',
@@ -356,57 +342,42 @@ test('linked dialogue can be planned, patched and reviewed with quick or cached 
       path('camera.mp4'),
     );
     ffmpeg(
-      '-f',
-      'lavfi',
-      '-i',
-      'sine=frequency=440:sample_rate=48000:duration=2',
+      ...lavfi('sine=frequency=440:sample_rate=48000:duration=2'),
       path('voice.wav'),
     );
     const definition = {
-      canvas: { width: 144, height: 256, frameRate: 60, durationFrames: 40 },
+      canvas: testCanvas(144, 256, 60, 40),
       assets: {
         camera: { kind: 'video', path: 'camera.mp4' },
         voice: { kind: 'audio', path: 'voice.wav' },
         cleaned: { kind: 'audio', path: 'voice.wav' },
       },
       tracks: [
-        {
-          type: 'video',
-          id: 'picture',
-          clips: [
-            { id: 'opening', asset: 'camera', at: 0, sourceOut: 20 },
-            {
-              id: 'closing',
-              asset: 'camera',
-              at: 20,
-              sourceIn: 22,
-              sourceOut: 42,
-            },
-          ],
-        },
-        {
-          type: 'audio',
-          id: 'dialogue',
-          audioRole: 'dialogue',
-          clips: [{ id: 'narration', asset: 'voice', at: 22, sourceOut: 16 }],
-        },
-        {
-          type: 'audio',
-          id: 'prior-dialogue',
-          audioRole: 'dialogue',
-          clips: [{ id: 'preceding', asset: 'voice', at: 0, sourceOut: 21 }],
-        },
+        testTrack(
+          { type: 'video', id: 'picture' },
+          { id: 'opening', asset: 'camera', at: 0, sourceOut: 20 },
+          {
+            id: 'closing',
+            asset: 'camera',
+            at: 20,
+            sourceIn: 22,
+            sourceOut: 42,
+          },
+        ),
+        testTrack(
+          { type: 'audio', id: 'dialogue', audioRole: 'dialogue' },
+          { id: 'narration', asset: 'voice', at: 22, sourceOut: 16 },
+        ),
+        testTrack(
+          { type: 'audio', id: 'prior-dialogue', audioRole: 'dialogue' },
+          { id: 'preceding', asset: 'voice', at: 0, sourceOut: 21 },
+        ),
       ],
     };
     await draft(path('before.video.ts'), definition);
     await draft(path('long.video.ts'), {
       ...definition,
-      canvas: {
-        width: 2160,
-        height: 3840,
-        frameRate: 60,
-        durationFrames: 1200,
-      },
+      canvas: testCanvas(2160, 3840, 60, 1200),
     });
     const planRender = [
       'render',
@@ -439,10 +410,7 @@ test('linked dialogue can be planned, patched and reviewed with quick or cached 
       audio: { id: 'reply', track: 'dialogue', asset: 'cleaned', sourceIn: 50 },
       caption: { id: 'reaction-caption', text: 'Just a little', end: 9 },
     };
-    await writeFile(
-      path('edit.json'),
-      JSON.stringify({ operations: [insert] }),
-    );
+    await writeJson(path('edit.json'), { operations: [insert] });
     const patch = [
       'timeline',
       'patch',
@@ -462,15 +430,12 @@ test('linked dialogue can be planned, patched and reviewed with quick or cached 
       ),
     );
     command([...patch, '-o', path('after.video.ts')]);
-    await writeFile(
-      path('edit.json'),
-      JSON.stringify({
-        operations: [
-          insert,
-          { operation: 'trim', id: 'reply', sourceOut: 61, placement: 'keep' },
-        ],
-      }),
-    );
+    await writeJson(path('edit.json'), {
+      operations: [
+        insert,
+        { operation: 'trim', id: 'reply', sourceOut: 61, placement: 'keep' },
+      ],
+    });
     const chained = command([...patch, '--dry-run']);
     assert.deepEqual(chained.operations[1].source, {
       before: { startFrame: 50, endFrame: 62 },
@@ -501,13 +466,11 @@ test('linked dialogue can be planned, patched and reviewed with quick or cached 
     assert.deepEqual(
       plan.shots.find(({ clipId }: { clipId: string }) => clipId === 'reaction')
         .source.start,
-      { numerator: 9, denominator: 10 },
+      fraction(9, 10),
     );
 
-    const full = spawnSync(
-      process.execPath,
+    const full = invokeCli(
       [
-        cli,
         'render',
         path('after.video.ts'),
         '-o',
@@ -520,7 +483,7 @@ test('linked dialogue can be planned, patched and reviewed with quick or cached 
         'fast',
         '--json',
       ],
-      { encoding: 'utf8', timeout: 120_000 },
+      { timeout: 120_000 },
     );
     assert.equal(full.status, 0, full.stderr || full.stdout);
     assert.ok(
@@ -577,14 +540,8 @@ test('review and remix use bounded ranges and verified export picture without a 
   fixture(async (dir) => {
     const path = (file: string) => join(dir, file);
     ffmpeg(
-      '-f',
-      'lavfi',
-      '-i',
-      'testsrc2=size=72x128:rate=12:duration=4',
-      '-c:v',
-      'libx264',
-      '-threads',
-      '1',
+      ...lavfi('testsrc2=size=72x128:rate=12:duration=4'),
+      ...singleThreadH264,
       path('picture.mp4'),
     );
     for (const [id, freq] of [
@@ -593,15 +550,12 @@ test('review and remix use bounded ranges and verified export picture without a 
       ['musicB', 660],
     ])
       ffmpeg(
-        '-f',
-        'lavfi',
-        '-i',
-        'sine=frequency=' + freq + ':sample_rate=48000:duration=4',
+        ...lavfi('sine=frequency=' + freq + ':sample_rate=48000:duration=4'),
         path(id + '.wav'),
       );
 
     const baseline = {
-      canvas: { width: 72, height: 128, frameRate: 12, durationFrames: 48 },
+      canvas: testCanvas(72, 128, 12, 48),
       assets: {
         plate: { kind: 'video', path: 'picture.mp4' },
         voice: { kind: 'audio', path: 'voice.wav' },
@@ -609,24 +563,17 @@ test('review and remix use bounded ranges and verified export picture without a 
         musicB: { kind: 'audio', path: 'musicB.wav' },
       },
       tracks: [
-        {
-          type: 'video',
-          id: 'picture',
-          clips: [{ id: 'shot', asset: 'plate', at: 0, sourceOut: 48 }],
-        },
-        {
-          type: 'audio',
-          id: 'narration',
-          audioRole: 'dialogue',
-          clips: [
-            { id: 'read', asset: 'voice', at: 0, sourceOut: 48, volume: 0.8 },
-          ],
-        },
-        ...['musicA', 'musicB'].map((asset, i) => ({
-          type: 'audio',
-          id: 'bed-' + (i + 1),
-          audioRole: 'music',
-          clips: [
+        testTrack(
+          { type: 'video', id: 'picture' },
+          { id: 'shot', asset: 'plate', at: 0, sourceOut: 48 },
+        ),
+        testTrack(
+          { type: 'audio', id: 'narration', audioRole: 'dialogue' },
+          { id: 'read', asset: 'voice', at: 0, sourceOut: 48, volume: 0.8 },
+        ),
+        ...['musicA', 'musicB'].map((asset, i) =>
+          testTrack(
+            { type: 'audio', id: 'bed-' + (i + 1), audioRole: 'music' },
             {
               id: 'cue-' + (i + 1),
               asset,
@@ -634,8 +581,8 @@ test('review and remix use bounded ranges and verified export picture without a 
               sourceOut: 48,
               volume: 0.25 + i * 0.15,
             },
-          ],
-        })),
+          ),
+        ),
       ],
       musicComparison: {
         candidates: [{ trackId: 'bed-1' }, { trackId: 'bed-2' }],
@@ -646,20 +593,17 @@ test('review and remix use bounded ranges and verified export picture without a 
         cues: [
           {
             id: 'word',
-            start: { numerator: 1, denominator: 1 },
-            end: { numerator: 2, denominator: 1 },
+            start: fraction(1),
+            end: fraction(2),
             text: 'Before',
           },
         ],
       },
     };
     await draft(path('before.video.ts'), baseline);
-    await writeFile(
-      path('edit.json'),
-      JSON.stringify({
-        operations: [{ operation: 'caption', id: 'word', text: 'After' }],
-      }),
-    );
+    await writeJson(path('edit.json'), {
+      operations: [{ operation: 'caption', id: 'word', text: 'After' }],
+    });
     const original = await readFile(path('before.video.ts'));
     const dryRun = command([
       'timeline',
@@ -687,7 +631,7 @@ test('review and remix use bounded ranges and verified export picture without a 
       '--output',
       path('baseline.mp4'),
     ]);
-    await writeFile(path('baseline.render.json'), JSON.stringify(report));
+    await writeJson(path('baseline.render.json'), report);
     const remix = (
       definition: string,
       mp4: string,
@@ -719,13 +663,9 @@ test('review and remix use bounded ranges and verified export picture without a 
       ['mix', revised],
     ] as const) {
       const reportPath = path(`${name}.render.json`);
-      await writeFile(reportPath, JSON.stringify(result));
+      await writeJson(reportPath, result);
       const inspection = command([
-        'inspect',
-        'dependencies',
-        path('before.video.ts'),
-        '--recipe-cache',
-        path('recipes'),
+        ...recipeDependencies(path('before.video.ts'), path('recipes')),
         '--render-report',
         reportPath,
       ]);
@@ -769,17 +709,16 @@ test('review and remix use bounded ranges and verified export picture without a 
       1,
     );
     assert.equal(wrong.status, 'blocked');
-    await writeFile(
-      path('baseline.render.json'),
-      JSON.stringify({ outputFingerprint: report.outputFingerprint }),
-    );
+    await writeJson(path('baseline.render.json'), {
+      outputFingerprint: report.outputFingerprint,
+    });
     const legacy = command(
       remix('before.video.ts', 'baseline.mp4', 'blocked.mp4'),
       1,
     );
     assert.equal(legacy.status, 'blocked');
     assert.match(legacy.reasons[0], /compatible revision evidence/);
-    await writeFile(path('baseline.render.json'), JSON.stringify(report));
+    await writeJson(path('baseline.render.json'), report);
 
     await assert.rejects(stat(path('blocked.mp4')), { code: 'ENOENT' });
 
@@ -814,11 +753,10 @@ export default function Meter() {
       },
       tracks: [
         ...baseline.tracks,
-        {
-          id: 'graphics',
-          type: 'video',
-          clips: [{ id: 'reactive', asset: 'meter', at: 24, sourceOut: 12 }],
-        },
+        testTrack(
+          { id: 'graphics', type: 'video' },
+          { id: 'reactive', asset: 'meter', at: 24, sourceOut: 12 },
+        ),
       ],
     });
     const reactive = command([
@@ -828,7 +766,7 @@ export default function Meter() {
       '--output',
       path('reactive.mp4'),
     ]);
-    await writeFile(path('baseline.render.json'), JSON.stringify(reactive));
+    await writeJson(path('baseline.render.json'), reactive);
     const reaction = command(
       remix('reactive.video.ts', 'reactive.mp4', 'reaction.mp4'),
       1,
@@ -851,7 +789,7 @@ export default function Meter() {
       ),
     );
     await assert.rejects(stat(path('reaction.mp4')), { code: 'ENOENT' });
-    await writeFile(path('baseline.render.json'), JSON.stringify(report));
+    await writeJson(path('baseline.render.json'), report);
 
     const automatic = command([
       'review',
@@ -868,17 +806,13 @@ export default function Meter() {
     assert.equal(automatic.candidates[0].marks[0].after.endFrame, 30);
     assert.equal(automatic.candidates[0].listening, 'pending');
 
-    await writeFile(
-      path('marks.json'),
-      JSON.stringify([
-        { name: 'opening', start: 0, end: 1 },
-        { name: 'ending', start: '5/2', end: 4 },
-      ]),
-    );
-    await writeFile(
-      path('notes.json'),
-      JSON.stringify([{ range: 'ending', text: 'Check the final movement.' }]),
-    );
+    await writeJson(path('marks.json'), [
+      { name: 'opening', start: 0, end: 1 },
+      { name: 'ending', start: '5/2', end: 4 },
+    ]);
+    await writeJson(path('notes.json'), [
+      { range: 'ending', text: 'Check the final movement.' },
+    ]);
     const pairs = command([
       'review',
       path('before.video.ts'),
@@ -943,14 +877,13 @@ export default function Card() {
       durationFrames: 24,
     };
     const definition = {
-      canvas: { width: 72, height: 128, frameRate: 12, durationFrames: 24 },
+      canvas: testCanvas(72, 128, 12, 24),
       assets: { card: asset },
       tracks: [
-        {
-          type: 'video',
-          id: 'cards',
-          clips: [{ id: 'card-clip', asset: 'card', at: 0, sourceOut: 24 }],
-        },
+        testTrack(
+          { type: 'video', id: 'cards' },
+          { id: 'card-clip', asset: 'card', at: 0, sourceOut: 24 },
+        ),
       ],
     };
     await draft(path('normal.video.ts'), definition);
@@ -962,10 +895,7 @@ export default function Card() {
     });
     const render = (name: string, output: string) =>
       command([
-        'render',
-        path(name + '.video.ts'),
-        '--output',
-        path(output),
+        ...renderTo(path(name + '.video.ts'), path(output)),
         '--picture-cache',
         path('cache'),
       ]);
@@ -975,17 +905,7 @@ export default function Card() {
     const decoded = (file: string) => {
       const result = spawnSync(
         'ffmpeg',
-        [
-          '-v',
-          'error',
-          '-i',
-          path(file),
-          '-map',
-          '0:v',
-          '-f',
-          'framemd5',
-          'pipe:1',
-        ],
+        [...quietInput(path(file)), '-map', '0:v', '-f', 'framemd5', 'pipe:1'],
         {
           encoding: 'utf8',
         },
@@ -1004,28 +924,19 @@ test('clip ripple moves the next shot, transition and caption and rejects an inv
   fixture(async (dir) => {
     const path = (file: string) => join(dir, file);
     ffmpeg(
-      '-f',
-      'lavfi',
-      '-i',
-      'testsrc2=size=72x128:rate=12:duration=4',
-      '-c:v',
-      'libx264',
-      '-threads',
-      '1',
+      ...lavfi('testsrc2=size=72x128:rate=12:duration=4'),
+      ...singleThreadH264,
       path('source.mp4'),
     );
     await draft(path('before.video.ts'), {
-      canvas: { width: 72, height: 128, frameRate: 12, durationFrames: 36 },
+      canvas: testCanvas(72, 128, 12, 36),
       assets: { plate: { kind: 'video', path: 'source.mp4' } },
       tracks: [
-        {
-          id: 'shots',
-          type: 'video',
-          clips: [
-            { id: 'duo', asset: 'plate', at: 0, sourceOut: 18 },
-            { id: 'card', asset: 'plate', at: 18, sourceIn: 12, sourceOut: 30 },
-          ],
-        },
+        testTrack(
+          { id: 'shots', type: 'video' },
+          { id: 'duo', asset: 'plate', at: 0, sourceOut: 18 },
+          { id: 'card', asset: 'plate', at: 18, sourceIn: 12, sourceOut: 30 },
+        ),
       ],
       transitions: [
         {
@@ -1042,21 +953,18 @@ test('clip ripple moves the next shot, transition and caption and rejects an inv
           {
             id: 'contact',
             text: 'Contact',
-            start: { numerator: 3, denominator: 2 },
-            end: { numerator: 2, denominator: 1 },
+            start: fraction(3, 2),
+            end: fraction(2),
           },
         ],
       },
     });
     const patch = (sourceOut: number) =>
-      writeFile(
-        path('changes.json'),
-        JSON.stringify({
-          operations: [
-            { operation: 'trim', id: 'duo', sourceOut, placement: 'ripple' },
-          ],
-        }),
-      );
+      writeJson(path('changes.json'), {
+        operations: [
+          { operation: 'trim', id: 'duo', sourceOut, placement: 'ripple' },
+        ],
+      });
     const run = (...args: string[]) => [
       'timeline',
       'patch',
@@ -1097,15 +1005,12 @@ async function renderReport(
   ...options: string[]
 ) {
   const report = command([
-    'render',
-    definition,
-    '--output',
-    output,
+    ...renderTo(definition, output),
     '--revision-evidence',
     ...options,
   ]);
   const reportPath = output + '.render.json';
-  await writeFile(reportPath, JSON.stringify(report));
+  await writeJson(reportPath, report);
   return { report, reportPath };
 }
 
@@ -1114,7 +1019,7 @@ test('review quality override is reflected in the picture comparison against a r
     const definition = join(dir, 'edit.video.ts');
     const baseline = join(dir, 'baseline.mp4');
     await draft(definition, {
-      canvas: { width: 72, height: 128, frameRate: 12, durationFrames: 12 },
+      canvas: testCanvas(72, 128, 12, 12),
       tracks: [],
     });
     const { reportPath } = await renderReport(
@@ -1166,19 +1071,11 @@ test('review of a subtitle-free report accepts a definition above the subtitle b
       }),
     );
     await draft(definition, {
-      canvas: {
-        width: 72,
-        height: 128,
-        frameRate: 12,
-        durationFrames: cues.length,
-      },
+      canvas: testCanvas(72, 128, 12, cues.length),
       tracks: [],
       subtitles: { style: {}, cues },
     });
-    await writeFile(
-      marks,
-      JSON.stringify([{ name: 'opening', start: 0, end: 1 }]),
-    );
+    await writeJson(marks, [{ name: 'opening', start: 0, end: 1 }]);
     const { reportPath } = await renderReport(
       definition,
       baseline,
@@ -1207,36 +1104,27 @@ test('changing an unselected music candidate flags audio differences in matched 
   fixture(async (dir) => {
     const path = (file: string) => join(dir, file);
     ffmpeg(
-      '-f',
-      'lavfi',
-      '-i',
-      'sine=frequency=440:sample_rate=48000:duration=4',
+      ...lavfi('sine=frequency=440:sample_rate=48000:duration=4'),
       path('tone.wav'),
     );
     const definition = (alternateVolume: number) => ({
-      canvas: { width: 72, height: 128, frameRate: 12, durationFrames: 48 },
+      canvas: testCanvas(72, 128, 12, 48),
       assets: { tone: { kind: 'audio', path: 'tone.wav' } },
       tracks: [
-        {
-          id: 'selected',
-          type: 'audio',
-          audioRole: 'music',
-          clips: [{ id: 'bed', asset: 'tone', at: 0, sourceOut: 48 }],
-        },
-        {
-          id: 'alternate',
-          type: 'audio',
-          audioRole: 'music',
-          clips: [
-            {
-              id: 'alt',
-              asset: 'tone',
-              at: 0,
-              sourceOut: 48,
-              volume: alternateVolume,
-            },
-          ],
-        },
+        testTrack(
+          { id: 'selected', type: 'audio', audioRole: 'music' },
+          { id: 'bed', asset: 'tone', at: 0, sourceOut: 48 },
+        ),
+        testTrack(
+          { id: 'alternate', type: 'audio', audioRole: 'music' },
+          {
+            id: 'alt',
+            asset: 'tone',
+            at: 0,
+            sourceOut: 48,
+            volume: alternateVolume,
+          },
+        ),
       ],
       musicComparison: {
         selected: 'selected',
@@ -1287,18 +1175,9 @@ test('timeline patch trims detached audio while preserving padding past the deco
   fixture(async (dir) => {
     const path = (file: string) => join(dir, file);
     ffmpeg(
-      '-f',
-      'lavfi',
-      '-i',
-      'testsrc2=size=72x128:rate=12:duration=1',
-      '-f',
-      'lavfi',
-      '-i',
-      'sine=frequency=440:sample_rate=48000:duration=0.5',
-      '-c:v',
-      'libx264',
-      '-threads',
-      '1',
+      ...lavfi('testsrc2=size=72x128:rate=12:duration=1'),
+      ...lavfi('sine=frequency=440:sample_rate=48000:duration=0.5'),
+      ...singleThreadH264,
       '-c:a',
       'aac',
       path('short-audio.mp4'),
@@ -1312,33 +1191,25 @@ test('timeline patch trims detached audio while preserving padding past the deco
           muted: true,
           clips: [{ id: 'picture', asset: 'source', at: 0, sourceOut: 12 }],
         },
+        testTrack('audio', {
+          id: 'detached',
+          asset: 'source',
+          detachedAudio: true,
+          at: 0,
+          sourceOut: 12,
+        }),
+      ],
+    });
+    await writeJson(path('edit.json'), {
+      operations: [
         {
-          type: 'audio',
-          clips: [
-            {
-              id: 'detached',
-              asset: 'source',
-              detachedAudio: true,
-              at: 0,
-              sourceOut: 12,
-            },
-          ],
+          operation: 'trim',
+          id: 'detached',
+          sourceOut: 9,
+          placement: 'keep',
         },
       ],
     });
-    await writeFile(
-      path('edit.json'),
-      JSON.stringify({
-        operations: [
-          {
-            operation: 'trim',
-            id: 'detached',
-            sourceOut: 9,
-            placement: 'keep',
-          },
-        ],
-      }),
-    );
     const patch = [
       'timeline',
       'patch',
@@ -1354,10 +1225,7 @@ test('timeline patch trims detached audio while preserving padding past the deco
     });
     command([...patch, '--output', path('after.video.ts')]);
     const result = command([
-      'render',
-      path('after.video.ts'),
-      '--output',
-      path('after.mp4'),
+      ...renderTo(path('after.video.ts'), path('after.mp4')),
     ]);
     assert.equal(result.frameCount, 12);
     assert.equal(result.metadata.audio.durationSeconds, 1);

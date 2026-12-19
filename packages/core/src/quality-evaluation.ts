@@ -19,6 +19,85 @@ type Reading = {
 export type QualityPair = { baseline: QualityWindow; candidate: QualityWindow };
 export const qualityVersion = 'quality-stereo-48k-1';
 
+export const qualityUnits = {
+  durationSamples: 'samples',
+  pictureSyncSamples: 'samples',
+  offsetSamples: 'samples',
+  channelIntegrity: 'ratio',
+  stereoCorrelation: 'ratio',
+  clippedSamples: 'count',
+  flatSamples: 'count',
+  dynamics: 'dB',
+  spectralLoss: 'dB',
+  transientLoss: 'dB',
+  worstActiveLoss: 'dB',
+  lostActiveFraction: 'ratio',
+  waveformResidual: 'ratio',
+  distortionResidual: 'ratio',
+  worstActiveResidual: 'ratio',
+  maximumJump: 'ratio',
+  worstTruthRegression: 'ratio',
+  quietResidual: 'dBFS',
+  truthError: 'ratio',
+  speechIntelligibility: 'ratio',
+  integratedLufs: 'LUFS',
+  truePeakDbtp: 'dBTP',
+  loudnessRangeLu: 'LU',
+};
+const descriptions: Record<keyof typeof qualityUnits, string> = {
+  durationSamples: 'Decoded frame count per channel.',
+  pictureSyncSamples:
+    'Requires independently verified picture and audio timestamps.',
+  offsetSamples:
+    'Positive means late. Correlation below 0.55 or insufficient context is inconclusive.',
+  channelIntegrity:
+    'Binary channel presence, polarity, swap and stereo coherence checks need signal.',
+  stereoCorrelation: 'Requires energy in both channels.',
+  clippedSamples:
+    'Absolute sample magnitude at least 0.99997 across both channels.',
+  flatSamples:
+    'Repeated nonzero samples can also occur in intentional waveforms.',
+  dynamics: '95th minus 10th percentile block power requires ten blocks.',
+  spectralLoss: 'Maximum absolute band change requires energy in both signals.',
+  transientLoss:
+    'Signed attack energy loss requires a fourfold block power rise.',
+  worstActiveLoss:
+    'Maximum attenuation in an active block. Requires active material.',
+  lostActiveFraction:
+    'Fraction of active blocks losing over 10 dB. Requires active material.',
+  waveformResidual: 'Relative RMS change requires nonsilent signals.',
+  distortionResidual:
+    'Relative first-difference error requires time-varying audio.',
+  worstActiveResidual: 'Largest active block RMS change requires active audio.',
+  maximumJump:
+    'Peak adjacent-sample change in full-scale units. Attacks can resemble clicks.',
+  quietResidual:
+    'Requires three nonsilent dry quiet blocks and 10 dB separation from active audio.',
+  truthError:
+    'Requires aligned nonsilent synthetic clean truth. Relative RMS waveform error.',
+  worstTruthRegression:
+    'Largest increase in normalized error over active 20 ms clean-reference windows. Requires aligned active synthetic truth.',
+  speechIntelligibility:
+    'No validated intelligibility estimator is available for arbitrary mixtures.',
+  integratedLufs:
+    'BS.1770 gated measurement requires at least 400 ms above gate.',
+  truePeakDbtp: 'Oversampled peak estimate requires measurable signal.',
+  loudnessRangeLu: 'EBU R128 requires three seconds of gated material.',
+};
+const relativeMetrics = new Set([
+  'spectralLoss',
+  'transientLoss',
+  'worstActiveLoss',
+  'lostActiveFraction',
+  'waveformResidual',
+  'distortionResidual',
+  'worstActiveResidual',
+  'maximumJump',
+  'quietResidual',
+  'truthError',
+  'worstTruthRegression',
+]);
+
 export function emptyQuality(
   request: QualityRequest,
   evaluationId: string,
@@ -122,7 +201,7 @@ export async function evaluateQualityWindows(
       b = pair.candidate.pcm;
     const s = compareQualitySignal(a, b, truth, check);
     const matched = domain === 'pcm' ? 'matched' : domain;
-    const add = (
+    const record = (
       name: string,
       unit: string,
       base: number | null | undefined,
@@ -156,213 +235,72 @@ export async function evaluateQualityWindows(
       };
       report.metrics.push(metric);
     };
-    add(
-      'durationSamples',
-      'samples',
-      a.length / 2,
-      b.length / 2,
-      'target',
-      'Decoded frame count per channel.',
-      1,
-      count,
-    );
+    const add = (
+      name: keyof typeof descriptions,
+      base: number | null | undefined,
+      next: number | null | undefined,
+      confidence: number,
+      direction: QualityMetric['direction'] = 'lower',
+      target?: number,
+    ) =>
+      record(
+        name,
+        qualityUnits[name],
+        base,
+        next,
+        direction,
+        descriptions[name],
+        confidence,
+        target,
+        relativeMetrics.has(name),
+      );
+    add('durationSamples', a.length / 2, b.length / 2, 1, 'target', count);
     add(
       'pictureSyncSamples',
-      'samples',
       pair.baseline.pictureSyncSamples,
       pair.candidate.pictureSyncSamples,
-      'target',
-      'Requires independently verified picture and audio timestamps.',
       1,
-      0,
-    );
-    add(
-      'offsetSamples',
-      'samples',
-      0,
-      s.offset,
       'target',
-      'Positive means late. Correlation below 0.55 or insufficient context is inconclusive.',
-      0.8,
       0,
     );
+    add('offsetSamples', 0, s.offset, 0.8, 'target', 0);
     add(
       'channelIntegrity',
-      'ratio',
       1,
       s.channelFailure ? 0 : s.channel.every((v) => v === null) ? null : 1,
-      'higher',
-      'Binary channel presence, polarity, swap and stereo coherence checks need signal.',
       0.75,
+      'higher',
     );
     add(
       'stereoCorrelation',
-      'ratio',
       s.stereo[0],
       s.stereo[1],
-      'target',
-      'Requires energy in both channels.',
       0.9,
+      'target',
       s.stereo[0] ?? undefined,
     );
-    add(
-      'clippedSamples',
-      'count',
-      s.clips[0],
-      s.clips[1],
-      'lower',
-      'Absolute sample magnitude at least 0.99997 across both channels.',
-      1,
-    );
-    add(
-      'flatSamples',
-      'count',
-      s.flat[0],
-      s.flat[1],
-      'lower',
-      'Repeated nonzero samples can also occur in intentional waveforms.',
-      0.6,
-    );
+    add('clippedSamples', s.clips[0], s.clips[1], 1);
+    add('flatSamples', s.flat[0], s.flat[1], 0.6);
     add(
       'dynamics',
-      'dB',
       s.dynamics[0],
       s.dynamics[1],
-      'target',
-      '95th minus 10th percentile block power requires ten blocks.',
       0.75,
+      'target',
       s.dynamics[0] ?? undefined,
     );
-    add(
-      'spectralLoss',
-      'dB',
-      0,
-      s.spectral,
-      'lower',
-      'Maximum absolute band change requires energy in both signals.',
-      0.7,
-      undefined,
-      true,
-    );
-    add(
-      'transientLoss',
-      'dB',
-      0,
-      s.attackLoss,
-      'target',
-      'Signed attack energy loss requires a fourfold block power rise.',
-      0.6,
-      0,
-      true,
-    );
-    add(
-      'worstActiveLoss',
-      'dB',
-      0,
-      s.worstLoss,
-      'lower',
-      'Maximum attenuation in an active block. Requires active material.',
-      0.8,
-      undefined,
-      true,
-    );
-    add(
-      'lostActiveFraction',
-      'ratio',
-      0,
-      s.lostFraction,
-      'lower',
-      'Fraction of active blocks losing over 10 dB. Requires active material.',
-      0.8,
-      undefined,
-      true,
-    );
-    add(
-      'waveformResidual',
-      'ratio',
-      0,
-      s.residual,
-      'lower',
-      'Relative RMS change requires nonsilent signals.',
-      0.9,
-      undefined,
-      true,
-    );
-    add(
-      'distortionResidual',
-      'ratio',
-      0,
-      s.highResidual,
-      'lower',
-      'Relative first-difference error requires time-varying audio.',
-      0.65,
-      undefined,
-      true,
-    );
-    add(
-      'worstActiveResidual',
-      'ratio',
-      0,
-      s.worstActiveResidual,
-      'lower',
-      'Largest active block RMS change requires active audio.',
-      0.8,
-      undefined,
-      true,
-    );
-    add(
-      'maximumJump',
-      'ratio',
-      s.jump[0],
-      s.jump[1],
-      'lower',
-      'Peak adjacent-sample change in full-scale units. Attacks can resemble clicks.',
-      0.6,
-      undefined,
-      true,
-    );
-    add(
-      'quietResidual',
-      'dBFS',
-      s.quiet[0],
-      s.quiet[1],
-      'lower',
-      'Requires three nonsilent dry quiet blocks and 10 dB separation from active audio.',
-      0.55,
-      undefined,
-      true,
-    );
-    add(
-      'truthError',
-      'ratio',
-      s.truthError[0],
-      s.truthError[1],
-      'lower',
-      'Requires aligned nonsilent synthetic clean truth. Relative RMS waveform error.',
-      0.95,
-      undefined,
-      true,
-    );
-    add(
-      'worstTruthRegression',
-      'ratio',
-      truth ? 0 : null,
-      s.worstTruthRegression,
-      'lower',
-      'Largest increase in normalized error over active 20 ms clean-reference windows. Requires aligned active synthetic truth.',
-      0.9,
-      undefined,
-      true,
-    );
-    add(
-      'speechIntelligibility',
-      'ratio',
-      null,
-      null,
-      'higher',
-      'No validated intelligibility estimator is available for arbitrary mixtures.',
-      0,
-    );
+    add('spectralLoss', 0, s.spectral, 0.7);
+    add('transientLoss', 0, s.attackLoss, 0.6, 'target', 0);
+    add('worstActiveLoss', 0, s.worstLoss, 0.8);
+    add('lostActiveFraction', 0, s.lostFraction, 0.8);
+    add('waveformResidual', 0, s.residual, 0.9);
+    add('distortionResidual', 0, s.highResidual, 0.65);
+    add('worstActiveResidual', 0, s.worstActiveResidual, 0.8);
+    add('maximumJump', s.jump[0], s.jump[1], 0.6);
+    add('quietResidual', s.quiet[0], s.quiet[1], 0.55);
+    add('truthError', s.truthError[0], s.truthError[1], 0.95);
+    add('worstTruthRegression', truth ? 0 : null, s.worstTruthRegression, 0.9);
+    add('speechIntelligibility', null, null, 0, 'higher');
     const vocalScope = findings.some((f) =>
       f.entities.some(
         (entity) =>
@@ -379,31 +317,19 @@ export async function evaluateQualityWindows(
     check();
     add(
       'integratedLufs',
-      'LUFS',
       dry.integratedLufs,
       wet.integratedLufs,
-      'target',
-      'BS.1770 gated measurement requires at least 400 ms above gate.',
       0.95,
+      'target',
       dry.integratedLufs ?? undefined,
     );
-    add(
-      'truePeakDbtp',
-      'dBTP',
-      dry.truePeakDbtp,
-      wet.truePeakDbtp,
-      'lower',
-      'Oversampled peak estimate requires measurable signal.',
-      0.95,
-    );
+    add('truePeakDbtp', dry.truePeakDbtp, wet.truePeakDbtp, 0.95);
     add(
       'loudnessRangeLu',
-      'LU',
       dry.loudnessRangeLu,
       wet.loudnessRangeLu,
-      'target',
-      'EBU R128 requires three seconds of gated material.',
       0.9,
+      'target',
       dry.loudnessRangeLu ?? undefined,
     );
     if (s.offset !== null && s.offset !== 0)
@@ -553,7 +479,7 @@ export async function evaluateQualityWindows(
         method =
           'Finding power relative to scope power. Foreground attenuation can mimic noise suppression.';
       }
-      add(
+      record(
         `targetResidual.${finding.id}`,
         unit,
         baseline,

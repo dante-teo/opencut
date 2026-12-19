@@ -1,16 +1,12 @@
 import { errorMessage } from '@opencut/shared';
-import {
-  findSourceChange,
-  MediaError,
-  SourceChangedError,
-} from '@opencut/media';
+import { findSourceChange, MediaError } from '@opencut/media';
 import type { RenderControls } from '@opencut/media';
 import { nativeKernels } from '@opencut/media/native-kernels';
 import {
   cachePictureFrameIndices,
   pictureSampleWindow,
 } from './render-source-sampling.js';
-import { videoInputIdentity } from './video-input.js';
+import { assertSourceIdentity } from './video-input.js';
 import { compiledExecutionPlan, type CompiledVideo } from './video-compiler.js';
 
 type BoundPlan = Awaited<ReturnType<CompiledVideo['resolveRender']>>;
@@ -144,14 +140,11 @@ export async function checkVideoSourceCoverage(
     const source = originals.get(assertion.assetId)!;
     const group = byOriginal.get(source.identity);
     const checkIdentity = () => {
-      const observed = videoInputIdentity(source.path);
-      if (observed !== source.identity)
-        throw new SourceChangedError(
-          source.path,
-          'source picture coverage',
-          source.identity,
-          observed,
-        );
+      assertSourceIdentity(
+        source.path,
+        source.identity,
+        'source picture coverage',
+      );
     };
     checkIdentity();
     let index;

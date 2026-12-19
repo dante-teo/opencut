@@ -1,3 +1,4 @@
+import { testTrack } from '../../../tests/fixture-values.js';
 import { describe, expect, it } from 'vitest';
 import { sampleClipSourceFrame } from './clip-timing.js';
 import { frameTime } from './time.js';
@@ -27,18 +28,13 @@ describe('graphic asset contract', () => {
         logo: { kind: 'graphic', renderer: 'svg', path: 'logo.svg' },
       },
       tracks: [
-        {
-          type: 'video',
-          clips: [
-            {
-              asset: 'card',
-              at: 15,
-              sourceIn: 30,
-              sourceOut: 90,
-              props: { title: 'Hello' },
-            },
-          ],
-        },
+        testTrack('video', {
+          asset: 'card',
+          at: 15,
+          sourceIn: 30,
+          sourceOut: 90,
+          props: { title: 'Hello' },
+        }),
       ],
     });
     expect(definition.assets?.card).toEqual(card);

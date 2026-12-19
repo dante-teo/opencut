@@ -1,3 +1,6 @@
+import { lavfi } from './media-args.js';
+import { writeVideo } from './write-fixture.js';
+import { testCanvas, testTrack } from '../fixture-values.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -8,6 +11,7 @@ import {
   inspectVideoMix,
   previewVideo,
   renderCompiledVideo,
+  runAudioOperation,
   type AudioEffect,
 } from '@opencut/sdk';
 import { testDirectory } from '../fixture-paths.js';
@@ -75,11 +79,52 @@ function definition(
   );
 }
 
+test('audio findings map a cropped timeline range back to the trimmed source', async (t) => {
+  const dir = await testDirectory(t, 'analysis-');
+  const file = join(dir, 'take.video.ts');
+  ffmpeg(...lavfi('sine=f=448:r=48000:d=2'), join(dir, 'tone.wav'));
+  await writeVideo(file, {
+    canvas: testCanvas(160, 90, 30, 60),
+    assets: { tone: { kind: 'audio', path: 'tone.wav' } },
+    tracks: [
+      testTrack('audio', {
+        id: 'note',
+        asset: 'tone',
+        at: 6,
+        sourceIn: 15,
+        sourceOut: 60,
+      }),
+    ],
+  });
+  const result = await runAudioOperation('analyze', {
+    definition: file,
+    request: {
+      version: 1,
+      scope: { kind: 'clip', id: 'note', startSample: 12000, endSample: 60000 },
+      categories: ['pitch'],
+    },
+  });
+  assert.equal(result.status, 'complete', JSON.stringify(result.warnings));
+  assert.ok(Array.isArray(result.findings) && result.findings.length);
+  // The source starts nine frames later than its placement at 1,600 samples per frame.
+  for (const finding of result.findings) {
+    assert.deepEqual(finding.entities, [{ kind: 'clip', id: 'note' }]);
+    assert.ok(finding.startSample >= 12000 && finding.endSample <= 60000);
+    assert.deepEqual(finding.sourceRanges, [
+      {
+        sourceId: result.sources[0]!.sha256,
+        startSample: finding.startSample + 14400,
+        endSample: finding.endSample + 14400,
+      },
+    ]);
+  }
+});
+
 test('CLI inspects octave levels, patches effects without changing the original, and respects order and bypass', async (t) => {
   const dir = await testDirectory(t, 'studio-');
   const file = join(dir, 'mix.video.ts');
   const wav = join(dir, 'take.wav');
-  ffmpeg('-f', 'lavfi', '-i', 'sine=f=1000:r=48000:d=2', wav);
+  ffmpeg(...lavfi('sine=f=1000:r=48000:d=2'), wav);
   const original = await readFile(wav);
   const eq: AudioEffect = { type: 'eq', frequency: 1000, q: 3, db: 15 };
   const compressor: AudioEffect = {
@@ -133,10 +178,9 @@ test('noise cleanup stays in sync, bus echoes and convolution survive a range pr
   const dir = await testDirectory(t, 'tails-');
   const file = join(dir, 'mix.video.ts');
   ffmpeg(
-    '-f',
-    'lavfi',
-    '-i',
-    'aevalsrc=if(between(t\\,0.70\\,0.79)\\,0.2*sin(2*PI*500*t)\\,0):s=48000:d=1',
+    ...lavfi(
+      'aevalsrc=if(between(t\\,0.70\\,0.79)\\,0.2*sin(2*PI*500*t)\\,0):s=48000:d=1',
+    ),
     join(dir, 'take.wav'),
   );
   await writeFile(
@@ -182,10 +226,7 @@ test('spectral cleanup lowers a seeded noise floor and silence reports null leve
   const dir = await testDirectory(t, 'noise-');
   const file = join(dir, 'noise.video.ts');
   ffmpeg(
-    '-f',
-    'lavfi',
-    '-i',
-    'anoisesrc=r=48000:d=2:seed=3:amplitude=0.005',
+    ...lavfi('anoisesrc=r=48000:d=2:seed=3:amplitude=0.005'),
     join(dir, 'take.wav'),
   );
   async function inspect(effects: AudioEffect[]) {
@@ -210,13 +251,7 @@ test('spectral cleanup lowers a seeded noise floor and silence reports null leve
 test('zero feedback keeps only the first delay tap', async (t) => {
   const dir = await testDirectory(t, 'zero-feedback-');
   const file = join(dir, 'delay.video.ts');
-  ffmpeg(
-    '-f',
-    'lavfi',
-    '-i',
-    'sine=f=600:r=48000:d=0.2',
-    join(dir, 'take.wav'),
-  );
+  ffmpeg(...lavfi('sine=f=600:r=48000:d=0.2'), join(dir, 'take.wav'));
   await writeFile(
     file,
     definition(
@@ -235,7 +270,7 @@ test('zero feedback keeps only the first delay tap', async (t) => {
 
 test('a bypassed EQ preserves the tempo and compressor across a split', async (t) => {
   const dir = await testDirectory(t, 'bypass-split-');
-  ffmpeg('-f', 'lavfi', '-i', 'sine=f=413:r=48000:d=1', join(dir, 'take.wav'));
+  ffmpeg(...lavfi('sine=f=413:r=48000:d=1'), join(dir, 'take.wav'));
   const compressor = {
     type: 'compressor',
     threshold: -35,

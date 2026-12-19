@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import type { TestContext } from 'node:test';
-import { probeMedia } from '@opencut/sdk';
-import type { VideoDefinition } from '@opencut/sdk';
-import { fixtureDirectory } from '../fixture-paths.js';
+import { probeMedia, type VideoDefinition } from '@opencut/sdk';
+import { makeFixtureDirectory } from '../fixture-paths.js';
 import { decodeAudio } from './audio-comparison.js';
 import {
   compareRgb,
@@ -30,8 +29,7 @@ export const previewTolerance = { mean: 5, p95: 25, largePixelFraction: 0.025 };
 export const repeatTolerance = { mean: 0.5, p95: 2, largePixelFraction: 0.001 };
 
 export async function conformanceWorkspace(t: TestContext, name: string) {
-  await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(join(fixtureDirectory, name + '-'));
+  const directory = await makeFixtureDirectory(name + '-');
   t.after(() => rm(directory, { recursive: true, force: true }));
   const output = process.env.OPENCUT_CONFORMANCE_ARTIFACTS;
   const artifactDirectory = output && join(output, name);

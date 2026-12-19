@@ -1,11 +1,23 @@
 import {
+  fileHash as hash,
+  decodeFixture,
+  monoFloat,
+} from './media-comparison.js';
+import {
+  countStreams,
+  lavfi,
+  quietFfmpeg,
+  rgbPipe,
+  firstVideoInput,
+  quietInput,
+} from './media-args.js';
+import {
   addFixtureClip,
   renderFixture,
   splitFixtureClip,
 } from './render-fixture.js';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -23,10 +35,6 @@ const fixtures = [
   'video-short.mp4',
   'audio-tone.wav',
 ];
-const hash = async (path: string) =>
-  createHash('sha256')
-    .update(await readFile(path))
-    .digest('hex');
 function example(frameRate: FrameRate = rate): Project {
   const project = createProject({
     name: 'T11 audio render',
@@ -79,30 +87,7 @@ function audioVariant(
   return result;
 }
 function pcm(file: string): Float32Array {
-  const result = spawnSync(
-    'ffmpeg',
-    [
-      '-v',
-      'error',
-      '-nostdin',
-      '-xerror',
-      '-i',
-      file,
-      '-map',
-      '0:a:0',
-      '-ac',
-      '1',
-      '-ar',
-      '48000',
-      '-f',
-      'f32le',
-      'pipe:1',
-    ],
-    { maxBuffer: 16 * 1024 * 1024 },
-  );
-  assert.equal(result.status, 0, result.stderr.toString());
-  assert.equal(result.stderr.length, 0);
-  const bytes = result.stdout;
+  const bytes = decodeFixture(file, monoFloat, 16);
   return Float32Array.from({ length: bytes.length / 4 }, (_, i) =>
     bytes.readFloatLE(i * 4),
   );
@@ -149,13 +134,8 @@ test('centers both speech channels before AAC while keeping stereo music and aud
   for (const [id, expression] of Object.entries(sources)) {
     const path = `${id}.wav`;
     runTool('ffmpeg', [
-      '-v',
-      'error',
-      '-nostdin',
-      '-f',
-      'lavfi',
-      '-i',
-      `aevalsrc=${expression}:s=48000:d=0.4`,
+      ...quietFfmpeg,
+      ...lavfi(`aevalsrc=${expression}:s=48000:d=0.4`),
       '-c:a',
       'pcm_f32le',
       join(directory, path),
@@ -207,9 +187,7 @@ test('centers both speech channels before AAC while keeping stereo music and aud
       { total: 19200, from: 0, to: 19200 },
     );
     const audio = spawnSync('ffmpeg', [
-      '-v',
-      'error',
-      '-nostdin',
+      ...quietFfmpeg,
       ...args,
       '-filter_complex',
       filters.join(';'),
@@ -276,18 +254,7 @@ test('native T11 audio rendering through the media engine', async (t) => {
     const output = join(directory, `${name}.mp4`);
     const report = await renderFixture(project, path, output);
     assert.deepEqual(project, snapshot);
-    const probe = JSON.parse(
-      runTool('ffprobe', [
-        '-v',
-        'error',
-        '-count_frames',
-        '-show_streams',
-        '-show_format',
-        '-of',
-        'json',
-        output,
-      ]),
-    );
+    const probe = JSON.parse(runTool('ffprobe', [...countStreams, output]));
     const video = probe.streams.find(
       (s: { codec_type: string }) => s.codec_type === 'video',
     );
@@ -339,20 +306,13 @@ test('native T11 audio rendering through the media engine', async (t) => {
           'music continues after video',
         );
         const black = spawnSync('ffmpeg', [
-          '-v',
-          'error',
-          '-i',
-          output,
+          ...quietInput(output),
           '-vf',
           'select=eq(n\\,80)',
           '-frames:v',
           '1',
           '-an',
-          '-pix_fmt',
-          'rgb24',
-          '-f',
-          'rawvideo',
-          'pipe:1',
+          ...rgbPipe,
         ]);
         assert.equal(black.status, 0, black.stderr.toString());
         assert.equal(black.stdout.length, 160 * 90 * 3);
@@ -438,10 +398,7 @@ test('native T11 audio rendering through the media engine', async (t) => {
           );
         }
         const visual = spawnSync('ffmpeg', [
-          '-v',
-          'error',
-          '-i',
-          split.output,
+          ...quietInput(split.output),
           '-vf',
           'crop=4:4:1:1,format=gray',
           '-an',
@@ -539,18 +496,13 @@ test('native T11 audio rendering through the media engine', async (t) => {
       async () => {
         const delayed = join(directory, 'delayed-source.mp4');
         runTool('ffmpeg', [
-          '-v',
-          'error',
-          '-nostdin',
+          ...quietFfmpeg,
           '-n',
           '-i',
           join(generated, 'video-medium.mp4'),
           '-itsoffset',
           '0.25',
-          '-i',
-          join(generated, 'audio-tone.wav'),
-          '-map',
-          '0:v:0',
+          ...firstVideoInput(join(generated, 'audio-tone.wav')),
           '-map',
           '1:a:0',
           '-c',
@@ -579,18 +531,13 @@ test('native T11 audio rendering through the media engine', async (t) => {
 
         const early = join(directory, 'early-source.mov');
         runTool('ffmpeg', [
-          '-v',
-          'error',
-          '-nostdin',
+          ...quietFfmpeg,
           '-n',
           '-itsoffset',
           '0.2',
           '-i',
           join(generated, 'video-medium.mp4'),
-          '-i',
-          join(generated, 'audio-tone.wav'),
-          '-map',
-          '0:v:0',
+          ...firstVideoInput(join(generated, 'audio-tone.wav')),
           '-map',
           '1:a:0',
           '-c:v',

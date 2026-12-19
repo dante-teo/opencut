@@ -1,3 +1,4 @@
+import { lavfi, singleThreadH264 } from './media-args.js';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import {
@@ -16,7 +17,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { cliEntry } from './cli-entry.js';
+import { invokeCli, recipeDependencies } from './cli-entry.js';
 import { ffmpeg } from './media-comparison.js';
 
 async function projects(root: string) {
@@ -25,16 +26,10 @@ async function projects(root: string) {
   const second = join(root, 'second.video.ts');
   const source = join(root, 'source.mov');
   ffmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=size=128x128:rate=60',
+    ...lavfi('testsrc2=size=128x128:rate=60'),
     '-frames:v',
     '4',
-    '-c:v',
-    'libx264',
-    '-threads',
-    '1',
+    ...singleThreadH264,
     source,
   ]);
   const resize = (width: number) => ({
@@ -62,8 +57,7 @@ async function projects(root: string) {
   await define(first, { active: resize(56), shared });
   await define(second, { shared });
   const run = (...args: string[]) =>
-    spawnSync(process.execPath, [cliEntry, ...args, '--json'], {
-      encoding: 'utf8',
+    invokeCli([...args, '--json'], {
       timeout: 90000,
       env: {
         ...process.env,
@@ -100,15 +94,8 @@ async function projects(root: string) {
   const [activeKey] = keys;
   assert.ok(activeKey);
   const inspect = (...policy: string[]) =>
-    json(
-      'inspect',
-      'dependencies',
-      first,
-      '--recipe-cache',
-      cache,
-      '--cleanup-plan',
-      ...policy,
-    ).cleanupPlan;
+    json(...recipeDependencies(first, cache), '--cleanup-plan', ...policy)
+      .cleanupPlan;
   return {
     first,
     second,
@@ -174,11 +161,7 @@ test(
       const closeout = () => inspect(...policy);
       const apply = (id: string, ...flags: string[]) =>
         run(
-          'inspect',
-          'dependencies',
-          first,
-          '--recipe-cache',
-          cache,
+          ...recipeDependencies(first, cache),
           ...policy,
           '--apply-cleanup',
           id,

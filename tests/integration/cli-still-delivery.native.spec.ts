@@ -1,17 +1,16 @@
-import { cliEntry as entry } from './cli-entry.js';
+import { writeVideo } from './write-fixture.js';
+import { h264Aac, lavfi, singleFrame, quietInput } from './media-args.js';
+import { invokeCli, fastSoftware } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { runTool } from '../../scripts/fixture-lib.js';
-import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
+import { testDirectory } from '../fixture-paths.js';
 
 function cli(args: string[], status = 0) {
-  const result = spawnSync(process.execPath, [entry, ...args, '--json'], {
-    encoding: 'utf8',
-    timeout: 60_000,
-  });
+  const result = invokeCli([...args, '--json'], { timeout: 60_000 });
   assert.equal(
     result.status,
     status,
@@ -37,7 +36,6 @@ sKQAACZmAAAPXA==`,
 );
 
 test('plans a Display P3 still and reviews the original and the selected delivery frame', async (t) => {
-  await mkdir(fixtureDirectory, { recursive: true });
   const directory = await testDirectory(t, 'still-delivery-');
   const path = (name: string) => join(directory, name);
   const factor = process.env.OPENCUT_HAT_FIXTURE_4K === '1' ? 20 : 2;
@@ -50,16 +48,10 @@ test('plans a Display P3 still and reviews the original and the selected deliver
     runTool('ffmpeg', [
       '-v',
       'error',
-      '-f',
-      'lavfi',
-      '-i',
-      `color=${color}:s=${width}x${144 * factor}`,
+      ...lavfi(`color=${color}:s=${width}x${144 * factor}`),
       '-vf',
       'noise=alls=6:allf=u:all_seed=12',
-      '-frames:v',
-      '1',
-      '-threads',
-      '1',
+      ...singleFrame,
       '-q:v',
       '2',
       '-update',
@@ -105,47 +97,36 @@ test('plans a Display P3 still and reviews the original and the selected deliver
     width: 67.5 * factor,
     height: 120 * factor,
   };
-  await writeFile(
-    edit,
-    'export default ' +
-      JSON.stringify({
-        canvas: { width, height, frameRate: 60, durationFrames: 4 },
-        assets: {
-          first: { kind: 'image', path: 'first & photo.jpg' },
-          second: { kind: 'image', path: 'second.jpg' },
-        },
-        tracks: [
+  await writeVideo(edit, {
+    canvas: { width, height, frameRate: 60, durationFrames: 4 },
+    assets: {
+      first: { kind: 'image', path: 'first & photo.jpg' },
+      second: { kind: 'image', path: 'second.jpg' },
+    },
+    tracks: [
+      {
+        type: 'video',
+        clips: [
           {
-            type: 'video',
-            clips: [
-              {
-                id: 'full',
-                asset: 'first',
-                at: 0,
-                duration: 1,
-                visual: { fit: 'contain' },
-              },
-              {
-                id: 'crop',
-                asset: 'first',
-                at: 1,
-                duration: 1,
-                visual: { fit: 'cover', sourceWindow: window },
-              },
-              { id: 'other', asset: 'second', at: 2, duration: 2 },
-            ],
+            id: 'full',
+            asset: 'first',
+            at: 0,
+            duration: 1,
+            visual: { fit: 'contain' },
           },
+          {
+            id: 'crop',
+            asset: 'first',
+            at: 1,
+            duration: 1,
+            visual: { fit: 'cover', sourceWindow: window },
+          },
+          { id: 'other', asset: 'second', at: 2, duration: 2 },
         ],
-      }),
-  );
-  const common = [
-    '--output',
-    output,
-    '--quality',
-    'fast',
-    '--encoder',
-    'software',
-  ];
+      },
+    ],
+  });
+  const common = ['--output', output, ...fastSoftware];
   const plan = cli(['render', 'plan', edit, ...common]);
   assert.equal(plan.ok, true);
   assert.deepEqual(
@@ -202,10 +183,7 @@ test('plans a Display P3 still and reviews the original and the selected deliver
   assert.equal(secondReview.mapping.deliveryStartFrame, 2);
   const pixel = (shot: string) => {
     const decoded = spawnSync('ffmpeg', [
-      '-v',
-      'error',
-      '-i',
-      path(shot + '/delivered.png'),
+      ...quietInput(path(shot + '/delivered.png')),
       '-vf',
       'crop=1:1:iw/2:ih/2',
       '-pix_fmt',
@@ -227,7 +205,6 @@ test('plans a Display P3 still and reviews the original and the selected deliver
 });
 
 test('discovers a moved baseline by fingerprint and keeps revision reuse checks', async (t) => {
-  await mkdir(fixtureDirectory, { recursive: true });
   const directory = await testDirectory(t, 'moved-delivery-');
   const path = (name: string) => join(directory, name);
   await mkdir(path('moved'));
@@ -241,18 +218,9 @@ test('discovers a moved baseline by fingerprint and keeps revision reuse checks'
   runTool('ffmpeg', [
     '-v',
     'error',
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=s=108x192:r=60:d=0.6',
-    '-f',
-    'lavfi',
-    '-i',
-    'sine=d=0.6',
-    '-c:v',
-    'libx264',
-    '-c:a',
-    'aac',
+    ...lavfi('testsrc2=s=108x192:r=60:d=0.6'),
+    ...lavfi('sine=d=0.6'),
+    ...h264Aac,
     path('source.mp4'),
   ]);
   const tracks = [
@@ -260,20 +228,16 @@ test('discovers a moved baseline by fingerprint and keeps revision reuse checks'
     { type: 'audio', clips: [{ asset: 'source', at: 0, sourceOut: 36 }] },
   ];
   const write = (tracks: unknown[]) =>
-    writeFile(
-      edit,
-      'export default ' +
-        JSON.stringify({
-          canvas: {
-            width: 108,
-            height: 192,
-            frameRate: 60,
-            durationFrames: 36,
-          },
-          assets: { source: { kind: 'video', path: 'source.mp4' } },
-          tracks,
-        }),
-    );
+    writeVideo(edit, {
+      canvas: {
+        width: 108,
+        height: 192,
+        frameRate: 60,
+        durationFrames: 36,
+      },
+      assets: { source: { kind: 'video', path: 'source.mp4' } },
+      tracks,
+    });
   await write(tracks);
   cli([
     'render',
@@ -281,10 +245,7 @@ test('discovers a moved baseline by fingerprint and keeps revision reuse checks'
     '--output',
     baseline,
     '--revision-evidence',
-    '--quality',
-    'fast',
-    '--encoder',
-    'software',
+    ...fastSoftware,
     '--keyframe-interval',
     '12',
   ]);

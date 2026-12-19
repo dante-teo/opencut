@@ -8,7 +8,7 @@ import {
   verifyDeliveryStreamTiming,
 } from './revision-media.js';
 import type { RenderCodec } from './render-options.js';
-import { sourceIdentity, SourceChangedError } from './source-integrity.js';
+import { sourceIdentity, requireSourceIdentity } from './source-integrity.js';
 
 interface ExpectedDelivery {
   codec: RenderCodec;
@@ -43,14 +43,7 @@ export async function verifyStagedDelivery(
   const identity = sourceIdentity(staged);
   const checkIdentity = () => {
     checkRenderSignal(signal);
-    const observed = sourceIdentity(staged);
-    if (!identity || observed !== identity)
-      throw new SourceChangedError(
-        staged,
-        'staged MP4 verification',
-        identity,
-        observed,
-      );
+    requireSourceIdentity(staged, identity, 'staged MP4 verification');
   };
   checkIdentity();
   const metadata = await probeMedia(staged, signal, {

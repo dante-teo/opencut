@@ -1,14 +1,7 @@
 import { beautyReports } from './video-recipe.js';
 import { stat } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
-import {
-  inspectEncodedPicture,
-  PicturePacketBufferLimitError,
-  MediaError,
-  RenderEncoderProbe,
-  renderVideoTimeline,
-  withExportProgress,
-} from '@opencut/media';
+import * as Media from '@opencut/media';
 import type { RenderControls } from '@opencut/media';
 import { authoredInputs, checkpointRender } from './video-build.js';
 import { withDefaultVideoCacheRetention } from './video-cache-retention.js';
@@ -94,7 +87,9 @@ export async function protectRenderInputs(
     signal?.throwIfAborted();
     const source = await ifPresent(stat(path));
     if (source?.dev === destination.dev && source.ino === destination.ino)
-      throw new MediaError(`Render output must not replace input '${path}'.`);
+      throw new Media.MediaError(
+        `Render output must not replace input '${path}'.`,
+      );
   }
 }
 
@@ -104,7 +99,7 @@ export function renderCompiledVideo(
   output: string,
   options: CompiledVideoRenderOptions = {},
 ) {
-  return withExportProgress(
+  return Media.withExportProgress(
     options.onProgress,
     (onProgress, signal) =>
       executeCompiledRender(
@@ -251,7 +246,7 @@ async function executeCompiledRender(
             burnSubtitles,
           });
           const encoderProbe = revisionEvidence
-            ? new RenderEncoderProbe()
+            ? new Media.RenderEncoderProbe()
             : undefined;
           const evidencePlan = revisionEvidence
             ? await describeRevisionPlan(
@@ -323,7 +318,7 @@ async function executeCompiledRender(
               ...(musicComparison && { musicComparison }),
             };
           };
-          const result = await renderVideoTimeline({
+          const result = await Media.renderVideoTimeline({
             ...plan,
             ...(pictureFrom && { pictureFrom }),
             ...(audioFrom && { audioFrom }),
@@ -343,7 +338,7 @@ async function executeCompiledRender(
                   const encoded =
                     verifiedPicture ??
                     (await (inspectPicture?.() ??
-                      inspectEncodedPicture(staged, signal)));
+                      Media.inspectEncodedPicture(staged, signal)));
                   evidence = {
                     version: 1,
                     backend: evidencePlan.backend,
@@ -359,7 +354,7 @@ async function executeCompiledRender(
                 } catch (error) {
                   if (
                     revisionEvidence !== 'best-effort' ||
-                    !(error instanceof PicturePacketBufferLimitError)
+                    !(error instanceof Media.PicturePacketBufferLimitError)
                   )
                     throw error;
                   evidenceUnavailable =
@@ -414,7 +409,7 @@ export async function renderVideo(
     ...options
   }: VideoRenderOptions = {},
 ) {
-  return withExportProgress(
+  return Media.withExportProgress(
     options.onProgress,
     (onProgress, signal) =>
       withDefaultVideoCacheRetention(

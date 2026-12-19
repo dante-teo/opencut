@@ -1,8 +1,9 @@
-import { cliEntry as cli } from './cli-entry.js';
+import { fraction, testTrack } from '../fixture-values.js';
+import { lavfi, rgbPipe, singleFrame, singleThreadH264 } from './media-args.js';
+import { invokeCli, previewFrame } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
-  mkdir,
   mkdtemp,
   readFile,
   readdir,
@@ -17,7 +18,11 @@ import { before, test } from 'node:test';
 import { Changes } from './lifecycle.js';
 import { compileVideo, previewVideo, watchVideo } from '@opencut/sdk';
 import type { VideoDefinition, VideoWatchStatus } from '@opencut/sdk';
-import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
+import {
+  testDirectory,
+  makeFixtureDirectory,
+  fixtureDirectory,
+} from '../fixture-paths.js';
 import { requireTool, runTool } from '../../scripts/fixture-lib.js';
 
 const adapterFixtures = join(fixtureDirectory, 'reference-motion', 'assets');
@@ -34,10 +39,7 @@ function writeDefinition(path: string, value: unknown) {
 }
 
 function run(...args: string[]) {
-  const result = spawnSync(process.execPath, [cli, ...args, '--json'], {
-    encoding: 'utf8',
-    timeout: 120000,
-  });
+  const result = invokeCli([...args, '--json'], { timeout: 120000 });
   assert.equal(result.status, 0, result.stderr);
   return JSON.parse(result.stdout);
 }
@@ -45,21 +47,7 @@ function run(...args: string[]) {
 const frameRgb = (file: string) => {
   const result = spawnSync(
     'ffmpeg',
-    [
-      '-v',
-      'error',
-      '-i',
-      file,
-      '-frames:v',
-      '1',
-      '-threads',
-      '1',
-      '-pix_fmt',
-      'rgb24',
-      '-f',
-      'rawvideo',
-      'pipe:1',
-    ],
+    ['-v', 'error', '-i', file, ...singleFrame, ...rgbPipe],
     { maxBuffer: 8 * 1024 * 1024 },
   );
   assert.equal(result.status, 0, result.stderr.toString());
@@ -85,22 +73,15 @@ const stable = (
 test('an isolated track group applies opacity once and applies a matte and blend to lower-track footage', async () => {
   requireTool('ffmpeg');
   requireTool('ffprobe');
-  await mkdir(fixtureDirectory, { recursive: true });
-  const directory = await mkdtemp(join(fixtureDirectory, 'isolated-group-'));
+  const directory = await makeFixtureDirectory('isolated-group-');
   try {
     const video = join(directory, 'source.mp4');
     const backdrop = (color: string, path: string) =>
       runTool('ffmpeg', [
         '-v',
         'error',
-        '-f',
-        'lavfi',
-        '-i',
-        `color=c=${color}:s=64x64:r=24:d=1`,
-        '-c:v',
-        'libx264',
-        '-threads',
-        '1',
+        ...lavfi(`color=c=${color}:s=64x64:r=24:d=1`),
+        ...singleThreadH264,
         '-pix_fmt',
         'yuv420p',
         path,
@@ -135,16 +116,14 @@ test('an isolated track group applies opacity once and applies a matte and blend
         footage: { kind: 'video', path: 'source.mp4' },
       },
       tracks: [
-        {
-          type: 'video',
-          id: 'first',
-          clips: [{ asset: 'one', at: 0, duration: 12 }],
-        },
-        {
-          type: 'video',
-          id: 'second',
-          clips: [{ asset: 'two', at: 0, duration: 12 }],
-        },
+        testTrack(
+          { type: 'video', id: 'first' },
+          { asset: 'one', at: 0, duration: 12 },
+        ),
+        testTrack(
+          { type: 'video', id: 'second' },
+          { asset: 'two', at: 0, duration: 12 },
+        ),
       ],
       visualGroups: [
         { id: 'isolated', tracks: ['first', 'second'], opacity: 0.5 },
@@ -158,21 +137,18 @@ test('an isolated track group applies opacity once and applies a matte and blend
     stable(opacity, 30, 28, [0, 96, 0]);
     definition.canvas.backgroundColor = '#80ffff';
     definition.tracks = [
-      {
-        type: 'video',
-        id: 'real-source',
-        clips: [{ asset: 'footage', at: 0, sourceOut: 12 }],
-      },
-      {
-        type: 'video',
-        id: 'second',
-        clips: [{ asset: 'two', at: 0, duration: 12 }],
-      },
-      {
-        type: 'video',
-        id: 'matte-track',
-        clips: [{ asset: 'window', at: 0, duration: 12 }],
-      },
+      testTrack(
+        { type: 'video', id: 'real-source' },
+        { asset: 'footage', at: 0, sourceOut: 12 },
+      ),
+      testTrack(
+        { type: 'video', id: 'second' },
+        { asset: 'two', at: 0, duration: 12 },
+      ),
+      testTrack(
+        { type: 'video', id: 'matte-track' },
+        { asset: 'window', at: 0, duration: 12 },
+      ),
     ];
     definition.visualGroups = [
       {
@@ -242,7 +218,7 @@ test('Lottie and GLB round-trip through the public CLI with shuffled and repeate
         canvas: {
           width: 384,
           height: 216,
-          frameRate: { numerator: 30000, denominator: 1001 },
+          frameRate: fraction(30000, 1001),
           backgroundColor: '#1a2330',
         },
         assets: {
@@ -273,18 +249,13 @@ test('Lottie and GLB round-trip through the public CLI with shuffled and repeate
           },
         },
         tracks: [
-          {
-            type: 'video',
-            clips: [
-              {
-                asset: 'overlay',
-                at: 0,
-                sourceIn: 15,
-                sourceOut: 135,
-                speed: { numerator: 3, denominator: 2 },
-              },
-            ],
-          },
+          testTrack('video', {
+            asset: 'overlay',
+            at: 0,
+            sourceIn: 15,
+            sourceOut: 135,
+            speed: fraction(3, 2),
+          }),
         ],
       };
       const file = join(directory, `${renderer}.video.ts`);
@@ -296,11 +267,7 @@ test('Lottie and GLB round-trip through the public CLI with shuffled and repeate
       for (const [i, frame] of [42, 3, 75, 42].entries()) {
         const output = join(directory, `${renderer}-${i}.png`);
         run(
-          'preview',
-          'frame',
-          entry,
-          '--frame',
-          String(frame),
+          ...previewFrame(entry, String(frame)),
           '--quality',
           'quality',
           '--output',
@@ -467,16 +434,14 @@ test('audio-dependent pixels follow the resolved mix and reject stale encoded-pi
         },
       },
       tracks: [
-        {
-          id: 'picture',
-          type: 'video',
-          clips: [{ asset: 'view', at: 0, sourceOut: 60 }],
-        },
-        {
-          id: 'sound',
-          type: 'audio',
-          clips: [{ asset: 'input', at: 15, sourceIn: 30, sourceOut: 75 }],
-        },
+        testTrack(
+          { id: 'picture', type: 'video' },
+          { asset: 'view', at: 0, sourceOut: 60 },
+        ),
+        testTrack(
+          { id: 'sound', type: 'audio' },
+          { asset: 'input', at: 15, sourceIn: 30, sourceOut: 75 },
+        ),
       ],
     });
     await writeDefinition(file, make('low.wav'));
@@ -484,17 +449,7 @@ test('audio-dependent pixels follow the resolved mix and reject stale encoded-pi
     const high = join(directory, 'high.png');
     const cache = join(directory, 'picture-cache');
     const recipeCache = join(directory, 'recipe-cache');
-    run(
-      'preview',
-      'frame',
-      file,
-      '--frame',
-      '30',
-      '--recipe-cache',
-      recipeCache,
-      '-o',
-      low,
-    );
+    run(...previewFrame(file, '30'), '--recipe-cache', recipeCache, '-o', low);
     const analysisDirectory = join(recipeCache, 'graphic-analysis-v1-LE');
     const [analysis] = await readdir(analysisDirectory);
     assert.ok(typeof analysis === 'string' && analysis.endsWith('.fft'));
@@ -503,11 +458,7 @@ test('audio-dependent pixels follow the resolved mix and reject stale encoded-pi
     const withTitle = make('low.wav');
     await writeDefinition(file, { ...withTitle, name: 'Changed title' });
     run(
-      'preview',
-      'frame',
-      file,
-      '--frame',
-      '31',
+      ...previewFrame(file, '31'),
       '--recipe-cache',
       recipeCache,
       '-o',
@@ -558,7 +509,7 @@ test('audio-dependent pixels follow the resolved mix and reject stale encoded-pi
     assert.ok(peak > 0.4);
     assert.ok(Math.abs(at - 1.5) < 0.01, `Peak occurred at ${at}`);
     await writeDefinition(file, make('high.wav'));
-    run('preview', 'frame', file, '--frame', '30', '-o', high);
+    run(...previewFrame(file, '30'), '-o', high);
     function center(path: string) {
       const rgb = frameRgb(path);
       const xs = Array.from({ length: 192 }, (_, x) => x).filter(
@@ -569,22 +520,17 @@ test('audio-dependent pixels follow the resolved mix and reject stale encoded-pi
     }
     assert.ok(Math.abs(center(low) - 38) < 9);
     assert.ok(Math.abs(center(high) - 150) < 9);
-    const reuse = spawnSync(
-      process.execPath,
-      [
-        cli,
-        'render',
-        file,
-        '--picture-cache',
-        cache,
-        '--picture-version',
-        first.pictureVersion.id,
-        '-o',
-        join(directory, 'wrong.mp4'),
-        '--json',
-      ],
-      { encoding: 'utf8' },
-    );
+    const reuse = invokeCli([
+      'render',
+      file,
+      '--picture-cache',
+      cache,
+      '--picture-version',
+      first.pictureVersion.id,
+      '-o',
+      join(directory, 'wrong.mp4'),
+      '--json',
+    ]);
     assert.notEqual(reuse.status, 0);
     assert.match(reuse.stderr, /Picture or video export settings changed/);
   } finally {
@@ -666,16 +612,10 @@ test('media-frame offsets select the frame at an exact rational boundary', async
   runTool('ffmpeg', [
     '-v',
     'error',
-    '-f',
-    'lavfi',
-    '-i',
-    'color=blue:s=64x64:r=30:d=1.5',
+    ...lavfi('color=blue:s=64x64:r=30:d=1.5'),
     '-vf',
     "drawbox=color=red:t=fill:enable='gte(n,24)'",
-    '-c:v',
-    'libx264',
-    '-threads',
-    '1',
+    ...singleThreadH264,
     join(directory, 'input.mp4'),
   ]);
   const make = (offset: {
@@ -715,15 +655,11 @@ test('media-frame offsets select the frame at an exact rational boundary', async
   const red = [255, 0, 0];
   const blue = [0, 0, 255];
   for (const [id, offset, expected] of [
-    ['boundary', { numerator: 7, denominator: 10 }, red],
-    [
-      'just-after',
-      { numerator: 6_300_000_000_000_001, denominator: 9_000_000_000_000_001 },
-      red,
-    ],
+    ['boundary', fraction(7, 10), red],
+    ['just-after', fraction(6_300_000_000_000_001, 9_000_000_000_000_001), red],
     [
       'just-before',
-      { numerator: 6_300_000_000_000_002, denominator: 9_000_000_000_000_003 },
+      fraction(6_300_000_000_000_002, 9_000_000_000_000_003),
       blue,
     ],
   ] as const) {
@@ -750,23 +686,18 @@ test('dense overlapping stacks preserve ordering and the group backdrop in previ
       ),
     ),
   );
-  const tracks: VideoDefinition['tracks'] = Array.from(
-    { length: 66 },
-    (_, i) => ({
-      type: 'video',
-      id: 'track-' + i,
-      clips: [
-        {
-          asset:
-            i === 0 ? 'backdrop' : i === 31 || i === 64 ? 'overlay' : 'tint',
-          at: i === 31 ? 1 : 0,
-          duration: i === 31 ? 3 : 4,
-          visual: {
-            opacity: i === 0 || i === 65 ? 1 : i === 31 || i === 64 ? 0.5 : 0,
-          },
+  const tracks: VideoDefinition['tracks'] = Array.from({ length: 66 }, (_, i) =>
+    testTrack(
+      { type: 'video', id: 'track-' + i },
+      {
+        asset: i === 0 ? 'backdrop' : i === 31 || i === 64 ? 'overlay' : 'tint',
+        at: i === 31 ? 1 : 0,
+        duration: i === 31 ? 3 : 4,
+        visual: {
+          opacity: i === 0 || i === 65 ? 1 : i === 31 || i === 64 ? 0.5 : 0,
         },
-      ],
-    }),
+      },
+    ),
   );
   const definition: VideoDefinition = {
     version: 3,
@@ -840,10 +771,7 @@ test('professional mix delivery controls invalidate audio-reactive picture and r
   runTool('ffmpeg', [
     '-v',
     'error',
-    '-f',
-    'lavfi',
-    '-i',
-    'aevalsrc=0.24*sin(2*PI*317*t)|0.07*sin(2*PI*811*t):s=48000:d=1',
+    ...lavfi('aevalsrc=0.24*sin(2*PI*317*t)|0.07*sin(2*PI*811*t):s=48000:d=1'),
     '-c:a',
     'pcm_s16le',
     join(directory, 'dialogue.wav'),
@@ -947,23 +875,18 @@ test('professional mix delivery controls invalidate audio-reactive picture and r
   assert.deepEqual(statuses(revised), ['rendered']);
   assert.deepEqual(statuses(render('repeat', ...revisedSettings)), ['reused']);
 
-  const stale = spawnSync(
-    process.execPath,
-    [
-      cli,
-      'render',
-      path,
-      '--picture-cache',
-      cache,
-      '--picture-version',
-      initial.pictureVersion.id,
-      '-o',
-      join(directory, 'stale.mp4'),
-      ...revisedSettings,
-      '--json',
-    ],
-    { encoding: 'utf8' },
-  );
+  const stale = invokeCli([
+    'render',
+    path,
+    '--picture-cache',
+    cache,
+    '--picture-version',
+    initial.pictureVersion.id,
+    '-o',
+    join(directory, 'stale.mp4'),
+    ...revisedSettings,
+    '--json',
+  ]);
   assert.notEqual(stale.status, 0);
   assert.match(stale.stderr, /Picture or video export settings changed/);
 });

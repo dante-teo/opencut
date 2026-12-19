@@ -1,4 +1,5 @@
-import { cliEntry as cli } from './cli-entry.js';
+import { lavfi, probeVideo, quietInput } from './media-args.js';
+import { cliEntry as cli, invokeCli } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -16,7 +17,7 @@ import { delimiter, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { testDirectory, fixtureDirectory } from '../fixture-paths.js';
+import { testDirectory } from '../fixture-paths.js';
 
 const engine = fileURLToPath(
   new URL('../../packages/media/dist/opencut-media-engine', import.meta.url),
@@ -26,7 +27,6 @@ const sample = fileURLToPath(
 );
 
 test('native embedded windows preserve the VFR sample oracle and reuse codec starts', async (t) => {
-  await mkdir(fixtureDirectory, { recursive: true });
   const directory = await testDirectory(t, 'embedded-window-');
   const tools = join(directory, 'tools');
   await mkdir(tools);
@@ -50,10 +50,7 @@ exec ${quoted} "$@"
     execFileSync('ffmpeg', [
       '-v',
       'error',
-      '-f',
-      'lavfi',
-      '-i',
-      'testsrc2=s=128x72:r=24:d=2',
+      ...lavfi('testsrc2=s=128x72:r=24:d=2'),
       '-copyts',
       '-vf',
       `select=not(between(n\\,8\\,14)),setpts=PTS+${origin}/TB`,
@@ -149,7 +146,6 @@ test('native media jobs reject an incompatible protocol before opening inputs', 
 });
 
 test('picture render consumes one plan while its owner pipe stays open', async (t) => {
-  await mkdir(fixtureDirectory, { recursive: true });
   const directory = await testDirectory(t, 'picture-plan-pipe-');
   const path = join(directory, 'picture.mp4');
   const [release, protocol] = execFileSync(engine, ['--protocol'], {
@@ -173,10 +169,7 @@ test('picture render consumes one plan while its owner pipe stays open', async (
         args: [
           '-v',
           'error',
-          '-f',
-          'lavfi',
-          '-i',
-          'testsrc2=s=96x64:r=30',
+          ...lavfi('testsrc2=s=96x64:r=30'),
           '-frames:v',
           '3',
           '-threads',
@@ -202,16 +195,12 @@ test('picture render consumes one plan while its owner pipe stays open', async (
 });
 
 test('packet inspection retains legacy delivery hashes and safe access frames', async (t) => {
-  await mkdir(fixtureDirectory, { recursive: true });
   const directory = await testDirectory(t, 'engine-packets-');
   const path = join(directory, 'picture.mp4');
   execFileSync('ffmpeg', [
     '-v',
     'error',
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=s=96x64:r=30',
+    ...lavfi('testsrc2=s=96x64:r=30'),
     '-frames:v',
     '15',
     '-c:v',
@@ -230,10 +219,7 @@ test('packet inspection retains legacy delivery hashes and safe access frames', 
     execFileSync(
       'ffprobe',
       [
-        '-v',
-        'error',
-        '-select_streams',
-        'v:0',
+        ...probeVideo,
         '-show_packets',
         '-show_streams',
         '-show_data_hash',
@@ -313,7 +299,6 @@ test(
   'raw picture codecs flush on data EOF and stop when their owner pipe closes',
   { timeout: 40_000 }, // Three bounded conditions plus owner/group shutdown.
   async (t) => {
-    await mkdir(fixtureDirectory, { recursive: true });
     const directory = await testDirectory(t, 'picture-codec-');
     const marker = join(directory, 'flushed');
     await writeFile(
@@ -389,7 +374,6 @@ test(
     const lookup = spawnSync('which', ['ffprobe'], { encoding: 'utf8' });
     assert.equal(lookup.status, 0, lookup.stderr);
     const realProbe = lookup.stdout.trim();
-    await mkdir(fixtureDirectory, { recursive: true });
     const directory = await testDirectory(t, 'engine-');
     await writeFile(
       join(directory, 'ffprobe'),
@@ -407,11 +391,9 @@ if (args.includes('-count_frames')) {
       { mode: 0o755 },
     );
     const output = join(directory, '旧版.mp4');
-    const previous = spawnSync(
-      process.execPath,
-      [cli, 'render', sample, '-o', output, '--json'],
-      { encoding: 'utf8', timeout: 30_000 },
-    );
+    const previous = invokeCli(['render', sample, '-o', output, '--json'], {
+      timeout: 30_000,
+    });
     assert.equal(previous.status, 0, previous.stderr);
     const original = await readFile(output);
     for (const termination of [
@@ -485,7 +467,6 @@ if (args.includes('-count_frames')) {
 );
 
 test('software recipe jobs enforce file, memory, and time limits and reap their codec', async (t) => {
-  await mkdir(fixtureDirectory, { recursive: true });
   const directory = await testDirectory(t, 'recipe-owner-');
   const marker = join(directory, 'codec.pid');
   const output = join(directory, 'media.bin');
@@ -555,7 +536,6 @@ if (mode === 'write') {
 });
 
 test('native recipe pipeline pairs scene timing with lossless frames and reaps every stage', async (t) => {
-  await mkdir(fixtureDirectory, { recursive: true });
   const directory = await testDirectory(t, 'recipe-pipeline-');
   const worker = join(directory, 'worker.mjs');
   const timing = join(directory, 'timing');
@@ -596,7 +576,7 @@ else {
   })
     .trim()
     .split(' ');
-  const source = ['-f', 'lavfi', '-i', 'testsrc2=s=64x32:r=24:d=0.5'];
+  const source = [...lavfi('testsrc2=s=64x32:r=24:d=0.5')];
   const raw = ['-threads:v', '1', '-f', 'rawvideo', 'pipe:1'];
   for (const mode of ['pass', 'fail', 'hold']) {
     const destination =
@@ -696,7 +676,7 @@ else {
     assert.match(records[frame * 2 + 1]!, /^lavfi\.scd\.score=/);
   }
   assert.deepEqual(
-    execFileSync(realFfmpeg, ['-v', 'error', '-i', output, ...raw]),
+    execFileSync(realFfmpeg, [...quietInput(output), ...raw]),
     execFileSync(realFfmpeg, ['-v', 'error', ...source, ...raw]),
   );
 });

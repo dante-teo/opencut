@@ -1,6 +1,5 @@
 import { PassThrough } from 'node:stream';
-import { execFile } from 'node:child_process';
-import type { ChildProcess } from 'node:child_process';
+import { execFile, type ChildProcess } from 'node:child_process';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMediaTool } from './process.js';
 import { withRenderBudget } from './render-budget.js';

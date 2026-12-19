@@ -1,5 +1,46 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { quietFfmpeg } from './media-args.js';
 import { spawnSync } from 'node:child_process';
 import type { FrameRate } from '@opencut/core';
+
+export async function fileHash(path: string) {
+  return createHash('sha256')
+    .update(await readFile(path))
+    .digest('hex');
+}
+
+export const monoFloat = [
+  '-map',
+  '0:a:0',
+  '-ac',
+  '1',
+  '-ar',
+  '48000',
+  '-f',
+  'f32le',
+  'pipe:1',
+] as const;
+
+export function decodeFixture(
+  file: string,
+  args: readonly string[],
+  maxMiB: number,
+  timeout?: number,
+) {
+  const result = spawnSync(
+    'ffmpeg',
+    [...quietFfmpeg, '-xerror', '-i', file, ...args],
+    {
+      maxBuffer: maxMiB * 1024 ** 2,
+      ...(timeout !== undefined && { timeout }),
+    },
+  );
+  assert.equal(result.status, 0, result.stderr.toString());
+  assert.equal(result.stderr.length, 0);
+  return result.stdout;
+}
 
 export function command(executable: string, args: string[], input?: Buffer) {
   const result = spawnSync(executable, args, {

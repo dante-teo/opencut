@@ -1,3 +1,4 @@
+import { fraction } from '../../../tests/fixture-values.js';
 import { describe, expect, it } from 'vitest';
 import {
   clipDuration,
@@ -10,7 +11,7 @@ import {
 } from './index.js';
 import { sourceOriginNanoseconds } from './clip-timing.js';
 
-const rate = { numerator: 30, denominator: 1 };
+const rate = fraction(30);
 const time = (frame: number) => frameTime(frame, rate);
 
 function fixture(): Project {
@@ -88,8 +89,8 @@ describe('constant clip speed', () => {
 
   it('maps the signed source origin before truncating to decoder nanoseconds', () => {
     const clip = {
-      timelineStart: { numerator: 1, denominator: 6 },
-      sourceIn: { numerator: 1, denominator: 3 },
+      timelineStart: fraction(1, 6),
+      sourceIn: fraction(1, 3),
       sourceOut: time(90),
     };
     expect(sourceOriginNanoseconds(clip)).toBe(166_666_666);
@@ -104,7 +105,7 @@ describe('constant clip speed', () => {
     expect(
       sourceOriginNanoseconds({
         ...clip,
-        speed: { numerator: 30_000, denominator: 10_010 },
+        speed: fraction(30_000, 10_010),
       }),
     ).toBe(-166_167_166);
   });
@@ -133,7 +134,7 @@ describe('constant clip speed', () => {
     });
     project.clips[0]!.speed = parseClipSpeed('0.5');
     expect(() => planProjectRender(project)).toThrow(/overlaps/);
-    project.clips[0]!.speed = { numerator: 1, denominator: 5 };
+    project.clips[0]!.speed = fraction(1, 5);
     expect(() => planProjectRender(project)).toThrow(/0.25/);
     expect(() => parseClipSpeed('1/0')).toThrow();
     const faded = fixture();
@@ -141,10 +142,7 @@ describe('constant clip speed', () => {
     faded.clips[0]!.speed = parseClipSpeed('4');
     expect(() => planProjectRender(faded)).toThrow(/Fade durations/);
     faded.clips[0]!.speed = parseClipSpeed('3/2');
-    expect(clipDuration(faded.clips[0]!)).toEqual({
-      numerator: 61,
-      denominator: 45,
-    });
+    expect(clipDuration(faded.clips[0]!)).toEqual(fraction(61, 45));
   });
 
   it('retimes cross-track audio without moving subtitle cues', () => {
@@ -171,7 +169,7 @@ describe('constant clip speed', () => {
       evaluation.audioClips.map(({ id, sourceTime }) => [id, sourceTime]),
     ).toEqual([
       ['clip', time(90)],
-      ['voice', { numerator: 5, denominator: 4 }],
+      ['voice', fraction(5, 4)],
     ]);
   });
 });

@@ -11,6 +11,7 @@ import {
   videoToolboxDiagnostics,
   checkRenderSignal,
   MediaError,
+  failMedia,
   onlyMissingChapterDiagnostic,
 } from './process.js';
 import {
@@ -329,7 +330,7 @@ export function startPictureCodec(
       if (failure) throw failure;
       const error = spawnError;
       if (code !== 0 || error)
-        throw new MediaError(
+        failMedia(
           `FFmpeg transform ${decode ? 'decode' : 'encode'} failed: ${diagnostics || error?.message || code}`,
         );
     },
@@ -451,7 +452,7 @@ async function runMediaJob(
   checkRenderSignal(signal);
   if (failure) throw failure;
   if (spawnError)
-    throw new MediaError(
+    failMedia(
       `Cannot run the OpenCut media engine while ${stage}. ${reinstall}`,
       { cause: spawnError },
     );
@@ -461,7 +462,7 @@ async function runMediaJob(
   if (code !== 0 && exceededFileLimit(killedBy, details))
     throw renderDiskBudgetError(stage);
   if (code !== 0 || (details && !onlyMissingChapterDiagnostic(details)))
-    throw new MediaError(
+    failMedia(
       `OpenCut media engine failed while ${stage}: ${details || killedBy || `exit status ${code}`}`,
     );
   return destination
@@ -500,7 +501,7 @@ export async function auditSuperResolution(
     timeoutMs,
   );
   if (!Number.isSafeInteger(fallbackShots) || fallbackShots < 0)
-    throw new MediaError('Invalid super-resolution texture report.');
+    failMedia('Invalid super-resolution texture report.');
   return fallbackShots;
 }
 
@@ -513,7 +514,7 @@ export async function analyzeGraphicAudio(
   const count = Math.ceil(samples / hop) + 1;
   const length = count * (1 + waveform + bins);
   if (length * 4 > maxAudioBytes)
-    throw new MediaError(
+    failMedia(
       'Audio analysis exceeds 64 MiB. Increase hop or reduce output features.',
     );
   // An owned, aligned buffer binds the response to this one analysis. A failed
@@ -527,9 +528,7 @@ export async function analyzeGraphicAudio(
     output,
   );
   if (result.length !== output.length || result.readUInt32LE() !== count)
-    throw new MediaError(
-      'OpenCut media engine returned an incomplete audio analysis.',
-    );
+    failMedia('OpenCut media engine returned an incomplete audio analysis.');
   if (endianness() === 'BE') result.subarray(4).swap32();
   const features = new Float32Array(
     result.buffer,
@@ -551,9 +550,7 @@ export async function indexDecodedVideo(
     signal,
   );
   if (result.length < 32 || (result.length - 8) % 24 !== 0)
-    throw new MediaError(
-      'OpenCut media engine returned an incomplete frame index.',
-    );
+    failMedia('OpenCut media engine returned an incomplete frame index.');
   const firstPts = Number(result.readBigInt64LE());
   function optionalTick(offset: number) {
     const value = result.readBigInt64LE(offset);
@@ -658,9 +655,7 @@ export async function countDecodedVideo(path: string, signal?: AbortSignal) {
   );
   if (!result.length) return undefined;
   if (result.length !== 8)
-    throw new MediaError(
-      'OpenCut media engine returned an incomplete frame count.',
-    );
+    failMedia('OpenCut media engine returned an incomplete frame count.');
   return Number(result.readBigUInt64LE());
 }
 
@@ -759,7 +754,7 @@ export async function runPictureRender(
   checkRenderSignal(control.signal);
   const serialized = JSON.stringify({ args, maxFileBytes: renderFileLimit() });
   if (Buffer.byteLength(serialized) > 4 * 1024 * 1024)
-    throw new MediaError('Picture render plan exceeds 4 MiB.');
+    failMedia('Picture render plan exceeds 4 MiB.');
   await runMediaJob(
     { kind: 'renderPicture' },
     control.stage ?? 'rendering picture',

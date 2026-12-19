@@ -6,12 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, realpath, rm, stat, statfs } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, join, relative } from 'node:path';
 import { createInterface } from 'node:readline';
-import {
-  audioSourceSeek,
-  isStillImage,
-  SourceChangedError,
-  withDefaultRenderBudget,
-} from '@opencut/media';
+import * as Media from '@opencut/media';
 import { videoRecipeCacheDirectory } from '@opencut/core/video';
 import type { CompiledVideo } from '@opencut/core/video';
 import {
@@ -244,7 +239,7 @@ async function evaluate(command: Command, signal: AbortSignal) {
         if (snapshot.original !== canonical) {
           const observed = videoInputIdentity(canonical);
           if (observed !== input.identity)
-            throw new SourceChangedError(
+            throw new Media.SourceChangedError(
               canonical,
               'Live Preview source snapshot',
               input.identity,
@@ -273,7 +268,7 @@ function clipPreviewSources({
     if (!metadata?.video) continue;
     const { clipId } = clip;
     const { path, video: stream } = metadata;
-    if (isStillImage(metadata)) {
+    if (Media.isStillImage(metadata)) {
       previews.set(clipId, {
         thumbnail: { path, stream: stream.index, sampling: { kind: 'still' } },
       });
@@ -312,7 +307,7 @@ function clipPreviewSources({
         waveform: {
           path: metadata.path,
           stream: metadata.audio.index,
-          seekOffset: audioSourceSeek(metadata, 0),
+          seekOffset: Media.audioSourceSeek(metadata, 0),
         },
       });
   }
@@ -335,7 +330,7 @@ async function execute(command: Command, signal: AbortSignal) {
       const { timeline } = evaluated;
       return { timeline, revision: hashJson(timeline) };
     }
-    const video = await withDefaultRenderBudget(
+    const video = await Media.withDefaultRenderBudget(
       signal,
       () => evaluated.resolve(signal),
       { maxTemporaryBytes },
@@ -451,7 +446,7 @@ async function execute(command: Command, signal: AbortSignal) {
   };
   try {
     await mkdir(runtime, { recursive: true, mode: 0o700 });
-    const result = await withDefaultRenderBudget<{
+    const result = await Media.withDefaultRenderBudget<{
       width: number;
       height: number;
     }>(

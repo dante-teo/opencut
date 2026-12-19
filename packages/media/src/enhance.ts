@@ -6,7 +6,7 @@ import { interpolationTiming } from './interpolate.js';
 import { auditSuperResolution } from './media-engine.js';
 import { recipeInputArguments, videoSourceDuration } from './probe.js';
 import type { MediaMetadata, MediaStream } from './probe.js';
-import { MediaError } from './process.js';
+import { failMedia } from './process.js';
 import { nativeRecipeFingerprint, runRecipeProcess } from './recipe-process.js';
 import {
   recipeColorSpace,
@@ -39,7 +39,7 @@ export async function enhancementBackendVersion(signal: AbortSignal) {
     process.arch !== 'arm64' ||
     Number(release().split('.')[0]) < 25
   )
-    throw new MediaError(
+    failMedia(
       'AI enhancement requires Apple Silicon and macOS 26 or later. Run opencut system inspect --json.',
     );
   return nativeRecipeFingerprint(
@@ -70,7 +70,7 @@ function enhancementTiming(input: MediaMetadata) {
     !seconds ||
     (input.hasAudio && video.durationSeconds === null)
   )
-    throw new MediaError(
+    failMedia(
       'AI enhancement needs a timed video stream at 1–120 fps. Remux to MOV with explicit stream timing.',
     );
   const { scale, frame, duration, frameCount } = interpolationTiming(
@@ -95,9 +95,7 @@ function enhancementTiming(input: MediaMetadata) {
     lastDuration < 1 ||
     lastDuration > frame + (tolerance * scale) / 1_000_000
   )
-    throw new MediaError(
-      'AI enhancement could not determine the video packet timing.',
-    );
+    failMedia('AI enhancement could not determine the video packet timing.');
   return {
     ratio: ratio!,
     scale,
@@ -157,15 +155,13 @@ export async function runEnhancement(
     video.hasHdrMetadata ||
     (video.sampleAspectRatio ?? 1) !== 1
   )
-    throw new MediaError(
+    failMedia(
       'AI enhancement requires progressive, square-pixel, 8-bit, video-range SDR 4:2:0. HDR and alpha are unsupported.',
     );
 
   const rotation = Math.abs(video.rotation ?? 0);
   if (rotation % 90 !== 0)
-    throw new MediaError(
-      'AI enhancement requires right-angle display rotation.',
-    );
+    failMedia('AI enhancement requires right-angle display rotation.');
   const rotated = rotation % 180 === 90;
   const width = (rotated ? video.height : video.width)!;
   const height = (rotated ? video.width : video.height)!;
@@ -177,9 +173,7 @@ export async function runEnhancement(
   const swift = upscale && operation.backend === 'swiftvr';
   const offline = swift || (upscale && operation.quality !== 'fast');
   if (swift && limits.maxBufferedFrames < 32)
-    throw new MediaError(
-      'SwiftVR requires a buffer limit of at least 32 frames.',
-    );
+    failMedia('SwiftVR requires a buffer limit of at least 32 frames.');
   const offlineVideoToolbox = offline && !swift;
   const portrait = offlineVideoToolbox && width < height;
   const targetWidth = upscale ? operation.width : width;
@@ -194,7 +188,7 @@ export async function runEnhancement(
         ? 1.5
         : 2;
   if (offlineVideoToolbox && (nativeWidth > 1920 || nativeHeight > 1080))
-    throw new MediaError(
+    failMedia(
       'Offline VideoToolbox super-resolution supports inputs up to 1920×1080 or 1080×1920.',
     );
   const { width: rawWidth, height: rawHeight } = swift
@@ -204,7 +198,7 @@ export async function runEnhancement(
   const colorSpace = recipeColorSpace(video);
   const matrix = recipeScaleMatrices[colorSpace];
   if (offline && !matrix)
-    throw new MediaError(
+    failMedia(
       'Offline super-resolution cannot round-trip the source color matrix.',
     );
   const { ratio, scale, frame, count, lastDuration, tolerance } =
@@ -276,8 +270,7 @@ export async function runEnhancement(
     const timeoutMs = Math.ceil(
       limits.timeoutMs - (performance.now() - started),
     );
-    if (timeoutMs <= 0)
-      throw new MediaError('Recipe step exceeded its time limit.');
+    if (timeoutMs <= 0) failMedia('Recipe step exceeded its time limit.');
     return timeoutMs;
   };
   try {
@@ -384,7 +377,7 @@ export async function runEnhancement(
       const maxTemporaryBytes =
         limits.maxTemporaryBytes - (await lstat(output)).size;
       if (maxTemporaryBytes <= 0)
-        throw new MediaError(
+        failMedia(
           'Super-resolution fallback exceeded the temporary file limit.',
         );
       await runRecipeProcess(
@@ -433,7 +426,7 @@ export function validateEnhancementOutput(
       ({ field, value }) => output.video?.[field] !== value,
     )
   )
-    throw new MediaError(
+    failMedia(
       'AI enhancement output did not preserve the expected SDR color tags.',
     );
   const { scale, duration, count } = enhancementTiming(input);
@@ -454,7 +447,7 @@ export function validateEnhancementOutput(
         (resultAudio?.durationSeconds ?? 0) - sourceAudio.durationSeconds,
       ) > 0.001)
   )
-    throw new MediaError(
+    failMedia(
       'AI enhancement output did not preserve picture or audio timing.',
     );
 }

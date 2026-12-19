@@ -2,18 +2,10 @@ import { errorMessage } from '@opencut/shared';
 import { concurrentMap } from './concurrent-map.js';
 import { open, realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import {
-  hostRenderResources,
-  isStillImage,
-  probeMedia,
-  probeRecipeMedia,
-  SourceChangedError,
-  validateEmbeddedFont,
-  videoSourceDuration,
-} from '@opencut/media';
+import * as Media from '@opencut/media';
 import type { MediaMetadata, RenderQuality } from '@opencut/media';
 import type { MediaAsset } from './project.js';
-import { VideoDefinitionError } from './video-definition.js';
+import { failDefinition } from './video-definition.js';
 import type { VideoAssetDefinition } from './video-definition.js';
 import {
   assertSourceIdentity,
@@ -120,7 +112,8 @@ export async function compileVideoAssets(
     return { id, compiled: compileProbedAsset(id, definition, media) };
   };
 
-  const available = ids.length > 1 ? hostRenderResources().recipeWorkers : 1;
+  const available =
+    ids.length > 1 ? Media.hostRenderResources().recipeWorkers : 1;
   const requested = processing?.concurrency;
   const limit =
     requested !== undefined && Number.isSafeInteger(requested) && requested > 0
@@ -147,14 +140,7 @@ export async function compileVideoAssets(
     }
     const { id, definition, path, recipe } = asset;
     recipes.push(recipe.inspection);
-    const observed = videoInputIdentity(path);
-    if (observed !== recipe.input.identity)
-      throw new SourceChangedError(
-        path,
-        'recipe compilation',
-        recipe.input.identity,
-        observed,
-      );
+    assertSourceIdentity(path, recipe.input.identity, 'recipe compilation');
     const media =
       processed.get(id) ??
       (recipePlan && referenced.has(id)
@@ -282,14 +268,11 @@ async function checkSourcePictureTrim(
       signal,
     ).finally(() => {
       signal?.throwIfAborted();
-      const observed = videoInputIdentity(input.metadata.path);
-      if (observed !== input.identity)
-        throw new SourceChangedError(
-          input.metadata.path,
-          'picture trim preflight',
-          input.identity,
-          observed,
-        );
+      assertSourceIdentity(
+        input.metadata.path,
+        input.identity,
+        'picture trim preflight',
+      );
     });
     if (window) {
       step.pictureTrim = window.check;
@@ -308,9 +291,7 @@ async function readAssetRecipe(
   { quality, ...options }: ProbeOptions & { quality: RenderQuality },
 ): Promise<RecipeInput> {
   if (definition.freezeFrame)
-    throw new VideoDefinitionError(
-      `assets.${id}: Choose either recipe or freezeFrame.`,
-    );
+    failDefinition(`assets.${id}: Choose either recipe or freezeFrame.`);
   const input = await probeAsset(id, path, { ...options, recipe: true });
   return {
     input,
@@ -343,7 +324,7 @@ async function probeAsset(
   try {
     const canonical = await realpath(path);
     record?.(identifyVideoInput(canonical, 'media'));
-    const probe = recipe ? probeRecipeMedia : probeMedia;
+    const probe = recipe ? Media.probeRecipeMedia : Media.probeMedia;
     let entry = probes?.get(canonical);
     if (identity && probes) {
       if (entry?.identity !== identity) entry = { identity };
@@ -364,13 +345,13 @@ async function probeAsset(
   } catch (cause) {
     signal?.throwIfAborted();
     if (identity) assertSourceIdentity(path, identity, 'media probe');
-    throw new VideoDefinitionError(
+    failDefinition(
       `assets.${id}.path: Cannot probe '${path}': ${errorMessage(cause)}`,
       { cause },
     );
   }
   const stage = recipe ? 'recipe inspection' : 'media probe';
-  if (!identity) throw new SourceChangedError(path, stage, identity);
+  if (!identity) throw new Media.SourceChangedError(path, stage, identity);
   for (const input of new Set([path, metadata.path])) {
     assertSourceIdentity(input, identity, stage);
   }
@@ -386,7 +367,7 @@ async function pinDerivedAsset(
   const snapshotIdentity = videoInputIdentity(path);
   assertSourceIdentity(metadata.path, identity, 'recipe snapshot');
   if (!snapshotIdentity)
-    throw new VideoDefinitionError(`assets.${id}: Recipe snapshot is missing.`);
+    failDefinition(`assets.${id}: Recipe snapshot is missing.`);
   return { metadata: { ...metadata, path }, identity: snapshotIdentity };
 }
 
@@ -424,10 +405,10 @@ function assetReference(
 
 /** Translate probe metadata into the compiled asset fields. */
 export function describeMediaAsset(probed: MediaMetadata) {
-  const image = isStillImage(probed);
+  const image = Media.isStillImage(probed);
   const durationSeconds = image ? null : probed.durationSeconds;
   const videoMicroseconds = Math.round(
-    (videoSourceDuration(probed) ?? 0) * 1_000_000,
+    (Media.videoSourceDuration(probed) ?? 0) * 1_000_000,
   );
   const mediaTypes: MediaAsset['mediaTypes'] = [];
   if (probed.video) mediaTypes.push('video');
@@ -480,7 +461,7 @@ export async function readEmbeddedFont(path: string) {
   } finally {
     await file.close();
   }
-  await validateEmbeddedFont(bytes);
+  await Media.validateEmbeddedFont(bytes);
   return bytes.toString('base64');
 }
 
@@ -493,14 +474,14 @@ function compileProbedAsset(
   const { path, kind, freezeFrame } = definition;
   const described = describeMediaAsset(source);
   if (freezeFrame) {
-    const end = videoSourceDuration(source);
+    const end = Media.videoSourceDuration(source);
     if (
       kind !== 'image' ||
       described.metadata.kind !== 'video' ||
       !source.video?.frameRate ||
       (end !== null && freezeFrame.numerator / freezeFrame.denominator >= end)
     )
-      throw new VideoDefinitionError(
+      failDefinition(
         `assets.${id}.freezeFrame: Choose a source time inside a timed video and set kind to image.`,
       );
   }
@@ -527,7 +508,7 @@ function compileProbedAsset(
     asset.mediaTypes.length === 0 ||
     (kind === 'video' && !source.video?.frameRate)
   )
-    throw new VideoDefinitionError(
+    failDefinition(
       `assets.${id}: '${path}' does not match the declared ${kind} source and streams.`,
     );
   return { media, asset };

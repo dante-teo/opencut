@@ -1,4 +1,5 @@
-import { cliEntry as entry } from './cli-entry.js';
+import { lavfi, quietFfmpeg, rgbPipe, quietInput } from './media-args.js';
+import { cliEntry as entry, invokeCli } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { observeChild } from './lifecycle.js';
@@ -35,13 +36,8 @@ test('exports a decodable QuickTime input with a missing chapter reference and r
     ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=500\ntitle=Start\n',
   );
   runTool('ffmpeg', [
-    '-v',
-    'error',
-    '-nostdin',
-    '-f',
-    'lavfi',
-    '-i',
-    'color=c=black:s=64x48:r=10:d=1',
+    ...quietFfmpeg,
+    ...lavfi('color=c=black:s=64x48:r=10:d=1'),
     '-i',
     chapters,
     '-map_chapters',
@@ -156,11 +152,7 @@ test('native T02 CLI against existing synthetic fixtures', async (t) => {
   // subdirectory of generated/ and are removed even when an assertion fails.
   const directory = await mkdtemp(join(generated, 't02-'));
   const run = (...args: string[]) =>
-    spawnSync(process.execPath, [entry, ...args], {
-      encoding: 'utf8',
-      cwd: directory,
-      timeout: 15_000,
-    });
+    invokeCli(args, { cwd: directory, timeout: 15_000 });
   try {
     for (const fixture of fixtures) {
       await t.test(`probes ${fixture.file} as JSON`, () => {
@@ -223,34 +215,20 @@ test('native T02 CLI against existing synthetic fixtures', async (t) => {
         assert.equal(bytes.readUInt32BE(16), 320);
         assert.equal(bytes.readUInt32BE(20), 180);
         const actual = spawnSync('ffmpeg', [
-          '-v',
-          'error',
-          '-i',
-          frame.path,
+          ...quietInput(frame.path),
           '-frames:v',
           '1',
-          '-pix_fmt',
-          'rgb24',
-          '-f',
-          'rawvideo',
-          'pipe:1',
+          ...rgbPipe,
         ]);
         // Independent sequential decode and timestamp selection, rather than the
         // implementation's input seek, verifies which source frame was extracted.
         const expected = spawnSync('ffmpeg', [
-          '-v',
-          'error',
-          '-i',
-          frame.sourcePath,
+          ...quietInput(frame.sourcePath),
           '-vf',
           'select=gte(t\\,0.51)',
           '-frames:v',
           '1',
-          '-pix_fmt',
-          'rgb24',
-          '-f',
-          'rawvideo',
-          'pipe:1',
+          ...rgbPipe,
         ]);
         assert.equal(actual.status, 0, actual.stderr.toString());
         assert.equal(expected.status, 0, expected.stderr.toString());
@@ -321,14 +299,9 @@ test('native T02 CLI against existing synthetic fixtures', async (t) => {
           const generation = spawnSync(
             'ffmpeg',
             [
-              '-v',
-              'error',
-              '-nostdin',
+              ...quietFfmpeg,
               '-n',
-              '-f',
-              'lavfi',
-              '-i',
-              'sine=frequency=440:duration=7',
+              ...lavfi('sine=frequency=440:duration=7'),
               '-itsoffset',
               '5',
               '-i',
@@ -376,9 +349,7 @@ test('native T02 CLI against existing synthetic fixtures', async (t) => {
           const expected = spawnSync(
             'ffmpeg',
             [
-              '-v',
-              'error',
-              '-nostdin',
+              ...quietFfmpeg,
               '-i',
               input,
               '-ss',

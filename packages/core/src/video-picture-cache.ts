@@ -4,11 +4,10 @@ import {
   accountRenderFile,
   MediaError,
   recipeBackendVersion,
-  SourceChangedError,
 } from '@opencut/media';
 import type { PictureCache } from '@opencut/media';
 import type { CompiledVideo } from './video-compiler.js';
-import { videoInputIdentity } from './video-input.js';
+import { requireSourceIdentity } from './video-input.js';
 import { findMediaEntry, materializeMediaEntry } from './video-media-cache.js';
 
 export async function openPictureCache(
@@ -45,16 +44,11 @@ export async function openPictureCache(
     },
     sourceIdentity(path) {
       signal.throwIfAborted();
-      const identity = compiledIdentity(path);
-      const observed = videoInputIdentity(path);
-      if (!identity || observed !== identity)
-        throw new SourceChangedError(
-          path,
-          'picture cache planning',
-          identity ?? null,
-          observed,
-        );
-      return identity;
+      return requireSourceIdentity(
+        path,
+        compiledIdentity(path),
+        'picture cache planning',
+      );
     },
     async materialize(key, encode, active = signal) {
       const { entry, reused } = await materializeMediaEntry(

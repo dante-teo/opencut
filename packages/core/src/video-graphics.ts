@@ -3,17 +3,7 @@ import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, realpath } from 'node:fs/promises';
 import { basename, dirname, resolve } from 'node:path';
-import {
-  compileReactGraphic,
-  compileStaticSvg,
-  fileIdentity,
-  readFilePrefix,
-  SourceChangedError,
-  validateGraphicTemplate,
-  type BuiltinGraphic,
-  type GraphicBundle,
-  type GraphicLayer,
-} from '@opencut/media';
+import * as Media from '@opencut/media';
 import {
   graphicSurface,
   resolveGraphicProps,
@@ -48,7 +38,10 @@ export async function compileVideoGraphics(
   { assets = {}, canvas, tracks }: ParsedVideoDefinition,
   record?: RecordVideoInput,
   signal?: AbortSignal,
-  packaged?: ReadonlyMap<string, Extract<GraphicBundle, { renderer: 'react' }>>,
+  packaged?: ReadonlyMap<
+    string,
+    Extract<Media.GraphicBundle, { renderer: 'react' }>
+  >,
 ) {
   const { frameRate, ...settings } = canvas;
   const rate = authoredFrameRate(frameRate);
@@ -90,7 +83,7 @@ export async function compileVideoGraphics(
       )
         validateAnimationProps(asset.animation.parameters ?? {}, props);
       if (source.bundle.template)
-        await validateGraphicTemplate(source.bundle.template, props);
+        await Media.validateGraphicTemplate(source.bundle.template, props);
     } catch (cause) {
       throw new VideoDefinitionError(
         `${location}.props: ${errorMessage(cause)}`,
@@ -106,7 +99,7 @@ export async function compileVideoGraphics(
   return graphics;
 }
 
-function graphicBundleSize(bundle: GraphicBundle) {
+function graphicBundleSize(bundle: Media.GraphicBundle) {
   const parts =
     bundle.renderer === 'react'
       ? [
@@ -127,16 +120,16 @@ export interface CompiledGraphic {
   scene?: GraphicScene;
   react?: {
     durationFrames: number;
-    staticRanges?: NonNullable<GraphicLayer['staticRanges']>;
+    staticRanges?: NonNullable<Media.GraphicLayer['staticRanges']>;
     props: GraphicProps | undefined;
     sampling?: 'exact';
-    motionBlur?: NonNullable<GraphicLayer['motionBlur']>;
-    audioAnalysis?: NonNullable<GraphicLayer['audioAnalysis']>;
+    motionBlur?: NonNullable<Media.GraphicLayer['motionBlur']>;
+    audioAnalysis?: NonNullable<Media.GraphicLayer['audioAnalysis']>;
     mediaFrames?: Readonly<
       Record<string, { asset: string; offset?: FrameRate | undefined }>
     >;
   };
-  bundle: GraphicBundle;
+  bundle: Media.GraphicBundle;
   inputs: readonly VideoInput[];
 }
 
@@ -151,7 +144,7 @@ export function graphicLayer(
   rate: FrameRate,
   overrides?: GraphicProps,
   mapMedia?: (asset: string) => { path: string; identity: string },
-): GraphicLayer {
+): Media.GraphicLayer {
   const props = react && resolveGraphicProps(react.props, overrides);
   const mediaFrames =
     react?.mediaFrames &&
@@ -236,7 +229,7 @@ export async function compileGraphic(
   canvas: ProjectSettings,
   record?: RecordVideoInput,
   signal?: AbortSignal,
-  packaged?: Extract<GraphicBundle, { renderer: 'react' }>,
+  packaged?: Extract<Media.GraphicBundle, { renderer: 'react' }>,
 ): Promise<CompiledGraphic> {
   const directory = dirname(definitionPath);
   const path = definition.path
@@ -275,9 +268,9 @@ export async function compileGraphic(
     );
     try {
       const info = await fd.stat({ bigint: true });
-      const observed = fileIdentity(info);
+      const observed = Media.fileIdentity(info);
       if (observed !== identity)
-        throw new SourceChangedError(
+        throw new Media.SourceChangedError(
           file,
           'graphics capture',
           identity,
@@ -295,9 +288,9 @@ export async function compileGraphic(
           `Cannot capture graphics dependency '${file}' within the graphics input limits.`,
         );
       totalBytes += size;
-      const bytes = await readFilePrefix(fd, size, signal);
+      const bytes = await Media.readFilePrefix(fd, size, signal);
       if (bytes.length !== size)
-        throw new SourceChangedError(file, 'graphics capture', identity);
+        throw new Media.SourceChangedError(file, 'graphics capture', identity);
       const paths = new Set([file, target]);
       for (const path of paths) {
         assertSourceIdentity(path, identity, 'graphics capture');
@@ -325,7 +318,7 @@ export async function compileGraphic(
     width: number,
     height: number,
     scene: GraphicScene | undefined,
-  ): Promise<GraphicBundle> {
+  ): Promise<Media.GraphicBundle> {
     if (definition.renderer === 'svg') {
       const entry = await read(path);
       const fonts = Object.fromEntries(
@@ -337,7 +330,7 @@ export async function compileGraphic(
         ),
       );
       return {
-        ...(await compileStaticSvg(entry, width, height, fonts)),
+        ...(await Media.compileStaticSvg(entry, width, height, fonts)),
         renderer: 'svg',
       };
     }
@@ -347,7 +340,7 @@ export async function compileGraphic(
         resolve(directory, file),
       ]),
     );
-    let builtin: BuiltinGraphic | undefined;
+    let builtin: Media.BuiltinGraphic | undefined;
     const declared = definition.resources ?? {};
     switch (definition.renderer) {
       case 'provider':
@@ -410,7 +403,7 @@ export async function compileGraphic(
         break;
       }
     }
-    const bundle = await compileReactGraphic(
+    const bundle = await Media.compileReactGraphic(
       path,
       resources,
       read,
@@ -458,7 +451,7 @@ export async function compileGraphic(
     for (const { path, identity, fingerprint } of inputs.values()) {
       const observed = videoInputIdentity(path);
       if (observed !== identity) {
-        const error = new SourceChangedError(
+        const error = new Media.SourceChangedError(
           path,
           'graphics compilation',
           identity,

@@ -1,3 +1,4 @@
+import { lavfi, rgbPipe } from './media-args.js';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import {
@@ -244,10 +245,7 @@ for (const name of ['chart', 'roll'] as const)
           const label = 'music' + hz;
           ffmpeg([
             '-n',
-            '-f',
-            'lavfi',
-            '-i',
-            `sine=frequency=${hz}:sample_rate=48000:duration=3`,
+            ...lavfi(`sine=frequency=${hz}:sample_rate=48000:duration=3`),
             at(label + '.wav'),
           ]);
           await rename(at(label + '.wav'), join(src, 'bed.wav'));
@@ -324,10 +322,7 @@ test(
     for (const bg of ['black', 'white']) {
       ffmpeg([
         '-n',
-        '-f',
-        'lavfi',
-        '-i',
-        `color=${bg}:size=360x640:rate=60:duration=3`,
+        ...lavfi(`color=${bg}:size=360x640:rate=60:duration=3`),
         '-pix_fmt',
         'yuv420p',
         join(src, bg + '.mp4'),
@@ -384,11 +379,7 @@ test(
       delivery,
       '-vf',
       'scale=720:1280:flags=area',
-      '-pix_fmt',
-      'rgb24',
-      '-f',
-      'rawvideo',
-      'pipe:1',
+      ...rgbPipe,
     ]);
     const parity = comparePose(low, scaled);
     const high = decodeFrames(delivery, [0], 2160, 3840).get(0)!;

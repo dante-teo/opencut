@@ -1,39 +1,20 @@
 import { formatJson } from './format-json.js';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import {
-  analyzeBeauty,
-  beautyCapabilities,
-  beautyCorrectionsSchema,
-  beautyReviewSchema,
-  discoverBeauty,
-  evaluateBeautyRecipe,
-  inspectBeautyAnalysis,
-  inspectVideoRecipes,
-  removeBeautyAnalysis,
-  resolveBeautyReview,
-  sampleBeautyAnalysis,
-  validateBeautyRecipes,
-  videoRecipeCacheDirectory,
-} from '@opencut/core/video';
+import * as Video from '@opencut/core/video';
 import { withCommandCancellation } from './cancellation.js';
-import { commandUsage, type CommandOptions } from './commands.js';
+import {
+  commandUsage,
+  type CommandOptions,
+  type Subcommand,
+} from './commands.js';
 import { readParams } from './json-argument.js';
 import { parseProcessingControls } from './recipe-options.js';
 import { UsageError } from './usage.js';
 import { withDefinitionConsole } from './video.js';
 
-type Command =
-  | 'beauty capabilities'
-  | 'beauty preflight'
-  | 'beauty analyze'
-  | 'beauty inspect'
-  | 'beauty validate'
-  | 'beauty remove'
-  | 'beauty evaluate';
-
 export function runBeautyCommand(
-  command: Command,
+  command: Subcommand<'beauty'>,
   file: string,
   values: CommandOptions,
 ) {
@@ -41,16 +22,18 @@ export function runBeautyCommand(
   const print = (value: object) => console.log(formatJson({ jobId, ...value }));
   return withCommandCancellation(async (signal) => {
     const processing = parseProcessingControls(values);
-    const directory = videoRecipeCacheDirectory(processing.cacheDirectory);
+    const directory = Video.videoRecipeCacheDirectory(
+      processing.cacheDirectory,
+    );
     if (command === 'beauty capabilities' || command === 'beauty preflight') {
-      const runtime = await discoverBeauty(signal);
+      const runtime = await Video.discoverBeauty(signal);
       const ok =
         command === 'beauty capabilities' || runtime.status === 'available';
-      print({ ok, ...beautyCapabilities(), runtime });
+      print({ ok, ...Video.beautyCapabilities(), runtime });
       if (!ok) process.exitCode = 1;
     } else if (command === 'beauty analyze') {
       const corrections = values.edit
-        ? beautyCorrectionsSchema.parse(
+        ? Video.beautyCorrectionsSchema.parse(
             JSON.parse(
               await readFile(values.edit, { encoding: 'utf8', signal }),
             ),
@@ -69,7 +52,7 @@ export function runBeautyCommand(
         throw new UsageError(
           'Set --context-source and --context-start together. The start is the excerpt’s offset in the original recording, in seconds.',
         );
-      const analysis = await analyzeBeauty(file, directory, {
+      const analysis = await Video.analyzeBeauty(file, directory, {
         signal,
         corrections,
         ...(source !== undefined && { context: { source, start } }),
@@ -93,9 +76,13 @@ export function runBeautyCommand(
       });
       print({ ok: true, status: 'completed', ...analysis });
     } else if (command === 'beauty inspect') {
-      const analysis = await inspectBeautyAnalysis(directory, file, signal);
+      const analysis = await Video.inspectBeautyAnalysis(
+        directory,
+        file,
+        signal,
+      );
       const samples = values.output
-        ? await sampleBeautyAnalysis(analysis, values.output, signal)
+        ? await Video.sampleBeautyAnalysis(analysis, values.output, signal)
         : undefined;
       print({
         ok: true,
@@ -105,9 +92,9 @@ export function runBeautyCommand(
     } else if (command === 'beauty validate') {
       const params = await readParams(values.params, signal);
       const inspection = await withDefinitionConsole(() =>
-        inspectVideoRecipes(file, { signal, params }),
+        Video.inspectVideoRecipes(file, { signal, params }),
       );
-      const bindings = await validateBeautyRecipes(
+      const bindings = await Video.validateBeautyRecipes(
         inspection.recipes,
         directory,
         signal,
@@ -126,13 +113,13 @@ export function runBeautyCommand(
         endFrame: Number(values.to),
       };
       const review = values.notes
-        ? beautyReviewSchema.parse(
+        ? Video.beautyReviewSchema.parse(
             JSON.parse(
               await readFile(values.notes, { encoding: 'utf8', signal }),
             ),
           )
         : undefined;
-      const evidence = await evaluateBeautyRecipe(
+      const evidence = await Video.evaluateBeautyRecipe(
         file,
         directory,
         values.result,
@@ -140,7 +127,7 @@ export function runBeautyCommand(
         range,
         signal,
       );
-      const result = resolveBeautyReview(
+      const result = Video.resolveBeautyReview(
         evidence,
         values.result,
         range.startFrame,
@@ -151,7 +138,7 @@ export function runBeautyCommand(
       print(result);
       if (!result.ok) process.exitCode = 1;
     } else {
-      const removal = await removeBeautyAnalysis(directory, file, signal);
+      const removal = await Video.removeBeautyAnalysis(directory, file, signal);
       print({ ok: true, removal });
     }
   }).catch((error: unknown) => {

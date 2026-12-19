@@ -1,3 +1,5 @@
+import { fraction, testTrack } from '../fixture-values.js';
+import { lavfi } from './media-args.js';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -106,14 +108,8 @@ test(
     const source = run.path('source.mov');
     const cacheDirectory = run.path('cache');
     ffmpeg([
-      '-f',
-      'lavfi',
-      '-i',
-      'testsrc2=s=960x540:r=48:d=0.75',
-      '-f',
-      'lavfi',
-      '-i',
-      'color=white:s=36x36:r=48:d=0.75',
+      ...lavfi('testsrc2=s=960x540:r=48:d=0.75'),
+      ...lavfi('color=white:s=36x36:r=48:d=0.75'),
       '-filter_complex',
       `[0:v]drawbox=x=0:y=0:w=960:h=72:color=black:t=fill[base];[base][1:v]overlay=x='30+6*n':y=18,${tagged}`,
       ...losslessH264,
@@ -130,10 +126,7 @@ test(
     ffmpeg([
       '-i',
       referenceLow,
-      '-f',
-      'lavfi',
-      '-i',
-      'aevalsrc=0.18*sin(2*PI*440*t):s=48000:d=0.75',
+      ...lavfi('aevalsrc=0.18*sin(2*PI*440*t):s=48000:d=0.75'),
       '-vf',
       "select='not(mod(n,2))'",
       '-r',
@@ -163,16 +156,11 @@ test(
       },
       tracks: [
         { type: 'video', clips: [{ asset: 'picture', at: 4, sourceOut: 24 }] },
-        {
-          type: 'text',
-          clips: [
-            {
-              at: 16,
-              duration: 6,
-              text: { content: 'AI chain', fontSize: 38 },
-            },
-          ],
-        },
+        testTrack('text', {
+          at: 16,
+          duration: 6,
+          text: { content: 'AI chain', fontSize: 38 },
+        }),
       ],
     };
     const definition = await run.definition(value);
@@ -202,8 +190,8 @@ test(
       );
     const intermediate = run.path(`cache/${completed[1]!.key}/media.mov`);
     const derived = run.path(`cache/${completed[2]!.key}/media.mov`);
-    verifyVideoTimestamps(intermediate, { numerator: 48, denominator: 1 }, 24);
-    verifyVideoTimestamps(derived, { numerator: 48, denominator: 1 }, 24);
+    verifyVideoTimestamps(intermediate, fraction(48), 24);
+    verifyVideoTimestamps(derived, fraction(48), 24);
     const sourceMetadata = await probeMedia(derived);
     assert.deepEqual(
       [
@@ -357,8 +345,8 @@ test(
       )
     ).path;
     for (const path of [final, alternate])
-      verifyVideoTimestamps(path, { numerator: 48, denominator: 1 }, 40);
-    verifyVideoTimestamps(preview, { numerator: 48, denominator: 1 }, 26);
+      verifyVideoTimestamps(path, fraction(48), 40);
+    verifyVideoTimestamps(preview, fraction(48), 26);
     const probes = [3, 4, 5, 10, 15, 16, 21, 22, 27, 28];
     const exportedRgb = decodeFrames(final, probes, 960, 540);
     const previewRgb = decodeFrames(
@@ -413,7 +401,7 @@ test(
       repaired.completed.map(({ key }) => key),
       completed.map(({ key }) => key),
     );
-    verifyVideoTimestamps(derived, { numerator: 48, denominator: 1 }, 24);
+    verifyVideoTimestamps(derived, fraction(48), 24);
     assertFramesMatch(decodeFrames(derived, indices, 960, 540), upscaled);
     await assert.rejects(
       access(run.path(`cache/.${completed[2]!.key}.stage`)),
@@ -489,10 +477,7 @@ test(
     const noisy = run.path('noisy.mov');
     const cacheDirectory = run.path('cache');
     ffmpeg([
-      '-f',
-      'lavfi',
-      '-i',
-      'testsrc2=s=640x360:r=24:d=0.5',
+      ...lavfi('testsrc2=s=640x360:r=24:d=0.5'),
       '-vf',
       tagged,
       ...losslessH264,
@@ -523,7 +508,7 @@ test(
       processing: { cacheDirectory },
     });
     const [restored] = (await compiled.resolveRender()).sourceMetadata.keys();
-    verifyVideoTimestamps(restored!, { numerator: 24, denominator: 1 }, 12);
+    verifyVideoTimestamps(restored!, fraction(24), 12);
     const indices = Array.from({ length: 12 }, (_, i) => i);
     const reference = decodeFrames(clean, indices, 640, 360);
     const input = decodeFrames(noisy, indices, 640, 360);
@@ -544,7 +529,7 @@ test(
         processing: { cacheDirectory },
       })
     ).path;
-    verifyVideoTimestamps(rendered, { numerator: 24, denominator: 1 }, 12);
+    verifyVideoTimestamps(rendered, fraction(24), 12);
     const artifactPaths = [];
     for (const [name, frames] of [
       ['clean', reference],

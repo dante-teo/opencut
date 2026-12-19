@@ -1,4 +1,7 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { writeVideo } from './write-fixture.js';
+import { fraction } from '../fixture-values.js';
+import { lavfi, monoPcm16, rgbPipe, quietInput } from './media-args.js';
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { it, expect } from 'vitest';
@@ -8,7 +11,7 @@ import {
   mergeVideoSource,
 } from '@opencut/sdk';
 import { generatedFixtures } from '../fixture-paths.js';
-import { cliEntry } from './cli-entry.js';
+import { invokeCli } from './cli-entry.js';
 
 async function fixture(run: (dir: string) => Promise<void>) {
   await mkdir(generatedFixtures, { recursive: true });
@@ -24,8 +27,8 @@ const ramp = {
   ...base,
   duration: 24,
   sourceIn: 0,
-  startSpeed: { numerator: 1, denominator: 2 },
-  endSpeed: { numerator: 3, denominator: 2 },
+  startSpeed: fraction(1, 2),
+  endSpeed: fraction(3, 2),
   steps: 4,
 };
 
@@ -36,14 +39,10 @@ it(
       execFileSync('ffmpeg', [
         '-v',
         'error',
-        '-f',
-        'lavfi',
-        '-i',
-        "color=red:s=96x64:r=24:d=1,drawbox=c=blue:t=fill:enable='gte(n,10)'",
-        '-f',
-        'lavfi',
-        '-i',
-        'sine=frequency=440:sample_rate=48000:duration=1',
+        ...lavfi(
+          "color=red:s=96x64:r=24:d=1,drawbox=c=blue:t=fill:enable='gte(n,10)'",
+        ),
+        ...lavfi('sine=frequency=440:sample_rate=48000:duration=1'),
         '-c:v',
         'libx264',
         join(dir, 'source.mp4'),
@@ -57,32 +56,14 @@ it(
       const output = join(dir, 'out.mp4');
       await renderCompiledVideo(await compileVideo(file), output);
       const frames = execFileSync('ffmpeg', [
-        '-v',
-        'error',
-        '-i',
-        output,
+        ...quietInput(output),
         '-vf',
         'scale=1:1',
-        '-pix_fmt',
-        'rgb24',
-        '-f',
-        'rawvideo',
-        'pipe:1',
+        ...rgbPipe,
       ]);
       const audio = execFileSync('ffmpeg', [
-        '-v',
-        'error',
-        '-i',
-        output,
-        '-map',
-        '0:a',
-        '-ac',
-        '1',
-        '-ar',
-        '48000',
-        '-f',
-        's16le',
-        'pipe:1',
+        ...quietInput(output),
+        ...monoPcm16,
       ]);
       for (let start = 0; start < 48000; start += 12000) {
         let energy = 0;
@@ -104,10 +85,7 @@ it(
       execFileSync('ffmpeg', [
         '-v',
         'error',
-        '-f',
-        'lavfi',
-        '-i',
-        'sine=frequency=440:sample_rate=48000:duration=1',
+        ...lavfi('sine=frequency=440:sample_rate=48000:duration=1'),
         '-af',
         'volume=4',
         join(dir, 'tone.wav'),
@@ -136,36 +114,21 @@ it(
             ],
           };
         });
-        await writeFile(
-          file,
-          'export default ' +
-            JSON.stringify({
-              canvas: {
-                width: 96,
-                height: 64,
-                durationFrames: 24,
-                frameRate: 24,
-              },
-              assets: { tone: { kind: 'audio', path: 'tone.wav' } },
-              tracks,
-            }),
-        );
+        await writeVideo(file, {
+          canvas: {
+            width: 96,
+            height: 64,
+            durationFrames: 24,
+            frameRate: 24,
+          },
+          assets: { tone: { kind: 'audio', path: 'tone.wav' } },
+          tracks,
+        });
         const output = join(dir, mode + '.mp4');
         await renderCompiledVideo(await compileVideo(file), output);
         const samples = execFileSync('ffmpeg', [
-          '-v',
-          'error',
-          '-i',
-          output,
-          '-map',
-          '0:a',
-          '-ac',
-          '1',
-          '-ar',
-          '48000',
-          '-f',
-          's16le',
-          'pipe:1',
+          ...quietInput(output),
+          ...monoPcm16,
         ]);
         let energy = 0;
         for (let n = 12000; n < 36000; n++)
@@ -223,11 +186,7 @@ it(
       const local = base.replace('a=1', 'a=4');
       await writeFile(file, local);
       const run = (...args: string[]) =>
-        spawnSync(
-          process.execPath,
-          [cliEntry, 'timeline', 'merge', file, ...args, '--json'],
-          { encoding: 'utf8', cwd: dir },
-        );
+        invokeCli(['timeline', 'merge', file, ...args, '--json'], { cwd: dir });
       const result = run('--branch', 'peer/main', '--output', output);
       expect(result.status, result.stderr + result.stdout).toBe(0);
       const merged = await readFile(output, 'utf8');
@@ -266,10 +225,7 @@ it(
       execFileSync('ffmpeg', [
         '-v',
         'error',
-        '-f',
-        'lavfi',
-        '-i',
-        'color=red:s=96x64',
+        ...lavfi('color=red:s=96x64'),
         '-frames:v',
         '1',
         join(dir, 'red.png'),
@@ -302,15 +258,9 @@ it(
       expect(video.project.clips).toHaveLength(5);
       for (const clip of video.project.clips) {
         expect(clip.speed).toBeUndefined();
-        expect(clip.sourceIn).toEqual(
-          clip.text
-            ? { numerator: 0, denominator: 1 }
-            : { numerator: 1, denominator: 2 },
-        );
+        expect(clip.sourceIn).toEqual(clip.text ? fraction(0) : fraction(1, 2));
         expect(clip.sourceOut).toEqual(
-          clip.text
-            ? { numerator: 1, denominator: 1 }
-            : { numerator: 3, denominator: 2 },
+          clip.text ? fraction(1) : fraction(3, 2),
         );
       }
       const plan = await video.resolveRender();
@@ -333,10 +283,7 @@ it(
       execFileSync('ffmpeg', [
         '-v',
         'error',
-        '-f',
-        'lavfi',
-        '-i',
-        'sine=frequency=440:sample_rate=48000:duration=1',
+        ...lavfi('sine=frequency=440:sample_rate=48000:duration=1'),
         join(dir, 'tone.wav'),
       ]);
       const file = join(dir, 'revision.video.ts');
@@ -349,35 +296,31 @@ it(
           mix === undefined
             ? undefined
             : { id: 'room', effects: [{ type: 'reverb', mix }] };
-        await writeFile(
-          file,
-          'export default ' +
-            JSON.stringify({
-              canvas: {
-                width: 96,
-                height: 64,
-                frameRate: 24,
-                durationFrames: 48,
-              },
-              assets: { tone: { kind: 'audio', path: 'tone.wav' } },
-              tracks: [
+        await writeVideo(file, {
+          canvas: {
+            width: 96,
+            height: 64,
+            frameRate: 24,
+            durationFrames: 48,
+          },
+          assets: { tone: { kind: 'audio', path: 'tone.wav' } },
+          tracks: [
+            {
+              type: 'audio',
+              id: 'sound',
+              audioBus,
+              clips: [
                 {
-                  type: 'audio',
-                  id: 'sound',
-                  audioBus,
-                  clips: [
-                    {
-                      id: 'tone-clip',
-                      asset: 'tone',
-                      at: 0,
-                      sourceOut: 24,
-                      volume,
-                    },
-                  ],
+                  id: 'tone-clip',
+                  asset: 'tone',
+                  at: 0,
+                  sourceOut: 24,
+                  volume,
                 },
               ],
-            }),
-        );
+            },
+          ],
+        });
         const video = await compileVideo(file);
         if (render) await renderCompiledVideo(video, render);
         return (
@@ -394,21 +337,7 @@ it(
       const tail = await inspect(0.1, 1, quietPath);
       // Between 50 and 65 ms after the dry clip ends only the final echo remains.
       function tailEnergy(path: string) {
-        const pcm = execFileSync('ffmpeg', [
-          '-v',
-          'error',
-          '-i',
-          path,
-          '-map',
-          '0:a',
-          '-ac',
-          '1',
-          '-ar',
-          '48000',
-          '-f',
-          's16le',
-          'pipe:1',
-        ]);
+        const pcm = execFileSync('ffmpeg', [...quietInput(path), ...monoPcm16]);
         let energy = 0;
         for (let i = 50400; i < 51120; i++)
           energy += pcm.readInt16LE(i * 2) ** 2;

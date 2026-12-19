@@ -17,7 +17,7 @@ import { getApplicationInfo } from './application-info.js';
 import {
   isVideoDefinitionPath,
   parseVideoDefinition,
-  VideoDefinitionError,
+  failDefinition,
 } from './video-definition.js';
 import { readVideoInput } from './video-files.js';
 import { copyVideoInput, videoInputIdentity } from './video-input.js';
@@ -72,26 +72,22 @@ export async function packageVideo(
 ) {
   const source = resolve(file);
   if (!isVideoDefinitionPath(source) || basename(source) === packageEntryName)
-    throw new VideoDefinitionError('Choose an authored .video.ts definition.');
+    failDefinition('Choose an authored .video.ts definition.');
   const project = resolve(root ?? dirname(source));
   if (
     !(await lstat(project)).isDirectory() ||
     (await realpath(project)) !== project
   )
-    throw new VideoDefinitionError('Choose a project root without symlinks.');
+    failDefinition('Choose a project root without symlinks.');
   await packageFile(project, portableRelativePath(project, source));
   const directory = resolve(output);
   const parent = dirname(directory);
   if ((await realpath(parent)) !== parent)
-    throw new VideoDefinitionError(
-      'Choose a package destination without symlink parents.',
-    );
+    failDefinition('Choose a package destination without symlink parents.');
   const checkOutput = async () => {
     try {
       await lstat(directory);
-      throw new VideoDefinitionError(
-        `Package destination '${directory}' already exists.`,
-      );
+      failDefinition(`Package destination '${directory}' already exists.`);
     } catch (error) {
       if (!missing(error)) throw error;
     }
@@ -109,9 +105,7 @@ export async function packageVideo(
       identity !== videoInputIdentity(actual) ||
       (previous && previous.identity !== identity)
     )
-      throw new VideoDefinitionError(
-        `Package dependency '${path}' changed during discovery.`,
-      );
+      failDefinition(`Package dependency '${path}' changed during discovery.`);
     dependencies.set(relative, { bytes: info.size, identity });
     return `project/${relative}`;
   };
@@ -119,7 +113,7 @@ export async function packageVideo(
   const sources = new Map<string, string | null>();
   const extra = resources.map((path) => {
     if (!path || isAbsolute(path) || path.includes(':'))
-      throw new VideoDefinitionError(
+      failDefinition(
         `Additional resources must be relative to the project root: '${path}'.`,
       );
     return resolve(project, path);
@@ -148,13 +142,13 @@ export async function packageVideo(
     unresolved,
   }: ScriptImport) => {
     if (unresolved)
-      throw new VideoDefinitionError(
+      failDefinition(
         `Unresolved package dependency '${specifier}' from '${parent}'.`,
       );
     if (isBuiltin(specifier)) return;
     if (!/^\.{1,2}\//.test(specifier)) {
       if (path || /^(?:#|\.|\/|[\w+.-]+:)/.test(specifier))
-        throw new VideoDefinitionError(
+        failDefinition(
           `Use a relative file import or a package name: '${specifier}' in '${parent}'.`,
         );
       external.add(specifier);
@@ -251,7 +245,7 @@ export async function packageVideo(
   ]);
   const { bavail, bsize } = await statfs(parent, { bigint: true });
   if (BigInt(total) > bavail * bsize)
-    throw new VideoDefinitionError(
+    failDefinition(
       `Package may require ${total} bytes for its files; there is insufficient free space at '${parent}'.`,
     );
 
@@ -275,9 +269,7 @@ export async function packageVideo(
     }
     for (const [path, { identity }] of dependencies)
       if (videoInputIdentity(await packageFile(project, path)) !== identity)
-        throw new VideoDefinitionError(
-          `Package dependency '${path}' changed during copying.`,
-        );
+        failDefinition(`Package dependency '${path}' changed during copying.`);
     if (bundleFiles.size) {
       const bundleDirectory = join(stage, 'graphics');
       await mkdir(bundleDirectory, { mode: 0o700 });

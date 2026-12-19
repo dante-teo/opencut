@@ -1,5 +1,7 @@
+import { writeVideo } from './write-fixture.js';
+import { fraction, testTrack } from '../fixture-values.js';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
@@ -16,7 +18,7 @@ import {
   inspectGraphicFrames,
 } from '@opencut/core/video';
 import { openReactGraphics } from '../../packages/graphics/dist/renderer.js';
-import { fixtureDirectory } from '../fixture-paths.js';
+import { makeFixtureDirectory } from '../fixture-paths.js';
 import {
   compareRgb,
   decodeFrames,
@@ -26,7 +28,7 @@ import {
 
 const width = 160;
 const height = 90;
-const frameRate = { numerator: 30000, denominator: 1001 };
+const frameRate = fraction(30000, 1001);
 const durationFrames = 24;
 const component = `
 import { useRef } from 'react';
@@ -76,54 +78,46 @@ const definition: VideoDefinition = {
   },
   tracks: [
     { type: 'video', clips: [{ asset: 'backdrop', at: 0, duration: 24 }] },
-    {
-      id: 'graphics-track',
-      type: 'video',
-      clips: [
-        {
-          id: 'first',
-          asset: 'motion',
-          at: 0,
-          sourceOut: 14,
-          keyframes: {
-            opacity: [
-              {
-                time: { numerator: 0, denominator: 1 },
-                value: 0.6,
-                easing: 'ease-in-out',
-              },
-              {
-                time: { numerator: 7 * 1001, denominator: 30000 },
-                value: 1,
-                easing: 'linear',
-              },
-            ],
-          },
+    testTrack(
+      { id: 'graphics-track', type: 'video' },
+      {
+        id: 'first',
+        asset: 'motion',
+        at: 0,
+        sourceOut: 14,
+        keyframes: {
+          opacity: [
+            {
+              time: fraction(0),
+              value: 0.6,
+              easing: 'ease-in-out',
+            },
+            {
+              time: { numerator: 7 * 1001, denominator: 30000 },
+              value: 1,
+              easing: 'linear',
+            },
+          ],
         },
-        {
-          id: 'second',
-          asset: 'motion',
-          at: 15,
-          sourceIn: 13,
-          sourceOut: 22,
-          props: { ink: '#50d7a3' },
-        },
-      ],
-    },
-    {
-      type: 'video',
-      clips: [
-        {
-          id: 'simultaneous',
-          asset: 'motion',
-          at: 4,
-          sourceIn: 12,
-          sourceOut: 19,
-          props: { ink: '#ebdb90' },
-          visual: { x: 40, y: -14, scale: 0.55, opacity: 0.8 },
-        },
-      ],
-    },
+      },
+      {
+        id: 'second',
+        asset: 'motion',
+        at: 15,
+        sourceIn: 13,
+        sourceOut: 22,
+        props: { ink: '#50d7a3' },
+      },
+    ),
+    testTrack('video', {
+      id: 'simultaneous',
+      asset: 'motion',
+      at: 4,
+      sourceIn: 12,
+      sourceOut: 19,
+      props: { ink: '#ebdb90' },
+      visual: { x: 40, y: -14, scale: 0.55, opacity: 0.8 },
+    }),
   ],
 };
 
@@ -135,11 +129,10 @@ test(
   'Anime.js samples match under shuffled and clean seeks, including alpha and split continuity',
   { timeout: 65_000 },
   async () => {
-    await mkdir(fixtureDirectory, { recursive: true });
-    const dir = await mkdtemp(join(fixtureDirectory, 'anime-seek-'));
+    const dir = await makeFixtureDirectory('anime-seek-');
     const source = join(dir, 'edit.video.ts');
     const write = (path: string, value: VideoDefinition) =>
-      writeFile(path, 'export default ' + JSON.stringify(value));
+      writeVideo(path, value);
     let onFontRequest: (() => void) | undefined;
     const makeRenderer = () =>
       openReactGraphics(
@@ -327,7 +320,7 @@ test(
       );
       Object.assign(motion, {
         props: {},
-        speed: { numerator: 2, denominator: 1 },
+        speed: fraction(2),
       });
       await write(source, invalid);
       await assert.rejects(compileVideo(source), /normal speed only/);
@@ -374,13 +367,22 @@ test(
       );
 
       const controller = new AbortController();
-      // Only the active composition requests this routed, in-memory font.
+      // Let Chromium dispatch the routed font request before blocking its
+      // main thread. Cancel from Node once the composition has entered the loop.
       onFontRequest = () =>
-        controller.abort(new Error('Cancelled stuck composition'));
+        setTimeout(
+          () => controller.abort(new Error('Cancelled stuck composition')),
+          100,
+        );
       const stuck = {
         ...bundle,
         key: 'stuck',
-        js: 'window.setOpenCutGraphicResources=()=>{};window.renderOpenCutGraphic=()=>{document.fonts.load(\'16px "OpenCut CJK"\', "中");while(true){}};',
+        js: `window.setOpenCutGraphicResources=()=>{};
+          window.renderOpenCutGraphic=async()=>{
+            document.fonts.load('16px "OpenCut CJK"', "中");
+            await scheduler.yield();
+            while(true){}
+          };`,
       };
       const running = renderer.frame(
         stuck,
@@ -409,13 +411,12 @@ test(
 );
 
 test('motion trim and split preserve clamped spring samples and whole transitions', async () => {
-  await mkdir(fixtureDirectory, { recursive: true });
-  const dir = await mkdtemp(join(fixtureDirectory, 'anime-edit-boundaries-'));
-  const rate = { numerator: 30, denominator: 1 };
+  const dir = await makeFixtureDirectory('anime-edit-boundaries-');
+  const rate = fraction(30);
   const time = (frame: number) => frameTime(frame, rate);
   const compile = async (name: string, definition: VideoDefinition) => {
     const path = join(dir, name + '.video.ts');
-    await writeFile(path, 'export default ' + JSON.stringify(definition));
+    await writeVideo(path, definition);
     return compileVideo(path);
   };
   const spring = {
@@ -429,28 +430,26 @@ test('motion trim and split preserve clamped spring samples and whole transition
     canvas: { width, height, frameRate: rate, durationFrames: 60 },
     assets: { motion: { ...graphic, durationFrames: 48 } },
     tracks: [
-      {
-        type: 'video',
-        clips: [
-          {
-            id: 'first',
-            asset: 'motion',
-            at: 0,
-            sourceOut: 30,
-            keyframes: {
-              opacity: [
-                { time: time(0), value: 0, easing: spring },
-                { time: time(30), value: 1, easing: 'linear' },
-              ],
-              scale: [
-                { time: time(0), value: 1, easing: spring },
-                { time: time(30), value: 4, easing: 'linear' },
-              ],
-            },
+      testTrack(
+        'video',
+        {
+          id: 'first',
+          asset: 'motion',
+          at: 0,
+          sourceOut: 30,
+          keyframes: {
+            opacity: [
+              { time: time(0), value: 0, easing: spring },
+              { time: time(30), value: 1, easing: 'linear' },
+            ],
+            scale: [
+              { time: time(0), value: 1, easing: spring },
+              { time: time(30), value: 4, easing: 'linear' },
+            ],
           },
-          { id: 'second', asset: 'motion', at: 30, sourceIn: 6, sourceOut: 36 },
-        ],
-      },
+        },
+        { id: 'second', asset: 'motion', at: 30, sourceIn: 6, sourceOut: 36 },
+      ),
     ],
   };
   try {

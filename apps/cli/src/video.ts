@@ -2,22 +2,7 @@ import { frameIndices } from './frame-sampling.js';
 import { formatJson } from './format-json.js';
 import { Console } from 'node:console';
 import { withExportProgress, type RenderProgress } from '@opencut/media';
-import {
-  analyzeVideoMix,
-  inspectVideoMix,
-  beautyReports,
-  checkDeliveryReportDestination,
-  compileVideo,
-  inspectProject,
-  inspectVideoRecipes,
-  inspectVideoLayout,
-  inspectVideoSourceCoverage,
-  isVideoDefinitionPath,
-  planVideoRender,
-  preflightVideoAudioReuse,
-  renderCompiledVideo,
-  withVideoDeliveryReport,
-} from '@opencut/core/video';
+import * as Video from '@opencut/core/video';
 import type { VideoProcessingProgress } from '@opencut/core/video';
 import { progressAttempt, writeRenderProgress } from './render-progress.js';
 import { withCommandCancellation } from './cancellation.js';
@@ -42,9 +27,9 @@ type VideoCommand =
 /** Route console output from trusted TypeScript to stderr during CLI compilation. */
 export function loadVideo(
   file: string,
-  options: Parameters<typeof compileVideo>[1],
+  options: Parameters<typeof Video.compileVideo>[1],
 ) {
-  return withDefinitionConsole(() => compileVideo(file, options));
+  return withDefinitionConsole(() => Video.compileVideo(file, options));
 }
 
 export async function withDefinitionConsole<T>(run: () => Promise<T>) {
@@ -62,7 +47,7 @@ export function runVideoCommand(
   file: string,
   values: CommandOptions,
 ) {
-  if (!isVideoDefinitionPath(file))
+  if (!Video.isVideoDefinitionPath(file))
     throw new UsageError('Choose a .video.ts definition.');
   const { output } = values;
   if (
@@ -134,7 +119,7 @@ async function executeVideoCommand(
     const params = await readParams(values.params, signal);
     if (command === 'recipes inspect' || command === 'recipes validate') {
       const result = await withDefinitionConsole(() =>
-        inspectVideoRecipes(file, {
+        Video.inspectVideoRecipes(file, {
           signal,
           params,
           quality: parseRenderQuality(values.quality, 'quality'),
@@ -189,9 +174,9 @@ async function executeVideoCommand(
         throw new UsageError(
           'Use --source-samples with --frames to trace delivery frames.',
         );
-      await checkDeliveryReportDestination(output!, controls.overwrite);
+      await Video.checkDeliveryReportDestination(output!, controls.overwrite);
       const plan = await withDefinitionConsole(() =>
-        planVideoRender(file, output!, {
+        Video.planVideoRender(file, output!, {
           ...controls,
           ...mixControls,
           processing,
@@ -223,22 +208,30 @@ async function executeVideoCommand(
       musicSelection,
     };
     let approvedAudioOptions:
-      Awaited<ReturnType<typeof preflightVideoAudioReuse>> | undefined;
+      Awaited<ReturnType<typeof Video.preflightVideoAudioReuse>> | undefined;
     if (approvedAudio !== undefined) {
-      await checkDeliveryReportDestination(output!, controls.overwrite);
+      await Video.checkDeliveryReportDestination(output!, controls.overwrite);
       approvedAudioOptions = await withDefinitionConsole(() =>
-        preflightVideoAudioReuse(file, output!, approvedAudio, compileOptions, {
-          ...controls,
-          ...mixControls,
-          signal,
-        }),
+        Video.preflightVideoAudioReuse(
+          file,
+          output!,
+          approvedAudio,
+          compileOptions,
+          {
+            ...controls,
+            ...mixControls,
+            signal,
+          },
+        ),
       );
     }
     const video = await loadVideo(file, compileOptions);
-    const beauty = beautyReports(video.recipes);
+    const beauty = Video.beautyReports(video.recipes);
     if (command === 'mix analyze' || command === 'mix inspect') {
       const measure =
-        command === 'mix inspect' ? inspectVideoMix : analyzeVideoMix;
+        command === 'mix inspect'
+          ? Video.inspectVideoMix
+          : Video.analyzeVideoMix;
       const report = await measure(video, {
         ...controls,
         ...mixControls,
@@ -246,11 +239,11 @@ async function executeVideoCommand(
       });
       console.log(formatJson(report));
     } else if (command === 'validate') {
-      const sourceCoverage = await inspectVideoSourceCoverage(video, {
+      const sourceCoverage = await Video.inspectVideoSourceCoverage(video, {
         signal,
       });
       const layout = video.layoutAssertions?.length
-        ? await inspectVideoLayout(video, { signal })
+        ? await Video.inspectVideoLayout(video, { signal })
         : undefined;
       const executableGraphics = video.project.assets.flatMap(
         ({ id, file, metadata }) =>
@@ -307,19 +300,19 @@ async function executeVideoCommand(
     } else if (command === 'inspect') {
       console.log(
         formatJson({
-          ...inspectProject(video.project, video.path),
+          ...Video.inspectProject(video.project, video.path),
           ...(video.recipes.length > 0 && { recipes: video.recipes }),
         }),
       );
     } else {
-      const result = await withVideoDeliveryReport(
+      const result = await Video.withVideoDeliveryReport(
         video,
         output!,
         { overwrite: controls.overwrite, signal },
         async (publish) => {
           const processingDetails = () =>
             recipeProcessing.length ? { recipeProcessing } : {};
-          const result = await renderCompiledVideo(video, output!, {
+          const result = await Video.renderCompiledVideo(video, output!, {
             ...controls,
             revisionEvidence: values['revision-evidence']
               ? true

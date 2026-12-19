@@ -1,12 +1,16 @@
 import {
+  fileHash as hash,
+  decodeFixture,
+  monoFloat,
+} from './media-comparison.js';
+import { countStreams, lavfi, quietFfmpeg, rgbPipe } from './media-args.js';
+import {
   addFixtureClip,
   renderFixture,
   splitFixtureClip,
 } from './render-fixture.js';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -24,30 +28,13 @@ const generated = fileURLToPath(
   new URL('../fixtures/generated/', import.meta.url),
 );
 const rate = { numerator: 30, denominator: 1 };
-const hash = async (file: string) =>
-  createHash('sha256')
-    .update(await readFile(file))
-    .digest('hex');
 function decode(file: string, audio = false): Buffer {
-  const result = spawnSync(
-    'ffmpeg',
-    [
-      '-v',
-      'error',
-      '-nostdin',
-      '-xerror',
-      '-i',
-      file,
-      ...(audio
-        ? ['-map', '0:a:0', '-ac', '1', '-ar', '48000', '-f', 'f32le']
-        : ['-an', '-pix_fmt', 'rgb24', '-f', 'rawvideo']),
-      'pipe:1',
-    ],
-    { maxBuffer: 32 * 1024 * 1024, timeout: 60000 },
+  return decodeFixture(
+    file,
+    audio ? monoFloat : ['-an', ...rgbPipe],
+    32,
+    60000,
   );
-  assert.equal(result.status, 0, result.stderr.toString());
-  assert.equal(result.stderr.length, 0);
-  return result.stdout;
 }
 function pixel(
   bytes: Buffer,
@@ -109,13 +96,10 @@ test('slow still-image zoom and pan move a marker on every 30 and 60 fps frame',
     const width = 160;
     const height = 120;
     runTool('ffmpeg', [
-      '-v',
-      'error',
-      '-nostdin',
-      '-f',
-      'lavfi',
-      '-i',
-      `color=c=black:s=${width}x${height},format=rgb24,drawbox=x=120:y=0:w=1:h=${height}:c=white:t=fill`,
+      ...quietFfmpeg,
+      ...lavfi(
+        `color=c=black:s=${width}x${height},format=rgb24,drawbox=x=120:y=0:w=1:h=${height}:c=white:t=fill`,
+      ),
       '-frames:v',
       '1',
       path,
@@ -197,13 +181,8 @@ test('photo and video cross-dissolves blend the same frames in preview and expor
         const name = `${color}.${ext}`;
         const path = join(directory, name);
         runTool('ffmpeg', [
-          '-v',
-          'error',
-          '-nostdin',
-          '-f',
-          'lavfi',
-          '-i',
-          `color=c=${color}:s=${width}x${height}:r=30:d=1`,
+          ...quietFfmpeg,
+          ...lavfi(`color=c=${color}:s=${width}x${height}:r=30:d=1`),
           ...(ext === 'png' ? ['-frames:v', '1'] : ['-c:v', 'libx264']),
           path,
         ]);
@@ -287,21 +266,15 @@ test('native T12 visual compositing through the media engine', async (t) => {
     'anamorphic.mp4',
   ];
   const generate = (...args: string[]) =>
-    runTool('ffmpeg', ['-v', 'error', '-nostdin', '-n', ...args]);
+    runTool('ffmpeg', [...quietFfmpeg, '-n', ...args]);
   try {
     for (const [color, hz] of [
       ['red', 440],
       ['blue', 880],
     ] as const)
       generate(
-        '-f',
-        'lavfi',
-        '-i',
-        `color=c=${color}:s=160x90:r=30:d=1`,
-        '-f',
-        'lavfi',
-        '-i',
-        `sine=frequency=${hz}:sample_rate=48000:duration=1`,
+        ...lavfi(`color=c=${color}:s=160x90:r=30:d=1`),
+        ...lavfi(`sine=frequency=${hz}:sample_rate=48000:duration=1`),
         '-c:v',
         'libx264',
         '-pix_fmt',
@@ -312,19 +285,17 @@ test('native T12 visual compositing through the media engine', async (t) => {
         join(directory, `${color}.mp4`),
       );
     generate(
-      '-f',
-      'lavfi',
-      '-i',
-      "nullsrc=s=80x40,format=rgba,geq=r=255:g=255:b=255:a='if(lt(X,40),0,128)'",
+      ...lavfi(
+        "nullsrc=s=80x40,format=rgba,geq=r=255:g=255:b=255:a='if(lt(X,40),0,128)'",
+      ),
       '-frames:v',
       '1',
       join(directory, 'alpha.png'),
     );
     generate(
-      '-f',
-      'lavfi',
-      '-i',
-      'color=c=red:s=160x90:r=30:d=1,drawbox=x=0:y=0:w=40:h=90:c=blue:t=fill,drawbox=x=120:y=0:w=40:h=90:c=lime:t=fill',
+      ...lavfi(
+        'color=c=red:s=160x90:r=30:d=1,drawbox=x=0:y=0:w=40:h=90:c=blue:t=fill,drawbox=x=120:y=0:w=40:h=90:c=lime:t=fill',
+      ),
       '-c:v',
       'libx264',
       '-pix_fmt',
@@ -386,18 +357,7 @@ test('native T12 visual compositing through the media engine', async (t) => {
       const output = join(directory, `${name}.mp4`);
       const report = await renderFixture(project, projectFile, output);
       assert.deepEqual(project, snapshot);
-      const probe = JSON.parse(
-        runTool('ffprobe', [
-          '-v',
-          'error',
-          '-count_frames',
-          '-show_streams',
-          '-show_format',
-          '-of',
-          'json',
-          output,
-        ]),
-      );
+      const probe = JSON.parse(runTool('ffprobe', [...countStreams, output]));
       const [video, audio] = probe.streams;
       assert.equal(probe.streams.length, 2);
       assert.equal(video.codec_name, 'h264');
