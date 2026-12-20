@@ -1,4 +1,4 @@
-import { indexById, type VideoMixEdit } from '@opencut/shared';
+import { errorMessage, indexById, type VideoMixEdit } from '@opencut/shared';
 import { SourceChangedError } from '@opencut/media';
 import { realpath } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
@@ -314,6 +314,26 @@ export async function inspectVideoBuild(
   const input = await readBuildInput(file, options);
   const build = await prepareVideoBuild(input, options);
   return inspectBuildCheckpoint(build, options.signal);
+}
+
+export async function inspectDefinitionHashes(
+  file: string,
+  options: Pick<VideoCompileOptions, 'signal' | 'params'>,
+) {
+  const input = await evaluateVideoInput(file, options);
+  const compositionSha256 = hashJson(input.definition);
+  try {
+    await prepareEvaluatedVideo(input, options);
+    const sha256 = await hashDefinition(
+      input.path,
+      input.sources,
+      options.signal,
+    );
+    return { compositionSha256, sha256 };
+  } catch (error) {
+    options.signal?.throwIfAborted();
+    return { compositionSha256, error: errorMessage(error) };
+  }
 }
 
 async function hashDefinition(

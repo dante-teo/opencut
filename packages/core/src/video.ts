@@ -14,6 +14,7 @@ export { compileCachedVideo, inspectDeclaredTimeline } from './video-files.js';
 export { withDefaultVideoCacheRetention } from './video-cache-retention.js';
 export { evenlySpacedFrames, VideoPreviewRangeError } from './video-preview.js';
 export {
+  inspectDeliveryRelocation,
   checkDeliveryReportDestination,
   DeliveryPublicationError,
   deliveryReportPath,

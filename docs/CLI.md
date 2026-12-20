@@ -547,6 +547,54 @@ reports logical sizes by classification across resolved paths. Deliveries
 and unclassified files have their own totals alongside regenerable cache
 artifacts and other dependencies.
 
+### Inspect a preserved master after relocation
+
+Ordinary inspection checks the recorded definition before hashing the export.
+That protects closeout but can prevent checking a preserved master after a
+move. Keep the original report intact. From the new project directory, run
+this separate diagnostic with a trusted definition and report:
+
+```sh
+opencut inspect dependencies delivery.video.ts \
+  --render-report exports/day-off-4k60.mp4.render.json \
+  --relocated-output exports/day-off-4k60.mp4 --json
+```
+
+Pass the original `--params` when applicable. The command evaluates trusted
+authoring code and reads the explicitly selected master without rendering.
+Exit success means the diagnostic completed. Branch on the JSON findings:
+
+- `definition` and `delivery` each expose the raw `recorded` path, absolute
+  `current` path and lexical `location` comparison. Relative records yield
+  `unknown` because moving the report preserves relative layout but loses
+  the original absolute base.
+- Only `delivery.bytes: "match"` verifies the master against the report's
+  byte count and SHA-256. Other values use the reasons above.
+- `definition.source` compares the build's source digest, including imported
+  files and their relative paths. Adjusting imports after a depth change can
+  produce `different` while `definition.composition` (parsed definition)
+  remains `match`. Neither establishes the identity of all media or runtime
+  inputs. A difference may also indicate an unrelated project.
+- `missing-or-invalid-digest` requires stronger build evidence.
+  `conflicting-definition-paths` means the report and build disagree.
+  For `unavailable`, check `definition.error` and restore missing imports or
+  graphics. A missing graphic can still leave a parsed composition to compare.
+  Follow `nextSteps` and compare with archived inputs. Both `projectIdentity`
+  and `timelineEquivalence` remain `unknown`.
+
+Even a normal 1.16.1 render report with a valid output fingerprint can omit
+`build.definition` source and composition digests. They may never have been
+recorded. If the report includes revision evidence, use [`review audit`](#delivery-audit)
+with the trusted definition and original parameters to check resolved revision
+keys. Definition-based audit may prepare recipes. Without revision evidence
+or digests, a stronger comparison requires archived inputs.
+
+Run ordinary dependency inspection separately for delivery and preview to
+check shared assets. This mode rejects cleanup and closeout options. It
+doesn't map ownership or issue a plan. Filename matching, automatic path
+rewrites and directory searches cannot establish ownership. No registry
+or re-render is needed to check delivery bytes.
+
 ### Plan recipe cache cleanup
 
 ```sh

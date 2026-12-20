@@ -1,5 +1,6 @@
 import { formatJson } from './format-json.js';
 import {
+  inspectDeliveryRelocation,
   applyVideoCleanup,
   inspectVideoDependencies,
 } from '@opencut/core/video';
@@ -13,6 +14,28 @@ import { UsageError } from './usage.js';
 export function runDependencies(file: string, values: CommandOptions) {
   return withCommandCancellation(async (signal) => {
     const params = await readParams(values.params, signal);
+    const output = values['relocated-output'];
+    if (output !== undefined) {
+      const report = values['render-report'];
+      if (
+        !output.trim() ||
+        !report?.trim() ||
+        Object.keys(values).some(
+          (key) =>
+            !['params', 'json', 'render-report', 'relocated-output'].includes(
+              key,
+            ),
+        )
+      )
+        throw new UsageError(
+          '--relocated-output requires a master path and --render-report. Only --params and --json may accompany this read-only diagnostic.',
+        );
+      const result = await withDefinitionConsole(() =>
+        inspectDeliveryRelocation(file, report, output, { params, signal }),
+      );
+      console.log(formatJson(result));
+      return;
+    }
     const { cacheDirectory: recipeCache } = parseProcessingControls(values);
     const planId = values['apply-cleanup'];
     if (
