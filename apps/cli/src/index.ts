@@ -8,7 +8,12 @@ import {
   type Command,
   type CommandOptions,
 } from './commands.js';
-import { positiveIntegerOption, UsageError } from './usage.js';
+import {
+  positiveIntegerOption,
+  InlineEditSyntaxError,
+  EditError,
+  UsageError,
+} from './usage.js';
 
 async function cacheRenderModules() {
   if (
@@ -399,6 +404,10 @@ try {
             code: diagnostic.code,
             message,
             ...diagnostic.details,
+            ...((error instanceof EditError ||
+              error instanceof InlineEditSyntaxError) && {
+              issues: error.issues,
+            }),
             ...(usage && { hint: 'Run opencut --help for usage.' }),
           },
         }) + '\n'

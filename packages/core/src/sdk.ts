@@ -176,3 +176,5 @@ export {
   type SpeechBinding,
 } from './semantic-timing.js';
 export type { FrameProvider, FramePixels, FrameRequest } from '@opencut/shared';
+export { validateTimelinePatch } from './patch-input.js';
+export { inspectDeclaredPositions } from './video-files.js';

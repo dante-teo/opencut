@@ -100,6 +100,15 @@ function createVideoPreview(
       report: ReturnType<typeof inspectCompiledTimeline>,
       signal?: AbortSignal,
     ) => inspectTimelineFraming(video, report, signal),
+    createFramingInspector() {
+      const fingerprints: NonNullable<
+        Parameters<typeof inspectTimelineFraming>[3]
+      > = new Map();
+      return (
+        report: ReturnType<typeof inspectCompiledTimeline>,
+        signal?: AbortSignal,
+      ) => inspectTimelineFraming(video, report, signal, fingerprints);
+    },
     async frame(
       position: PreviewPosition,
       output: string,

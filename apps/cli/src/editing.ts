@@ -1,5 +1,11 @@
-import { transcriptDigest, parseSubtitleTime } from '@opencut/core/video';
-import { inspectMediaWindow } from '@opencut/media';
+import { windowCount } from './commands.js';
+import {
+  matchesFingerprint,
+  transcriptSchema,
+  transcriptDigest,
+  parseSubtitleTime,
+} from '@opencut/core/video';
+import { fingerprintSourceFile, inspectMediaWindow } from '@opencut/media';
 import { withCommandCancellation } from './cancellation.js';
 import type { CommandOptions } from './commands.js';
 import { readJsonArgument } from './json-argument.js';
@@ -43,13 +49,40 @@ export function runEditing(
         ['meanRgb', threshold('min-mean-rgb', 0, 255)],
         ['rmsDbfs', threshold('min-rms-dbfs', -180, 0)],
       ] as const;
+      if (values.words && values.transcript === undefined)
+        throw new UsageError('--words requires --transcript.');
+      const start = seconds(values.start),
+        end = seconds(values.end);
+      let transcript, identity: string | undefined;
+      if (values.transcript !== undefined) {
+        const input = transcriptSchema.parse(
+          await readJsonArgument('transcript', values.transcript, signal),
+        );
+        const actual = await fingerprintSourceFile(
+          file,
+          signal,
+          'transcript verification',
+          true,
+        );
+        identity = actual.identity;
+        if (!matchesFingerprint(actual, input.source.fingerprint))
+          throw new UsageError(
+            '--transcript source fingerprint does not match media.',
+          );
+        transcript = transcriptDigest(input, {
+          start,
+          end,
+          words: Boolean(values.words),
+        });
+      }
       const result = await inspectMediaWindow(
         file,
-        seconds(values.start),
-        seconds(values.end),
-        positiveIntegerOption(values, 'count') ?? 8,
+        start,
+        end,
+        positiveIntegerOption(values, 'count') ?? windowCount,
         values.output,
         signal,
+        identity,
       );
       const issues = [];
       for (const bin of result.bins) {
@@ -70,6 +103,7 @@ export function runEditing(
         JSON.stringify(
           {
             ...result,
+            transcript,
             ...(values.compact && {
               bins: undefined,
               count: result.bins.length,

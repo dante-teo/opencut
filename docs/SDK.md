@@ -885,3 +885,26 @@ requests 720×1280; `await renderCompiledVideo(video, 'delivery.mp4')` requests
 2160×3840 at the same half-second timestamp. A preview explicitly reusing
 delivery pictures uses delivery-sized samples. Smaller authored layers scale
 proportionally within graphics surface limits.
+
+## Inspect positions and validate edits
+
+```ts
+import { inspectDeclaredPositions, validateTimelinePatch } from '@opencut/sdk';
+
+const reports = await inspectDeclaredPositions('edit.video.ts', [
+  59,
+  { numerator: 2, denominator: 1 },
+  61,
+]);
+const patch = validateTimelinePatch({
+  operations: [{ operation: 'caption', id: 'caption1', text: 'Hello' }],
+});
+if (!patch.ok) console.log(patch.issues);
+```
+
+The definition loads once. Numbers are project frames and fractions are
+seconds. Results follow input order. For resolved sources, compile once and
+call `previewVideo(video).inspectFrame(position)` at each position.
+Validation accepts parsed JSON and returns either typed data with kind
+`timeline` or `audio`, or the same field issues as the CLI. Unknown fields appear in `keys` relative to the issue path. It does not
+load media, check revision identity or write changes.

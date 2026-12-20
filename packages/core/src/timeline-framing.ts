@@ -155,6 +155,7 @@ export async function inspectTimelineFraming(
   video: CompiledVideo,
   report: ReturnType<typeof inspectTimeline>,
   signal?: AbortSignal,
+  fingerprints = new Map<string, ReturnType<typeof fingerprintFile>>(),
 ) {
   const plan = await compiledExecutionPlan(video);
   const { width, height } = plan;
@@ -209,8 +210,16 @@ export async function inspectTimelineFraming(
         const asset = video.definition.assets?.[id];
         if (!asset || asset.kind === 'graphic') return [id, null] as const;
         const originalPath = resolve(directory, asset.path);
-        const original = await fingerprintFile(originalPath, signal);
+        signal?.throwIfAborted();
         const expected = video.sourceIdentity(originalPath);
+        const key = expected ?? originalPath;
+        let pending = fingerprints.get(key);
+        if (!pending) {
+          pending = fingerprintFile(originalPath, signal);
+          fingerprints.set(key, pending);
+        }
+        const original = await pending;
+
         if (
           (expected && expected !== original.identity) ||
           original.identity !== videoInputIdentity(originalPath)

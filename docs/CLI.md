@@ -5,6 +5,36 @@
 `pnpm --filter @opencut/cli build`. FFmpeg and ffprobe are required for
 rendering media. See [Install OpenCut](INSTALL.md).
 
+Use `opencut help timeline patch --json` or another exact command name to
+get `details.options` with parser types and repeatability. The usage string
+still describes value limits. Patch help adds required flags, an exactly-one
+group and two edit examples. Substitute an existing caption ID or the current
+audio revision digest. An empty stages list clears processing. Try
+`--dry-run` before choosing a fresh `--output` path. For invalid edits,
+read stderr JSON `error.issues`. Each issue includes a field path, rule code
+and message, with keys for unknown fields, plus a zero-based operationIndex when applicable. Invalid JSON
+has code `invalid_json` and an empty path.
+
+```sh
+opencut timeline inspect edit.video.ts --frames 59,60,61 --view sources --json
+opencut timeline inspect edit.video.ts --timestamps 1,2,1 --metadata-only --view boundary --json
+opencut media window take.mov --start 1 --end 3 --transcript take.json --words --json
+```
+
+For batch clocks use a decimal point, as in `--timestamps 00:00:01.500,2`. Commas separate positions. Compact views retain mode and evidence. In sources, audioPresence of `unknown` means a candidate without probe confirmation.
+
+Choose one position flag. Plural flags return a unit and ordered points,
+including duplicates, each with the requested string, actual project frame,
+time and boundary. Match render samples by compositionFrame. At 30 fps,
+project frame 60 corresponds to output frame 120 at 60 fps. Omit `--view`
+for full reports. Choose `layers` for visual and audio clips, `sources` for
+picture and mixing contributions with individual sourceTime values, or
+`boundary` for gap and range checks. Dissolves requiring source duration
+need resolved inspection. Media windows default to eight samples. Supplying
+a transcript checks its byte count and SHA-256 against the input before
+sampling and returns digest rows under `transcript` in source time.
+`--words` expands intersecting words. No recognition runs.
+
 ```sh
 opencut validate edit.video.ts
 opencut inspect edit.video.ts --json

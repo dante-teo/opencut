@@ -8,7 +8,7 @@ import {
   clipVisualSchema,
 } from './project.js';
 import type { Project } from './project.js';
-import { evaluateTimelineFrame } from './evaluation.js';
+import { createTimelineEvaluator } from './evaluation.js';
 import { listValidatedTimeline } from './timeline-view.js';
 import { frameRateSchema, frameTime, timeSchema } from './time.js';
 import type { FrameRate, RationalTime } from './time.js';
@@ -145,12 +145,17 @@ export function inspectProject(project: Project, path: string) {
 }
 
 export function inspectTimeline(project: Project, path: string, frame: number) {
-  return timelineInspection(
-    project,
-    path,
-    frame,
-    evaluateTimelineFrame(project, frame),
-  );
+  return createTimelineInspector(project, path)(frame);
+}
+export function createTimelineInspector(project: Project, path: string) {
+  const evaluate = createTimelineEvaluator(project);
+  return (frame: number) =>
+    timelineInspection(
+      project,
+      path,
+      frame,
+      evaluate(frameTime(frame, project.settings.frameRate)),
+    );
 }
 
 export function inspectCompiledTimeline(video: CompiledVideo, frame: number) {
