@@ -28,6 +28,15 @@ offsets and evidence. A missing or skipped cue needs investigation even
 if the old warning disappeared. See [delivery audit](CLI.md#delivery-audit)
 for thresholds, external boundaries, marker declarations and strict mode.
 
+### Check a sample peak warning
+
+Measure the exported file with its original channels. On the same synthetic
+stereo MP4, the original CLI reported +1.0 dBFS and warned above the limit.
+The fixed CLI reported −2.0 dBFS without a warning. FFmpeg measured −2.0 dBFS
+in stereo and +1.0 dBFS after a mono downmix. All four readings were −2.0 LUFS.
+The audit now converts to mono for analysis only after measuring the delivery
+channels. See the [measurement report and reproduction steps](review-audio-measurements.md).
+
 ## Prepare a cut for someone to watch
 
 For feedback while editing, start Live Preview in the project directory
