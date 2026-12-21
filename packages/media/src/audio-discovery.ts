@@ -1,8 +1,14 @@
-import { access, realpath, stat } from 'node:fs/promises';
+import { lstat, access, realpath, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { delimiter, isAbsolute, join } from 'node:path';
-import { homedir } from 'node:os';
-import { stemModels } from './stem-worker.js';
+import { separatorPath, separatorStore } from './separator-store.js';
+import {
+  separationCatalog,
+  stemDurationLimit,
+  separatorAdapters,
+  type SeparationProfile,
+} from './separation.js';
+import { stemModels, workerRates } from './stem-worker.js';
 import { declipVersion } from './declip.js';
 import { fingerprintSourceFile } from './source-integrity.js';
 import { runMediaTool } from './process.js';
@@ -17,7 +23,8 @@ export interface AudioCapability {
   formats: string[];
   layouts: string[];
   limits: Record<string, number>;
-  domain?: 'speech' | 'singing';
+  separation?: SeparationProfile;
+  domain?: SeparationProfile['domains'][number];
   sampleRatesHz?: number[];
   modelId?: string;
   modelSha256?: string | null;
@@ -99,7 +106,7 @@ export async function discoverAudioBackends(
       if (
         !item.version ||
         !(
-          neural ? /deep[- ]?filter/i : new RegExp('^' + id + ' version', 'i')
+          neural ? /deep[-_ ]?filter/i : new RegExp('^' + id + ' version', 'i')
         ).test(item.version)
       ) {
         item.state = 'incompatible';
@@ -258,25 +265,17 @@ export async function discoverAudioBackends(
     item.libraries = libraries;
     item.version = libraries[bandit ? 'eluate' : 'demucs'] ?? null;
     item.domain = stemModels[id].domain;
-    item.sampleRatesHz = [
-      8000, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 88200, 96000,
-    ];
+    item.sampleRatesHz = [...workerRates];
     item.modelId = stemModels[id].modelId;
     item.layouts = ['mono', 'stereo'];
     item.formats = ['pcm_f32le'];
     item.license = bandit ? 'CC-BY-SA-4.0' : null;
-    item.limits = { maxDurationSeconds: 600 };
-    const home = process.env.TORCH_HOME;
-    const path = bandit
-      ? join(homedir(), '.eluate', 'models', 'checkpoint-multi.ckpt')
-      : home && isAbsolute(home)
-        ? join(home, 'hub', 'checkpoints', '955717e8-8726e21a.th')
-        : undefined;
-    if (!path) {
-      item.reason = 'No absolute authorized TORCH_HOME.';
-      continue;
-    }
+    item.limits = { maxDurationSeconds: stemDurationLimit() };
+    item.separation = separationCatalog.find((profile) => profile.id === id)!;
     try {
+      const path = separatorPath(id);
+      if (!(await lstat(path)).isFile())
+        throw new Error('Expected regular checkpoint.');
       item.modelSha256 = item.sha256 = await digest(path, signal);
       const valid = item.sha256 === stemModels[id].sha256;
       const incompatible = ['torch', 'torchaudio'].some(
@@ -305,6 +304,49 @@ export async function discoverAudioBackends(
       signal.throwIfAborted();
       item.reason = error instanceof Error ? error.message : String(error);
     }
+  }
+  for (const { model, probe } of separatorAdapters) {
+    const item = entry(model.id);
+    results.push(item);
+    item.license = model.license;
+    item.sampleRatesHz = [...workerRates];
+    item.formats = ['pcm_f32le'];
+    item.layouts = ['mono', 'stereo'];
+    item.limits = { maxDurationSeconds: stemDurationLimit() };
+    item.version = model.version;
+    item.modelId = model.modelId;
+    item.separation = model;
+    const status = await separatorStore(model.id).inspect(signal);
+    if (status.status !== 'verified') {
+      item.reason = 'Local checkpoint is ' + status.status + '.';
+      continue;
+    }
+    item.modelSha256 = item.sha256 = model.sha256;
+    try {
+      const devices = await probe(signal);
+      item.separation = {
+        ...model,
+        devices: model.devices.filter((d) => devices.includes(d)),
+      };
+      if (item.separation.devices.length) {
+        item.state = 'available';
+        item.reason = 'Verified checkpoint and compatible local worker.';
+      } else item.reason = 'No compatible local device.';
+    } catch {
+      signal.throwIfAborted();
+      item.reason = 'Local worker probe failed.';
+    }
+  }
+  for (const profile of separationCatalog) {
+    const known = results.find((item) => item.id === profile.id);
+    if (known) known.separation ??= profile;
+    else
+      results.push({
+        ...entry(profile.id),
+        license: profile.license,
+        separation: profile,
+        reason: 'Candidate only. No pinned checkpoint and worker registered.',
+      });
   }
   signal.throwIfAborted();
   return results;

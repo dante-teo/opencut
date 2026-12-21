@@ -9,6 +9,12 @@ export {
   SourceChangedError,
   findSourceChange,
   separateDialogue,
+  separationCatalog,
+  separatorStore,
+  discoverAudioBackends,
+  type SeparationPreferences,
+  type SeparationProfile,
+  type StemManifest,
 } from '@opencut/media';
 export type {
   MediaMetadata,

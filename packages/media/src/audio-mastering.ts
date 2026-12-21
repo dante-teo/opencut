@@ -636,6 +636,51 @@ async function normalize(
   return { path: destination, stats, method } as const;
 }
 
+function professionalTargets(settings: ProfessionalMix['delivery']) {
+  const delivery = settings ?? { preset: 'web' };
+  const defaults = deliveryTargets[delivery.preset];
+  const target = {
+    integratedLufs: delivery.integratedLufs ?? defaults.integratedLufs,
+    truePeakDbtp: delivery.truePeakDbtp ?? defaults.truePeakDbtp,
+    loudnessRange: delivery.loudnessRange ?? defaults.loudnessRange,
+  };
+  const working = {
+    ...target,
+    truePeakDbtp: Math.max(-9, target.truePeakDbtp - 0.55),
+  };
+  return { target, working };
+}
+
+export async function renderProfessionalPcm(
+  wet: string,
+  settings: ProfessionalMix['delivery'],
+  folder: string,
+  frames: number,
+  signal: AbortSignal,
+) {
+  const { working } = professionalTargets(settings);
+  const normalized = await normalize(
+    wet,
+    join(folder, 'after.wav'),
+    working,
+    48000,
+    signal,
+  );
+  const path = join(folder, 'professional.f32');
+  await renderAudioFile(
+    [
+      '-i',
+      normalized.path,
+      '-af',
+      `apad,atrim=end_sample=${frames}`,
+      ...masterFormat(48000, 2),
+    ],
+    path,
+    signal,
+  );
+  return readMasterPcm(path, frames, 2, 0, signal);
+}
+
 export async function masterAudioMix(
   options: RenderControls,
   settings: ProfessionalMix['delivery'],
@@ -653,17 +698,7 @@ export async function masterAudioMix(
   const { signal } = options;
   const rate = options.audioSampleRate ?? 48000;
   const channels = options.audioChannels ?? 2;
-  const delivery = settings ?? { preset: 'web' };
-  const defaults = deliveryTargets[delivery.preset];
-  const target = {
-    integratedLufs: delivery.integratedLufs ?? defaults.integratedLufs,
-    truePeakDbtp: delivery.truePeakDbtp ?? defaults.truePeakDbtp,
-    loudnessRange: delivery.loudnessRange ?? defaults.loudnessRange,
-  };
-  const working = {
-    ...target,
-    truePeakDbtp: Math.max(-9, target.truePeakDbtp - 0.55),
-  };
+  const { target, working } = professionalTargets(settings);
   const wet = join(folder, 'wet.wav');
   await render(wet, 'wet', rate, channels);
   if (explicitMaster && options.audioComparison !== 'before')

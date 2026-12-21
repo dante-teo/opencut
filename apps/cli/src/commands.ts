@@ -29,6 +29,9 @@ const optionTypes = {
   ]),
   ...stringOptions(['base', 'incoming', 'branch']),
   request: { type: 'string' },
+  progress: { type: 'boolean' },
+  checkpoint: { type: 'string' },
+  'allow-non-commercial': { type: 'boolean' },
   'source-samples': { type: 'boolean' },
   'skip-encoder-probe': { type: 'boolean' },
   'revision-evidence': { type: 'boolean' },
@@ -138,7 +141,8 @@ function command(args: string, additionalOptions: readonly string[] = []) {
       ? args
       : [args, '[--json]'].filter(Boolean).join(' '),
     options: new Set([...declared, 'json']),
-    operandCount: args.startsWith('<') ? 1 : 0,
+    minOperands: args.startsWith('<') ? 1 : 0,
+    maxOperands: args.startsWith('<') || args.startsWith('[<') ? 1 : 0,
   };
 }
 
@@ -289,7 +293,9 @@ const commands = {
   'skills show': command('[--reference <path>]'),
   doctor: command('[--json [--compact]]'),
   'audio capabilities': command(''),
-  'audio separate': audioDirectory,
+  'audio separate': command(
+    `${audioRequest} --output <new-directory> [--progress]`,
+  ),
   'audio inspect': audioInspection,
   'audio room': audioInspection,
   'audio clipping': audioInspection,
@@ -304,12 +310,15 @@ const commands = {
   'audio select': audioAnalysis,
   'audio engineer': audioDirectory,
   'audio render': command(
-    `${definition} ${params} [--request <request.json>] --output <new.wav>`,
+    `${definition} ${params} [--request <request.json>] [--mix-settings <mix.json>] --output <new.wav>`,
   ),
   'audio revise': command(`${audioRequest} [--output <new.video.ts>]`),
-  'models inspect': command(''),
-  'models install': command('<bandit-v2>'),
-  'models remove': command('<bandit-v2>'),
+  'models inspect': command('[<model>]'),
+  'models list': command(''),
+  'models install': command(
+    '<model> [--checkpoint <local-file>] [--allow-non-commercial]',
+  ),
+  'models remove': command('<model>'),
   'system inspect': command(''),
 };
 
@@ -382,7 +391,8 @@ export function resolveCommand(positionals: string[], options: CommandOptions) {
 
   const operands = positionals.slice(command.includes(' ') ? 2 : 1);
   if (
-    operands.length !== commands[command].operandCount ||
+    operands.length < commands[command].minOperands ||
+    operands.length > commands[command].maxOperands ||
     operands.some((operand) => !operand.trim())
   )
     failUsage(`Usage: ${commandUsage(command)}`);
@@ -404,7 +414,7 @@ export function printHelp(positionals: string[], json: boolean | undefined) {
     .map((name) => ({
       name,
       usage: commandUsage(name),
-      ...(commands[name].operandCount === 0 && { arguments: [] }),
+      ...(commands[name].maxOperands === 0 && { arguments: [] }),
     }));
   if (!selected.length) failUsage(`Unknown command '${scope}'.`);
   const section = (visible: boolean, ...lines: string[]) =>
@@ -441,6 +451,24 @@ export function printHelp(positionals: string[], json: boolean | undefined) {
       scope === 'preview' || scope === 'preview record',
       '  Watch file paths are relative to the definition.',
       '  For preview record, send one JSON line with holdSeconds per saved revision. Close stdin to finish the MP4.',
+    ),
+    ...section(
+      ['audio', 'audio separate'].includes(scope),
+      '  Set authorizeDerived to true in a version 1 request with a clip scope and domain. Optional fields include backend, purpose, stems, quality, performance, device and allowNonCommercial.',
+      '  --progress writes JSON fractions to stderr. Interrupt to cancel.',
+    ),
+    ...section(
+      ['audio', 'audio render', 'preview', 'render'].includes(scope),
+      '  In --mix-settings, key stems by stage ID and supply manifestId, controls, autoMix or stemIds with dry or processed audition. Preview watches the settings file.',
+      '  Use audio revise with expectedRevisionId to save stages. Use audio render with stem scope for one WAV, clip scope and stemIds for a remix, or mix scope for the full track.',
+    ),
+    ...section(
+      scope === 'models' || scope === 'models inspect',
+      '  models inspect <model> checks one configured separator. Omit the model to inspect the Bandit v2 runtime and checkpoint.',
+    ),
+    ...section(
+      scope === 'models' || scope === 'models install',
+      '  models list shows licenses and local checkpoint status. Use --checkpoint for offline installation. Only bandit-v2 supports installation without a local file.',
     ),
     ...section(
       ['skills', 'skills install'].includes(scope),

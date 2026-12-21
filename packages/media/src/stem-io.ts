@@ -5,201 +5,241 @@ import {
   checkRenderBudget,
   renderToolCommand,
   trackRenderProcess,
-  withRenderBudget,
 } from './render-budget.js';
-import { stemModels, stemWorker, type StemBackend } from './stem-worker.js';
+import { stemWorker } from './stem-worker.js';
+import { separatorPath } from './separator-store.js';
+import type { PinnedSeparator, SeparationDevice } from './separation.js';
+import type { StemJob } from './stem-assets.js';
+import { runMediaTool } from './process.js';
 
-async function pcmPass(
-  tool: string,
-  args: string[],
-  capacity: number,
-  signal: AbortSignal,
-  input?: Buffer,
-) {
-  signal.throwIfAborted();
-  checkRenderBudget();
-  const command = renderToolCommand(tool, args);
-  const output = Buffer.allocUnsafe(capacity);
-  return new Promise<Buffer>((resolve, reject) => {
-    const child = spawn(command.tool, command.args, {
-      shell: false,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-    let size = 0;
-    let diagnostics = '';
-    let failure: Error | undefined;
-    const stop = (error: Error) => {
-      failure ??= error;
-      child.kill('SIGKILL');
-    };
-    const cancel = () => stop(new Error('Stem processing cancelled.'));
-    const untrack = trackRenderProcess(child.pid, stop);
-    child.on('error', (error: NodeJS.ErrnoException) => {
-      failure ??=
-        error.code === 'ENOENT' || error.code === 'EACCES'
-          ? new Error(
-              `UNAVAILABLE: Cannot launch the authorized ${input ? 'separator' : 'decoder'}.`,
-            )
-          : error;
-      if (child.pid !== undefined && !child.killed) child.kill('SIGKILL');
-    });
-    child.stdout.on('error', stop);
-    child.stderr.on('error', stop);
-    child.stdin.on('error', (error: NodeJS.ErrnoException) => {
-      if (error.code !== 'EPIPE') stop(error);
-    });
-    child.stderr.on('data', (block: Buffer) => {
-      diagnostics = (diagnostics + block.toString('utf8')).slice(-4096);
-    });
-    child.stdout.on('data', (block: Buffer) => {
-      if (failure) return;
-      if (block.length > capacity - size) {
-        stop(
-          new Error(
-            input
-              ? 'Unexpected inference length.'
-              : 'DURATION_LIMIT: Decoded source exceeds the duration or memory allocation.',
-          ),
-        );
-        return;
-      }
-      block.copy(output, size);
-      size += block.length;
-    });
-    child.once('close', (code) => {
-      untrack();
-      signal.removeEventListener('abort', cancel);
-      if (failure) reject(failure);
-      else if (
-        input &&
-        code !== 0 &&
-        /Checkpoint digest mismatch|Invalid model file|Incompatible |FileNotFoundError|ModuleNotFoundError|PackageNotFoundError|PermissionError/.test(
-          diagnostics,
-        )
-      )
-        reject(
-          new Error(
-            `UNAVAILABLE: The pinned separator runtime or model could not be loaded. ${diagnostics}`,
-          ),
-        );
-      else if (code !== 0 || !size || (input && size !== input.length))
-        reject(
-          new Error(
-            `Stem ${input ? 'inference' : 'decode'} failed (${code}). ${diagnostics}`,
-          ),
-        );
-      else resolve(output.subarray(0, size));
-    });
-    signal.addEventListener('abort', cancel, { once: true });
-    if (signal.aborted) cancel();
-    else child.stdin.end(input);
-  });
-}
-
-export async function inferStem(
-  path: string,
-  index: number,
-  channels: number,
-  rate: number,
-  duration: number,
-  backend: StemBackend,
-  memory: number,
-  signal: AbortSignal,
-) {
+function runtime(id: string) {
   const python =
-    backend === 'bandit-v2'
+    id === 'bandit-v2'
       ? process.env.OPENCUT_DIALOGUE_PYTHON
       : process.env.OPENCUT_AUDIO_PYTHON;
   if (!python || !isAbsolute(python))
     throw new Error('UNAVAILABLE: Missing authorized separator runtime.');
-  if (!Number.isFinite(duration) || duration <= 0 || duration > 600)
-    throw new Error(
-      'DURATION_LIMIT: Expected a known source duration of at most 600 seconds.',
-    );
-  if (channels !== 1 && channels !== 2)
-    throw new Error('UNSUPPORTED_LAYOUT: Choose mono or stereo.');
-  if (
-    ![
-      8000, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 88200, 96000,
-    ].includes(rate)
-  )
-    throw new Error('UNSUPPORTED: Unsupported stem sample rate.');
-  const stride = channels * 4;
-  const capacity =
-    Math.min(600 * rate, Math.ceil((duration + 1) * rate)) * stride;
-  const reserved = 4 * capacity + 16 * 1024 * 1024;
-  if (memory - reserved < 256 * 1024 * 1024)
-    throw new Error('BUDGET: Stem buffers exceed the memory budget.');
-  const model = stemModels[backend];
-  return withRenderBudget(
-    { maxNativeBytes: memory - reserved, maxTemporaryBytes: 0 },
-    async () => {
-      const mix = await pcmPass(
-        'ffmpeg',
-        [
-          '-nostdin',
-          '-hide_banner',
-          '-v',
-          'error',
-          '-xerror',
-          ...recipeInputArguments(),
-          '-threads',
-          '1',
-          '-filter_threads',
-          '1',
-          '-i',
-          path,
-          '-map',
-          `0:${index}`,
-          '-vn',
-          '-sn',
-          '-dn',
-          '-threads',
-          '1',
-          '-af',
-          `asetpts=PTS-STARTPTS,aresample=${rate}:async=1:min_hard_comp=0:first_pts=0`,
-          '-c:a',
-          'pcm_f32le',
-          '-ar',
-          String(rate),
-          '-ac',
-          String(channels),
-          '-f',
-          'f32le',
-          'pipe:1',
-        ],
-        capacity,
-        signal,
-      );
-      const frames = mix.length / stride;
-      if (
-        !Number.isSafeInteger(frames) ||
-        frames < 1 ||
-        frames > 600 * rate ||
-        Math.abs(frames - duration * rate) > rate
-      )
-        throw new Error('Unexpected decoded source length.');
-      const voice = await pcmPass(
-        python,
-        [
-          '-I',
-          '-B',
-          '-c',
-          stemWorker,
-          backend,
-          model.sha256,
-          model.version,
-          String(channels),
-          String(frames),
-          String(rate),
-        ],
-        mix.length,
-        signal,
-        mix,
-      );
-      checkRenderBudget();
-      signal.throwIfAborted();
-      return { mix, voice, frames };
+  return python;
+}
+
+export async function probeSeparator(
+  model: PinnedSeparator,
+  signal: AbortSignal,
+) {
+  const data = await runMediaTool(
+    runtime('torchscript'),
+    [
+      '-I',
+      '-B',
+      '-c',
+      stemWorker,
+      model.id,
+      model.sha256,
+      model.version,
+      '2',
+      '1',
+      '8000',
+      'probe',
+      separatorPath(model.id),
+      ...model.roles,
+    ],
+    1024,
+    30000,
+    {
+      signal,
+      onDiagnostics: (data) => {
+        for (const line of data.trim().split(/\r?\n/)) {
+          if (
+            line &&
+            line.trim() !==
+              "OMP: Warning #179: Function Can't set size of /tmp file failed:"
+          )
+            throw new Error('UNAVAILABLE: Unexpected separator diagnostic.');
+        }
+      },
     },
   );
+  return (['mps', 'cuda', 'cpu'] as SeparationDevice[]).filter((device) =>
+    data.toString().trim().split(/\s+/).includes(device),
+  );
+}
+
+export class AcceleratorError extends Error {}
+
+function launch(tool: string, args: string[], signal: AbortSignal) {
+  checkRenderBudget();
+  signal.throwIfAborted();
+  const command = renderToolCommand(tool, args);
+  const child = spawn(command.tool, command.args, {
+    shell: false,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let failure: Error | undefined;
+  const stop = (error: Error) => {
+    failure ??= error;
+    child.kill('SIGKILL');
+  };
+  const cancel = () => stop(new Error('Stem processing cancelled.'));
+  const untrack = trackRenderProcess(child.pid, stop);
+  signal.addEventListener('abort', cancel, { once: true });
+  child.on('error', () =>
+    stop(new Error('UNAVAILABLE: Cannot launch authorized stem process.')),
+  );
+  child.stdin.on('error', (error: NodeJS.ErrnoException) => {
+    if (error.code !== 'EPIPE') stop(error);
+  });
+  child.stderr.on('error', stop);
+  child.stdout.on('error', stop);
+  let diagnostics = '';
+  child.stderr.on('data', (data: Buffer) => {
+    diagnostics = (diagnostics + data.toString()).slice(-4096);
+  });
+  const done = new Promise<void>((resolve) => {
+    child.once('close', (code) => {
+      signal.removeEventListener('abort', cancel);
+      untrack();
+      if (
+        code !== 0 &&
+        /MPS|CUDA|[Mm]ps backend|not implemented for '(mps|cuda)'/.test(
+          diagnostics,
+        )
+      )
+        failure ??= new AcceleratorError(
+          'UNAVAILABLE: Incompatible accelerator.',
+        );
+      if (code !== 0)
+        failure ??= new Error(
+          /digest mismatch|Incompatible|NotFoundError|Invalid model file/.test(
+            diagnostics,
+          )
+            ? 'UNAVAILABLE: Incompatible worker or checkpoint.'
+            : 'INFERENCE_FAILED: Stem process failed.',
+        );
+      resolve();
+    });
+  });
+  return {
+    child,
+    async finish() {
+      await done;
+      signal.throwIfAborted();
+      if (failure) throw failure;
+    },
+    async dispose() {
+      if (child.exitCode === null && child.signalCode === null)
+        child.kill('SIGKILL');
+      await done;
+    },
+  };
+}
+
+export async function* decodeStem(job: Readonly<StemJob>) {
+  const { path, index, rate, channels, signal } = job;
+  const decoder = launch(
+    'ffmpeg',
+    [
+      '-nostdin',
+      '-hide_banner',
+      '-v',
+      'error',
+      '-xerror',
+      ...recipeInputArguments(),
+      '-threads',
+      '1',
+      '-filter_threads',
+      '1',
+      '-i',
+      path,
+      '-map',
+      `0:${index}`,
+      '-vn',
+      '-sn',
+      '-dn',
+      '-threads',
+      '1',
+      '-af',
+      `asetpts=PTS-STARTPTS,aresample=${rate}:async=1:min_hard_comp=0:first_pts=0`,
+      '-c:a',
+      'pcm_f32le',
+      '-ar',
+      String(rate),
+      '-ac',
+      String(channels),
+      '-f',
+      'f32le',
+      'pipe:1',
+    ],
+    signal,
+  );
+  try {
+    decoder.child.stdin.end();
+    for await (const data of decoder.child.stdout) yield data as Buffer;
+    await decoder.finish();
+  } finally {
+    await decoder.dispose();
+  }
+}
+
+export function openStemWorker(
+  job: Readonly<StemJob>,
+  model: PinnedSeparator,
+  frames: number,
+) {
+  const { channels, rate, signal } = job;
+  const worker = launch(
+    runtime(model.id),
+    [
+      '-I',
+      '-B',
+      '-c',
+      stemWorker,
+      model.id,
+      model.sha256,
+      model.version,
+      String(channels),
+      String(frames),
+      String(rate),
+      job.device ?? 'cpu',
+      separatorPath(model.id),
+      ...model.roles,
+    ],
+    signal,
+  );
+  const { stdin, stdout } = worker.child;
+  const reader = stdout[Symbol.asyncIterator]();
+  const size = frames * channels * 4;
+  const count =
+    model.id === 'bandit-v2' || model.id === 'htdemucs'
+      ? 1
+      : model.roles.length;
+  return {
+    async infer(input: Buffer) {
+      signal.throwIfAborted();
+      stdin.write(input);
+      const result = Buffer.allocUnsafeSlow(size * count);
+      let offset = 0;
+      while (offset < result.length) {
+        const part = await reader.next();
+        if (part.done) {
+          stdin.end();
+          await worker.finish();
+          throw new Error('INFERENCE_FAILED: Truncated stem response.');
+        }
+        const data = part.value as Buffer;
+        if (data.length > result.length - offset)
+          throw new Error('INFERENCE_FAILED: Excess stem response.');
+        offset += data.copy(result, offset);
+      }
+      return Array.from({ length: count }, (_, i) =>
+        result.subarray(size * i, size * (i + 1)),
+      );
+    },
+    async finish() {
+      stdin.end();
+      if (!(await reader.next()).done)
+        throw new Error('INFERENCE_FAILED: Trailing stem response.');
+      await worker.finish();
+    },
+    dispose: worker.dispose,
+  };
 }

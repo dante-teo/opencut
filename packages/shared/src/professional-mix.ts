@@ -60,7 +60,28 @@ export interface ProfessionalMix {
 }
 
 export interface VideoMixEdit {
-  mix: ProfessionalMix | null;
+  mix?: ProfessionalMix | null | undefined;
+  stems?:
+    | Record<
+        string,
+        {
+          manifestId: string;
+          autoMix?: boolean | undefined;
+          controls?:
+            | {
+                id: string;
+                gainDb?: number | undefined;
+                mute?: boolean | undefined;
+                solo?: boolean | undefined;
+                pan?: number | undefined;
+                automation?: MixGainPoint[] | undefined;
+              }[]
+            | undefined;
+          stemIds?: string[] | undefined;
+          audition?: 'dry' | 'processed' | undefined;
+        }
+      >
+    | undefined;
   roles?: Record<string, AudioRole> | undefined;
 }
 

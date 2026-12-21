@@ -284,11 +284,19 @@ async function executeCommand(
       return (await import('./transcript.js')).runTranscript(command, ...input);
     case 'doctor':
       return (await import('./doctor.js')).runDoctor(values);
+    case 'models list':
     case 'models inspect':
     case 'models install':
     case 'models remove': {
-      if (file && file !== 'bandit-v2')
-        throw new UsageError("Choose the model 'bandit-v2'.");
+      if (
+        command === 'models list' ||
+        (file && file !== 'bandit-v2') ||
+        values.checkpoint !== undefined ||
+        values['allow-non-commercial']
+      ) {
+        const { runSeparatorCommand } = await import('./separator-command.js');
+        return runSeparatorCommand(command, file, values);
+      }
       const {
         inspectDialogueModel,
         installDialogueModel,

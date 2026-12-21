@@ -4,6 +4,7 @@ export { waveHeader, waveLayout } from './wave.js';
 export { audioReuseDependencies, renderLivePcm } from './timeline-audio.js';
 export {
   audioSampleAtFrame,
+  isVoiceStem,
   planAudioSamples,
   renderRoomScope,
   detectClipDamage,
@@ -34,7 +35,10 @@ export {
   possibleStemIds,
   separateStems,
   verifyStemManifest,
+  verifyStemWave,
   type StemManifest,
+  type StemJob,
+  type SeparatorAdapter,
 } from './stem-assets.js';
 export { stemModels, type StemBackend } from './stem-worker.js';
 export type { AudioCapability } from './audio-discovery.js';
@@ -136,6 +140,7 @@ export * from './host-resources.js';
 export type { AudioMixReport, LoudnessMeasurement } from './audio-mastering.js';
 export {
   renderDeliveryMaster,
+  renderProfessionalPcm,
   meterEngineeringPcm,
 } from './audio-mastering.js';
 export { compareQualitySignal } from './quality-signal.js';
@@ -173,3 +178,5 @@ export {
   swiftVRVersion,
   swiftVRBackendId,
 } from './swiftvr.js';
+export * from './separation.js';
+export * from './separator-store.js';
