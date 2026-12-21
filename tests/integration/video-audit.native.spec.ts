@@ -437,3 +437,76 @@ test('audit actual deliveries, reference timing, revision evidence and progress'
   assert.equal(code, 130, observer.stderr);
   assert.equal(stdout, '');
 });
+
+for (const [layout, levels, violation] of [
+  ['stereo', [0.79, 0.79], false],
+  ['stereo', [1.2, 0], true],
+  ['mono', [0.5], false],
+  ['5.1', [0.1, 0.2, 0.3, 0, 0.6, 0.1], false],
+] as const) {
+  test(`delivery meters preserve ${layout} channels (violation=${violation})`, async (t) => {
+    const cwd = await testDirectory(t, 'meters-');
+    const options = { cwd, encoding: 'utf8', timeout: 60000 } as const;
+    const file = 'delivery.mp4';
+    const tones = levels.map((level) => `${level}*sin(2*PI*1000*t)`).join('|');
+    const generated = spawnSync(
+      'ffmpeg',
+      [
+        '-v',
+        'error',
+        ...lavfi('testsrc2=s=160x90:d=2'),
+        ...lavfi(`aevalsrc=${tones}:c=${layout}:s=48000:d=2`),
+        '-c:v',
+        'libx264',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '320k',
+        file,
+      ],
+      options,
+    );
+    assert.equal(generated.status, 0, generated.stderr);
+    const reference = spawnSync(
+      'ffmpeg',
+      [
+        '-nostats',
+        '-i',
+        file,
+        '-map',
+        '0:a:0',
+        '-af',
+        'ebur128=peak=sample:framelog=verbose',
+        '-f',
+        'null',
+        '-',
+      ],
+      options,
+    );
+    assert.equal(reference.status, 0, reference.stderr);
+    const peak = Number(/Peak:\s+(\S+) dBFS/.exec(reference.stderr)?.[1]);
+    const loudness = Number(/I:\s+(\S+) LUFS/.exec(reference.stderr)?.[1]);
+    const result = invokeCli(['review', 'audit', file, '--json'], options);
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    const { findings } = JSON.parse(result.stdout);
+    const audio = findings.find(
+      (f: { check: string }) => f.check === 'audio-stream',
+    );
+    const warning = findings.some(
+      (f: { check: string; status: string }) =>
+        f.check === 'sample-peak' && f.status === 'warning',
+    );
+    const detail = JSON.stringify({
+      peak,
+      loudness,
+      actual: audio.samplePeakDbfs,
+      lufs: audio.integratedLufs,
+      warning,
+    });
+    t.diagnostic(detail);
+    assert.equal(peak > 0, violation, detail);
+    assert.ok(Math.abs(audio.samplePeakDbfs - peak) <= 0.11, detail);
+    assert.ok(Math.abs(audio.integratedLufs - loudness) <= 0.11, detail);
+    assert.equal(warning, violation, detail);
+  });
+}

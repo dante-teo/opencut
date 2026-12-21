@@ -103,7 +103,7 @@ export async function auditAudio(
         '-map',
         '0:' + audio.index,
         '-af',
-        `aresample=${rate}:async=1:min_hard_comp=0:first_pts=${anchor},asetpts=PTS-STARTPTS,silencedetect=n=-60dB:d=0.3,ebur128=peak=sample:framelog=verbose,aformat=channel_layouts=mono`,
+        `aresample=${rate}:async=1:min_hard_comp=0:first_pts=${anchor},asetpts=PTS-STARTPTS,silencedetect=n=-60dB:d=0.3,ebur128=peak=sample:framelog=verbose,aresample=ochl=mono:osf=flt`,
         '-f',
         'f32le',
         file,

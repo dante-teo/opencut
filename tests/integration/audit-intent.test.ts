@@ -1,3 +1,7 @@
+import { writeFile } from 'node:fs/promises';
+import { auditAudio } from '../../packages/media/src/index.js';
+import { auditAudio as decodeAudio } from '../../packages/media/src/audit-audio.js';
+import * as processTools from '../../packages/media/src/process.js';
 import { expect, it, vi } from 'vitest';
 import { frameIndices } from '../../apps/cli/src/frame-sampling.js';
 import {
@@ -60,7 +64,7 @@ vi.mock('@opencut/media', async (original) => ({
   sourceIdentity: () => null,
   probeRecipeMedia: async () => ({
     video: { frameRate: 10 },
-    audio: { sampleRate: 10, durationSeconds: 1 },
+    audio: { index: 1, sampleRate: 10, durationSeconds: 1 },
   }),
   readMp4FrameIndex: async () => ({
     ticks: Array.from({ length: 10 }, (_, i) => i),
@@ -71,25 +75,27 @@ vi.mock('@opencut/media', async (original) => ({
     checkSource: async () => {},
   }),
   auditPicture: async () => ({ spans: [], omitted: 0, seams: new Map() }),
-  auditAudio: async (
-    ...args: Parameters<
-      typeof import('../../packages/media/src/index.js').auditAudio
-    >
-  ) => {
-    await args[8]?.({
-      rate: clock.rate,
-      count: clock.count,
-      read: async (_, n) => new Float32Array(n),
-    });
-    return {
-      count: 10,
-      samplePeakDbfs: null,
-      integratedLufs: null,
-      silences: [{ start: 0, end: 1 }],
-      cues: [],
-      jumps: new Map(),
-    };
-  },
+  auditAudio: vi.fn(
+    async (
+      ...args: Parameters<
+        typeof import('../../packages/media/src/index.js').auditAudio
+      >
+    ) => {
+      await args[8]?.({
+        rate: clock.rate,
+        count: clock.count,
+        read: async (_, n) => new Float32Array(n),
+      });
+      return {
+        count: 10,
+        samplePeakDbfs: null,
+        integratedLufs: null,
+        silences: [{ start: 0, end: 1 }],
+        cues: [],
+        jumps: new Map(),
+      };
+    },
+  ),
 }));
 it('replaces generic silence warnings only within declared ranges and reports missing object evidence', async () => {
   const checks = auditOptionsSchema.parse({
@@ -162,3 +168,43 @@ it('clamps rounded samples to non-paused fractional frame boundaries', async () 
     Object.assign(clock, original);
   }
 });
+
+it.each([-2, 0, 1.6])(
+  'meters delivery before mono conversion at %i dBFS',
+  async (peak) => {
+    const tool = vi
+      .spyOn(processTools, 'runMediaTool')
+      .mockImplementationOnce(async (_, args, _limit, _timeout, control) => {
+        expect(args[args.indexOf('-af') + 1]).toBe(
+          'aresample=10:async=1:min_hard_comp=0:first_pts=0,asetpts=PTS-STARTPTS,silencedetect=n=-60dB:d=0.3,ebur128=peak=sample:framelog=verbose,aresample=ochl=mono:osf=flt',
+        );
+        await writeFile(args.at(-1)!, Buffer.alloc(40), { flag: 'wx' });
+        control?.onDiagnostics?.(
+          `I: -14.3 LUFS\nSample peak:\n Peak: ${peak} dBFS`,
+        );
+        return Buffer.alloc(0);
+      });
+    try {
+      vi.mocked(auditAudio).mockImplementationOnce(decodeAudio);
+      const result = await auditDelivery('synthetic.mp4', {
+        signal,
+        checks: auditOptionsSchema.parse({}),
+        progress: vi.fn(),
+      });
+      expect(
+        result.findings.find((f) => f.check === 'audio-stream'),
+      ).toMatchObject({
+        samplePeakDbfs: peak,
+        integratedLufs: -14.3,
+        decodedSamples: 10,
+      });
+      expect(
+        result.findings.filter((f) => f.check === 'sample-peak'),
+      ).toMatchObject(
+        peak > 0 ? [{ status: 'warning', reason: 'above-limit' }] : [],
+      );
+    } finally {
+      tool.mockRestore();
+    }
+  },
+);
