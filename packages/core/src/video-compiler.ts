@@ -1,3 +1,8 @@
+import {
+  resolveStemMix,
+  sharesAudibleStem,
+  selectStemMix,
+} from './stem-mix.js';
 import { errorMessage, type VideoMixEdit } from '@opencut/shared';
 import { videoMixEditSchema } from './professional-mix.js';
 import {
@@ -14,6 +19,7 @@ import {
   audioSourceDuration,
   fingerprintSourceFile,
   possibleStemIds,
+  isVoiceStem,
   verifyStemManifest,
   orientedSource,
   resolveSourceWindow,
@@ -314,6 +320,15 @@ export async function compileDefinition(
     ),
   );
   const stages = definition.audioProcessing?.stages ?? [];
+  for (const id of Object.keys(audioMixEdit?.stems ?? {})) {
+    if (
+      !stages.some(
+        (stage) =>
+          stage.id === id && stage.type === 'stems' && stage.enabled !== false,
+      )
+    )
+      failDefinition(`Unknown or disabled stems stage '${id}'.`);
+  }
   const mixes = stages.filter(
     (stage) => stage.type === 'vocal-mix' && stage.enabled !== false,
   );
@@ -326,6 +341,7 @@ export async function compileDefinition(
     import('@opencut/media').VideoTimelineOptions['audioClips']
   >[number];
   const clips: readonly Clip[] = renderPlan.audioClips;
+  const auditions = new Map<Clip, ReturnType<typeof selectStemMix>>();
   const routed = new Set<string>();
   const stemIds = new Set<string>();
   const sourceHashes = new Map<string, string>();
@@ -367,20 +383,33 @@ export async function compileDefinition(
     );
     if (firstClipStage >= 0 && firstClipStage < position)
       failDefinition('Place the stems stage before clip processing.');
+    const edit =
+      audioMixEdit?.stems && Object.hasOwn(audioMixEdit.stems, stage.id)
+        ? audioMixEdit.stems[stage.id]
+        : undefined;
+    if (edit && edit.manifestId !== stage.settings.manifestId)
+      failDefinition(
+        'STALE_INPUT: Stem mix settings target a different manifest.',
+      );
+    const controls = new Map(
+      stage.settings.controls?.map((item) => [item.id, item]),
+    );
+    for (const item of edit?.controls ?? [])
+      controls.set(item.id, { ...controls.get(item.id), ...item });
     const manifest = resolve(dirname(path), stage.settings.manifest);
-    const files = [
-      manifest,
-      resolve(dirname(manifest), 'voice.wav'),
-      resolve(dirname(manifest), 'accompaniment.wav'),
-    ];
-    for (const file of files) {
-      const identity = videoInputIdentity(file);
+    const files = new Set<string>();
+    const register = (file: string) => {
+      files.add(file);
+      const input = identifyVideoInput(file, 'media');
+      options.inputs?.record(input);
+      const { identity } = input;
       if (identity === null)
         failDefinition(`MISSING_ASSET: Cannot identify stem input '${file}'.`);
       if (sourceIdentities.has(file) && sourceIdentities.get(file) !== identity)
         failDefinition('STALE_INPUT: A stem input changed during compilation.');
       sourceIdentities.set(file, identity);
-    }
+    };
+    register(manifest);
     const original = sourceIdentities.get(clip.path);
     const audio = sourceMetadata.get(clip.path)?.audio;
     if (!original || !audio)
@@ -395,6 +424,8 @@ export async function compileDefinition(
       stage.settings.manifestId,
       digest,
       signal,
+      undefined,
+      register,
     );
     if (
       asset.streamIndex !== audio.index ||
@@ -404,13 +435,25 @@ export async function compileDefinition(
       failDefinition(
         'STALE_INPUT: Stem stream or layout differs from the original.',
       );
+    let route = await resolveStemMix(
+      asset,
+      {
+        ...stage.settings,
+        controls: [...controls.values()],
+        autoMix: edit?.autoMix ?? stage.settings.autoMix,
+      },
+      path,
+      register,
+      signal,
+    );
     for (const file of [...files, clip.path])
       assertSourceIdentity(
         file,
         sourceIdentities.get(file)!,
         'stem verification',
       );
-    const inputs = asset.stems.map((stem) => {
+    const { inputs } = route;
+    for (const stem of inputs) {
       if (
         stages.some((item) => item.id === stem.id) ||
         project.clips.some((item) => item.id === stem.id) ||
@@ -428,7 +471,7 @@ export async function compileDefinition(
             item.enabled === false
           )
             return [];
-          if (item.type === 'denoise' && stem.role !== 'voice')
+          if (item.type === 'denoise' && !isVoiceStem(stem.role))
             failDefinition(
               `UNSUPPORTED: Denoise '${item.id}' requires a voice stem.`,
             );
@@ -439,7 +482,7 @@ export async function compileDefinition(
             failDefinition(
               'Place stem effects after separation and before clip processing.',
             );
-          if (item.type === 'pitch' && stem.role !== 'voice')
+          if (item.type === 'pitch' && !isVoiceStem(stem.role))
             failDefinition(
               `UNSUPPORTED: Pitch '${item.id}' requires a voice stem.`,
             );
@@ -448,24 +491,18 @@ export async function compileDefinition(
       );
       if (effects.length > 12)
         failDefinition('A stem supports at most 12 effects.');
-      return {
-        id: stem.id,
-        role: stem.role,
-        path: resolve(dirname(manifest), stem.path),
-        sha256: stem.sha256,
-        gainDb:
-          (stem.role === 'voice'
-            ? stage.settings.voiceGainDb
-            : stage.settings.accompanimentGainDb) ?? 0,
-        effects,
-      };
-    });
-    clip.stemRoute = {
-      manifest,
-      manifestId: asset.manifestId,
-      mode: stage.settings.mode ?? 'both',
-      inputs,
-    };
+      stem.effects = effects;
+    }
+    if (edit?.stemIds) {
+      const audition = selectStemMix(
+        route,
+        edit.stemIds,
+        edit.audition === 'dry',
+      );
+      if (mixes.length) auditions.set(clip, audition);
+      else route = audition;
+    }
+    clip.stemRoute = route;
     if (alignedMix) continue;
     for (const other of clips) {
       if (
@@ -484,7 +521,8 @@ export async function compileDefinition(
           (input) =>
             sourceIdentities.get(input.path) ===
             sourceIdentities.get(other.path),
-        )
+        ) ||
+        (other.stemRoute && sharesAudibleStem(route, other.stemRoute))
       )
         failDefinition(
           `DUPLICATE_ROUTE: '${other.clipId}' overlaps the replacement for '${clip.clipId}'.`,
@@ -642,6 +680,7 @@ export async function compileDefinition(
       }
     }
   }
+  for (const [clip, audition] of auditions) clip.stemRoute = audition;
   const deliveryStage = stages.find(
     (stage) => stage.type === 'master' && stage.enabled !== false,
   );
@@ -659,6 +698,22 @@ export async function compileDefinition(
     const deliveryMaster = effectiveMaster(deliveryStage.settings);
     for (const clip of renderPlan.audioClips)
       Object.assign(clip, { deliveryMaster });
+  }
+  const bindings = options.inputs;
+  if (bindings) {
+    const pin = async (file: string) => {
+      const snapshot = await bindings.snapshotMedia(file);
+      assertSourceIdentity(file, sourceIdentities.get(file)!, 'stem snapshot');
+      const identity = videoInputIdentity(snapshot);
+      if (!identity) failDefinition('MISSING_ASSET: Missing stem snapshot.');
+      sourceIdentities.set(snapshot, identity);
+      return snapshot;
+    };
+    for (const { stemRoute } of clips) {
+      if (!stemRoute) continue;
+      stemRoute.manifest = await pin(stemRoute.manifest);
+      for (const input of stemRoute.inputs) input.path = await pin(input.path);
+    }
   }
   const executionPlan = freeze({ ...renderPlan, sourceMetadata });
   const compiled: CompiledVideo = Object.freeze({
@@ -767,9 +822,10 @@ async function buildAuthoredTimeline(
     transitions,
     markers,
   } = definition;
-  const professionalMix = audioMixEdit
-    ? audioMixEdit.mix
-    : definition.professionalMix;
+  const professionalMix =
+    audioMixEdit?.mix !== undefined
+      ? audioMixEdit.mix
+      : definition.professionalMix;
   const selection =
     options.musicSelection &&
     musicSelectionSchema.parse(options.musicSelection);

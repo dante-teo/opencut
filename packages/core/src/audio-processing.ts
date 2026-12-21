@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { professionalMixSchema } from './professional-mix.js';
+import {
+  professionalMixSchema,
+  gainAutomation,
+  routeGain,
+  stemFader,
+  remixSelection,
+} from './professional-mix.js';
 import { editPitchCurves } from '@opencut/shared';
 import type { ParsedVideoDefinition } from './video-definition.js';
 import { resolveDeclip, resolvePitch } from '@opencut/media';
@@ -43,7 +49,7 @@ export const audioScopeSchema = z
   });
 const clipScope = z.strictObject({ kind: z.literal('clip'), id });
 const processingScope = z.strictObject({ kind: z.enum(['clip', 'stem']), id });
-const routeGain = z.number().min(-96).max(24);
+
 function isInlineEffect(effect: AudioEffect) {
   return ![
     'pitch',
@@ -56,6 +62,20 @@ function isInlineEffect(effect: AudioEffect) {
   ].includes(effect.type);
 }
 
+const stemControl = stemFader.extend({
+  removed: z.boolean().optional(),
+  replacement: z
+    .strictObject({
+      path: z
+        .string()
+        .trim()
+        .min(1)
+        .refine((value) => !value.includes('\0')),
+      sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    })
+    .optional(),
+});
+
 const vocalRouteSchema = z.strictObject({
   id,
   enabled: z.boolean().optional(),
@@ -63,21 +83,7 @@ const vocalRouteSchema = z.strictObject({
   role: z.enum(['vocal', 'accompaniment']),
   offsetSamples: z.int().optional(),
   gainDb: routeGain.optional(),
-  automation: z
-    .array(z.strictObject({ sample, db: routeGain }))
-    .max(4096)
-    .superRefine((keys, context) => {
-      keys.forEach((key, index) => {
-        if (index && key.sample <= keys[index - 1]!.sample)
-          context.addIssue({
-            code: 'custom',
-            path: [index, 'sample'],
-            message:
-              'INVALID_AUTOMATION: Timeline samples must increase strictly.',
-          });
-      });
-    })
-    .optional(),
+  automation: gainAutomation,
   pan: z.number().min(-1).max(1).optional(),
   effects: z
     .array(
@@ -172,6 +178,15 @@ export const audioStageSchema = z.discriminatedUnion('type', [
         .refine((value) => value.trim().length > 0 && !value.includes('\0')),
       manifestId: z.string().regex(/^[a-f0-9]{64}$/),
       mode: z.enum(['both', 'voice', 'accompaniment']).optional(),
+      controls: z
+        .array(stemControl)
+        .refine(
+          (items) =>
+            new Set(items.map((item) => item.id)).size === items.length,
+          'Duplicate stem control.',
+        )
+        .optional(),
+      autoMix: z.boolean().optional(),
       voiceGainDb: routeGain.optional(),
       accompanimentGainDb: routeGain.optional(),
     }),
@@ -364,7 +379,7 @@ export const roomRequestSchema = audioRequestSchema.extend({
   dereverb: roomDiffuseSettings.optional(),
 });
 export const roomRenderRequestSchema = audioRequestSchema.extend({
-  audition: z.enum(['dry', 'processed']).optional(),
+  ...remixSelection,
   bypassStageIds: z.array(id).max(256).optional(),
 });
 

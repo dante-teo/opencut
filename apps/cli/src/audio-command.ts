@@ -1,3 +1,4 @@
+import { readMixControls } from './mix-options.js';
 import { runAudioOperation } from '@opencut/core/video';
 import { withCommandCancellation } from './cancellation.js';
 import { readJsonArgument } from './json-argument.js';
@@ -23,6 +24,7 @@ export async function runAudioCommand(
   values: CommandOptions,
 ) {
   await withCommandCancellation(async (signal) => {
+    let audioMixEdit;
     let request: unknown;
     let params: unknown;
     let factoryCandidate: NonNullable<
@@ -37,6 +39,8 @@ export async function runAudioCommand(
           factoryCandidate = JSON.parse(supplied);
         }
       }
+      if (values['mix-settings'] !== undefined)
+        audioMixEdit = (await readMixControls(values, signal)).audioMixEdit;
       request = await readAudioJson('request', values.request, signal);
       params = await readAudioJson('params', values.params, signal);
     } catch (error) {
@@ -71,8 +75,12 @@ export async function runAudioCommand(
       params,
       request,
       output: values.output,
+      audioMixEdit,
       signal,
       factoryCandidate,
+      onProgress: values.progress
+        ? (fraction) => console.error(JSON.stringify({ operation, fraction }))
+        : undefined,
     });
     if (result.status !== 'complete') process.exitCode = 1;
     console.log(JSON.stringify(result));

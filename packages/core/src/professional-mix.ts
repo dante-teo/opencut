@@ -74,7 +74,69 @@ export const professionalMixSchema = z.strictObject({
 });
 
 export const audioRoleSchema = z.enum(audioRoles);
-export const videoMixEditSchema = z.strictObject({
-  mix: professionalMixSchema.nullable(),
-  roles: z.record(id, audioRoleSchema).optional(),
+export const routeGain = z.number().min(-96).max(24);
+const sample = z.int().nonnegative();
+export const gainAutomation = z
+  .array(z.strictObject({ sample, db: routeGain }))
+  .max(4096)
+  .superRefine((keys, context) => {
+    keys.forEach((key, index) => {
+      if (index && key.sample <= keys[index - 1]!.sample)
+        context.addIssue({
+          code: 'custom',
+          path: [index, 'sample'],
+          message:
+            'INVALID_AUTOMATION: Timeline samples must increase strictly.',
+        });
+    });
+  })
+  .optional();
+export const stemFader = z.strictObject({
+  id,
+  gainDb: routeGain.optional(),
+  pan: z.number().min(-1).max(1).optional(),
+  automation: gainAutomation,
+  mute: z.boolean().optional(),
+  solo: z.boolean().optional(),
 });
+export const remixSelection = {
+  stemIds: z
+    .array(id)
+    .min(1)
+    .refine((ids) => new Set(ids).size === ids.length, 'Duplicate remix stem.')
+    .optional(),
+  audition: z.enum(['dry', 'processed']).optional(),
+};
+export const videoMixEditSchema = z
+  .strictObject({
+    mix: professionalMixSchema.nullable().optional(),
+    roles: z.record(id, audioRoleSchema).optional(),
+    stems: z
+      .record(
+        id,
+        z
+          .strictObject({
+            manifestId: z.string().regex(/^[a-f0-9]{64}$/),
+            controls: z
+              .array(stemFader)
+              .refine(
+                (items) =>
+                  new Set(items.map((item) => item.id)).size === items.length,
+                'Duplicate stem control.',
+              )
+              .optional(),
+            autoMix: z.boolean().optional(),
+            ...remixSelection,
+          })
+          .refine(
+            (item) => !item.audition || item.stemIds,
+            'Choose stems to audition.',
+          ),
+      )
+      .optional(),
+  })
+  .refine(
+    (edit) =>
+      edit.mix !== undefined || Object.keys(edit.stems ?? {}).length > 0,
+    'Specify mix or stem settings.',
+  );

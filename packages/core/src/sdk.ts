@@ -78,7 +78,15 @@ export * from './video-package.js';
 
 export type { VideoPackageManifest } from './video-package-format.js';
 export type { AudioEffect } from './audio.js';
-export { runAudioOperation } from './audio-operation.js';
+export {
+  runAudioOperation,
+  separateAudio,
+  reviseAudio,
+  renderAudio,
+  type SeparationRequest,
+  type StemRevisionRequest,
+  type AudioRenderRequest,
+} from './audio-operation.js';
 export type {
   AudioOperationOptions,
   AudioResult,

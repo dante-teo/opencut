@@ -39,6 +39,15 @@ export interface RenderAudioFade {
   to: number;
 }
 
+export function isVoiceStem(role: string) {
+  return (
+    role === 'voice' ||
+    role === 'vocals' ||
+    role === 'dialogue' ||
+    /^speaker-\d+$/.test(role)
+  );
+}
+
 export interface AudioRenderClip {
   deliveryMaster?: import('./master-control.js').MasterTarget;
   vocalMix?: {
@@ -55,7 +64,11 @@ export interface AudioRenderClip {
     mode: 'both' | 'voice' | 'accompaniment';
     inputs: {
       id: string;
-      role: 'voice' | 'accompaniment';
+      role: string;
+      muted?: boolean;
+      removed?: boolean;
+      pan?: number;
+      automation?: { sample: number; db: number }[];
       path: string;
       sha256: string;
       gainDb: number;
@@ -521,7 +534,7 @@ export async function buildAudioGraph(
         append(
           {
             ...source,
-            stemRoute: { ...replacement, mode: input.role, inputs: [input] },
+            stemRoute: { ...replacement, mode: 'both', inputs: [input] },
           },
           stemOwner(input.id),
         );
@@ -607,11 +620,35 @@ export async function buildAudioGraph(
     const sourceEnd = windows(last).sourceEnd + (isolate?.post ?? 0);
     if (sourceEnd <= sourceStart) continue;
     const replacement = first.stemRoute;
-    const branches = replacement?.inputs.filter(
+    const selected = replacement?.inputs.filter(
       ({ role }) => replacement.mode === 'both' || role === replacement.mode,
     );
-    if (branches && branches.length !== (replacement?.mode === 'both' ? 2 : 1))
+    if (
+      selected &&
+      (!selected.length ||
+        (replacement?.mode !== 'both' && selected.length !== 1))
+    )
       failMedia('STALE_INPUT: Incomplete stem route.');
+    const branches = selected?.filter(
+      (input) => !input.muted && !input.removed,
+    );
+    if (branches && !branches.length) {
+      if (isolate) {
+        filters.push(
+          `anullsrc=r=48000:cl=stereo,atrim=end_sample=${count}[audio]`,
+        );
+        return;
+      }
+      continue;
+    }
+    for (const branch of branches ?? []) {
+      if (
+        !Number.isFinite(branch.gainDb) ||
+        branch.gainDb < -96 ||
+        branch.gainDb > 24
+      )
+        failMedia('INVALID_REQUEST: Invalid stem gain.');
+    }
     const paths: string[] = [];
     for (const path of branches?.map((branch) => branch.path) ?? [source.path])
       paths.push(await inputPathFor(path));
@@ -649,12 +686,6 @@ export async function buildAudioGraph(
       const labels = branches.map((_, i) => `[stem${index}x${i}]`);
       const prefix = branches
         .map((branch, i) => {
-          if (
-            !Number.isFinite(branch.gainDb) ||
-            branch.gainDb < -96 ||
-            branch.gainDb > 24
-          )
-            failMedia('INVALID_REQUEST: Invalid stem gain.');
           const gain = `volume=${10 ** (branch.gainDb / 20)}`;
           return `[${numbers[i]}:a:0]${gain}${labels[i]}`;
         })
@@ -662,6 +693,9 @@ export async function buildAudioGraph(
       return prefix + ';' + mixInputs(labels, 'longest') + sourceFilter;
     };
     const control = { ...roomControl, signal: roomSignal };
+    const vocal = first.vocalRoute;
+    const activeRoute = vocal?.enabled === false ? undefined : vocal;
+    const shift = activeRoute?.offsetSamples ?? 0;
     const timelineOrigin = start - (isolate?.pre ?? 0);
     const declip = async (
       effect: DeclipSettings & { id?: string | undefined },
@@ -827,7 +861,7 @@ export async function buildAudioGraph(
             (effect.type !== 'declip' && effect.strength === 0)
           )
             continue;
-          if (stem && stem.role !== 'voice' && effect.type !== 'declip')
+          if (stem && !isVoiceStem(stem.role) && effect.type !== 'declip')
             failMedia(
               `UNSUPPORTED: ${effect.type === 'pitch' ? 'Pitch' : 'Denoise'} requires a voice stem.`,
             );
@@ -881,12 +915,15 @@ export async function buildAudioGraph(
       return chain;
     };
     if (
-      branches?.some(({ effects }) =>
-        effects.some(
-          (effect) =>
-            effect.enabled !== false &&
-            (effect.type !== 'denoise' || effect.strength !== 0),
-        ),
+      branches?.some(
+        ({ effects, pan, automation }) =>
+          pan ||
+          automation?.length ||
+          effects.some(
+            (effect) =>
+              effect.enabled !== false &&
+              (effect.type !== 'denoise' || effect.strength !== 0),
+          ),
       )
     ) {
       if (speed !== 1 && branches.length > 1)
@@ -897,9 +934,13 @@ export async function buildAudioGraph(
       const chains: string[] = [];
       for (const [i, branch] of branches.entries()) {
         const processing = await applyEffects(branch.effects, i);
-        chains.push(
-          processing + `volume=${10 ** (branch.gainDb / 20)}` + labels[i],
-        );
+        const fader = branch.automation?.length
+          ? vocalFader(branch, timelineOrigin + shift)
+          : `volume=${10 ** (branch.gainDb / 20)}`;
+        const pan = branch.pan
+          ? ',' + vocalPlacement(branch.pan, audio.channels === 1)
+          : '';
+        chains.push(processing + fader + pan + labels[i]);
       }
       prepare = (numbers) =>
         chains.map((chain, i) => `[${numbers[i]}:a:0]${chain}`).join(';') +
@@ -920,11 +961,8 @@ export async function buildAudioGraph(
       filters.push(inputFilter + 'anull[audio]');
       return;
     }
-    const vocal = first.vocalRoute;
-    const activeRoute = vocal?.enabled === false ? undefined : vocal;
     if (activeRoute && audio.channels !== 1 && audio.channels !== 2)
       failMedia('UNSUPPORTED_LAYOUT: Vocal routing requires mono or stereo.');
-    const shift = activeRoute?.offsetSamples ?? 0;
     if (activeRoute && start + shift >= totalSamples) {
       filters.push(inputFilter + 'anullsink');
       continue;
@@ -1246,8 +1284,17 @@ export async function readIsolatedClip(
     if (!route || !input) failMedia('STALE_INPUT: Missing stem route.');
     clip.stemRoute = {
       ...route,
-      mode: input.role,
-      inputs: [{ ...input, gainDb: 0, effects: [] }],
+      mode: 'both',
+      inputs: [
+        {
+          ...input,
+          muted: false,
+          pan: 0,
+          automation: [],
+          gainDb: 0,
+          effects: [],
+        },
+      ],
     };
   }
   if (clip.retiming && seconds(clip.retiming.speed) !== 1)
