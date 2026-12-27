@@ -1,3 +1,4 @@
+import { videoResolutionReport } from './video-resolution.js';
 import { beautyReports } from './video-recipe.js';
 import { stat } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
@@ -273,8 +274,11 @@ async function executeCompiledRender(
                   isInterpolationStep(parameters),
               ),
             );
+          let resolution: ReturnType<typeof videoResolutionReport> | undefined;
           const describeDelivery = (result: VideoTimelineResult) => {
+            resolution ??= videoResolutionReport(video, plan, result);
             const warnings = [
+              ...resolution.warnings,
               ...(result.warnings ?? []),
               ...video.recipes.flatMap(
                 ({ assetId, superResolutionFallbacks }) =>
@@ -299,6 +303,7 @@ async function executeCompiledRender(
             const beauty = beautyReports(video.recipes);
             return {
               ...result,
+              videoResolution: resolution.videoResolution,
               ...(warnings.length && { warnings }),
               ...(beauty.length && { beauty }),
               ...(graphicSampling.holdRenders && { graphicSampling }),

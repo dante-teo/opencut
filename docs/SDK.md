@@ -470,6 +470,41 @@ whether the approved AAC matches the timeline mix on the requested delivery
 clock. The plan reports its decision in `audioReuse`. Use `render --audio-from`
 to deliver the verified copy. [Approved audio workflow](CLI.md#copy-an-approved-audio-mix)
 
+### Inspect video enlargement
+
+Read `videoResolution` on the plan or render result. A pending recipe can
+provide estimated dimensions. Check for `upscales` before reading intervals
+and keep the status with any measurements you display. Use an unused output
+path and pass the same parameters and render settings as the intended export.
+
+```ts
+import { planVideoRender } from '@opencut/sdk';
+
+const plan = await planVideoRender('edit.video.ts', 'planned.mp4');
+for (const shot of plan.videoResolution) {
+  const { assetId, clipId, status } = shot;
+  if (status !== 'resolved') console.log(assetId, clipId, status);
+  if (!('upscales' in shot)) continue;
+  for (const { startSeconds, endSeconds, peak } of shot.upscales) {
+    console.log({
+      assetId,
+      clipId,
+      status,
+      startSeconds,
+      endSeconds,
+      compositionFrame: peak.frame,
+      source: peak.effectiveSource,
+      output: peak.outputCoverage,
+      scale: peak.deliveryScale,
+    });
+  }
+}
+```
+
+The [warning thresholds](CLI.md#video-resolution-and-enlargement) are
+advisory. Use `plan.ok` to check whether delivery is blocked. The [external animation example](../examples/external-animation/README.md)
+also checks frame order and audio timing in the exported MP4.
+
 ## Recovery and portable projects
 
 ```ts

@@ -417,6 +417,345 @@ test('coverage assertions report an animated shot off-canvas during a fade', asy
   assert.equal(checks[0].framesChecked, 2);
 });
 
+test('video resolution flags only the sustained low-resolution scene on the 60 fps grid', async (t) => {
+  const directory = await testDirectory(t, 'resolution-4k-');
+  const definition = join(directory, 'edit.video.ts');
+  for (const size of ['1080x1920', '2160x3840']) {
+    ffmpeg([
+      ...lavfi('color=s=' + size + ':r=1/10'),
+      '-frames:v',
+      '15',
+      ...singleThreadH264,
+      '-preset',
+      'ultrafast',
+      join(directory, size + '.mp4'),
+    ]);
+  }
+  const plan = async (path: string) => {
+    await writeVideo(definition, {
+      canvas: testCanvas(2160, 3840, 60, 8778),
+      assets: {
+        scene: { kind: 'video', path },
+        outro: { kind: 'video', path: '2160x3840.mp4' },
+      },
+      tracks: [
+        testTrack(
+          'video',
+          { asset: 'scene', at: 0, sourceOut: 8418 },
+          { asset: 'outro', at: 8418, sourceOut: 360 },
+        ),
+      ],
+    });
+    return json(
+      'render',
+      'plan',
+      definition,
+      '-o',
+      join(directory, 'final.mp4'),
+      '--skip-encoder-probe',
+    ).data;
+  };
+  const review = await plan('1080x1920.mp4');
+  assert.equal(review.ok, true);
+  assert.equal(review.warnings.length, 1);
+  assert.match(review.warnings[0], /VIDEO_UPSCALED.*scene.*140\.300.*2\.00×/);
+  const [scene, outro] = review.videoResolution;
+  assert.equal(scene.upscales.length, 1);
+  const [span] = scene.upscales;
+  assert.deepEqual(
+    [span.startFrame, span.endFrame, span.endSeconds],
+    [0, 8418, 140.3],
+  );
+  assert.deepEqual(span.peak.effectiveSource, { width: 1080, height: 1920 });
+  assert.deepEqual(span.peak.outputCoverage, { width: 2160, height: 3840 });
+  assert.deepEqual(span.peak.deliveryScale, { x: 2, y: 2 });
+  assert.deepEqual(outro.upscales, []);
+  assert.deepEqual((await plan('2160x3840.mp4')).warnings, []);
+});
+
+test('video resolution uses visible framing, delivery size and sustained animation in plan and report', async (t) => {
+  const directory = await testDirectory(t, 'resolution-geometry-');
+  const definition = join(directory, 'cut.video.ts');
+  const output = join(directory, 'delivery.mp4');
+  patches(directory, 24, 72);
+  const args = [definition, '-o', output, ...fastSoftware];
+  const plan = async (properties: object, ...extra: string[]) => {
+    await writeVideo(definition, {
+      canvas: testCanvas(192, 256, 24, 72),
+      assets: { scene: { kind: 'video', path: 'patches.mov' } },
+      tracks: [
+        testTrack('video', {
+          asset: 'scene',
+          at: 0,
+          sourceOut: 72,
+          ...properties,
+        }),
+      ],
+    });
+    return json('render', 'plan', ...args, ...extra).data;
+  };
+  const double = ['--width', '384', '--height', '512'];
+  const scaled = await plan({}, ...double);
+  const upscale = (warning: string) => warning.startsWith('VIDEO_UPSCALED');
+  assert.equal(scaled.warnings.filter(upscale).length, 1);
+  assert.ok(
+    scaled.warnings.some((warning: string) =>
+      warning.startsWith('Delivery scales'),
+    ),
+  );
+  assert.deepEqual(scaled.videoResolution[0].initial.compositionScale, {
+    x: 1,
+    y: 1,
+  });
+  assert.deepEqual(
+    (await plan({ visual: { scale: 0.75 } }, ...double)).warnings.filter(
+      upscale,
+    ),
+    [],
+  );
+  assert.deepEqual(
+    (
+      await plan(
+        { visual: { crop: { left: 0.2, right: 0, top: 0, bottom: 0 } } },
+        ...double,
+      )
+    ).warnings.filter(upscale),
+    [],
+  );
+  const key = (frame: number, value: number) => ({
+    time: fraction(frame, 24),
+    value,
+    easing: 'linear',
+  });
+  const animated = await plan({
+    keyframes: {
+      scale: [
+        key(0, 1),
+        key(4, 2),
+        key(8, 1),
+        key(24, 1),
+        key(25, 2),
+        key(71, 2),
+      ],
+    },
+  });
+  assert.equal(animated.videoResolution[0].upscales.length, 1);
+  assert.equal(animated.videoResolution[0].upscales[0].startFrame, 25);
+  const rotated = await plan({ visual: { rotation: 90, scale: 2 } });
+  assert.deepEqual(rotated.videoResolution[0].initial.outputCoverage, {
+    width: 192,
+    height: 256,
+  });
+  assert.deepEqual(rotated.videoResolution[0].initial.effectiveSource, {
+    width: 128,
+    height: 96,
+  });
+  const framed = await plan({
+    visual: {
+      fit: 'cover',
+      sourceWindow: { x: 48, y: 64, width: 96, height: 128 },
+      rotation: 180,
+    },
+  });
+  assert.deepEqual(framed.videoResolution[0].initial.effectiveSource, {
+    width: 96,
+    height: 128,
+  });
+  assert.equal(framed.warnings.length, 1);
+  const delivered = json('render', ...args).data;
+  const report = JSON.parse(await readFile(delivered.renderReport, 'utf8'));
+  assert.deepEqual(report.videoResolution, framed.videoResolution);
+  assert.deepEqual(report.warnings, framed.warnings);
+});
+
+test('video resolution follows group scale, rotation, translation, clipping and opacity', async (t) => {
+  const directory = await testDirectory(t, 'group-resolution-');
+  const definition = join(directory, 'group.video.ts');
+  const output = join(directory, 'group.mp4');
+  patches(directory, 24, 24);
+  const plan = async (group: object, scale = 1) => {
+    await writeVideo(definition, {
+      canvas: testCanvas(192 * scale, 256 * scale, 24, 24),
+      assets: { source: { kind: 'video', path: 'patches.mov' } },
+      tracks: [
+        testTrack(
+          { type: 'video', id: 'picture' },
+          { asset: 'source', at: 0, sourceOut: 24 },
+        ),
+      ],
+      visualGroups: [{ id: 'group', tracks: ['picture'], ...group }],
+    });
+    return json(
+      'render',
+      'plan',
+      definition,
+      '-o',
+      output,
+      '--skip-encoder-probe',
+    ).data;
+  };
+  const small = await plan({ scale: 0.5 }, 2);
+  assert.deepEqual(small.warnings, []);
+  assert.equal(small.videoResolution[0].initial.canvasFraction, 0.25);
+  assert.deepEqual(small.videoResolution[0].initial.deliveryScale, {
+    x: 1,
+    y: 1,
+  });
+  for (const group of [
+    { opacity: 0 },
+    { x: 192 },
+    { clip: { x: 0, y: 0, width: 96, height: 128 } },
+  ]) {
+    assert.deepEqual((await plan(group, 2)).warnings, []);
+  }
+  const rotated = await plan({ scale: 2, rotation: 90 });
+  assert.deepEqual(rotated.videoResolution[0].initial.effectiveSource, {
+    width: 128,
+    height: 96,
+  });
+  const zoom = await plan({ scale: 2 });
+  assert.equal(zoom.warnings.length, 1);
+  assert.deepEqual(zoom.videoResolution[0].initial.effectiveSource, {
+    width: 96,
+    height: 128,
+  });
+  assert.deepEqual(zoom.videoResolution[0].initial.deliveryScale, {
+    x: 2,
+    y: 2,
+  });
+  const rendered = json(
+    'render',
+    definition,
+    '-o',
+    output,
+    ...fastSoftware,
+  ).data;
+  assert.deepEqual(rendered.videoResolution, zoom.videoResolution);
+});
+
+test('video resolution counts ordinary recipe enlargement before and after caching', async (t) => {
+  const directory = await testDirectory(t, 'recipe-resolution-');
+  const definition = join(directory, 'resize.video.ts');
+  const args = [
+    definition,
+    ...cachedDelivery(
+      join(directory, 'delivery.mp4'),
+      join(directory, 'recipes'),
+    ),
+    ...fastSoftware,
+  ];
+  patches(directory, 24, 24);
+  const author = (recipe: object[]) =>
+    writeVideo(definition, {
+      canvas: testCanvas(384, 512, 24, 24),
+      assets: { scene: { kind: 'video', path: 'patches.mov', recipe } },
+      tracks: [testTrack('video', { asset: 'scene', at: 0, sourceOut: 24 })],
+    });
+  const resize = { type: 'resize', width: 384, height: 512 };
+  await author([resize]);
+  const cold = json('render', 'plan', ...args).data;
+  assert.equal(cold.videoResolution[0].status, 'pending');
+  assert.equal(cold.warnings.length, 1);
+  const delivered = json('render', ...args).data;
+  const warm = json('render', 'plan', ...args, '--overwrite').data;
+  assert.deepEqual(delivered.videoResolution, warm.videoResolution);
+  const [entry] = delivered.videoResolution;
+  assert.deepEqual(entry.initial, cold.videoResolution[0].initial);
+  assert.deepEqual(entry.resizeScale, { x: 2, y: 2 });
+  assert.deepEqual(entry.initial.effectiveSource, { width: 192, height: 256 });
+  assert.deepEqual(entry.initial.compositionScale, { x: 1, y: 1 });
+  assert.deepEqual(entry.initial.deliveryScale, { x: 2, y: 2 });
+  assert.match(
+    delivered.warnings[0],
+    /VIDEO_UPSCALED.*192×256.*384×512.*2\.00×/,
+  );
+  await author([{ type: 'crop', x: 0, y: 0, width: 96, height: 128 }, resize]);
+  const crop = json('render', 'plan', ...args, '--overwrite').data;
+  assert.deepEqual(crop.videoResolution[0].resizeScale, { x: 4, y: 4 });
+  await author([{ ...resize, type: 'superResolution' }]);
+  const enhanced = json(
+    'render',
+    'plan',
+    ...args,
+    '--overwrite',
+    '--skip-encoder-probe',
+  ).data;
+  assert.deepEqual(enhanced.videoResolution[0].resizeScale, { x: 1, y: 1 });
+  assert.deepEqual(enhanced.videoResolution[0].upscales, []);
+});
+
+test('external animation verifier rejects retimed picture and delayed sound', async (t) => {
+  const directory = await testDirectory(t, 'animation-clock-');
+  for (const file of ['shots.ts', 'cut.video.ts', 'generate.ts', 'verify.ts'])
+    await copyFile(
+      new URL('../../examples/external-animation/' + file, import.meta.url),
+      join(directory, file),
+    );
+  const runScript = (file: string, ...args: string[]) =>
+    spawnSync(process.execPath, [join(directory, file), ...args], {
+      encoding: 'utf8',
+    });
+  const generated = runScript('generate.ts');
+  assert.equal(generated.status, 0, generated.stderr);
+  const base = join(directory, 'base.mp4');
+  json('render', join(directory, 'cut.video.ts'), '-o', base, ...fastSoftware);
+  const good = runScript('verify.ts', base);
+  assert.equal(good.status, 0, good.stderr);
+  const slow = join(directory, 'slow.mp4');
+  ffmpeg([
+    '-i',
+    base,
+    '-vf',
+    'setpts=2*PTS',
+    '-fps_mode',
+    'passthrough',
+    ...singleThreadH264,
+    '-c:a',
+    'copy',
+    slow,
+  ]);
+  const drift = runScript('verify.ts', slow);
+  assert.equal(drift.status, 1);
+  assert.match(drift.stderr, /video duration/);
+  const jitter = join(directory, 'jitter.mp4');
+  ffmpeg([
+    '-i',
+    base,
+    '-vf',
+    "settb=1/24000,setpts='PTS+if(eq(N,24),240,0)'",
+    '-enc_time_base:v',
+    '1/24000',
+    '-fps_mode',
+    'passthrough',
+    ...singleThreadH264,
+    '-c:a',
+    'copy',
+    jitter,
+  ]);
+  const mistimed = runScript('verify.ts', jitter);
+  assert.equal(mistimed.status, 1);
+  assert.match(mistimed.stderr, /Video timestamp at frame 24/);
+  const late = join(directory, 'late.mp4');
+  ffmpeg([
+    '-i',
+    base,
+    '-itsoffset',
+    '0.1',
+    '-i',
+    base,
+    '-map',
+    '0:v',
+    '-map',
+    '1:a',
+    '-c',
+    'copy',
+    late,
+  ]);
+  const shifted = runScript('verify.ts', late);
+  assert.equal(shifted.status, 1);
+  assert.match(shifted.stderr, /audio start/);
+});
+
 test('render plan leaves cold caches untouched and predicts exact warm recipe and picture reuse', async (t) => {
   const directory = await testDirectory(t, 'render-plan-qa-');
   patches(directory, 24, 12);
@@ -512,6 +851,14 @@ test('render plan leaves cold caches untouched and predicts exact warm recipe an
   assert.ok(cold.storage.filesystems[0].freeBytes > 0);
   const rendered = json('render', ...args, '--picture-version', 'save').data;
   const warm = json('render', 'plan', ...args, '--overwrite').data;
+  assert.equal(cold.videoResolution[1].status, 'pending');
+  assert.deepEqual(warm.videoResolution, rendered.videoResolution);
+  assert.deepEqual(warm.videoResolution[1].originalSize, {
+    width: 192,
+    height: 256,
+  });
+  assert.deepEqual(warm.videoResolution[1].processing, ['crop', 'resize']);
+  assert.equal(warm.videoResolution[1].sourceSize.width, 96);
   assert.ok(
     warm.recipes.every(({ status }: { status: string }) => status === 'reuse'),
   );

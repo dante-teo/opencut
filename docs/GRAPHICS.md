@@ -698,6 +698,15 @@ Prefer JSX paths. For trusted self-contained SVG strings use the encoded `<img>`
 
 `useGraphicTiming()` 已处理位置、裁剪和变速。连续运动用 `exactSourceTime` 分子除以分母得到秒数；`seconds` 对应整数源帧。每次请求都会重新挂载，不要依靠上一帧。固定设计坐标 `viewBox`，按请求尺寸绘制；用 `create4K60Delivery` 派生交付版本。优先用 JSX；可信的完整 SVG 可编码为独立图片，保留内部渐变、蒙版和裁剪引用。编码不是清洗，切勿注入外部 XML。通过 `resources` 声明本地文件，不依赖网络。导入失败时检查示例目录的安装；空白图片请检查 XML、引用 ID 和资源名。
 
+## External animation
+
+For Node Canvas, native dependencies or sequential RGBA output, see the
+[three-shot workflow](../examples/external-animation/README.md). Generate
+ordinary video assets externally and use one SDK definition for review and
+delivery. OpenCut handles picture assembly and continuous audio. For a
+renderer that can answer independent frame requests in the offline worker,
+use the provider interface below.
+
 ## TypeScript frame providers
 
 Copy [overlay.video.ts](../examples/provider/overlay.video.ts) and

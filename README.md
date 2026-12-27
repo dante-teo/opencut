@@ -181,6 +181,7 @@ the `.video.ts` file and the browser updates on save.
 - [Showcase](examples/video/showcase.video.ts) brings footage, audio, and captions together with the repository’s synthetic media. Follow the [showcase setup](docs/VIDEO_DEFINITIONS.md#run-the-example).
 - [Coffee demo](examples/video/coffee.video.ts) shows how a caption, cutaway, label, sound effect and fade follow the word “pour” after a retake. [Compare both versions](docs/SDK.md#semantic-timing) · [Design and source comparison](docs/SEMANTIC_AUTHORING.md)
 - [Batch shorts](examples/video/short-batch.video.ts) generates multiple aspect ratios from one edit using a [variant manifest](examples/video/short-batch.variants.json).
+- [External animation](examples/external-animation/README.md) uses one shot list for review and delivery, replaces a single shot and checks frame order and audio sync.
 - [Motion gallery](examples/motion/README.md) includes parameterized compositions and examples using Lottie and Three.js.
 
 ## Build from source

@@ -179,6 +179,36 @@ with the intended export options to check composition and delivery specs,
 shot cadence, cache reuse, required encoders, available scratch space, and
 collisions with an existing MP4 or delivery report.
 
+**Check which files will supply the master.** Run the plan with the same
+definition, parameters and output settings you intend to render. Save the
+plan separately from the automatic report. This example assumes an existing
+parameter file named `delivery.json` and an unused output path. Omit
+`--params delivery.json` from both commands for a definition without parameters.
+
+```sh
+opencut render plan edit.video.ts --params delivery.json -o final.mp4 --json > final.plan.json
+```
+
+Inspect [`videoResolution`](CLI.md#video-resolution-and-enlargement) even if
+`ok` is true. For a `VIDEO_UPSCALED` warning, start with the affected clip.
+
+| What you see                           | What to check                                                                                                        |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| The source is smaller than expected    | Check the selected asset path and parameters for a review copy. Switch to the full-size file and run the plan again. |
+| `resizeScale` exceeds 1                | Inspect ordinary recipe resizes and the dimensions left by earlier crops.                                            |
+| `compositionScale` exceeds 1           | Check the source window, cover fit, zoom keyframes and parent group transform at the peak frame.                     |
+| The delivery is larger than the canvas | Check the canvas and output overrides. Scaling the finished picture cannot restore detail lost during composition.   |
+
+If the enlargement is intentional, continue with the same settings.
+
+```sh
+opencut render edit.video.ts --params delivery.json -o final.mp4
+```
+
+Recheck estimates from pending recipes in `final.mp4.render.json`.
+Keep the actual definition, its imports, parameter file, source versions and
+both JSON files with the master. A later edit can point to different media.
+
 When the picture needs a full render and the dialogue and music are already
 approved, pass `--audio-from approved-review.mp4` to both `render plan` and
 `render` alongside the desired picture settings. OpenCut checks that the mix

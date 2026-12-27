@@ -368,6 +368,9 @@ frame rates can vary within a shot. For a fresh 4K60 composition with selected
 shot interpolation, use [`create4K60Delivery`](SDK.md#4k60-delivery-variants).
 Output overrides sample and scale the completed composition.
 
+Check [video resolution and enlargement](#video-resolution-and-enlargement)
+in `videoResolution`. These measurements are available without `--source-samples`.
+
 `stills` lists each photo placement with its source dimensions, timeline
 position, and resolved framing. The source window and visible source polygon
 use oriented source pixels. `compositionScale` and `deliveryScale` give
@@ -465,6 +468,58 @@ With a scratch budget, OpenCut writes lossless picture ranges one at a time.
 Each writer uses the remaining allowance until its writes can be measured.
 Successful render reports include `storage.observed.accountedWriteBytes`
 and `deliveryBytes` as separate measurements.
+
+### Video resolution and enlargement
+
+`videoResolution` appears in both the plan and the [delivery report](#delivery-reports).
+Look up a placement by `assetId` and `clipId`. A file used twice can have
+different framing in each clip. Frame numbers use the composition rate,
+even when `--fps` changes the delivery rate. The start frame is included
+and the end frame is excluded.
+
+For resolved inputs, `sourceSize` uses oriented pixels. The `initial`
+sample gives the bounding dimensions of visible source pixels (`effectiveSource`)
+and the clipped output footprint (`outputCoverage`). `canvasFraction` measures
+polygon area after layer and group clipping, transforms and canvas clipping.
+Zero opacity removes coverage. Matte tracks are excluded from picture
+warnings. Geometry cannot measure the alpha of individual pixels, blur
+spill or occlusion by other tracks. The x and y scales follow the source
+axes through rotation and final output scaling.
+
+`VIDEO_UPSCALED` flags a placement covering at least 90% of the canvas with
+more than 1.05× enlargement on either axis for at least one continuous second.
+Each qualifying interval in `upscales` includes start and exclusive end frames,
+seconds and a peak sample. A 1080 × 1920 shot filling 2160 × 3840 for 8,418
+frames at 60 fps gives one 2× warning ending at 140.30 seconds. An intentional
+enlargement needs no override. The warning leaves `ok` and exit status unchanged.
+
+For example, the first shot in the [external animation review](../examples/external-animation/README.md)
+produces this entry in `warnings`. A non-JSON render also prints it to stderr.
+
+```text
+VIDEO_UPSCALED: Asset 'opening' (clip-opening) [0.000, 1.000) s: 160×90 → 320×180 (peak 2.00×). Check the delivery source if unintended.
+```
+
+For a moving shot, read `upscales[].peak.frame` to find the largest
+enlargement in each interval. The opening frame alone can miss a later zoom.
+Short zooms and small overlays can have a scale above 1 with an empty
+`upscales` array. For automated checks, use the [structured SDK fields](SDK.md#inspect-video-enlargement).
+
+Check the selected files before delivery, especially when using
+[review variants](../examples/external-animation/README.md). For recipes, `originalSize`
+and `processing` identify the input and steps. `resizeScale` tracks ordinary
+enlargement remaining after subsequent resizes. A crop changes the dimensions
+used by the next step. Explicit AI super-resolution is recorded separately
+in `processing` and does not count as ordinary resizing.
+
+`compositionScale` measures placement of the processed pixels, including the
+group transform. `effectiveSource` discounts ordinary enlargement and
+`deliveryScale` includes it. For example, resizing 160 × 90 to 320 × 180
+before placing it at 1× still reports 2× enlargement at 320 × 180 delivery.
+Plans estimate `pending` steps using predicted dimensions. Check the final
+report after processing. Missing dimensions without a pending recipe give
+`unknown`. These checks cannot detect prior enlargement baked into a file
+or verify perceived sharpness.
 
 ## Read-only dependency inventory
 
@@ -681,6 +736,11 @@ For `final.mp4`, keep `final.mp4.render.json` with the video. The report
 records the export fingerprint, editable definition, encoding settings, and
 OpenCut, FFmpeg, and FFprobe versions. Revision evidence records the timeline
 dependencies and encoded picture hashes for later reuse.
+
+Compare [`videoResolution`](#video-resolution-and-enlargement) with the
+saved plan, especially for recipe steps marked `pending` during planning.
+The report describes the geometry used to compose the picture. Use
+[post-export verification](#post-export-verification) to check the actual MP4.
 
 When the definition requests full source picture coverage, the delivery
 report includes `sourceCoverage` with `basis: "timeline-sampling-plan"`

@@ -1,4 +1,8 @@
-import { indexById, evaluateVisual } from '@opencut/shared';
+import {
+  indexVideoSources,
+  videoResolutionReport,
+} from './video-resolution.js';
+import { evaluateVisual } from '@opencut/shared';
 import { estimateStorage, storageStages } from './render-storage.js';
 import { lstat, realpath, statfs } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -348,10 +352,15 @@ export async function planVideoRender(
     frameCount: outputFrameCount,
     durationSeconds,
   };
-  const clips = indexById(video.project.clips);
-  const recipes = new Map(
-    video.recipes.map((recipe) => [recipe.assetId, recipe]),
+  const sources = indexVideoSources(video);
+  const resolution = videoResolutionReport(
+    video,
+    plan,
+    deliveryFormat,
+    pendingSources,
+    sources,
   );
+  const { clips, recipes } = sources;
   const compositionFps =
     composition.frameRate.numerator / composition.frameRate.denominator;
   const deliveryFps = outputFrameRate.numerator / outputFrameRate.denominator;
@@ -638,7 +647,8 @@ export async function planVideoRender(
         'Sum of estimated overlapping allocations using raw lossless frame equivalents, source file sizes and bitrate or 0.1 bits per pixel per delivery frame. Compression, filesystem cloning and staging can change actual use.',
       filesystems: await Promise.all(requestedDirectories.map(freeSpace)),
     },
-    warnings: timeline.warnings,
+    videoResolution: resolution.videoResolution,
+    warnings: [...timeline.warnings, ...resolution.warnings],
   };
 }
 

@@ -4,7 +4,11 @@ import {
   SourceChangedError,
 } from '@opencut/media';
 import { dirname, resolve } from 'node:path';
-import { visualGeometry, type VisualTransform } from '@opencut/shared';
+import {
+  visualGeometry,
+  type VisualGroup,
+  type VisualTransform,
+} from '@opencut/shared';
 import { compiledExecutionPlan, type CompiledVideo } from './video-compiler.js';
 import type { inspectTimeline } from './inspection.js';
 import { fingerprintFile } from './video-integrity.js';
@@ -85,13 +89,83 @@ export function fittedOutline(geometry: ReturnType<typeof visualGeometry>) {
   }));
 }
 
+export function polygonArea(polygon: readonly Point[]) {
+  return (
+    Math.abs(
+      polygon.reduce((sum, p, i) => {
+        const q = polygon[(i + 1) % polygon.length]!;
+        return sum + p.x * q.y - p.y * q.x;
+      }, 0),
+    ) / 2
+  );
+}
+
+export function groupProjection(
+  group: VisualGroup,
+  width: number,
+  height: number,
+) {
+  const w = Math.max(1, Math.round(width * (group.scale ?? 1)));
+  const h = Math.max(1, Math.round(height * (group.scale ?? 1)));
+  const sx = w / width;
+  const sy = h / height;
+  const left = (group.x ?? 0) + Math.round((width - w) / 2);
+  const top = (group.y ?? 0) + Math.round((height - h) / 2);
+  const cx = left + w / 2;
+  const cy = top + h / 2;
+  const angle = ((group.rotation ?? 0) * Math.PI) / 180;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  function vector(x: number, y: number) {
+    return { x: x * sx * cos - y * sy * sin, y: x * sx * sin + y * sy * cos };
+  }
+  function project(points: Point[]) {
+    if (group.opacity === 0) return [];
+    const clip = group.clip;
+    const input = clip
+      ? clipPolygon(points, {
+          left: clip.x,
+          top: clip.y,
+          right: clip.x + clip.width,
+          bottom: clip.y + clip.height,
+        })
+      : points;
+    const rotated = input.map(({ x, y }) => {
+      const delta = vector(x - width / 2, y - height / 2);
+      return { x: cx + delta.x, y: cy + delta.y };
+    });
+    const area = {
+      left: Math.max(0, left),
+      top: Math.max(0, top),
+      right: Math.min(width, left + w),
+      bottom: Math.min(height, top + h),
+    };
+    if (area.right <= area.left || area.bottom <= area.top) return [];
+    return clipPolygon(rotated, area);
+  }
+  function unproject({ x, y }: Point) {
+    return {
+      x: width / 2 + ((x - cx) * cos + (y - cy) * sin) / sx,
+      y: height / 2 + ((y - cy) * cos - (x - cx) * sin) / sy,
+    };
+  }
+  return { vector, project, unproject };
+}
+
 export function resolvePictureFraming(
+  ...args: Parameters<typeof resolveVisiblePicture>
+) {
+  return resolveVisiblePicture(...args).framing;
+}
+
+export function resolveVisiblePicture(
   width: number,
   height: number,
   oriented: ReturnType<typeof orientedSource>,
   clipId: string,
   visual: VisualTransform,
   animated: boolean,
+  group?: ReturnType<typeof groupProjection>,
 ) {
   const sourceWindow = resolveSourceWindow(
     oriented,
@@ -116,7 +190,7 @@ export function resolvePictureFraming(
     width: round(right - left),
     height: round(bottom - top),
   };
-  const visible =
+  const layer =
     g.opacity > 0
       ? clipPolygon(outline, {
           left: 0,
@@ -125,7 +199,9 @@ export function resolvePictureFraming(
           bottom: height,
         })
       : [];
-  const polygon = visible.map(({ x, y }) => {
+  const visible = group ? group.project(layer) : layer;
+  const polygon = visible.map((point) => {
+    const { x, y } = group ? group.unproject(point) : point;
     const ux = g.centerX + (x - g.centerX) * cosine + (y - g.centerY) * sine;
     const uy = g.centerY - (x - g.centerX) * sine + (y - g.centerY) * cosine;
     return {
@@ -139,15 +215,14 @@ export function resolvePictureFraming(
       ),
     };
   });
-  const area = polygon.reduce((sum, p, i) => {
-    const q = polygon[(i + 1) % polygon.length]!;
-    return sum + p.x * q.y - p.y * q.x;
-  }, 0);
   return {
-    geometry: g,
-    sourceWindow,
-    destinationBounds,
-    visibleSourceRegion: { polygon: Math.abs(area) > 0 ? polygon : [] },
+    visible,
+    framing: {
+      geometry: g,
+      sourceWindow,
+      destinationBounds,
+      visibleSourceRegion: { polygon: polygonArea(polygon) > 0 ? polygon : [] },
+    },
   };
 }
 

@@ -124,6 +124,7 @@ export function recipeStepError(
 export interface VideoRecipeInspection {
   assetId: string;
   source: string;
+  originalSize?: { width: number; height: number };
   sourceFrameRate: number | null;
   steps: RecipeStep[];
   beauty?: BeautyRenderReport;
@@ -146,6 +147,7 @@ export function inspectRecipe(
   quality: RenderQuality,
 ): VideoRecipeInspection {
   let input = recipeMedia(source);
+  const { width, height } = input;
   const sourceFrameRate = input.frameRate;
   const steps = recipe.map((authored, index) => {
     try {
@@ -196,7 +198,13 @@ export function inspectRecipe(
     throw new MediaError(
       `assets.${assetId}.kind: Recipe produces ${input.kind}, expected ${kind}.`,
     );
-  return { assetId, source: source.path, sourceFrameRate, steps };
+  return {
+    assetId,
+    source: source.path,
+    ...(width && height && { originalSize: { width, height } }),
+    sourceFrameRate,
+    steps,
+  };
 }
 
 export function recipeMedia(source: MediaMetadata): RecipeMedia {

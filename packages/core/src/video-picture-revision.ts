@@ -1,3 +1,5 @@
+import { videoResolutionReport } from './video-resolution.js';
+import { compiledExecutionPlan } from './video-compiler.js';
 import { errorMessage } from '@opencut/shared';
 import { createOutputScratch } from '@opencut/media';
 import { nativeKernels } from '@opencut/media/native-kernels';
@@ -719,6 +721,11 @@ async function executePictureRevision(
     const outputFingerprint = await fingerprintFile(staged, signal);
     checkDelivery();
     const result = {
+      ...videoResolutionReport(
+        video,
+        await compiledExecutionPlan(video),
+        evidence,
+      ),
       path,
       width: evidence.width,
       height: evidence.height,
