@@ -4263,6 +4263,22 @@ if (isMainThread) {
     ],
   );
   assert.equal(plan.eligible[0].path, recipeDir);
+  const usage = plan.recipeUsage;
+  assert.deepEqual(
+    usage.byDefinition.map(
+      (entry: { definitionPath: string }) => entry.definitionPath,
+    ),
+    [first, second],
+  );
+  const [a, b] = usage.byDefinition;
+  assert.ok(a.exclusiveBytes >= plan.eligibleBytes);
+  assert.equal(b.exclusiveBytes, 0);
+  assert.ok(a.sharedBytes > 0);
+  assert.equal(a.sharedBytes, b.sharedBytes);
+  assert.equal(
+    usage.totalBytes,
+    a.exclusiveBytes + a.sharedBytes + usage.unownedBytes,
+  );
   assert.ok(plan.eligible[0].bytes > before.length);
   assert.ok(
     plan.keep.some(

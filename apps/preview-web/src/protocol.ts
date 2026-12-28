@@ -196,3 +196,57 @@ export function nextPlaybackFrame(
   if (media.end < timeline.frameCount) return media.end;
   return looping ? 0 : null;
 }
+
+export type BuildProgress = {
+  sessionId: string;
+  latestBuildGeneration: number | null;
+  buildStatus: string;
+  playbackReady: boolean;
+  cache: {
+    generation: number;
+    percent: number;
+    ranges: {
+      start: number;
+      end: number;
+      state: 'ready' | 'rendering' | 'invalidated' | 'pending';
+    }[];
+    hits: number;
+    diskHits: number;
+    bytes: number;
+  } | null;
+};
+
+export function revisionLabel(
+  snapshot: Snapshot | null,
+  shown: Version | null,
+  progress: BuildProgress | null,
+) {
+  if (!snapshot) return '';
+  const generation = snapshot.generation;
+  const current =
+    progress?.sessionId === snapshot.sessionId &&
+    progress.latestBuildGeneration === generation
+      ? progress
+      : null;
+  const prefix = shown ? 'Showing v' + shown.generation + ' · ' : '';
+  const target = shown?.generation === generation ? '' : 'v' + generation + ' ';
+  const cache =
+    current?.cache?.generation === generation ? current.cache : null;
+  if (!generation) return 'Starting';
+  if (current?.buildStatus === 'queued') return prefix + 'Save queued';
+  const label = prefix + target;
+  if (
+    snapshot.error?.generation === generation ||
+    current?.buildStatus === 'failed'
+  )
+    return label + 'failed';
+  if (!current) return label + 'checking';
+  if (current.playbackReady) return label + 'ready';
+  if (shown?.generation === generation && !shown.timeline.frameCount)
+    return label + 'empty';
+  if (cache) return label + cache.percent + '% cached';
+  return (
+    label +
+    (current.buildStatus === 'succeeded' ? 'preparing playback' : 'building')
+  );
+}

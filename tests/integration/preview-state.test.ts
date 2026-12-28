@@ -6,6 +6,7 @@ import {
 import { expect, it } from 'vitest';
 import {
   preferredVersion,
+  revisionLabel,
   previewState,
   nextPlaybackFrame,
   type Version,
@@ -173,4 +174,45 @@ it('finds displayed edit points and review IDs across tracks without pending ite
     'transition:t',
   ]);
   expect(JSON.stringify(context)).not.toContain('private');
+});
+
+it('distinguishes displayed, cached, queued and playable versions', () => {
+  const progress = {
+    sessionId: 'test',
+    latestBuildGeneration: 2,
+    buildStatus: 'succeeded',
+    playbackReady: false,
+    cache: {
+      generation: 2,
+      percent: 100,
+      ranges: [],
+      hits: 1,
+      diskHits: 0,
+      bytes: 500,
+    },
+  };
+  expect(revisionLabel(snapshot, shown, progress)).toBe(
+    'Showing v1 · v2 100% cached',
+  );
+  const ready = { ...progress, playbackReady: true };
+  expect(revisionLabel(snapshot, candidate, ready)).toBe('Showing v2 · ready');
+  expect(
+    revisionLabel(snapshot, shown, { ...ready, buildStatus: 'queued' }),
+  ).toBe('Showing v1 · Save queued');
+  expect(revisionLabel({ ...snapshot, generation: 3 }, shown, ready)).toBe(
+    'Showing v1 · v3 checking',
+  );
+  expect(
+    revisionLabel(snapshot, shown, { ...ready, sessionId: 'old' }),
+  ).not.toContain('ready');
+  expect(
+    revisionLabel(
+      {
+        ...snapshot,
+        error: { generation: 2, retryable: true, message: 'failed' },
+      },
+      shown,
+      ready,
+    ),
+  ).toBe('Showing v1 · v2 failed');
 });

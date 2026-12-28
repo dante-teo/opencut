@@ -604,6 +604,75 @@ test('dialogue review follows a trimmed camera, processed voice and ducked deliv
           () => document.querySelector('video')!.currentTime < 1.5,
         );
         await page.evaluate(() => document.querySelector('video')!.pause());
+        await page.click('summary:has-text("Compare local")');
+        await page.setInputFiles('#compare-video', exportPath);
+        await page.waitForFunction(
+          () =>
+            document.querySelector<HTMLSelectElement>('#view')?.value ===
+            'both',
+        );
+        await page.waitForFunction(() => {
+          const b = document.querySelector<HTMLVideoElement>('#reference')!;
+          return !b.seeking && b.readyState >= 2;
+        });
+        await page.evaluate(async () => {
+          const a = document.querySelector('video')!;
+          const b = document.querySelector<HTMLVideoElement>('#reference')!;
+          for (const seconds of [2, 3]) {
+            if (seconds === 3)
+              Object.defineProperty(b, 'seeking', {
+                configurable: true,
+                value: true,
+              });
+            await new Promise<void>((resolve) => {
+              a.addEventListener('seeked', () => resolve(), { once: true });
+              a.currentTime = seconds;
+            });
+          }
+          Reflect.deleteProperty(b, 'seeking');
+          if (!b.seeking) b.dispatchEvent(new Event('seeked'));
+        });
+        await page.waitForFunction(
+          () => {
+            const b = document.querySelector<HTMLVideoElement>('#reference')!;
+            return (
+              b.paused && !b.seeking && Math.abs(b.currentTime - 3) < 0.001
+            );
+          },
+          undefined,
+          { timeout: 3000 },
+        );
+        await page.setInputFiles(
+          '#compare-audio',
+          join(review, 'dialogue.wav'),
+        );
+        await page.selectOption('#audio-source', 'local-0');
+        await page.evaluate(() => document.querySelector('video')!.play());
+        await page.waitForFunction(() => {
+          const primary = document.querySelector('video')!;
+          const local =
+            document.querySelector<HTMLAudioElement>('#audio-local-0')!;
+          if (
+            local.muted ||
+            local.paused ||
+            Math.abs(local.currentTime - primary.currentTime) > 0.06
+          )
+            return false;
+          const reference =
+            document.querySelector<HTMLVideoElement>('#reference')!;
+          return (
+            !reference.paused &&
+            reference.muted &&
+            primary.muted &&
+            Math.abs(primary.currentTime - reference.currentTime) < 0.08
+          );
+        });
+        await page.selectOption('#view', 'b');
+        assert.ok(await page.isDisabled('#note-form button:first-of-type'));
+        await page.selectOption('#view', 'a');
+        assert.ok(await page.isDisabled('#note-form button:first-of-type'));
+        await page.selectOption('#audio-source', 'final');
+        await page.evaluate(() => document.querySelector('video')!.pause());
         await page.fill(
           '#text',
           'The entire reply and music return were audible.',

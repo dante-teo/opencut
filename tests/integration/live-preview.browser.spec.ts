@@ -1276,6 +1276,7 @@ test('review prepares a full video before playback and reuses it across seeks an
   await page.locator('#play').click();
   await writePreviewTitle(edit, 'Second', 240);
   await replacement;
+  await page.getByText('Showing v1 · v2 ready', { exact: true }).waitFor();
   const playbackTime = () =>
     video.evaluate((node: HTMLVideoElement) => node.currentTime);
   const initial = await playbackTime();
@@ -1292,6 +1293,7 @@ test('review prepares a full video before playback and reuses it across seeks an
     (await playbackTime()) >= beforeSwap - 0.01,
     'review must not replay audio after a slow swap',
   );
+  await page.getByText('Showing v2 · ready', { exact: true }).waitFor();
   assert.notEqual(await video.getAttribute('src'), 'media/' + full.resource);
   assert.deepEqual(requests, []);
 });

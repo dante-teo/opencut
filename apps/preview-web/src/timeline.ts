@@ -1,5 +1,11 @@
 import { clamp, clock, seconds } from './protocol.js';
-import type { Item, Position, Timeline, Version } from './protocol.js';
+import type {
+  BuildProgress,
+  Item,
+  Position,
+  Timeline,
+  Version,
+} from './protocol.js';
 import {
   layoutTimeline,
   visibleMarkers as markersInRange,
@@ -34,17 +40,7 @@ export class TimelineView {
   private readonly motion: TimelineMotion | undefined;
   private readonly coverage = element('coverage');
   private readonly progress = element('progress-label');
-  cache(
-    data: {
-      generation: number;
-      percent: number;
-      ranges: {
-        start: number;
-        end: number;
-        state: 'ready' | 'rendering' | 'invalidated' | 'pending';
-      }[];
-    } | null,
-  ) {
+  cache(data: BuildProgress['cache']) {
     const model = this.shown?.timeline;
     if (!model || !data || data.generation !== this.shown?.generation) {
       this.coverage.style.background = '';

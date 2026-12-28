@@ -742,6 +742,12 @@ async function planRecipeCleanup(
     currentBuildError === undefined &&
     !incompleteReceipts.length &&
     !unreadableBuildInputs.length;
+  const byDefinition = new Map<
+    string,
+    { definitionPath: string; exclusiveBytes: number; sharedBytes: number }
+  >();
+  let unownedBytes = 0;
+  let totalBytes = 0;
   const scanned = new Set<string>();
   for (const key of names.filter((name) => recipeKey.test(name))) {
     const path = join(root, key);
@@ -753,6 +759,18 @@ async function planRecipeCleanup(
       if (file.info.isFile()) bytes += file.info.size;
     const recipe = recorded.get(key);
     const referencedBy = [...(recipe?.owners ?? [])].sort();
+    totalBytes += bytes;
+    if (!referencedBy.length) unownedBytes += bytes;
+    const bucket = referencedBy.length === 1 ? 'exclusiveBytes' : 'sharedBytes';
+    for (const definitionPath of referencedBy) {
+      const usage = byDefinition.get(definitionPath) ?? {
+        definitionPath,
+        exclusiveBytes: 0,
+        sharedBytes: 0,
+      };
+      usage[bucket] += bytes;
+      byDefinition.set(definitionPath, usage);
+    }
     const rebuild = closeout
       ? closeoutProof(currentSteps, key, completed, rebuildStages)
       : undefined;
@@ -868,6 +886,13 @@ async function planRecipeCleanup(
     ]),
     ...closeoutEvidence,
     recipeCache: root,
+    recipeUsage: {
+      totalBytes,
+      unownedBytes,
+      byDefinition: [...byDefinition.values()].sort((a, b) =>
+        a.definitionPath.localeCompare(b.definitionPath),
+      ),
+    },
     incompleteReceipts,
     unreadableBuildInputs,
     receiptDiagnostics,

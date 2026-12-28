@@ -73,7 +73,8 @@ Start watching as soon as the opening is ready. Live Preview prepares the
 rest of the cut even while paused. Green sections on the ruler are ready
 to replay. After a save, OpenCut reuses unchanged sections and prepares
 the affected ones. Once the complete video is ready, you can seek and
-loop through it in the same player.
+loop through it in the same player. Check the [version in the header](docs/CLI.md#reading-timeline-changes)
+to see which save your tab is showing.
 
 Add [`--review`](docs/CLI.md#playback-quality-and-buffering) if you want
 Play to stay disabled until the full video is ready. In default mode,
@@ -141,6 +142,9 @@ The CLI and SDK use the same timeline evaluator and renderer.
 - **Render a whole set of deliverables.** Parameterize a definition and batch
   render landscape, portrait, and square videos from the same source.
   [Batch rendering](docs/CLI.md#batch-rendering) · [Export progress](docs/CLI.md#whole-export-estimates)
+- **Compare two exports.** View them side by side, loop a cut and switch
+  between mixes without losing your place.
+  [Compare versions and mixes offline](docs/REVIEW.md#compare-versions-and-mixes-offline)
 - **Review the frames that matter.** Export a specific frame or build a contact
   sheet around cuts and captions. Mix dialogue and music, then deliver an MP4
   and an SRT.

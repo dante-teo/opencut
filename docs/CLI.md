@@ -652,6 +652,33 @@ or re-render is needed to check delivery bytes.
 
 ### Plan recipe cache cleanup
 
+To inspect the default recipe cache without deleting anything, run
+
+```sh
+opencut inspect dependencies edit.video.ts --cleanup-plan --json |
+  jq '.cleanupPlan | {recipeUsage, eligibleBytes}'
+```
+
+`recipeUsage.byDefinition` lists every definition with recorded ownership
+of a recipe directory in the selected cache. A project with several
+definitions can have several rows. Each row gives the `definitionPath`,
+`exclusiveBytes` attributed only to that definition and `sharedBytes`
+also attributed to other definitions.
+
+For example, if two definitions share a 1 GiB entry, both rows include
+1 GiB in `sharedBytes`. Use `recipeUsage.totalBytes` to count the entry
+once. That total also includes `unownedBytes` with no recorded owner.
+Only `cleanupPlan.eligibleBytes` measures what this plan proposes to remove.
+Even an exclusive entry can still be needed by the current cut.
+
+These figures cover logical file sizes in recipe directories. The default
+recipe cache has a 20 GiB target, configurable with `OPENCUT_CACHE_MAX_BYTES`.
+Explicit `--recipe-cache` directories, [preview storage](#preview-cache-storage),
+picture caches and audio mix caches are managed separately.
+
+To inspect a custom cache and apply a reviewed plan, keep the same
+definition, cache path and inspection options across all three commands.
+
 ```sh
 opencut inspect dependencies edit.video.ts --recipe-cache ./recipes --artifact-root ./exports --render-report final.mp4.render.json --cleanup-plan --json
 opencut inspect dependencies edit.video.ts --recipe-cache ./recipes --artifact-root ./exports --render-report final.mp4.render.json --apply-cleanup "$plan_id" --dry-run --json
@@ -1469,6 +1496,19 @@ end in seconds to record feedback for a different range.
 [{ "name": "Question and reply", "start": 27, "end": 31 }]
 ```
 
+Open **Compare local versions and mixes** to [compare two exports or audition
+alternate audio](REVIEW.md#compare-versions-and-mixes-offline). The exported
+MP4 (A) controls playback, seeking and looping. Reference video B is muted.
+The browser corrects playback drift and catches B up to the last position
+after rapid paused seeks. Allow both pictures to settle before comparing.
+If B ends first, its picture disappears until you seek back into its range.
+For frame-exact checks, use [contact sheets](#frame-targeted-contact-sheets).
+
+Local comparison files stay in the browser tab. They are absent from the
+review directory and downloaded notes. Reloading clears the selections.
+The subtitle and source readouts always describe A. To add a note against
+A's fingerprint, select A and a bundled audio source.
+
 Supply the delivered edit with `--definition` to review the original camera
 audio and the active audio clips routed as dialogue. Use the original render
 parameters and mix settings when they were supplied on the command line.
@@ -2021,6 +2061,14 @@ waveform failures while their clips are visible. Missing sources stay blank
 until the timeline changes.
 
 ### Reading timeline changes
+
+The header shows the version on screen and the latest save in this session.
+**Showing v1 · v2 ready** means the server has finished v2 while this tab
+still displays v1. Wait for **Showing v2 · ready** before reviewing v2.
+**Save queued** means the watcher has more work pending. **100% cached**
+can appear while the complete file is still assembling.
+Hover over the version to see section reuse and session media size when
+section data is available. **Live** describes the connection only.
 
 Saves preserve project time, playback intent, volume, zoom and scroll
 position. Dashed green outlines show pending placements while the current

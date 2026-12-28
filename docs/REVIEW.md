@@ -51,10 +51,15 @@ as soon as the opening is ready. Pausing gives OpenCut time to prepare
 the rest of the cut. For a screening where Play should stay disabled until
 the complete video is available, add `--review` at launch.
 
-Poll the printed `statusUrl` for `playbackReady` before reporting that the
-whole cut is ready. A timeline at 100% can still be assembling the final
-playback file. Check `buildError` and `previewError` if preparation fails.
-[Confirm the tab's displayed generation](CLI.md#session-status) before
+When reviewing together, check the header in each tab. **Showing v1 · v2 ready**
+means that tab still shows v1. Wait for **Showing v2 · ready** to discuss
+the new cut. Version numbers apply within one session.
+
+For automated checks, poll the printed `statusUrl` for `playbackReady`
+before reporting that the whole cut is ready. At 100% cached, OpenCut may
+still be assembling the playback file. Check `buildError` and `previewError`
+if preparation fails.
+[Confirm the tab's displayed generation](CLI.md#confirming-what-a-viewer-sees) before
 acting on feedback about a new save.
 
 The [edit queue](CLI.md#reading-timeline-changes) can still be showing an
@@ -64,6 +69,36 @@ Use the displayed revision and frame in that note to identify the shot.
 
 The preview can have a lower frame rate and resolution than the export.
 Verify the delivered MP4 separately.
+
+## Compare versions and mixes offline
+
+Use [Export Review](CLI.md#review-an-exact-export) when you want to keep
+two versions available while the edit continues. The export you pass to
+the command becomes A and receives the review notes. For example, to get
+feedback on a revised opening, start with the revised file.
+
+```sh
+opencut review export revised.mp4 --output opening-review
+```
+
+1. Open `opening-review/index.html`, expand **Compare local versions and mixes**
+   and choose the old export under **Video B**. Use **Picture** to switch
+   between single views and **A and B**. A is on the left in the split view.
+2. Set **Start** and **End** around the cut, click **Jump to start** and
+   enable **Loop range**. Pause and scrub to compare the same elapsed time.
+   If one version has a longer intro, the same time can show different shots.
+3. To hear B, also add its file under **Alternate mixes or solo tracks** and
+   select it under **Audio**. Switching pictures alone keeps the sound unchanged.
+   You can also load [dry and processed WAVs](AUDIO_MIX.md#propose-and-audition-conservative-enhancement)
+   or a separately rendered solo track. Keep any leading silence so the files
+   start on the same timeline.
+4. Return to **A · Export** and a bundled audio source to add a note. Download
+   notes before closing the tab. To attach notes to B, create a separate
+   review with B as the export.
+
+For the next pass, keep the approved MP4 and its render report together.
+See [audio-only revisions](CLI.md#audio-only-revisions) for a mix change or
+[local picture revisions](CLI.md#local-picture-revisions) for a caption fix.
 
 ## Trace a flagged span
 

@@ -6,7 +6,9 @@ import {
   seconds,
   preferredVersion,
   previewState,
+  revisionLabel,
   nextPlaybackFrame,
+  type BuildProgress,
   type Media,
   type Position,
   type Snapshot,
@@ -39,6 +41,7 @@ const next = byId<HTMLButtonElement>('next');
 const volume = byId<HTMLInputElement>('volume');
 const zoom = byId<HTMLInputElement>('zoom');
 const connection = byId('connection');
+const revision = byId('revision');
 const clientId = crypto.randomUUID();
 const recording = new URLSearchParams(location.search).has('record');
 let recordingGeneration: number | undefined;
@@ -93,20 +96,38 @@ const timeline = new TimelineView(
   },
   byId('timeline-motion'),
 );
+let progress: BuildProgress | null = null;
+function renderRevision() {
+  if (recording) return;
+  const text = revisionLabel(snapshot, shown, progress);
+  if (revision.textContent !== text) revision.textContent = text;
+  const cache = progress?.cache;
+  revision.title =
+    cache && cache.generation === snapshot?.generation
+      ? `${cache.hits} sections reused in session · ${cache.diskHits} restored from disk · ${(cache.bytes / 1024 ** 2).toFixed(1)} MiB session media`
+      : '';
+}
 async function monitorCache() {
   try {
-    if (!snapshot?.review && snapshot?.candidate?.revision) {
-      const response = await fetch('status', { cache: 'no-store' });
-      if (response.ok) {
-        const state = await response.json();
-        if (
-          state.sessionId === snapshot?.sessionId &&
-          state.cache?.generation === snapshot?.candidate?.generation
-        )
-          timeline.cache(state.cache ?? null);
-      }
-    } else timeline.cache(null);
+    if (!snapshot) return;
+    const response = await fetch('status', {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(4000),
+    });
+    const state: BuildProgress | null = response.ok
+      ? await response.json()
+      : null;
+    progress = state?.sessionId === snapshot.sessionId ? state : null;
+    const cache = progress?.cache;
+    timeline.cache(
+      cache && cache.generation === snapshot.candidate?.generation
+        ? cache
+        : null,
+    );
+    renderRevision();
   } catch {
+    progress = null;
+    renderRevision();
   } finally {
     window.setTimeout(monitorCache, 750);
   }
@@ -269,6 +290,7 @@ addEventListener('pagehide', (event) => {
 addEventListener('pageshow', sendPresence);
 
 function renderState() {
+  renderRevision();
   const view = previewState({
     snapshot,
     shown,
@@ -1387,6 +1409,8 @@ if (!recording)
     timeline.enqueue(before, version);
   });
 events.addEventListener('error', () => {
+  progress = null;
+  renderRevision();
   connection.textContent = 'Reconnecting';
   connection.dataset.connected = 'false';
 });

@@ -20,6 +20,12 @@ export function exportReviewPlayer(manifest: {
   main { max-width: 900px; padding: 20px; margin: auto; }
   h1 { font-size: 1.4rem; overflow-wrap: anywhere; }
   video { display: block; width: 100%; max-height: 62vh; background: black; }
+  #screens { display: flex; align-items: center; background: black; }
+  #screens video { min-width: 0; flex: 1; }
+  #screens[data-view=b] { flex-direction: column-reverse; }
+  #screens[data-view=b] video { flex: auto; }
+  #screens[data-view=b] #player { height: 54px; object-fit: none; object-position: -10000px; }
+  #screens[data-view=a] #reference { display: none; }
   .controls { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 16px 0; }
   label:not(.loop) { display: grid; gap: 4px; }
   input, select, button, textarea { font: inherit; padding: 5px 8px; }
@@ -32,7 +38,17 @@ export function exportReviewPlayer(manifest: {
 </style>
 <main>
   <h1 id="title"></h1>
-  <video id="player" controls playsinline preload="metadata"></video>
+  <div id="screens" data-view="a"><video id="player" controls playsinline preload="metadata"></video></div>
+  <details>
+    <summary>Compare local versions and mixes</summary>
+    <p>Match files from the same start time. A controls playback and supplies the timeline, subtitles and notes. Local files stay in this tab.</p>
+    <div class="controls">
+      <label>Video B<input id="compare-video" type="file" accept="video/*"></label>
+      <label>Picture<select id="view" disabled><option value="a">A · Export</option><option value="both">A and B</option><option value="b">B · Reference</option></select></label>
+      <label>Alternate mixes or solo tracks<input id="compare-audio" type="file" accept="audio/*,video/*" multiple></label>
+    </div>
+  </details>
+  <output id="reference-status" role="status"></output> <output id="compare-status"></output>
   <div class="controls">
     <label>Checkpoint<select id="checkpoint"></select></label>
     <button type="button" id="jump">Jump to start</button>
@@ -127,9 +143,18 @@ export function exportReviewPlayer(manifest: {
   let activeAudio;
   let finalMuted = player.muted;
   let selection = 0;
+  const withinAudio = (audio) => !Number.isFinite(audio.duration) || player.currentTime < audio.duration;
   function syncAudio(force = false) {
     const audio = activeAudio;
     if (!audio || !audio.readyState) return;
+    if (localMixes.has(audioSelector.value)) {
+      const outside = !withinAudio(audio);
+      writeText('audio-error', outside ? 'Local audio ended before this position.' : '');
+      if (outside) {
+        audio.pause();
+        return;
+      }
+    }
     if ((force || Math.abs(audio.currentTime - player.currentTime) > 0.045) &&
         Math.abs(audio.currentTime - player.currentTime) > 0.003)
       audio.currentTime = player.currentTime;
@@ -137,6 +162,7 @@ export function exportReviewPlayer(manifest: {
   audioSelector.onchange = async () => {
     const change = ++selection;
     const audio = alternatives.get(audioSelector.value);
+    updateNotes();
     el('audio-error').textContent = '';
     if (activeAudio) {
       activeAudio.muted = true;
@@ -149,7 +175,8 @@ export function exportReviewPlayer(manifest: {
     if (!audio) return;
     try {
       syncAudio(true);
-      if (!player.paused) await audio.play();
+      if (audio.error) throw audio.error;
+      if (!player.paused && withinAudio(audio)) await audio.play();
       if (selection !== change) return;
       syncAudio(true);
       audio.volume = player.volume;
@@ -161,7 +188,7 @@ export function exportReviewPlayer(manifest: {
       el('audio-error').textContent = 'Alternate audio could not play.';
     }
   };
-  for (const audio of alternatives.values()) {
+  function watchAudio(audio) {
     audio.addEventListener('loadedmetadata', () => {
       if (audio === activeAudio) syncAudio(true);
     });
@@ -172,16 +199,116 @@ export function exportReviewPlayer(manifest: {
       el('audio-error').textContent = 'Alternate audio could not load.';
     });
   }
+  for (const audio of alternatives.values()) watchAudio(audio);
+  const localMixes = new Set();
+  function updateNotes() {
+    const comparing = localMixes.has(audioSelector.value) || el('view').value !== 'a';
+    el('note-form').querySelector('button').disabled = comparing;
+    el('compare-status').textContent = comparing ? 'Return to A and a bundled audio source to add export notes.' : '';
+    return !comparing;
+  }
+
+  el('compare-audio').onchange = (event) => {
+    for (const file of event.target.files) {
+      const id = 'local-' + localMixes.size;
+      const audio = new Audio();
+      audio.id = 'audio-' + id;
+      audio.hidden = true;
+      document.querySelector('main').append(audio);
+      audio.preload = 'metadata';
+      audio.muted = true;
+      audio.src = URL.createObjectURL(file);
+      watchAudio(audio);
+      alternatives.set(id, audio);
+      localMixes.add(id);
+      audioSelector.add(new Option('Local · ' + file.name, id));
+    }
+    event.target.value = '';
+  };
+  let reference;
+  const view = el('view');
+  function retryPausedSeek(event) {
+    if (event.target === reference && player.paused) syncReference();
+  }
+  function syncReference() {
+    if (!reference || view.value === 'a' || !reference.readyState) return;
+    if (player.paused && reference.seeking) {
+      reference.addEventListener('seeked', retryPausedSeek, { once: true });
+      return;
+    }
+    const time = player.currentTime;
+    if (time >= reference.duration) {
+      reference.pause();
+      reference.style.visibility = 'hidden';
+      writeText('reference-status', 'B ended before this position.');
+      return;
+    }
+    reference.style.visibility = '';
+    writeText('reference-status', '');
+    if (!reference.seeking && Math.abs(reference.currentTime - time) > (player.paused ? 0.001 : 0.06))
+      reference.currentTime = time;
+    if (!player.paused && !player.seeking && player.readyState >= 3 && reference.paused) {
+      const current = reference;
+      current.play().catch(() => {
+        if (current === reference && !player.paused && !player.seeking && view.value !== 'a' && current.paused)
+          resetReference('Could not play B.');
+      });
+    }
+  }
+  view.onchange = () => {
+    el('screens').dataset.view = view.value;
+    writeText('reference-status', '');
+    if (view.value === 'a') reference?.pause();
+    else syncReference();
+    updateNotes();
+  };
+  function resetReference(message) {
+    view.disabled = true;
+    view.value = 'a';
+    view.onchange();
+    if (reference) {
+      URL.revokeObjectURL(reference.src);
+      reference.remove();
+      reference = undefined;
+    }
+    el('reference-status').textContent = message;
+  }
+  el('compare-video').onchange = (event) => {
+    const file = event.target.files[0];
+    resetReference('');
+    if (!file) return;
+    const video = document.createElement('video');
+    reference = video;
+    video.id = 'reference';
+    video.muted = true;
+    video.playsInline = true;
+    video.onloadeddata = () => {
+      if (reference !== video) return;
+      if (!video.videoWidth) return resetReference('B has no playable picture.');
+      view.disabled = false;
+      view.value = 'both';
+      view.onchange();
+    };
+    video.onerror = () => {
+      if (reference === video) resetReference('Could not load video B.');
+    };
+    el('screens').append(video);
+    video.src = URL.createObjectURL(file);
+  };
+  for (const event of ['pause', 'seeking', 'waiting', 'ended'])
+    player.addEventListener(event, () => reference?.pause());
+  player.addEventListener('seeked', syncReference);
   player.addEventListener('playing', () => {
+    syncReference();
     syncAudio(true);
-    activeAudio?.play().catch(() => {});
+    if (activeAudio && withinAudio(activeAudio)) activeAudio.play().catch(() => {});
   });
   for (const event of ['pause', 'seeking', 'waiting', 'ended'])
     player.addEventListener(event, () => activeAudio?.pause());
   player.addEventListener('seeked', () => {
     syncAudio(true);
     syncEvidence();
-    if (!player.paused) activeAudio?.play().catch(() => {});
+    if (!player.paused && activeAudio && withinAudio(activeAudio)) activeAudio.play().catch(() => {});
   });
   player.addEventListener('volumechange', () => {
     if (!activeAudio) return;
@@ -218,6 +345,7 @@ export function exportReviewPlayer(manifest: {
   };
   const syncPlayback = () => {
     loopRange();
+    syncReference();
     syncAudio();
     syncEvidence();
   };
@@ -239,6 +367,7 @@ export function exportReviewPlayer(manifest: {
   });
   el('note-form').onsubmit = (event) => {
     event.preventDefault();
+    if (!updateNotes()) return;
     const range = getRange();
     if (!range) return;
     const text = el('text').value.trim();

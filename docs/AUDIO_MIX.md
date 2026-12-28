@@ -279,7 +279,22 @@ Strength runs from 0 to 1 and defaults to 0.35. Zero requests no additions. Rest
 
 Review `decision`, `steps`, `skipped` and warnings. For `propose`, copy both fields of `proposal` into a request with `version:1` and `dryRun:true`. The stages are the entire replacement list. Validate with `opencut audio revise lesson.video.ts --request change.json --json`. Remove `dryRun` and add `--output lesson-v2.video.ts` to save a new revision. Keep the original for `unchanged` or `abstain`.
 
-For a matched comparison run `opencut audio render lesson-v2.video.ts --request '{"version":1,"audition":"dry"}' --output dry.wav --json` and repeat with `processed` and `wet.wav`. Dry bypasses the added processing list and keeps original clip effects. For one change at a time use `bypassStageIds` with IDs from the proposal. Keep scope and timeline bounds identical. Check reported applied IDs, peak headroom, quiet gaps, consonants, tails and cut boundaries. Use a new file for each pass.
+Render both passes from the same revision with identical scope and timeline
+bounds. Use a new file for each pass.
+
+```sh
+opencut audio render lesson-v2.video.ts --request '{"version":1,"audition":"dry"}' --output dry.wav --json
+opencut audio render lesson-v2.video.ts --request '{"version":1,"audition":"processed"}' --output wet.wav --json
+```
+
+Dry bypasses the added processing list and keeps original clip effects.
+For one change at a time use `bypassStageIds` with IDs from the proposal.
+In [Export Review](REVIEW.md#compare-versions-and-mixes-offline), load both
+WAVs with the same start time as the video. Loop a line with a quiet gap
+and switch **Audio** between the two passes. Listen for clipped consonants,
+abrupt tails and changes in background noise. Switch back to **Final exported
+mix** to check the line against the music. Check reported applied IDs and
+peak headroom separately.
 
 ```ts
 { id: 'bass-cut', type: 'tone', scope: { kind: 'clip', id: 'voice-take' },
