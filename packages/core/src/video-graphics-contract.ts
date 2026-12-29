@@ -39,6 +39,8 @@ const graphicLocation = z.strictObject({
   height: dimension.optional(),
 });
 
+export const externalGraphicsBackend = 'external-rgba-v1';
+
 export const graphicTemplates = [
   'LowerThird',
   'StatisticCard',
@@ -148,6 +150,11 @@ export const graphicAssetSchema = z.discriminatedUnion('renderer', [
     path: graphicPath(/\.svg$/i, 'Expected an SVG file.'),
   }),
   reactGraphic,
+  animatedGraphic.extend({
+    renderer: z.literal('external'),
+    path: relativeMediaPathSchema,
+    props: graphicPropsSchema.optional(),
+  }),
   animatedGraphic.extend({
     renderer: z.literal('provider'),
     path: graphicPath(/\.ts$/i, 'Expected a TypeScript frame provider.'),

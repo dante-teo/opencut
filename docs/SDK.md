@@ -307,8 +307,9 @@ pending save. See [the edit operations](CLI.md#react-and-svg-graphics).
 `VideoDefinition` accepts `GraphicAssetDefinition` on video tracks. Declare
 React props at the asset and override them at the placement. The SDK exports
 `GraphicAssetDefinition` and `GraphicProps` for typed helpers. `compileVideo`,
-`previewVideo`, `renderCompiledVideo`, `watchVideo` and `packageVideo` share
-pinned graphic sources. See the [graphics runtime and authoring API](GRAPHICS.md).
+`previewVideo`, `renderCompiledVideo` and `watchVideo` share the compiled
+graphic sources. `packageVideo` rejects external renderers. See the
+[graphics runtime and authoring API](GRAPHICS.md).
 
 ## Media recipes
 
@@ -931,6 +932,17 @@ or relative entries in `resolveTiming` at the same delivery rate. Keep the
 bindings, not the resolved markers, as the input for the next take.
 
 ## Frame providers
+
+Both providers use the same source clock and raster dimensions. Set
+`renderer: 'provider'` for the TypeScript function below. For
+[`renderer: 'external'`](GRAPHICS.md#external-frame-renderers), set
+`OPENCUT_FRAME_RUNTIME` to the absolute interpreter path before calling
+`compileVideo` or `watchVideo` and keep it set through rendering. The script
+receives JSON with absolute resource paths and writes raw RGBA bytes to
+stdout. Cancellation stops its process group. The TypeScript callback
+receives data URLs, an `AbortSignal` and returns a `FramePixels` object.
+
+### TypeScript callback
 
 Use `import type { FrameProvider, FrameRequest, FramePixels } from '@opencut/sdk'`.
 Default-export a `FrameProvider` from a trusted `.ts` file, as in the

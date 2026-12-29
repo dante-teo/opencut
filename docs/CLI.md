@@ -667,6 +667,12 @@ builds, renders or cache entries. Arbitrary paths computed or read inside
 authoring code cannot be inferred unless the code returns them as
 declared dependencies. Use `--params` to inspect a specific variant.
 
+For [external frame renderers](GRAPHICS.md#external-frame-renderers), the
+inventory lists the script as `graphic-source` and each declared `resources`
+file as `graphic-resource`. Keep these files when cleaning up generated
+frames. Inspection cannot discover imports inside Python or reproduce the
+interpreter environment.
+
 `files` reports `relativePath` and any alias `paths` relative to the
 definition directory, the physical `resolvedPath`, `bytes` for regular
 files, and a `status` of `present`, `missing`, `not-file` or `unreadable`.
@@ -1358,8 +1364,10 @@ Compare the JSON with a plan captured before editing:
   `--revision-evidence`, `revisionEvidence.timeline.picture` also records
   `assetId` and the bound `graphicKey` (the graphic layer's `sourceKey`).
 - Join `assetId` to `pictureInputs` for captured graphic entry files, imports,
-  fonts and declared resources with SHA-256 digests. `runtimeKey` hashes the sorted
-  file digests of bundled runtime and installed package inputs. Embedded text fonts have
+  fonts and declared resources. Bundled inputs use `sha256` digests and
+  `runtimeKey` hashes sorted runtime and installed package digests. External
+  scripts and resources use filesystem `identity` values. Their `runtimeKey`
+  reflects the configured interpreter path and file identity. Embedded text fonts have
   a `fontKey`; saved picture versions remain reusable for identical rasters. Installed font fallback is covered by rasterized pixels.
   `sampledAssets` links media-frame aliases to source IDs. Join media IDs to
   `recipes` for generated artifacts and step keys. `recipeAssets` on a range
@@ -1601,11 +1609,20 @@ and `props` replaces the placement's overrides. Use one edit per JSON file.
 | `duplicate` | `clip`, `at`. Copies the placement onto the same track with the same source window and parameters.                                                                                                   |
 | `split`     | `clip`, `at`. Splits at an interior project frame that leaves any attached transition whole.                                                                                                         |
 
-Use the regular `validate`, `preview`, `render`, and `package` commands for
+Use the regular `validate`, `preview` and `render` commands for
 [graphics definitions](GRAPHICS.md). `validate --json` reports the optional
 browser status for React assets. `doctor --json` reports the pinned Anime.js
 version, graphics availability, and the browser setup command. `--picture-cache` retains reusable
 graphic source frames.
+
+## External graphics
+
+`validate --json` lists external scripts in `executableGraphics`. Validation
+alone cannot confirm that the interpreter can draw a frame. For a trusted
+project, run a [single-frame smoke test](GRAPHICS.md#external-frame-renderers)
+with `OPENCUT_FRAME_RUNTIME` set to the absolute interpreter path. Use the
+same setting for `preview --watch --ui` and `render`. External graphics
+do not require Chromium.
 
 ## Review an exact export
 
@@ -2911,6 +2928,11 @@ match the current inputs. `build inspect` checks recorded recipe stages for
 the current build.
 
 ## Portable projects
+
+`package` and `package verify` reject `renderer: 'external'`. To move an
+editable project with these assets, copy the definition, scripts and all
+declared inputs together. Recreate the interpreter environment on the
+destination and check a preview frame there.
 
 ```sh
 opencut package src/edit.video.ts --root . --resource src/captions.txt --output ./bundle

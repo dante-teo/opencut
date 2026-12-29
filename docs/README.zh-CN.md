@@ -109,6 +109,8 @@ export default defineVideo({
   [实时预览](CLI.md#live-preview) · [录制剪辑过程](CLI.md#record-a-live-preview-walkthrough)
 - **把动态图形做进剪辑。** 在素材上叠加 React 或 SVG 图层，用关键帧或 Anime.js 驱动动画。
   [图形指南](GRAPHICS.md#animejs-motion-graphics) · [逐帧 SVG 项目](GRAPHICS.md#逐帧-svg-项目)
+- **用 Python 逐帧生成画面。** 自己写追踪和像素特效，先预览要打磨的几帧，再直接导出成片，省去中间视频的编码步骤。
+  [外部帧渲染器与扫光示例](GRAPHICS.md#external-frame-renderers)
 - **保留原始录音，随时调整混音。** 给单个片段或一组音轨调整效果顺序，用 `opencut mix inspect edit.video.ts --json` 检查响度、峰值和频谱。
   [音频效果](AUDIO_MIX.md#effect-chains) · [对比混音版本](AUDIO_MIX.md#measure-and-revise)
 - **一次剪辑，批量交付。** 给视频定义加上参数，从同一份源码批量渲染横版、竖版和方形视频。

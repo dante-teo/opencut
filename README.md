@@ -135,6 +135,9 @@ The CLI and SDK use the same timeline evaluator and renderer.
 - **Build motion graphics into the edit.** Layer React or SVG over footage and
   drive animations with keyframes or Anime.js.
   [Graphics guide](docs/GRAPHICS.md#animejs-motion-graphics)
+- **Generate frames with Python.** Use your own tracking data or pixel effects,
+  preview a short range, then export without encoding an intermediate video.
+  [External frame renderers](docs/GRAPHICS.md#external-frame-renderers)
 - **Shape the sound without changing the recordings.** Reorder effects on a clip
   or a group of tracks, then check loudness, peaks and the frequency spectrum
   with `opencut mix inspect edit.video.ts --json`.

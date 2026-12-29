@@ -692,10 +692,10 @@ export function pictureInputs(
     const runtime: string[] = [];
     const inputs = video
       .graphicInputsFor(assetId)
-      .flatMap(({ path, fingerprint, kind }) => {
-        if (!fingerprint) return [];
+      .flatMap(({ path, fingerprint, kind, identity }) => {
+        if (!fingerprint && asset.renderer !== 'external') return [];
         if (kind === 'graphic-runtime') {
-          runtime.push(fingerprint.sha256);
+          runtime.push(fingerprint?.sha256 ?? hashJson([path, identity]));
           return [];
         }
         const role = /\.(ttf|otf|woff2?)$/i.test(path)
@@ -705,7 +705,13 @@ export function pictureInputs(
             : asset.path && resolve(root, asset.path) === path
               ? 'entry'
               : 'import';
-        return [{ path, role, sha256: fingerprint.sha256 }];
+        return [
+          {
+            path,
+            role,
+            ...(fingerprint ? { sha256: fingerprint.sha256 } : { identity }),
+          },
+        ];
       })
       .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
     const sampledAssets =

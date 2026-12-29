@@ -10,6 +10,7 @@ import { visualGroupsSchema } from './visual-groups.js';
 import { graphicSceneSchema, sceneLimits } from './graphic-scene-schema.js';
 import { graphicScenePresets, presetSceneSchema } from './scene-presets.js';
 import {
+  externalGraphicsBackend,
   graphicAnimationSchema,
   graphicStaticRangesSchema,
   graphicTemplates,
@@ -203,10 +204,15 @@ export async function inspectGraphicFrames(
         clock:
           graphic.sampling === 'exact' ? 'source-seconds' : 'source-frames',
         renderer:
-          bundle.renderer === 'svg'
-            ? 'svg'
+          bundle.renderer !== 'react'
+            ? bundle.renderer
             : (bundle.adapter ?? (bundle.template ? 'template' : 'react')),
-        backend: bundle.renderer === 'react' ? bundle.backend : 'svg-sharp-v1',
+        backend:
+          bundle.renderer === 'react'
+            ? bundle.backend
+            : bundle.renderer === 'external'
+              ? externalGraphicsBackend
+              : 'svg-sharp-v1',
         dependencyKey: graphic.key,
         width: graphic.width,
         height: graphic.height,
@@ -217,7 +223,7 @@ export async function inspectGraphicFrames(
         ...(graphic.mediaFrames && {
           mediaFrames: Object.keys(graphic.mediaFrames),
         }),
-        ...(bundle.renderer === 'react' && {
+        ...(bundle.renderer !== 'svg' && {
           resources: Object.keys(bundle.resources),
         }),
       },

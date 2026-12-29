@@ -188,6 +188,10 @@ export async function packageVideo(
   const graphicBackends = new Set<string>();
   const notices = new Map<string, string>();
   for (const [id, { bundle, inputs }] of graphics) {
+    if (bundle.renderer === 'external')
+      failDefinition(
+        'External graphics require a trusted local runtime and cannot be packaged.',
+      );
     for (const { path, identity, kind } of inputs)
       if (kind === 'graphic') await add(path, identity);
     if (bundle.renderer === 'svg') {

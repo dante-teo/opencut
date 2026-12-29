@@ -33,7 +33,11 @@ import {
 } from '@opencut/media';
 import { compileVideoAssets, readEmbeddedFont } from './video-assets.js';
 import type { CompiledVideoAsset, VideoAssetOptions } from './video-assets.js';
-import { validateDeclaredProject, validateProject } from './project.js';
+import {
+  acceptsGraphicProps,
+  validateDeclaredProject,
+  validateProject,
+} from './project.js';
 import type { MediaAsset, Project, TimelineClip } from './project.js';
 import {
   bindRenderSources,
@@ -935,8 +939,7 @@ async function buildAuthoredTimeline(
       if (
         'props' in clip &&
         clip.props !== undefined &&
-        (asset?.kind !== 'graphic' ||
-          !['react', 'template', 'provider'].includes(asset.renderer))
+        (asset?.kind !== 'graphic' || !acceptsGraphicProps(asset.renderer))
       )
         failDefinition(
           `${location}.props: Only React graphics, providers and templates accept placement props.`,

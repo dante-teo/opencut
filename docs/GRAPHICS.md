@@ -1,7 +1,8 @@
 # Graphics
 
-Add static SVG and frame-driven React to a `.video.ts` definition with
-`kind: 'graphic'`. A graphic is a transparent surface on an ordinary video
+Use `kind: 'graphic'` for SVG, React, [TypeScript frame providers](#typescript-frame-providers)
+or [external scripts such as Python](#external-frame-renderers).
+A graphic is a surface with optional transparency on an ordinary video
 track. Place it above or below any other visual track and use the existing
 fit, crop, position, scale, rotation, opacity, and outer keyframes.
 
@@ -102,8 +103,8 @@ only React or SVG graphics defaults to version 2; providers require version 3.
 
 Animated graphics require `durationFrames` and an exclusive `sourceOut`.
 At the placement above, timeline frame 24 samples source frame 6. Trimming
-or splitting preserves the source offset and duration. Rational speed uses
-the ordinary timeline mapping, then floors to an integer source frame.
+or splitting preserves the source offset and duration. At fractional speeds, integer sampling rounds down to a source frame.
+Frame providers also receive the exact source time.
 Slow playback can repeat samples and fast playback can skip them. An output
 FPS override resamples the finished composition. Outer visual keyframes
 remain clip-local. Use opacity keyframes or component animation for graphics
@@ -734,7 +735,118 @@ inputs. These are captured and hashed with the module. Read
 `request.resources.palette` as a data URL. Don't fetch undeclared inputs.
 See the [SDK contract](SDK.md#frame-providers) for pixel and timing rules.
 
-Scheduled CI evidence outstanding: the actual Chromium overlay, decoded preview
-and delivery pixels, and failed replacement in `video-graphics.native.spec.ts`
-are not verified by the synthetic local suite. Task 3 covers incremental
-picture regeneration and clean-render comparisons separately.
+## External frame renderers
+
+Use a trusted local script when your effect needs Python, OpenCV or other
+native libraries. OpenCut requests the pixels it needs and handles placement,
+compositing, audio and delivery. A script can paint an entire shot or just
+a transparent overlay. No intermediate video is required.
+
+**Only enable this for projects you trust.** The interpreter runs unsandboxed
+with your account's permissions. Set `OPENCUT_FRAME_RUNTIME` to an absolute
+executable path, such as `/path/to/venv/bin/python`. OpenCut passes the
+absolute script path as its only argument and starts it in the definition
+directory. All external graphics in that process use the same interpreter.
+[Packaging](CLI.md#portable-projects) fails if the definition contains an external renderer.
+
+### Try a 0.6-second preview
+
+From a [built checkout](README.md), use the [sweep definition](../examples/provider/sweep.video.ts),
+[Python 3 script](../examples/provider/sweep.py) and [palette](../examples/provider/palette.json).
+They need no footage, third-party Python packages or Chromium. Run from the
+repository root. The subshell keeps the interpreter setting local to this run.
+
+```sh
+(
+  set -e
+  export OPENCUT_FRAME_RUNTIME="$(command -v python3)"
+  video=examples/provider/sweep.video.ts
+  out="$(mktemp -d)"
+  echo "$out"
+  node apps/cli/dist/index.js preview frame "$video" --frame 30 -o "$out/middle.png"
+  node apps/cli/dist/index.js preview clip "$video" --from 12 --to 48 --size 540 --quick -o "$out/preview.mp4"
+  node apps/cli/dist/index.js render "$video" -o "$out/final.mp4"
+)
+```
+
+The light crosses the center at frame 30. The preview contains frames 12
+through 47, or 36 frames at 60 fps. The full export contains 60 frames at
+1080 × 1920. To iterate, change `props.speed` in the definition and rerun
+the short preview. For continuous review, use the same interpreter setting with
+`opencut preview edit.video.ts --watch --ui`.
+
+### Declare the inputs for a shot
+
+In a version 3 definition, put an entry like this under `assets`. Paths
+resolve relative to the definition. Use the project frame rate and omit
+`width` and `height` to inherit the canvas dimensions.
+
+```ts
+const portrait = {
+  kind: 'graphic',
+  renderer: 'external',
+  path: 'render.py',
+  durationFrames: 480,
+  resources: { helper: 'light.py', points: 'points.npy', plate: 'take.mov' },
+  props: { speed: 1.25 },
+} as const;
+```
+
+Place it on a video track with `{ asset: 'portrait', at: 0, sourceOut: 480 }`.
+Clip props override asset defaults. A file in `resources` supplies a path to
+the script. OpenCut does not decode that file or mix its audio automatically.
+
+### Pixel protocol v1
+
+Read one UTF-8 JSON object per line from stdin. The following example is
+formatted for readability. It requests the middle of the sweep at preview size.
+
+```json
+{
+  "version": 1,
+  "frame": 30,
+  "frameRate": { "numerator": 60, "denominator": 1 },
+  "durationFrames": 60,
+  "sourceTime": { "numerator": 1, "denominator": 2 },
+  "logicalWidth": 1080,
+  "logicalHeight": 1920,
+  "width": 302,
+  "height": 540,
+  "props": { "speed": 1 },
+  "resources": { "palette": "/project/palette.json" },
+  "format": "rgba8",
+  "alpha": "straight"
+}
+```
+
+- Use `sourceTime` for exact seconds after trimming and speed changes.
+  `frame` is the zero-based source frame rounded down. Requests can skip,
+  repeat or go backward. See [provider timing](SDK.md#frame-providers).
+- Lay out the shot at `logicalWidth` × `logicalHeight`. Write exactly
+  `width * height * 4` bytes to stdout, starting at the top left in row
+  order. The example needs 652,320 bytes. Use straight alpha, so a half-opaque
+  red pixel is `[255, 0, 0, 128]`. Send no header or trailing newline.
+- Flush stdout after every frame. Send diagnostics to stderr. Keep reading
+  requests so expensive imports and tracking data can stay in memory.
+  OpenCut can restart the process between requests.
+- Each request has a 30-second deadline, including startup on the first
+  request. Cancellation and timeout stop the renderer process group,
+  including helpers that remain in it. Precompute expensive tracking data
+  and declare it as a resource if initialization exceeds the deadline.
+
+### Watch, cache and cleanup
+
+OpenCut separates cached samples by source time and raster size. Changes to
+the script, declared file identities or interpreter invalidate the whole
+provider. For independent edits, use separate assets for separate shots.
+Use `--picture-cache` to [reuse source frames across renders](#preview-export-and-transfer).
+
+Watch mode tracks the configured interpreter path even if the file is
+missing. Installing or replacing the interpreter at that path triggers a
+retry. Restart the watcher to change `OPENCUT_FRAME_RUNTIME` itself.
+
+Before cleanup, run `opencut inspect dependencies edit.video.ts --json`.
+Keep the script, source clips, imported helpers, arrays and matrices.
+List every file the script reads in `resources` so OpenCut can track it.
+Record library versions separately. If a library update changes the pixels,
+change a version prop to invalidate cached frames.

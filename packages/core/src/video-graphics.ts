@@ -2,9 +2,10 @@ import { errorMessage, type GraphicScene } from '@opencut/shared';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, realpath } from 'node:fs/promises';
-import { basename, dirname, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, resolve } from 'node:path';
 import * as Media from '@opencut/media';
 import {
+  externalGraphicsBackend,
   graphicSurface,
   resolveGraphicProps,
   validateAnimationProps,
@@ -100,6 +101,7 @@ export async function compileVideoGraphics(
 }
 
 function graphicBundleSize(bundle: Media.GraphicBundle) {
+  if (bundle.renderer === 'external') return 0;
   const parts =
     bundle.renderer === 'react'
       ? [
@@ -155,10 +157,13 @@ export function graphicLayer(
         { ...mapMedia(asset), offset },
       ]),
     );
+  const external = bundle.renderer === 'external';
+  const provider =
+    external || (bundle.renderer === 'react' && bundle.adapter === 'provider');
   return {
     ...surface,
-    ...(bundle.renderer === 'react' &&
-      bundle.adapter === 'provider' && { provider: true }),
+    ...(external && { external: true }),
+    ...(provider && { provider: true }),
     key: hashJson([
       bundle.key,
       surface.width,
@@ -340,6 +345,39 @@ export async function compileGraphic(
         resolve(directory, file),
       ]),
     );
+    if (definition.renderer === 'external') {
+      const runtime = process.env.OPENCUT_FRAME_RUNTIME ?? '';
+      for (const file of [path, ...Object.values(resources)]) {
+        if (!identify(file, 'graphic'))
+          throw new Error(`Missing external renderer input '${file}'.`);
+        identify(await realpath(file), 'graphic');
+      }
+      const files: [string, string][] = [...inputs.values()].map((input) => [
+        input.path,
+        input.identity!,
+      ]);
+      if (isAbsolute(runtime)) {
+        const identity = identify(runtime, 'graphic-runtime');
+        if (identity) files.push([runtime, identity]);
+      }
+      const key = hashJson([
+        externalGraphicsBackend,
+        runtime,
+        directory,
+        path,
+        resources,
+        files,
+      ]);
+      return {
+        renderer: 'external',
+        key,
+        runtime,
+        directory,
+        path,
+        resources,
+        inputs: files,
+      };
+    }
     let builtin: Media.BuiltinGraphic | undefined;
     const declared = definition.resources ?? {};
     switch (definition.renderer) {
@@ -428,6 +466,7 @@ export async function compileGraphic(
         'Anime.js compositions sample whole source frames. Exact sampling and motion blur are unavailable.',
       );
     const exact =
+      definition.renderer === 'external' ||
       definition.renderer === 'provider' ||
       definition.renderer === 'scene' ||
       definition.renderer === 'three' ||

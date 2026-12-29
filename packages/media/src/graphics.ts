@@ -1,3 +1,7 @@
+import {
+  openExternalProviders,
+  type ExternalBundle,
+} from './external-provider.js';
 import { readFile } from 'node:fs/promises';
 import type { GraphicAudioAnalysis, GraphicAudioSample } from '@opencut/shared';
 import type {
@@ -12,6 +16,7 @@ import { trackRenderProcess } from './render-budget.js';
 export type { BuiltinGraphic } from '@opencut/graphics/renderer';
 
 export type GraphicBundle =
+  | ExternalBundle
   | (ReactGraphicBundle & { renderer: 'react' })
   | (StaticSvgBundle & { renderer: 'svg' });
 
@@ -52,6 +57,7 @@ export async function inspectGraphicsRuntime() {
 
 export interface GraphicLayer {
   provider?: boolean;
+  external?: boolean;
   raster?: { width: number; height: number };
   previewDensity?: number;
   key: string;
@@ -82,6 +88,7 @@ const frames = new LRUCache<string, Buffer>({
 });
 
 export function openGraphicsRenderer() {
+  const external = openExternalProviders();
   let font: Promise<Buffer> | undefined;
   let react:
     | Promise<
@@ -125,7 +132,26 @@ export function openGraphicsRenderer() {
       if (cached) return cached;
       const { durationFrames, width, height, props } = graphic;
       let png: Buffer;
-      if (bundle.renderer === 'svg') {
+      if (bundle.renderer === 'external') {
+        const bytes = await external.frame(
+          bundle,
+          {
+            frame,
+            frameRate,
+            durationFrames,
+            sourceTime: exact,
+            logicalWidth: width,
+            logicalHeight: height,
+            ...raster,
+            props: props ?? {},
+          },
+          signal,
+        );
+        const { default: sharp } = await import('sharp');
+        png = await sharp(bytes, { raw: { ...raster, channels: 4 } })
+          .png()
+          .toBuffer();
+      } else if (bundle.renderer === 'svg') {
         png = await (
           await import('./static-svg.js')
         ).rasterizeStaticSvg(bundle, signal);
@@ -176,6 +202,7 @@ export function openGraphicsRenderer() {
       return png;
     },
     async close() {
+      await external.close();
       const worker = await react?.catch(() => undefined);
       await worker?.close();
     },

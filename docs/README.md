@@ -51,7 +51,7 @@ to review specific points in the edit.
 - [Upscale numbered JPEG or PNG frames](CLI.md#upscale-an-image-sequence) and [resume a sequence](CLI.md#resume-or-rebuild-a-sequence)
 - [Set up SwiftVR](INSTALL.md#swiftvr) and [upscale a source clip](VIDEO_DEFINITIONS.md#ai-enhancement)
 - [Plan the motion](MOTION.md), [adapt a recipe](RECIPES.md) or [render the README animations](../examples/motion/README.md#render-the-readme-animations)
-- [React, SVG and TypeScript frame providers](GRAPHICS.md)
+- [React and SVG graphics](GRAPHICS.md), [TypeScript frame providers](GRAPHICS.md#typescript-frame-providers) and [external renderers such as Python](GRAPHICS.md#external-frame-renderers)
 - [Cut an external animation by shot](../examples/external-animation/README.md) and [check source resolution before delivery](CLI.md#video-resolution-and-enlargement)
 - [CLI commands](CLI.md)
 - [Compare revisions and trace a delivered shot](CLI.md#review-a-revision)

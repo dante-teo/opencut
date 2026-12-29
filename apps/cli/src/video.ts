@@ -245,14 +245,17 @@ async function executeVideoCommand(
         ({ id, file, metadata }) =>
           metadata?.kind === 'graphic' &&
           (metadata.formatName === 'react' ||
-            metadata.formatName === 'provider')
+            metadata.formatName === 'provider' ||
+            metadata.formatName === 'external')
             ? [{ id, path: file.path }]
             : [],
       );
       const graphicKinds = video.project.assets.flatMap(({ metadata }) =>
         metadata?.kind === 'graphic' ? [metadata.formatName] : [],
       );
-      const graphics = graphicKinds.some((kind) => kind !== 'svg')
+      const graphics = graphicKinds.some(
+        (kind) => kind !== 'svg' && kind !== 'external',
+      )
         ? await (await import('./doctor.js')).inspectReactGraphics()
         : undefined;
       const result = {

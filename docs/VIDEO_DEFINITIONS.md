@@ -82,9 +82,10 @@ export default defineVideo({
 });
 ```
 
-The optional `version` field defaults to `1` for media-only definitions and `2`
-for definitions using [React or SVG graphics](GRAPHICS.md). The optional top-level `name` defaults to
-`Untitled video`.
+OpenCut infers `version: 1` for media-only definitions, `2` when the only
+graphics are React or SVG, and `3` when any other graphics renderer is present.
+If you set the version explicitly, use `3` for frame providers. The optional
+top-level `name` defaults to `Untitled video`.
 
 - `canvas` requires width, height and an integer or rational frame rate. Set
   `durationFrames` to include an exact trailing gap. Omit it to derive the
@@ -94,7 +95,11 @@ for definitions using [React or SVG graphics](GRAPHICS.md). The optional top-lev
 - `assets` maps IDs to `{ path, kind }` for video, audio and images. Paths use
   forward slashes and resolve from the definition. An optional asset `name`
   and `provenance` preserve the display name and license attribution. Use
-  `kind: 'graphic'` for a [React or static SVG surface](GRAPHICS.md).
+  `kind: 'graphic'` for [graphics](GRAPHICS.md). For custom pixels, choose
+  [`renderer: 'provider'`](GRAPHICS.md#typescript-frame-providers) for a
+  browser-based TypeScript function or [`renderer: 'external'`](GRAPHICS.md#external-frame-renderers)
+  for a trusted local script. Declare its input files in `resources` and
+  place the asset on a video track. Use a separate audio clip for sound.
 - `tracks` lists tracks in bottom-to-top order. A `video` track can contain
   video, still images, graphics and text in the same lane. An `audio` track can use an
   audio file or a video's audio stream. The `image` and `text` track types
@@ -762,7 +767,8 @@ Package one resolved parameter selection with
 [`opencut package`](CLI.md#portable-projects). Keep the package together
 when moving it. The editable files retain their original relative layout
 under `project/`. Render the generated `opencut.bundle.video.ts` at the
-package root.
+package root. Projects with external frame renderers require a local
+interpreter and cannot be packaged.
 A named font file travels with the bundle. The receiving machine supplies
 OpenCut, FFmpeg and any system AI backends required by the recipes.
 

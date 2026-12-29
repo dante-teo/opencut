@@ -173,6 +173,10 @@ export const colorGradeSchema = z.strictObject({
       'Curve input points must increase.',
     ),
 });
+export function acceptsGraphicProps(renderer: string) {
+  return ['react', 'template', 'provider', 'external'].includes(renderer);
+}
+
 export const graphicPropsSchema = z.record(z.string(), z.json());
 export const clipSchema = z.strictObject({
   id: entityIdSchema,
@@ -545,9 +549,7 @@ function collectSemanticIssues(
     if (
       clip.graphicProps &&
       (asset?.metadata?.kind !== 'graphic' ||
-        !['react', 'template', 'provider'].includes(
-          asset.metadata.formatName ?? '',
-        ))
+        !acceptsGraphicProps(asset.metadata.formatName ?? ''))
     )
       add(
         location + '/graphicProps',

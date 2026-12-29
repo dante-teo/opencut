@@ -968,9 +968,10 @@ async function prepareTimeline(
                   {
                     stage: 'graphics',
                     clipId: clip.clipId,
-                    detail: source.still
-                      ? 'graphic-rasterization'
-                      : 'browser-capture',
+                    detail:
+                      source.still || clip.graphic?.external
+                        ? 'graphic-rasterization'
+                        : 'browser-capture',
                   },
                   () => cacheHits,
                 )

@@ -62,6 +62,13 @@ export async function withRenderSources<T>(
         return identity;
       },
     };
+    for (const { graphic } of plan.visualClips) {
+      if (!graphic?.external) continue;
+      const bundle = video.graphicSource(graphic.bundleKey);
+      if (bundle?.renderer === 'external')
+        for (const [path, identity] of bundle.inputs)
+          sources.set(path, identity);
+    }
     for (const clip of plan.audioClips) {
       const { stemRoute } = clip as NonNullable<
         VideoTimelineOptions['audioClips']

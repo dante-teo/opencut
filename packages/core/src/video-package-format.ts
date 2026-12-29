@@ -318,6 +318,10 @@ export async function verifyPackageContents(
   const backends = new Set<string>();
   let reactCount = 0;
   for (const [id, asset] of graphicAssets) {
+    if (asset.renderer === 'external')
+      failDefinition(
+        'External graphics require a trusted local runtime and cannot be packaged.',
+      );
     if (asset.renderer === 'svg') {
       if (
         Object.values(asset.fonts ?? {}).some(
