@@ -180,3 +180,4 @@ export {
 } from './swiftvr.js';
 export * from './separation.js';
 export * from './separator-store.js';
+export { processFrames } from './process-frames.js';

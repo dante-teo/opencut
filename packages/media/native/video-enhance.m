@@ -189,6 +189,76 @@ static void enhance(Options options, const char *cutsPath) {
     CFRelease(outputPool);
 }
 
+static void copyTile(CVPixelBufferRef buffer, uint8_t *frame, int width, int height,
+                     int x, int y, int offsetX, int offsetY, int columns, int rows, BOOL output) {
+    CVPixelBufferLockFlags flags = output ? kCVPixelBufferLock_ReadOnly : 0;
+    if (CVPixelBufferLockBaseAddress(buffer, flags)) fail(@"Cannot access enhancement tile.");
+    for (int plane = 0; plane < 2; plane++) {
+        uint8_t *base = CVPixelBufferGetBaseAddressOfPlane(buffer, plane);
+        size_t stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, plane);
+        uint8_t *pixels = frame + plane * width * height;
+        int divisor = plane ? 2 : 1;
+        for (int row = 0; row < rows / divisor; row++) {
+            uint8_t *tileRow = base + (offsetY / divisor + row) * stride + offsetX;
+            uint8_t *frameRow = pixels + (y / divisor + row) * width + x;
+            if (output) memcpy(frameRow, tileRow, columns);
+            else memcpy(tileRow, frameRow, columns);
+        }
+    }
+    CVPixelBufferUnlockBaseAddress(buffer, flags);
+}
+
+API_AVAILABLE(macos(26.0))
+static void enhanceImages(int width, int height, int count) {
+    if (width % 2 || height % 2) fail(@"Image dimensions must be even.");
+    int w = width, h = height;
+    if (![scales(LLSR, w, h) containsObject:@2]) {
+        w = MIN(width, 960);
+        h = MIN(height, 540);
+    }
+    Options options = {.width = w, .height = h, .mode = Fast, .scale = 2};
+    id<VTFrameProcessorConfiguration> config = configuration(options);
+    VTFrameProcessor *processor = [VTFrameProcessor new];
+    NSError *error = nil;
+    if (![processor startSessionWithConfiguration:config error:&error])
+        fail([NSString stringWithFormat:@"Cannot start image super-resolution: %@", error]);
+    CVPixelBufferPoolRef source = makePool(config.sourcePixelBufferAttributes, w, h, NV12);
+    CVPixelBufferPoolRef destination = makePool(config.destinationPixelBufferAttributes, w * 2, h * 2, NV12);
+    size_t bytes = width * height * 3 / 2;
+    uint8_t *input = malloc(bytes), *output = malloc(bytes * 4);
+    if (!input || !output) fail(@"Cannot allocate image buffers.");
+    const int margin = 32;
+    int stepX = w == width ? w : w - margin * 2;
+    int stepY = h == height ? h : h - margin * 2;
+    int index = 0;
+    for (int frame = 0; frame < count; frame++) {
+        if (fread(input, 1, bytes, stdin) != bytes) fail(@"Incomplete input image.");
+        for (int y = 0; y < height; y += stepY) {
+            int top = MIN(MAX(0, y - margin), height - h);
+            for (int x = 0; x < width; x += stepX) @autoreleasepool {
+                int left = MIN(MAX(0, x - margin), width - w);
+                CMTime pts = CMTimeMake(index++, 25);
+                VTFrameProcessorFrame *src = makeFrame(source, pts);
+                VTFrameProcessorFrame *dst = makeFrame(destination, pts);
+                copyTile(src.buffer, input, width, height, left, top, 0, 0, w, h, NO);
+                id params = [[VTLowLatencySuperResolutionScalerParameters alloc]
+                    initWithSourceFrame:src destinationFrame:dst];
+                if (!params || ![processor processWithParameters:params error:&error])
+                    fail([NSString stringWithFormat:@"Cannot enhance image %d at %d,%d: %@", frame, x, y, error]);
+                copyTile(dst.buffer, output, width * 2, height * 2, x * 2, y * 2,
+                         (x - left) * 2, (y - top) * 2, MIN(stepX, width - x) * 2, MIN(stepY, height - y) * 2, YES);
+            }
+        }
+        if (fwrite(output, 1, bytes * 4, stdout) != bytes * 4) fail(@"Cannot write enhanced image.");
+    }
+    if (fgetc(stdin) != EOF || ferror(stdin) || fflush(stdout)) fail(@"Unexpected image stream length.");
+    free(input);
+    free(output);
+    [processor endSession];
+    CFRelease(source);
+    CFRelease(destination);
+}
+
 int main(int argc, const char **argv) {
     if (argc == 2 && strcmp(argv[1], "--version") == 0) {
         puts(OPENCUT_VERSION);
@@ -196,6 +266,11 @@ int main(int argc, const char **argv) {
     }
     @autoreleasepool {
         if (@available(macOS 26.0, *)) {
+            if (argc == 5 && !strcmp(argv[1], "images")) {
+                enhanceImages((int)integer(argv[2], 2, 1920), (int)integer(argv[3], 2, 1080),
+                              (int)integer(argv[4], 1, 16));
+                return EXIT_SUCCESS;
+            }
             if (argc != 11 && argc != 12) fail(@"Invalid enhancement worker arguments.");
             Mode mode;
             if (!strcmp(argv[1], "fast")) mode = Fast;

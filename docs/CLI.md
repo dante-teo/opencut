@@ -196,6 +196,79 @@ inactivity timer. A CLI heartbeat alone does not reset either timer.
 Check the stage and frame count to see where work stopped. Authoring,
 individual browser captures and recipe steps have separate time limits.
 
+## Upscale an image sequence
+
+Use `process frames` to double the width and height of numbered PNG or JPEG
+stills before compositing. For example, upscale the background from an
+external renderer, then add characters and text at delivery resolution.
+You can work directly from the stills without a movie or a `.video.ts` file.
+
+```sh
+opencut process frames --input "walk/%04d.jpg" --super-resolution 2 \
+  --output "walk-4k/%04d.png" --progress --json
+```
+
+Given three 1920 × 1080 files named `0007.jpg` through `0009.jpg`, this
+creates `walk-4k/0007.png` through `walk-4k/0009.png`. The command preserves
+frame numbers. Set the original frame rate when importing the PNGs into
+your compositor.
+
+`--progress` writes one JSON line per completed or reused frame to stderr.
+`completed` includes `reused`. New results arrive in batches of up to 16.
+With `--json`, stdout contains a single summary. Running the example a
+second time with unchanged files produces this result.
+
+```json
+{
+  "output": "walk-4k/%04d.png",
+  "frames": 3,
+  "reused": 3,
+  "width": 3840,
+  "height": 2160,
+  "first": 7,
+  "last": 9
+}
+```
+
+### Frame sequence requirements
+
+- Use one `%d` or zero-padded field such as `%04d` in each filename. Numbers
+  must be consecutive and can start at zero or higher. Choose a separate
+  output directory. OpenCut creates it if needed.
+- Supply opaque 8-bit RGB frames of the same size, with even dimensions up
+  to 1920 × 1080 or 1080 × 1920 and at most 64 MiB per file. Bake rotation
+  into the pixels. Composite transparent layers after upscaling.
+- OpenCut converts embedded ICC profiles to sRGB before inference and
+  assumes untagged RGB is sRGB. Output is RGB PNG. The model uses 8-bit
+  4:2:0 internally, so check fine colored lines at delivery size.
+- Use Apple Silicon with macOS 26+ and VideoToolbox low-latency
+  super-resolution. Check `opencut system inspect --json` for support.
+  For frames too large for one 2× pass, OpenCut uses overlapping tiles up
+  to 960 × 540 and discards internal margins. Each frame is independent.
+  For timed video and temporal processing, see [AI enhancement](VIDEO_DEFINITIONS.md#ai-enhancement).
+
+### Resume or rebuild a sequence
+
+Keep the hidden verification files beside the PNGs, for example
+`walk-4k/.0007.png.opencut`. They record hashes for the source and processor
+settings and for the published PNG. Each run checks the files again.
+
+| Situation                                                    | What to do                                                                                                                                                      |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Interrupted job or missing output PNG                        | Repeat the same command. Verified frames are reused and unfinished frames are regenerated.                                                                      |
+| `Stale frame` after a source or processor change             | Add `--overwrite` to rebuild stale managed frames. This also applies to profiled frames made before ICC conversion was added.                                   |
+| `Refusing to replace unverified output`                      | Check for an external edit or a missing verification file. Use a fresh output directory to preserve the existing PNGs. Even `--overwrite` protects these files. |
+| `Output changed` or `Frame output is busy`                   | Wait for the other writer to finish and check which sequence it published. Use separate directories for competing versions.                                     |
+| Missing input number or extra output outside the input range | Restore the missing input or choose a fresh destination for the shorter sequence.                                                                               |
+
+OpenCut locks the output directory while publishing a batch and checks
+each destination again under the lock. Frames published before a later
+failure remain available for reuse.
+
+For timeline renders, use `render --picture-cache` to resume verified
+ranges. [Inspect the render plan](#read-only-render-plan) to see which
+ranges need work.
+
 ## Frame-targeted contact sheets
 
 ```sh
@@ -2120,6 +2193,20 @@ when the viewer can start watching.
 | ------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------- |
 | Default | `opencut preview edit.video.ts --watch --ui`          | After the opening section renders. Playback can pause if it catches up with rendering. |
 | Review  | `opencut preview edit.video.ts --watch --ui --review` | After the complete video loads.                                                        |
+
+When playback pauses to buffer, read the stage and zero-based frame in
+the status bar. For example, `Buffering… preview request · frame 120 · 1532 ms`
+means the player has spent about 1.5 seconds waiting for preview media
+for frame 120. The timer restarts when the displayed stage or frame changes.
+
+| Stage             | What the player is waiting for                                    | What to check                                                      |
+| ----------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `preview request` | The preview server to return media                                | Check the ruler for pending or rebuilding sections near the frame. |
+| `browser loading` | The browser to load or seek within the returned media             | Check whether the same seek stalls after the whole cut is ready.   |
+| `player waiting`  | The active video to resume playback after a browser waiting event | Note the frame and whether the pause repeats in `--review` mode.   |
+
+The elapsed time covers that wait. It cannot identify a slow layer,
+measure a single frame's render time or establish a decoder failure.
 
 **Continuous preparation.** The default player prepares a short opening
 and then sections ending at roughly five-second intervals, even when paused.

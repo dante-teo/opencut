@@ -139,6 +139,7 @@ export default defineVideo({
 - [综合示例](../examples/video/showcase.video.ts)使用仓库生成的测试素材，把画面、音频和字幕剪到一起。参见[示例准备步骤](VIDEO_DEFINITIONS.md#run-the-example)。
 - [咖啡演示](../examples/video/coffee.video.ts)模拟重录后语速变慢的情况。说到“pour”时，字幕、特写、标签、音效和淡入效果会一起跟着移动。[对比两个版本](SDK.md#semantic-timing) · [设计思路与源码对比](SEMANTIC_AUTHORING.md)
 - [批量短视频](../examples/video/short-batch.video.ts)根据[版本清单](../examples/video/short-batch.variants.json)，从同一份剪辑生成多种宽高比的视频。
+- [图片序列超分](CLI.md#upscale-an-image-sequence)可在支持的 Mac 上将连续编号的 JPEG 或 PNG 画面放大到两倍宽高，再合成人物和字幕。中断后重复运行原命令即可复用已校验的帧。
 - [外部动画分镜示例](../examples/external-animation/README.md)用同一份镜头表切换审片源和正式源，只重做中间一镜，再逐帧核对画面和声音。交付前可用 [render plan 检查画面放大倍率](CLI.md#video-resolution-and-enlargement)。
 - [动态图形示例集](../examples/motion/README.md)包含可参数化的作品，以及使用 Lottie 和 Three.js 的示例。
 

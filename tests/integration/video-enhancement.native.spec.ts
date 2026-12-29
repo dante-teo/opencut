@@ -74,11 +74,11 @@ function configurations(
   return size ? size.configurations : [];
 }
 
-async function supportsFastPreset() {
+async function supportsFastPreset(width = 640, height = 360, scale = 1.5) {
   const processor = (await capabilities)['low-latency-super-resolution'];
-  return configurations(processor, 640, 360).some(
+  return configurations(processor, width, height).some(
     (config) =>
-      config.scale === 1.5 && config.status === 'configuration-accepted',
+      config.scale === scale && config.status === 'configuration-accepted',
   );
 }
 
@@ -861,4 +861,133 @@ test('installed SwiftVR handles partial chunks and reuses the result', async (t)
     reused.map(({ status }) => status),
     ['cache-hit'],
   );
+});
+
+function runFrames(
+  input: string,
+  output: string,
+  scale = '2',
+  ...options: string[]
+) {
+  return exec(process.execPath, [
+    cli,
+    'process',
+    'frames',
+    '--input',
+    input,
+    '--output',
+    output,
+    '--super-resolution',
+    scale,
+    ...options,
+  ]);
+}
+
+test('process frames rejects gaps and unsupported options before inference', async (t) => {
+  const directory = await scratch(t);
+  const input = join(directory, '%04d.png');
+  const output = join(directory, 'out', '%04d.png');
+  await writeFile(join(directory, '0007.png'), '');
+  await writeFile(join(directory, '0009.png'), '');
+  await assert.rejects(runFrames(input, output, '4'), /--super-resolution 2/);
+  await assert.rejects(runFrames(input, output), /Missing frame 0008.png/);
+  assert.ok(!existsSync(join(directory, 'out')));
+});
+
+test('process frames preserves numbering, resumes and selectively rebuilds 2x PNGs', async (t) => {
+  if (!(await supportsFastPreset(640, 360, 2)))
+    return t.skip('VideoToolbox does not report 640×360 at 2×.');
+  const directory = await scratch(t);
+  const input = join(directory, 'shot %04d.png');
+  const out = join(directory, 'out');
+  await ffmpeg(
+    ...lavfi('testsrc2=size=640x360:rate=25'),
+    '-frames:v',
+    '17',
+    '-start_number',
+    '7',
+    input,
+  );
+  const output = join(out, '%d.png');
+  const run = (...extra: string[]) =>
+    runFrames(input, output, '2', '--json', '--progress', ...extra);
+  const first = await run();
+  assert.deepEqual(JSON.parse(first.stdout), {
+    frames: 17,
+    reused: 0,
+    first: 7,
+    last: 23,
+    width: 1280,
+    height: 720,
+    output,
+  });
+  assert.equal(
+    JSON.parse(first.stderr.trim().split('\n').at(-1)!).completed,
+    17,
+  );
+  const frame = join(out, '7.png');
+  const png = await readFile(frame);
+  assert.equal(png.readUInt32BE(16), 1280);
+  assert.equal(png.readUInt32BE(20), 720);
+  assert.ok(existsSync(join(out, '23.png')));
+  assert.equal(JSON.parse((await run()).stdout).reused, 17);
+  await writeFile(
+    join(directory, 'shot 0007.png'),
+    await readFile(join(directory, 'shot 0010.png')),
+  );
+  await assert.rejects(run(), /Stale frame/);
+  assert.equal(JSON.parse((await run('--overwrite')).stdout).reused, 16);
+  assert.notDeepEqual(await readFile(frame), png);
+  await writeFile(frame, 'external edit');
+  await assert.rejects(run('--overwrite'), /unverified output/);
+  assert.equal(await readFile(frame, 'utf8'), 'external edit');
+});
+
+test('process frames upscales a 1080p JPEG ramp to 4K across tile boundaries', async (t) => {
+  if (!(await supportsFastPreset(960, 540, 2)))
+    return t.skip('VideoToolbox does not report 960×540 at 2×.');
+  const directory = await scratch(t);
+  const input = join(directory, '%04d.jpg');
+  const out = join(directory, 'out');
+  await ffmpeg(
+    ...lavfi("nullsrc=s=1920x1080,geq=lum='32+90*X/W+90*Y/H':cb=128:cr=128"),
+    '-frames:v',
+    '1',
+    '-q:v',
+    '2',
+    input,
+  );
+  await runFrames(input, join(out, '%04d.png'));
+  const { stdout } = await exec(
+    'ffmpeg',
+    [
+      '-v',
+      'error',
+      '-i',
+      join(out, '0001.png'),
+      '-pix_fmt',
+      'gray',
+      '-f',
+      'rawvideo',
+      'pipe:1',
+    ],
+    { encoding: 'buffer', maxBuffer: 9 * 1024 ** 2 },
+  );
+  assert.equal(stdout.length, 3840 * 2160);
+  for (let y = 0; y < 2160; y += 7)
+    for (let x = 0; x < 3840; x += 7) {
+      const expected = ((16 + (90 * x) / 3840 + (90 * y) / 2160) * 255) / 219;
+      if (Math.abs(stdout[y * 3840 + x]! - expected) > 10)
+        assert.fail(`Wrong gradient at ${x},${y}`);
+    }
+  for (const x of [1792, 3584])
+    for (let y = 0; y < 2160; y++)
+      assert.ok(
+        Math.abs(stdout[y * 3840 + x]! - stdout[y * 3840 + x - 1]!) < 8,
+      );
+  for (const y of [952, 1904])
+    for (let x = 0; x < 3840; x++)
+      assert.ok(
+        Math.abs(stdout[y * 3840 + x]! - stdout[(y - 1) * 3840 + x]!) < 8,
+      );
 });

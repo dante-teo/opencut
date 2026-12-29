@@ -28,6 +28,7 @@ const optionTypes = {
     'audio-from',
   ]),
   ...stringOptions(['base', 'incoming', 'branch']),
+  ...stringOptions(['input', 'super-resolution']),
   request: { type: 'string' },
   progress: { type: 'boolean' },
   checkpoint: { type: 'string' },
@@ -189,6 +190,9 @@ const commands = {
     'audio-channels',
     ...processingOptions,
   ]),
+  'process frames': command(
+    '--input <sequence> --super-resolution 2 --output <sequence.png> [--overwrite] [--progress]',
+  ),
   convert: command('<definition.video.json>'),
   package: command(
     `${definition} --output <new-directory> [--root <directory>] [--resource <path> ...] ${params}`,
@@ -440,6 +444,12 @@ export function printHelp(positionals: string[], json: boolean | undefined) {
       scope === 'batch'
         ? processingOptionHelp.replace(' --recipe-workers <count>', '')
         : processingOptionHelp,
+    ),
+    ...section(
+      scope === 'process' || scope === 'process frames',
+      '  Example: --input "walk/%04d.jpg" --super-resolution 2 --output "walk-4k/%04d.png"',
+      '  Uses VideoToolbox fast on opaque PNG or JPEG frames. Verified frames resume automatically.',
+      '  --overwrite replaces stale managed frames. --progress writes JSON to stderr.',
     ),
     ...section(
       !scope || scope === 'preview',

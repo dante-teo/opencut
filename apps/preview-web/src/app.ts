@@ -289,6 +289,29 @@ addEventListener('pagehide', (event) => {
 });
 addEventListener('pageshow', sendPresence);
 
+let waitTimer: number | undefined;
+let waitMessage = '';
+
+function showStatus(text: string) {
+  if (text === waitMessage) return;
+  clearInterval(waitTimer);
+  waitMessage = text;
+  status.textContent = text;
+  if (!text.startsWith('Buffering…')) return;
+  const waitStarted = performance.now();
+  waitTimer = window.setInterval(() => {
+    status.textContent =
+      text + ' · ' + Math.round(performance.now() - waitStarted) + ' ms';
+  }, 500);
+}
+
+function buffering(
+  frame: number,
+  stage: 'preview request' | 'browser loading' | 'player waiting',
+) {
+  return `Buffering… ${stage} · frame ${frame}`;
+}
+
 function renderState() {
   renderRevision();
   const view = previewState({
@@ -324,7 +347,7 @@ function renderState() {
   if (!diagnostics) error.open = false;
   byId('diagnostics').textContent = diagnostics;
   error.hidden = !diagnostics;
-  status.textContent = view.status;
+  showStatus(view.status);
   placeholder.hidden = display !== null;
   placeholder.textContent = view.placeholder;
   if (model) renderPosition(model);
@@ -952,6 +975,10 @@ async function loadNextWindow(current: Lookahead, playback: PlaybackRequest) {
     }
     const staged = stagePlayback(next);
     current.state = { kind: 'buffering', next: staged };
+    if (display === owner && owner.node.ended && playing && !target) {
+      message = buffering(frame, 'browser loading');
+      renderState();
+    }
     await buffer(staged.node, seconds(frame - next.start, frameRate), signal);
     signal.throwIfAborted();
     current.state = { kind: 'ready', next: staged };
@@ -1043,11 +1070,15 @@ async function showPlayback(version: Version, signal: AbortSignal) {
     const frame = targetFrame(version);
     if (attempt >= 1 || !isPlaybackDisplay(display) || display.node.paused) {
       stopAtCurrentFrame();
-      message = 'Buffering…';
+      message = buffering(frame, 'preview request');
       renderState();
     }
     const media = await choosePlayback(version, frame, signal);
     const next = stagePlayback(media);
+    if (!isPlaybackDisplay(display) || display.node.paused) {
+      message = buffering(frame, 'browser loading');
+      renderState();
+    }
     const resume = resumeTime(version.timeline);
     const offset = (at: number) =>
       resume === null
@@ -1103,7 +1134,12 @@ function advancePlayback(video: HTMLVideoElement) {
   const frame = nextPlaybackFrame(media, shown.timeline, looping);
   if (frame !== null && lookahead?.owner === display) {
     if (!promoteLookahead(lookahead)) {
-      message = 'Buffering…';
+      message = buffering(
+        frame,
+        lookahead.state.kind === 'requesting'
+          ? 'preview request'
+          : 'browser loading',
+      );
       renderState();
     }
     return;
@@ -1113,7 +1149,7 @@ function advancePlayback(video: HTMLVideoElement) {
     frame === null
       ? null
       : { frame, rate, ...(frame === 0 && { loopRestart: true }) };
-  message = playing ? 'Buffering…' : '';
+  message = frame !== null ? buffering(frame, 'preview request') : '';
   invalidateTask();
   update();
 }
@@ -1169,7 +1205,7 @@ function watchPlayback(video: HTMLVideoElement) {
   lifetime.signal.addEventListener('abort', cancelLoopWait, { once: true });
   function showWait() {
     if (display?.node !== video || !playing || video.paused || target) return;
-    message = 'Buffering…';
+    message = buffering(actual?.frame ?? display.media.start, 'player waiting');
     renderState();
   }
   video.addEventListener(

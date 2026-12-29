@@ -421,7 +421,10 @@ the [CLI processing limits and cache behavior](CLI.md#media-recipes).
 
 ### AI enhancement
 
-Add `superResolution` to the source asset’s `recipe`. Set the size you want
+For numbered PNG or JPEG stills, use [`opencut process frames`](CLI.md#upscale-an-image-sequence)
+to produce a 2× PNG sequence before compositing. Each frame can be rebuilt independently.
+
+For timed video, add `superResolution` to the source asset’s `recipe`. Set the size you want
 from that step. OpenCut calculates how many pixels SwiftVR should process.
 Changing the export dimensions alone scales the finished composition.
 

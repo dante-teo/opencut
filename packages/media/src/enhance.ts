@@ -440,3 +440,78 @@ export function validateEnhancementOutput(
       'AI enhancement output did not preserve picture or audio timing.',
     );
 }
+
+export async function upscaleFrameBatch(
+  directory: string,
+  extension: string,
+  width: number,
+  height: number,
+  count: number,
+  signal: AbortSignal,
+) {
+  const portrait = width < height;
+  if (portrait) [width, height] = [height, width];
+  const prefix = directory.replaceAll('%', '%%') + '/';
+  const limits = {
+    maxTemporaryBytes: 64 * 1024 ** 2,
+    maxNativeBytes: 2 * 1024 ** 3,
+    maxBufferedFrames: 16,
+    maxPixels: 3840 * 2160,
+    timeoutMs: 120_000,
+  };
+  await runRecipeProcess(
+    {
+      label: 'Frame super-resolution',
+      decoder: [
+        '-f',
+        'image2',
+        '-framerate',
+        '25',
+        '-start_number',
+        '0',
+        '-i',
+        prefix + 'source%d' + extension,
+        '-vf',
+        [
+          'scale=in_range=pc:out_range=tv:out_color_matrix=bt709',
+          ...(portrait ? ['transpose=clock'] : []),
+          'format=nv12',
+        ].join(','),
+        '-threads:v',
+        '1',
+        '-f',
+        'rawvideo',
+        'pipe:1',
+      ],
+      worker: {
+        executable: worker,
+        args: ['images', String(width), String(height), String(count)],
+      },
+      encoder: [
+        '-f',
+        'rawvideo',
+        '-pixel_format',
+        'nv12',
+        '-video_size',
+        `${width * 2}x${height * 2}`,
+        '-framerate',
+        '25',
+        '-i',
+        'pipe:0',
+        '-vf',
+        (portrait ? 'transpose=cclock,' : '') +
+          'scale=in_range=tv:out_range=pc:in_color_matrix=bt709,format=rgb24',
+        '-threads:v',
+        '2',
+        '-compression_level',
+        '3',
+        '-start_number',
+        '0',
+        prefix + 'result%d.png',
+      ],
+    },
+    limits,
+    signal,
+    () => {},
+  );
+}

@@ -23,7 +23,10 @@ tags. Unknown tags use the existing SDR matrix heuristic.
 Still-image ICC profiles are reported independently of these stream tags.
 The SDR render assumes BT.709 RGB for the decoded photo. If the plan warns
 about an embedded profile, convert a working copy to BT.709 SDR with a
-color-managed tool before rendering.
+color-managed tool before rendering. The standalone
+[`process frames` command](CLI.md#upscale-an-image-sequence) converts embedded
+ICC profiles to sRGB when upscaling numbered stills. This conversion applies
+only to that preprocessing step.
 
 For 3:4 delivery at 2880 × 3840, compose on a 3:4 canvas such as
 1080 × 1440. OpenCut scales the finished canvas in the MP4 export and keeps

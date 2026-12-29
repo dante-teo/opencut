@@ -13,6 +13,12 @@ Each file starts at local frame zero. [cut.video.ts](cut.video.ts) places it
 at the global start and uses the span length as its source out point.
 One continuous 48 kHz audio file carries a short sync pulse at each cut.
 
+If your renderer already writes numbered JPEG or PNG backgrounds, you can
+[upscale the sequence directly](../../docs/CLI.md#upscale-an-image-sequence)
+before adding overlays. Keep the shot list’s frame rate when assembling
+the results. The example below streams frames straight to the encoder and
+does not require the optional upscaling step.
+
 ## Generate and review
 
 Start with an unused `generated/` directory. The small delivery size keeps this

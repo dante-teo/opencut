@@ -1591,7 +1591,10 @@ test(
     await page.getByRole('button', { name: 'Play', exact: true }).click();
     await page.locator(liveVideo + '[data-end="20"]').waitFor();
     await requestedRestart.promise;
-    await page.locator('#status').filter({ hasText: 'Buffering…' }).waitFor();
+    await page
+      .locator('#status')
+      .filter({ hasText: /Buffering… preview request · frame 0 · \d+ ms/ })
+      .waitFor();
     await loopButton.click();
     allowRestart.open();
     await page.getByRole('button', { name: 'Play', exact: true }).waitFor();

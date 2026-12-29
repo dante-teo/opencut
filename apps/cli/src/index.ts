@@ -199,6 +199,8 @@ async function executeCommand(
       );
       return;
     }
+    case 'process frames':
+      return (await import('./process-frames.js')).runProcessFrames(values);
     case 'convert':
       return (await import('./convert.js')).runConvert(file, json);
     case 'package':
