@@ -435,6 +435,7 @@ export interface TimelinePlan {
   savedKey: string | undefined;
   textRasterKeys: ReadonlyMap<string, string>;
   requiresFfv1: boolean;
+  cacheBeforeScale: boolean;
   encoder: RenderEncoderReport;
   outputWidth: number;
   outputHeight: number;
@@ -454,6 +455,7 @@ interface TimelineInspection {
 }
 
 interface TimelinePreparation {
+  storeRgb?: boolean;
   samplePicture?: ReturnType<typeof createPictureSampler>;
   inspect?: TimelineInspection;
   onCompositionRange?:
@@ -488,6 +490,7 @@ async function prepareTimeline(
   mode: 'mp4' | 'png' | 'picture' = 'mp4',
   scratch?: RenderScratch,
   {
+    storeRgb,
     samplePicture: sharedSampler,
     inspect,
     onCompositionRange,
@@ -752,6 +755,11 @@ async function prepareTimeline(
   const pictureCache = pictureScratch
     ? (options.pictureCache ?? temporaryPictureCache)
     : undefined;
+  const cacheBeforeScale =
+    !!(options.pictureCache || inspect?.cache) &&
+    !reusePreviewPicture &&
+    !options.previewAtSize &&
+    width * height * 4 < outputWidth * outputHeight * 1.5;
   const rangeBudget = mode === 'mp4' ? pictureRangeBudget(options) : undefined;
   if (
     mode === 'mp4' &&
@@ -762,6 +770,11 @@ async function prepareTimeline(
       options.pictureWorkers > 4)
   )
     failMedia('Use a picture cache and request 1–4 picture workers.');
+  if (cacheBeforeScale && rangeBudget)
+    rangeBudget.maxFrames = Math.min(
+      rangeBudget.maxFrames,
+      Math.max(1, Math.floor((2 * 1024 ** 3) / (width * height * 4))),
+    );
   const pictureWorkers = hasRenderWriteLimit()
     ? 1
     : Math.min(options.pictureWorkers ?? 1, rangeBudget?.workers ?? 1);
@@ -836,6 +849,7 @@ async function prepareTimeline(
       endFrame: reusePreviewPicture ? frameCount : endFrame,
       outputWidth: reusePreviewPicture ? projectWidth : outputWidth,
       outputHeight: reusePreviewPicture ? projectHeight : outputHeight,
+      storeRgb: bounded && cacheBeforeScale,
       maxFrames: bounded ? rangeBudget?.maxFrames : undefined,
       warnings,
       ...(textRasterKeys && { textRasterKeys }),
@@ -897,6 +911,7 @@ async function prepareTimeline(
       savedKey,
       textRasterKeys,
       requiresFfv1,
+      cacheBeforeScale,
       encoder: encoder!,
       outputWidth,
       outputHeight,
@@ -1093,12 +1108,27 @@ async function prepareTimeline(
         kind: 'graphic',
         aspect: width / height,
         still: durationFrames === undefined,
-        rasterize(frame, signal, onCacheHit) {
+        async rasterize(frame, signal, onCacheHit) {
           if (!options.renderGraphic)
             failMedia(
               `Clip '${clip.clipId}' requires an OpenCut graphics renderer.`,
             );
-          return options.renderGraphic(sourceClip, frame, signal, onCacheHit);
+          try {
+            return await options.renderGraphic(
+              sourceClip,
+              frame,
+              signal,
+              onCacheHit,
+            );
+          } catch (cause) {
+            if (signal?.aborted) throw cause;
+            const ms = Math.floor((frame * denominator * 1000) / numerator);
+            const stamp = new Date(ms).toISOString().slice(14, 23);
+            failMedia(
+              `Graphic '${clip.clipId}' failed at ${stamp} (timeline frame ${frame}): ${Shared.errorMessage(cause)}`,
+              { cause },
+            );
+          }
         },
       });
     }
@@ -1407,6 +1437,7 @@ async function prepareTimeline(
     `:out_chroma_loc=${pictureColor.chromaLocation},setsar=1,${deliveryColorFilter}`;
   let picture = `[${compositor.canvas}]settb=1/${numerator},setpts=N*${denominator}`;
   let pictureFormat = png ? `${scale},setsar=1,format=rgb24` : toDeliveryColor;
+  if (storeRgb) pictureFormat = 'format=bgra,setsar=1';
   const estimate =
     mode === 'mp4' && options.onProgress
       ? estimates.get(options.onProgress)
@@ -1545,7 +1576,7 @@ async function prepareTimeline(
                 },
                 'picture',
                 staging,
-                { samplePicture: rangeSampler },
+                { samplePicture: rangeSampler, storeRgb: cacheBeforeScale },
               );
               await staging.stage(segment, signal);
               const count = endFrame - startFrame;
@@ -1598,8 +1629,9 @@ async function prepareTimeline(
       picture =
         `[${pictureInput}:v]${trim}settb=1/${numerator},setpts=N*${denominator},` +
         `fps=${rate}:round=near:eof_action=pass,setsar=1`;
-      pictureFormat =
-        (reusePreviewPicture ? `${scale},` : '') + deliveryColorFilter;
+      pictureFormat = cacheBeforeScale
+        ? 'format=rgba,' + toDeliveryColor
+        : (reusePreviewPicture ? `${scale},` : '') + deliveryColorFilter;
     }
   }
   if (!prepared.sourcePicture)
@@ -1647,7 +1679,9 @@ async function prepareTimeline(
         'passthrough',
         '-enc_time_base:v',
         `1/${numerator}`,
-        ...deliveryColorArgs,
+        ...(storeRgb
+          ? ['-color_range', 'pc', '-colorspace', 'rgb']
+          : deliveryColorArgs),
         '-f',
         'matroska',
       );

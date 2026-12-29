@@ -64,6 +64,7 @@ export interface RangeDependencies {
 }
 
 interface CachePlan {
+  storeRgb?: boolean;
   options: VideoTimelineOptions;
   cache: Pick<PictureCache, 'backend' | 'sourceIdentity'>;
   explain?: boolean;
@@ -117,6 +118,7 @@ function relativeTime(time: Time, frame: number, rate: FrameRate) {
 }
 
 export async function planPictureRanges({
+  storeRgb,
   options,
   cache,
   pendingSources,
@@ -284,7 +286,9 @@ export async function planPictureRanges({
     dependencies?: RangeDependencies;
   }[] = [];
   const settings = [
-    'ffv1-matroska-limited-bt709-center-v2',
+    storeRgb
+      ? 'ffv1-matroska-bgra-v1'
+      : 'ffv1-matroska-limited-bt709-center-v2',
     cache.backend,
     width,
     height,

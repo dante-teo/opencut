@@ -242,8 +242,8 @@ describe('pure project render planning', () => {
 
   it('rejects empty tracks, excessive length and excessive clip counts', () => {
     expect(() => planProjectRender(example())).toThrow(/empty/);
-    expect(() => planProjectRender(clip(example(), 'a', 18000, 0, 1))).toThrow(
-      /600 seconds/,
+    expect(() => planProjectRender(clip(example(), 'a', 36000, 0, 1))).toThrow(
+      /1200 seconds/,
     );
     let project = example();
     for (let i = 0; i < 129; i++) project = clip(project, `c${i}`, i, 0, 1);

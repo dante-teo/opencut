@@ -42,7 +42,8 @@ impl RenderMotion {
         let source_out = self.source_out.checked()?;
         let speed = self.speed.checked()?;
         (start.compare(end).is_lt()
-            && i128::from(end.numerator) <= 600 * i128::from(end.denominator)
+            && i128::from(end.numerator)
+                <= i128::from(crate::delivery::MAX_TIMELINE_SECONDS) * i128::from(end.denominator)
             && source_in.compare(source_out).is_lt()
             && i128::from(speed.numerator) * 4 >= i128::from(speed.denominator)
             && i128::from(speed.numerator) <= i128::from(speed.denominator) * 4)

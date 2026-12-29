@@ -31,6 +31,14 @@ type EstimateInputs = {
   audioReuse: { approvedBytes?: number | undefined } | undefined;
   pictureFramesToBuild: number;
   splitPicture: boolean;
+  rgbCache?: {
+    workers: number;
+    ranges: {
+      startFrame: number;
+      endFrame: number;
+      status: 'reuse' | 'rebuild';
+    }[];
+  };
   cache: string | undefined;
   savePicture: boolean;
 };
@@ -44,6 +52,7 @@ export function estimateStorage({
   audioReuse,
   pictureFramesToBuild,
   splitPicture,
+  rgbCache,
   cache,
   savePicture,
 }: Readonly<EstimateInputs>) {
@@ -64,8 +73,11 @@ export function estimateStorage({
   );
   const pictureIntermediates =
     cache || splitPicture
-      ? outputWidth * outputHeight * 1.5 * pictureFramesToBuild
+      ? (rgbCache
+          ? plan.width * plan.height * 4
+          : outputWidth * outputHeight * 1.5) * pictureFramesToBuild
       : 0;
+  const transforms: { start: number; end: number }[] = [];
   let transformedFrames = 0;
   let hasGraphics = false;
   function inspectLayer(clip: Plan['visualClips'][number]) {
@@ -76,13 +88,34 @@ export function estimateStorage({
       clip.crop ||
       'ramp' in clip ||
       usesLayerTransform(clip.rotation, !!clip.animation)
-    )
-      transformedFrames += clip.frameCount;
+    ) {
+      if (rgbCache)
+        transforms.push({
+          start: clip.timelineStartFrame,
+          end: clip.timelineStartFrame + clip.frameCount,
+        });
+      else transformedFrames += clip.frameCount;
+    }
   }
   if (pictureFramesToBuild) {
     for (const clip of plan.visualClips) inspectLayer(clip);
     for (const transition of plan.visualTransitions ?? [])
       for (const layer of transition.layers) inspectLayer(layer);
+  }
+  if (rgbCache && transforms.length) {
+    transformedFrames = rgbCache.ranges
+      .filter((range) => range.status === 'rebuild')
+      .map(({ startFrame, endFrame }) =>
+        transforms.reduce(
+          (sum, { start, end }) =>
+            sum +
+            Math.max(0, Math.min(end, endFrame) - Math.max(start, startFrame)),
+          0,
+        ),
+      )
+      .sort((a, b) => b - a)
+      .slice(0, rgbCache.workers)
+      .reduce((sum, n) => sum + n, 0);
   }
   const transformIntermediates =
     pictureFramesToBuild && plan.width * plan.height * 4 * transformedFrames;

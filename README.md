@@ -71,7 +71,8 @@ running and export from a second terminal in the same directory.
 
 Start watching as soon as the opening is ready. Live Preview prepares the
 rest of the cut even while paused. Green sections on the ruler are ready
-to replay. After a save, OpenCut reuses unchanged sections and prepares
+to replay. [Red sections](docs/REVIEW.md#diagnose-a-failed-preview) failed to render.
+After a save, OpenCut reuses unchanged sections and prepares
 the affected ones. Once the complete video is ready, you can seek and
 loop through it in the same player. Check the [version in the header](docs/CLI.md#reading-timeline-changes)
 to see which save your tab is showing.
@@ -145,6 +146,8 @@ The CLI and SDK use the same timeline evaluator and renderer.
 - **Render a whole set of deliverables.** Parameterize a definition and batch
   render landscape, portrait, and square videos from the same source.
   [Batch rendering](docs/CLI.md#batch-rendering) · [Export progress](docs/CLI.md#whole-export-estimates)
+- **Resume a long export.** [Plan disk use and reuse completed picture ranges](docs/EXPORT.md#plan-and-resume-a-long-export)
+  with the same timeline and cache directory.
 - **Compare two exports.** View them side by side, loop a cut and switch
   between mixes without losing your place.
   [Compare versions and mixes offline](docs/REVIEW.md#compare-versions-and-mixes-offline)

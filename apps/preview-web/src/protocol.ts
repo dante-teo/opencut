@@ -164,7 +164,7 @@ export function previewState({
   );
   const review = snapshot?.review;
   const canPlay = Boolean(model?.frameCount && (!review || shown?.full));
-  let status = message;
+  let status = localError ? '' : message;
   if (!status && !diagnostics) {
     if (updating) status = 'Preparing updated preview…';
     else if (review && canPlay && !playing) status = 'Ready for review';
@@ -188,6 +188,25 @@ export function previewState({
   };
 }
 
+export function previewFailure(
+  version: Version,
+  frame: number,
+  detail: string,
+) {
+  const { tracks, frameRate } = version.timeline;
+  const active = tracks.flatMap((track) =>
+    track.items
+      .filter((item) => item.start <= frame && frame < item.end)
+      .map((item) => track.name + ' / ' + item.id),
+  );
+  const location = clock(seconds(frame, frameRate)) + ' · frame ' + frame;
+  return [
+    'Preview request failed at ' + location + ' · v' + version.generation,
+    ...(active.length ? ['Active clips: ' + active.join(', ')] : []),
+    detail,
+  ].join('\n');
+}
+
 export function nextPlaybackFrame(
   media: Pick<Media, 'end'>,
   timeline: Pick<Timeline, 'frameCount'>,
@@ -208,7 +227,7 @@ export type BuildProgress = {
     ranges: {
       start: number;
       end: number;
-      state: 'ready' | 'rendering' | 'invalidated' | 'pending';
+      state: 'ready' | 'rendering' | 'invalidated' | 'pending' | 'failed';
     }[];
     hits: number;
     diskHits: number;

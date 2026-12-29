@@ -6,6 +6,7 @@ import {
   seconds,
   preferredVersion,
   previewState,
+  previewFailure,
   revisionLabel,
   nextPlaybackFrame,
   type BuildProgress,
@@ -80,7 +81,12 @@ let playing = false;
 let looping = false;
 let message = '';
 let localError = '';
-let task: { generation: number; abort: AbortController } | null = null;
+type PreviewTask = {
+  generation: number;
+  abort: AbortController;
+  frame: number;
+};
+let task: PreviewTask | null = null;
 let requestId = 0;
 let seekTimer: number | undefined;
 let activeSeek = false;
@@ -408,8 +414,13 @@ function update() {
   }
   clearLookahead();
   const abort = new AbortController();
-  task = { generation: version.generation, abort };
-  void prepare(version, abort.signal)
+  const currentTask = {
+    generation: version.generation,
+    abort,
+    frame: targetFrame(version),
+  };
+  task = currentTask;
+  void prepare(version, currentTask)
     .catch((cause: unknown) => {
       if (abort.signal.aborted) return;
       if (
@@ -419,8 +430,15 @@ function update() {
         window.setTimeout(update, 160);
         return;
       }
-      localError = cause instanceof Error ? cause.message : String(cause);
+      localError = previewFailure(
+        version,
+        currentTask.frame,
+        cause instanceof Error ? cause.message : String(cause),
+      );
+      playing = false;
+      stopAtCurrentFrame();
       message = '';
+      error.open = true;
       renderState();
     })
     .finally(() => {
@@ -666,8 +684,7 @@ function waitFor(
   });
 }
 
-async function showFrame(version: Version, signal: AbortSignal) {
-  const frame = targetFrame(version);
+async function showFrame(version: Version, frame: number, signal: AbortSignal) {
   const cached = takeFrame(version, frame);
   if (cached) return commit(version, frame, cached);
   const media = await request(version, frame, 'frame', signal);
@@ -1027,8 +1044,11 @@ async function choosePlayback(
   return request(version, frame, 'window', signal, playback);
 }
 
-async function showReview(version: Version, signal: AbortSignal) {
-  const frame = targetFrame(version);
+async function showReview(version: Version, operation: PreviewTask) {
+  const {
+    frame,
+    abort: { signal },
+  } = operation;
   const rate = version.timeline.frameRate;
   const time = resumeTime(version.timeline) ?? seconds(frame, rate);
   const current =
@@ -1052,6 +1072,7 @@ async function showReview(version: Version, signal: AbortSignal) {
         clock < seconds(version.timeline.frameCount, rate)
           ? clock
           : seconds(position, rate);
+      operation.frame = position;
       if (seekTime !== time) await buffer(next.node, seekTime, signal, true);
       signal.throwIfAborted();
     }
@@ -1063,11 +1084,12 @@ async function showReview(version: Version, signal: AbortSignal) {
   }
 }
 
-async function showPlayback(version: Version, signal: AbortSignal) {
+async function showPlayback(version: Version, operation: PreviewTask) {
+  const { signal } = operation.abort;
   const rate = version.timeline.frameRate;
   for (let attempt = 0; ; attempt++) {
     signal.throwIfAborted();
-    const frame = targetFrame(version);
+    const frame = operation.frame;
     if (attempt >= 1 || !isPlaybackDisplay(display) || display.node.paused) {
       stopAtCurrentFrame();
       message = buffering(frame, 'preview request');
@@ -1094,6 +1116,7 @@ async function showPlayback(version: Version, signal: AbortSignal) {
     try {
       await buffer(next.node, offset(frame), signal, resume !== null);
       const latest = targetFrame(version);
+      operation.frame = latest;
       if (!contains(media, latest)) continue;
       stopAtCurrentFrame();
       if (latest !== frame)
@@ -1110,16 +1133,17 @@ async function showPlayback(version: Version, signal: AbortSignal) {
   }
 }
 
-async function prepare(version: Version, signal: AbortSignal) {
+async function prepare(version: Version, operation: PreviewTask) {
+  const { signal } = operation.abort;
   if (!version.timeline.frameCount) {
     playing = false;
     commit(version, 0, null);
     return;
   }
   if (snapshot?.review && (playing || !target?.exact))
-    await showReview(version, signal);
-  else if (playing) await showPlayback(version, signal);
-  else await showFrame(version, signal);
+    await showReview(version, operation);
+  else if (playing) await showPlayback(version, operation);
+  else await showFrame(version, operation.frame, signal);
   if (preferred()?.generation !== version.generation && !signal.aborted)
     queueMicrotask(() => {
       window.setTimeout(update, 0);
@@ -1470,7 +1494,8 @@ events.addEventListener('message', (event: MessageEvent<string>) => {
     return;
   if (
     snapshot?.generation !== latest.generation ||
-    snapshot?.error?.message !== latest.error?.message
+    snapshot?.sessionId !== latest.sessionId ||
+    snapshot?.candidate?.revision !== latest.candidate?.revision
   )
     localError = '';
   snapshot = latest;

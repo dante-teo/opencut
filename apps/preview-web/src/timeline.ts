@@ -51,6 +51,7 @@ export class TimelineView {
       ready: '#43c78d',
       rendering: '#509cf6',
       pending: '#666c75',
+      failed: '#ff5666',
       invalidated: '#ee9945',
     };
     const stops = data.ranges.map(
@@ -66,7 +67,7 @@ export class TimelineView {
       'linear-gradient(to right,' + stops.join(',') + ')';
     this.progress.textContent = data.percent + '%';
     this.progress.title =
-      'Playback cache · green ready · blue rendering · gray pending · orange changed';
+      'Playback cache · green ready · blue rendering · gray pending · orange changed · red failed';
   }
   private readonly ruler = element('ruler');
   private readonly head = element('head');

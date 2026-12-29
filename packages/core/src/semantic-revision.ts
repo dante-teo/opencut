@@ -1,6 +1,6 @@
 import { dirname, resolve } from 'node:path';
 import { VideoDefinitionError } from './video-definition.js';
-import { indexById } from '@opencut/shared';
+import { indexById, maxTimelineSeconds } from '@opencut/shared';
 import { resolveTransition } from './transitions.js';
 import { clipAudioShape } from './audio.js';
 import { isDeepStrictEqual as equal } from 'node:util';
@@ -243,8 +243,11 @@ function reviewLimit({ frameCount, project }: RevisionSnapshot) {
     denominator > 2147483647
   )
     return 'Review rendering requires a compatible frame rate between 1 and 120 fps.';
-  if (BigInt(frameCount) * BigInt(denominator) > 600n * BigInt(numerator))
-    return 'Review rendering supports at most 600 seconds per version. Inspect the semantic ranges instead.';
+  if (
+    BigInt(frameCount) * BigInt(denominator) >
+    BigInt(maxTimelineSeconds) * BigInt(numerator)
+  )
+    return `Review rendering supports at most ${maxTimelineSeconds} seconds per version. Inspect the semantic ranges instead.`;
   return null;
 }
 

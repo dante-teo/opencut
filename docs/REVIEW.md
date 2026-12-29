@@ -70,6 +70,35 @@ Use the displayed revision and frame in that note to identify the shot.
 The preview can have a lower frame rate and resolution than the export.
 Verify the delivered MP4 separately.
 
+## Diagnose a failed preview
+
+A buffering timer means the player is still waiting. A red section on
+the ruler means rendering failed. When playback reaches it, the player
+pauses and opens **Preview error**. You can seek past the section to
+review the rest of the edit.
+
+During a live edit, the previous video can keep playing while OpenCut
+requests the replacement. The panel identifies the requested frame and
+the clips active there. A graphic can fail later in that section. For
+example, on a 24 fps timeline you might see these two locations.
+
+```text
+Preview request failed at 02:15.000 · frame 3240 · v2
+Graphic 'lesson-title' failed at 02:15.083 (timeline frame 3242): empty caption
+```
+
+Inspect `lesson-title` at project frame 3242. Save the correction or choose
+**Retry preview** after resolving a temporary problem. Play across the
+same interval in the updated revision to verify the fix.
+
+For unattended review, poll [the status endpoint](CLI.md#session-status)
+and match the generation to the save you are checking. A successful build
+can still have `playbackReady: false`. If `cache.ranges` contains a
+`failed` section for that generation, stop waiting for full playback.
+`previewError` gives the earliest failed section's start frame and message
+unless another preview error takes precedence. The server reports this
+even when no browser is connected.
+
 ## Compare versions and mixes offline
 
 Use [Export Review](CLI.md#review-an-exact-export) when you want to keep

@@ -543,12 +543,28 @@ The planner estimates affected range boundaries using declared recipe output
 metadata until the output exists. Unaffected ranges use the renderer's exact
 keys.
 
-`pictureScheduling` reports the 600-second process limit, a recommended
+`pictureScheduling` reports the 600-second process timeout, a recommended
 maximum range size, and the planned worker count. Large ranges that still
 need composition carry `timeoutRisk: "large-picture-range"` based on canvas
 size and frame count. Pass `--picture-cache` to break up long ranges and
 retain verified work across retries. Repeat the same command after an
 interruption to resume from those ranges.
+
+For a large upscale such as 720p to 4K, OpenCut compares raw frame sizes.
+When the composed BGRA pixels are smaller than the delivery-size YUV
+picture, `--picture-cache` stores those pixels losslessly at project size.
+`pictureScheduling.losslessCache` reports the dimensions and pixel format.
+The final encode scales and converts color once, then applies the requested
+frame rate. A 720p composition still has 720p detail.
+
+See [Plan and resume a long export](EXPORT.md#plan-and-resume-a-long-export)
+for a 24 fps to 4K60 example and a disk budget check.
+
+The project-size cache targets at most 2 GiB of raw pixels per range.
+The peak estimate counts all new picture ranges and the largest concurrent
+layer intermediates. Completed ranges remain on disk. Allow room for them
+and the delivery. After interruption the final encode starts again, even
+when every picture range is reusable.
 
 With `--picture-version`, inspect `savedPicture` for the decision on the
 encoded picture. A blocked version produces a plan with `ok: false` and
@@ -1355,8 +1371,10 @@ Compare the JSON with a plan captured before editing:
 
 - `pictureRanges` uses half-open project frames, not resampled delivery frames.
   `reason` distinguishes a verified hit, work already scheduled earlier, a
-  missing or invalid entry and an unresolved recipe. A miss alone is not
-  evidence that a particular file changed. Compare `dependencies.settingsKey`
+  missing or invalid entry and an unresolved recipe. For `status: "reuse"`,
+  `verified-cache-entry` means the range is already on disk.
+  `scheduled-earlier-range` means the same plan schedules an identical
+  range for composition. A miss alone is not evidence of a file change. Compare `dependencies.settingsKey`
   (backend, canvas, composition clock, output geometry, background and groups),
   `compositionKey` and the ordered `layers` with the previous plan. A layer's
   `sourceKey` identifies its bound input; `layerKey` also reflects transforms
@@ -1725,7 +1743,7 @@ named constraints, `possibleDownstreamOf` lists earlier additions, removals or d
 consistent with the displacement, not proof of causality. Anonymous clips are
 paired by timeline order and marked `uncertain`. Project-wide settings use the full
 range. `reviewBefore` and `reviewAfter` include participating dissolve windows.
-If a version exceeds the renderer’s 600-second or frame-rate limits, `marks`
+If a version exceeds the renderer’s 1,200-second or frame-rate limits, `marks`
 is empty and `marksUnavailableReason` explains why. Otherwise paired `marks` use exact seconds, split at 30 seconds; a missing
 side uses nearby context, not a claimed match. Save the nonempty `marks` array
 as `marks.json` for the review command below. These marks never authorize
@@ -2285,10 +2303,16 @@ measure a single frame's render time or establish a decoder failure.
 
 **Continuous preparation.** The default player prepares a short opening
 and then sections ending at roughly five-second intervals, even when paused.
-The ruler shows ready sections in green, rendering in blue, pending in gray
-and changed sections awaiting rendering in orange. The percentage measures
-prepared time. Play while sections are still arriving, or let OpenCut finish
+The ruler shows ready sections in green, rendering in blue, pending in gray,
+changed sections awaiting rendering in orange, and failures in red.
+The percentage measures prepared time. Play while sections are still arriving, or let OpenCut finish
 and switch to a single verified video for continuous playback and looping.
+
+When playback reaches a failed section, it pauses and opens **Preview error**.
+The panel shows the requested time, frame, revision, active clips and error.
+For a graphic that throws later in the section, use the graphic’s own clip ID
+and timeline frame in the error. You can seek past the section, save a fix
+or choose **Retry preview** to build a new revision.
 
 OpenCut prioritizes the current position and upcoming playback, then
 recently changed sections and gaps elsewhere. It periodically picks the
@@ -2407,6 +2431,9 @@ Read these fields together when checking readiness.
 
 For a nonempty cut, wait for `playbackReady` before reporting the full
 video ready. The server can reach this state before anyone opens the player.
+If a playback section fails, `previewError` reports its starting frame and
+diagnostic even with no viewer connected. Stop waiting for that generation
+and investigate the error. A successful build can still fail during playback.
 To check a particular save, first confirm that the watcher has seen it,
 `buildStatus` is `succeeded` and `latestBuildSourceRevision` equals
 `sourceRevision`. Check `buildError` if the definition fails to build.
@@ -2434,9 +2461,10 @@ preview plays at 15 fps.
 ```
 
 The states match the timeline colors. `pending` is gray, `invalidated` is
-orange, `rendering` is blue and `ready` is green. The reason can be
-`picture`, `audio` or null. It describes the change for this generation
-and can remain after rendering. Use `state` to decide whether a range is ready.
+orange, `rendering` is blue, `ready` is green and `failed` is red.
+The `reason` field describes what changed (`picture`, `audio` or null).
+It can remain after rendering. For a failed range, read the diagnostic
+in [`previewError`](REVIEW.md#diagnose-a-failed-preview).
 
 #### Confirming what a viewer sees
 
@@ -3126,8 +3154,8 @@ fixture hashes and hashes of decoded video or PNG output. The repeated SDK
 case reports compilation latency and post-GC memory across 160 evaluations.
 Use `--case index --case render --case authoring` to measure the workflows
 that can run without Chromium. `--case planning` measures compilation and
-standalone planning on a 128-clip, 20,000-cue preview timeline near the
-600-second limit. It records the plan hash and exercises the caption limit
+standalone planning on a 128-clip, 20,000-cue preview timeline near
+600 seconds. It records the plan hash and exercises the caption limit
 without trying to burn all cues into one export. `--case embedded` compares
 repeated exact samples on a synthetic VFR source with a one-shot decode
 for every request. Use the same Node, FFmpeg, power settings and

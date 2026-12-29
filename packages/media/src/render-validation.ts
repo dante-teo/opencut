@@ -120,7 +120,7 @@ export function validateRenderOptions(options: VideoTimelineOptions): void {
     !validTimelineClocks(options)
   )
     throw new MediaError(
-      'Invalid video render plan: use positive integer frame counts, even sides up to 3840 (at most 3840x2160 pixels), 1–120 fps, at most 128 non-subtitle visual or audio clips (or 128 legacy segments), valid transforms and #RRGGBB[AA]/transparent background, and 600 seconds.',
+      `Invalid video render plan: use positive integer frame counts, even sides up to 3840 (at most 3840x2160 pixels), 1–120 fps, at most 128 non-subtitle visual or audio clips (or 128 legacy segments), valid transforms and #RRGGBB[AA]/transparent background, and ${Shared.maxTimelineSeconds} seconds.`,
     );
 }
 

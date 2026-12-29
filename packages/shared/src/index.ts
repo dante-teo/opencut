@@ -2,6 +2,7 @@ export * from './keyframes.js';
 export * from './pitch-curves.js';
 export * from './engineering-analysis.js';
 export * from './motion.js';
+export const maxTimelineSeconds = 1200;
 export const maxTimelineClips = 128;
 export const maxRenderedSubtitleCues = 512;
 export * from './visual-group.js';

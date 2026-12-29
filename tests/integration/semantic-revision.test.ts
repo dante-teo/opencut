@@ -468,6 +468,6 @@ it('retains ranges without generating marks for unrenderable timelines', async (
     await save({ cut: 18000000, volume: 0.5 }),
   );
   expect(report.changes[0]?.after?.endFrame).toBe(18000000);
-  expect(report.marksUnavailableReason).toMatch(/600 seconds/);
+  expect(report.marksUnavailableReason).toMatch(/1200 seconds/);
   expect(semanticReviewMarks(report)).toEqual([]);
 });

@@ -754,6 +754,12 @@ impl Session {
                 let generation = request.generation;
                 self.deliver(request, full);
                 self.presentable(generation);
+            } else if let Some(message) = self
+                .revisions
+                .get(&request.generation)
+                .and_then(|revision| revision.plan.failure(&request.key))
+            {
+                reject(self.queue.remove(index).answer, 422, message);
             } else {
                 index += 1;
             }
@@ -931,7 +937,7 @@ impl Session {
         }
         let cached = self.lookup(&key).is_some();
         if !cached {
-            if Instant::now() < self.background_after {
+            if !resolved.plan.failures.is_empty() || Instant::now() < self.background_after {
                 return None;
             }
             if let FullPlayback::WaitingForStorage(bytes) = resolved.full {
@@ -1130,12 +1136,19 @@ impl Session {
                     }
                     Job::Render(render) => {
                         self.remove_output(active.id, render.key().kind);
+                        let section_failed = !cancelled
+                            && self.revisions.get_mut(&generation).is_some_and(|revision| {
+                                revision.plan.record_failure(render.key(), &message)
+                            });
                         match render {
                             RenderJob::Interactive(request) => {
                                 reject(request.answer, 422, &message)
                             }
                             RenderJob::Full(_) => {}
-                            _ => return Ok(()),
+                            RenderJob::Warm(_) => return Ok(()),
+                        }
+                        if section_failed {
+                            return Ok(());
                         }
                     }
                     Job::Release => {}
@@ -1573,6 +1586,20 @@ impl Session {
 
     fn status(&self) -> Value {
         let latest = self.snapshot.generation;
+        let candidate = self
+            .snapshot
+            .candidate
+            .as_ref()
+            .filter(|v| self.dirty.is_none() && v.generation == latest);
+        let section_error = candidate.filter(|v| v.full.is_none()).and_then(|v| {
+            let plan = &self.revisions.get(&v.generation)?.plan;
+            let (start, message) = plan.failures.iter().min_by_key(|(start, _)| *start)?;
+            Some(Failure {
+                generation: v.generation,
+                message: format!("Playback section starting at frame {start} failed: {message}"),
+                retryable: true,
+            })
+        });
         let build_error = self.snapshot.error.as_ref().filter(|failure| {
             Some(failure.generation) != self.successful_build && self.adapter_error.is_none()
         });
@@ -1623,11 +1650,11 @@ impl Session {
             "latestSuccessfulBuildGeneration": self.successful_build,
             "buildStatus": build_status,
             "review": self.snapshot.review,
-            "playbackReady": self.dirty.is_none() && self.snapshot.candidate.as_ref().is_some_and(|v| v.generation == latest && v.full.is_some()),
+            "playbackReady": candidate.is_some_and(|v| v.full.is_some()),
             "buildError": build_error,
             "adapterStatus": adapter_status,
             "adapterError": self.adapter_error,
-            "previewError": self.snapshot.error,
+            "previewError": self.snapshot.error.as_ref().or(section_error.as_ref()),
             "viewerConnected": !viewers.is_empty(),
             "viewers": viewers,
         })
@@ -2485,6 +2512,47 @@ mod tests {
             kind: Kind::Full,
             ..window
         }));
+    }
+
+    #[tokio::test]
+    async fn section_failure_is_local_and_expires_with_revision() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut session = playback_session(&temp);
+        let parts = test_sections(&mut session, 3, false);
+        session.dirty = None;
+        session.successful_build = Some(1);
+        let job = Job::Render(RenderJob::Warm(parts[1].window()));
+        session
+            .complete_reply(
+                active_job(1, 1, job),
+                Event::Error {
+                    cancelled: false,
+                    message: "empty caption".into(),
+                },
+            )
+            .unwrap();
+        let status = session.cache_status().unwrap();
+        assert_eq!(status["ranges"][1]["state"], "failed");
+        assert_eq!(status["ranges"][0]["state"], "pending");
+        assert!(session.snapshot.error.is_none());
+        let status = session.status();
+        assert_eq!(status["buildStatus"], "succeeded");
+        assert_eq!(status["playbackReady"], false);
+        assert_eq!(status["previewError"]["generation"], 1);
+        assert_eq!(status["previewError"]["retryable"], true);
+        assert_eq!(
+            status["previewError"]["message"],
+            "Playback section starting at frame 133 failed: empty caption"
+        );
+        assert!(session.next_full_render().is_none());
+        resolve_revision(&mut session, 2);
+        assert!(session.status()["previewError"].is_null());
+        assert!(
+            session
+                .plan_sections(parts, false, true)
+                .failures
+                .is_empty()
+        );
     }
 
     #[tokio::test]

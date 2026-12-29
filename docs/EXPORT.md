@@ -72,6 +72,53 @@ the offset until the source frame changes. Preserve intentional camera
 moves. Inspect the original frame at the same crop to check for motion
 blur before adjusting the track.
 
+## Plan and resume a long export
+
+Keep the lesson, narration, effects and outro in one definition. Ordinary
+timelines support up to 20 minutes and 128 clips. Full-program professional
+mastering has a separate [10-minute limit](AUDIO_MIX.md#propose-and-apply-a-delivery-master).
+A lower preview rate lets you review the same edit with fewer rendered frames.
+
+```sh
+opencut preview lesson.video.ts --watch --ui --fps 12
+```
+
+For a 16:9 lesson, run the plan from the project directory. Use an unused
+output path and keep the same picture cache for the render and any retries.
+
+```sh
+opencut render plan lesson.video.ts -o lesson.mp4 --width 3840 --height 2160 --fps 60 --picture-cache .picture --json
+opencut render lesson.video.ts -o lesson.mp4 --width 3840 --height 2160 --fps 60 --picture-cache .picture --json
+```
+
+Read the plan before starting the second command.
+
+- Check `composition` and `delivery`. A 21,962-frame edit at 24 fps produces
+  54,905 frames at 60 fps. The export repeats frames to preserve timing.
+  Scaling the finished 720p canvas to 4K preserves its original level of detail.
+- Check `pictureScheduling.losslessCache`. For this upscale, OpenCut caches
+  1280 × 720 BGRA frames before scaling. If all 21,962 frames need
+  composition, four bytes per pixel gives about 75.4 GiB of raw picture
+  data. Identical ranges can share work even on the first render. Check
+  `storage.components.pictureIntermediates` for your edit. FFV1 compression
+  affects actual file sizes.
+- Compare `storage.peakScratchBytes` with available space. Use `storage.stages`
+  and `storage.filesystems` to locate the writes if the cache, scratch and
+  output directories use different volumes. Paths on the same volume share
+  free space. The peak estimate already includes the staged delivery.
+- Use [`--scratch-budget-bytes`](CLI.md#read-only-render-plan) on both
+  commands if you need a cumulative write limit. For example, writing and
+  removing a 3 GiB file twice consumes 6 GiB of the allowance even if only
+  one copy exists at a time. A plan below the available disk space can
+  still exceed that write limit.
+
+After an interruption, repeat the plan. Look for `status: "reuse"` with
+`reason: "verified-cache-entry"` in `pictureRanges`. Run the same render
+command to rebuild missing ranges and restart the final encode. If a
+delivery already exists, check it before choosing a new output or using
+`--overwrite`. On success, `storage.observed.accountedWriteBytes` reports
+metered writes for that run. It does not measure peak disk occupancy.
+
 ## Render and publish
 
 For a recipe that inherits the render profile, use `preview --quality quality`
@@ -322,12 +369,17 @@ reports the source tag and the matrix name passed to FFmpeg separately.
 The compositor converts its full-range RGB surface to limited-range
 BT.709 YUV once at the delivery size and uses centered 4:2:0 chroma.
 Explicit placement keeps each color sample in the same position in
-continuous renders and cached ranges. Lossless picture ranges are
-FFV1 in Matroska and carry the same range, matrix, transfer, primaries
-and chroma placement as the MP4. Ranges cached with the previous
-chroma behavior rebuild under a new key. Concatenation restores timestamps and frame durations on the
-exact project grid, including fractional rates such as 30000/1001. It
-then passes the normalized samples to the encoder. Existing NUT ranges
+continuous renders and cached ranges. OpenCut stores lossless picture
+ranges as FFV1 in Matroska. The cache key distinguishes two formats.
+
+- Delivery-size YUV ranges carry the MP4's range, matrix, transfer,
+  primaries and chroma placement.
+- For [large upscales](#plan-and-resume-a-long-export), project-size BGRA
+  ranges retain full-range RGB. The final encode scales the joined picture
+  and performs the BT.709 conversion.
+
+Concatenation restores timestamps and frame durations on the exact project
+grid, including fractional rates such as 30000/1001. Existing NUT ranges
 rebuild as needed. To replace a saved encoded picture version from the old
 transport, render with `--picture-version save`.
 See [picture reuse](CLI.md#reuse-picture-between-exports).
@@ -350,6 +402,20 @@ local FFmpeg preserves. A hardware-capable macOS run encodes an actual
 2160 × 3840, 60 fps HEVC MP4 with VideoToolbox, verifies its timing and
 color, and checks an internal seam after a 192 × 256 comparison scale
 with an RGB tolerance of 8 out of 255.
+
+### Verify long exports from a checkout
+
+After building OpenCut, run the [synthetic picture cache regressions](../tests/integration/picture-cache.native.spec.ts).
+
+```sh
+pnpm exec node --import tsx --test --test-name-pattern='upscaled delivery|long lesson' tests/integration/picture-cache.native.spec.ts
+```
+
+The long fixture checks the 4K60 **plan** against 89 GiB, then renders
+at 128 × 72 to check all 54,905 timestamps and the audio cue at the outro.
+The short fixture interrupts composition, resumes through the CLI and
+compares every decoded 4K60 frame with a clean software export. Neither
+test measures peak disk use for a full-length 4K60 render.
 
 ## Professional audio delivery
 

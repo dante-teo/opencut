@@ -68,5 +68,6 @@ to review specific points in the edit.
 - [Copy an approved AAC mix](CLI.md#copy-an-approved-audio-mix) and [verify a delivery against an approved preview](CLI.md#post-export-verification)
 - [cutscene comparison and reproducible delivery benchmarks](COMPETITIVE.md)
 - [Diffusion Studio source comparison and benchmarks](DIFFUSION_STUDIO.md)
+- [Plan and resume a long export](EXPORT.md#plan-and-resume-a-long-export) and [diagnose a failed preview](REVIEW.md#diagnose-a-failed-preview)
 - [Export and rendering limits](EXPORT.md)
 - [Professional Dialogue Mix](AUDIO_MIX.md)

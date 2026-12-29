@@ -1,5 +1,6 @@
 use napi_derive::napi;
 
+pub(crate) const MAX_TIMELINE_SECONDS: u64 = 1200;
 const MAX_CANVAS_PIXELS: u64 = 3840 * 2160;
 const MAX_DELIVERY_PIXELS: u64 = 2880 * 3840;
 
@@ -84,8 +85,8 @@ struct Composition {
 fn composition(canvas: &Canvas) -> Option<Composition> {
     let (width, height) = dimensions(canvas.width, canvas.height, MAX_CANVAS_PIXELS)?;
     let (n, d) = rate(&canvas.frame_rate)?;
-    let frames = integer(canvas.frame_count, 1, 600 * 120)?;
-    (frames * d <= 600 * n).then_some(Composition {
+    let frames = integer(canvas.frame_count, 1, MAX_TIMELINE_SECONDS * 120)?;
+    (frames * d <= MAX_TIMELINE_SECONDS * n).then_some(Composition {
         width,
         height,
         frames,

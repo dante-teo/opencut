@@ -20,6 +20,7 @@ pub(super) struct Preparation {
     remix: Option<Key>,
     pub focus: u64,
     pub attempted: HashSet<u64>,
+    pub failures: HashMap<u64, String>,
     changed: HashMap<u64, &'static str>,
     hits: usize,
     pub disk_hits: usize,
@@ -38,6 +39,20 @@ impl Preparation {
         }
         self.at(key.start)
             .filter(|s| s.start == key.start && s.end == key.end && s.key == key.revision)
+    }
+
+    pub(super) fn failure(&self, key: &Key) -> Option<&str> {
+        let section = self.window_for(key)?;
+        self.failures.get(&section.start).map(String::as_str)
+    }
+
+    pub(super) fn record_failure(&mut self, key: &Key, message: &str) -> bool {
+        if self.window_for(key).is_none() {
+            return false;
+        }
+        self.failures
+            .insert(key.start, message.chars().take(4096).collect());
+        true
     }
 
     pub(super) fn owns(&self, key: &Key) -> bool {
@@ -109,7 +124,7 @@ impl Session {
     }
 
     pub(super) fn reuse_sections(&mut self, generation: u64) {
-        let Some(rev) = self.revisions.get(&generation) else {
+        let Some(rev) = self.revisions.get_mut(&generation) else {
             return;
         };
         let aliases: HashMap<_, _> = self
@@ -120,6 +135,7 @@ impl Session {
             .collect();
         for section in &rev.plan.sections {
             if let Some(id) = aliases.get(&section.key) {
+                rev.plan.failures.remove(&section.start);
                 self.cache.insert(section.window(), id.clone());
             }
         }
@@ -263,6 +279,8 @@ impl Session {
                     "ready"
                 } else if remixing || self.preparing(&key) {
                     "rendering"
+                } else if plan.failures.contains_key(&s.start) {
+                    "failed"
                 } else if reason.is_some() {
                     "invalidated"
                 } else {

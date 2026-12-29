@@ -309,6 +309,8 @@ export async function planVideoRender(
     outputFrameRate,
     encoder,
   } = timeline;
+  const pictureWorkers =
+    scratchBudgetBytes === undefined ? timeline.pictureWorkers : 1;
   const { delivery, components, peakScratchBytes } = estimateStorage({
     plan,
     timeline,
@@ -318,6 +320,9 @@ export async function planVideoRender(
     audioReuse,
     pictureFramesToBuild,
     splitPicture: pictureRanges.length > 1,
+    ...(timeline.cacheBeforeScale && {
+      rgbCache: { workers: pictureWorkers, ranges: pictureRanges },
+    }),
     cache,
     savePicture: savedPicture?.status === 'save',
   });
@@ -617,7 +622,14 @@ export async function planVideoRender(
     pictureScheduling: {
       processTimeoutSeconds: 600,
       recommendedMaxRangeFrames: timeline.pictureRangeLimit,
-      workers: timeline.pictureWorkers,
+      workers: pictureWorkers,
+      ...(timeline.cacheBeforeScale && {
+        losslessCache: {
+          width: plan.width,
+          height: plan.height,
+          pixelFormat: 'bgra',
+        },
+      }),
       ...(!cache &&
         pictureRanges.some(({ timeoutRisk }) => timeoutRisk) && {
           suggestion:

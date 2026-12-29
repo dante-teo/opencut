@@ -1,5 +1,5 @@
 import { writeVideo } from './write-fixture.js';
-import { fraction } from '../fixture-values.js';
+import { fraction, testCanvas, testTrack } from '../fixture-values.js';
 import { lavfi, singleThreadH264, firstVideoInput } from './media-args.js';
 import { invokeCli, cachedDelivery } from './cli-entry.js';
 import assert from 'node:assert/strict';
@@ -31,6 +31,7 @@ import {
   readMp4FrameIndex,
   renderFileLimit,
   renderVideoTimeline,
+  renderTimelineFrame,
   withRenderBudget,
   type PictureCache,
   type PictureRange,
@@ -819,4 +820,211 @@ test('ordinary footage uses the same frames in cached and sequential renders acr
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test('upscaled delivery resumes lossless project pixels and preserves the 24 to 60 fps clock', async (t) => {
+  const directory = await testDirectory(t, 'upscale-cache-');
+  const file = join(directory, 'edit.video.ts');
+  const output = join(directory, 'cached.mp4');
+  ffmpeg([
+    ...lavfi('testsrc2=s=1280x720:r=24:d=1'),
+    ...singleThreadH264,
+    join(directory, 'source.mp4'),
+  ]);
+  await writeVideo(
+    file,
+    defineVideo({
+      canvas: testCanvas(1280, 720, 24, 4),
+      assets: { source: { path: 'source.mp4', kind: 'video' } },
+      tracks: [
+        { type: 'video', clips: [{ asset: 'source', at: 0, sourceOut: 4 }] },
+        {
+          type: 'text',
+          clips: [{ at: 2, duration: 2, text: { content: 'Second' } }],
+        },
+      ],
+    }),
+  );
+  const controls = {
+    processing: { cacheDirectory: join(directory, 'recipes') },
+    encoder: 'software' as const,
+    outputSize: { width: 3840, height: 2160 },
+    outputFrameRate: rate,
+  };
+  const options = {
+    ...controls,
+    pictureCacheDirectory: join(directory, 'cache'),
+    pictureWorkers: 1,
+  };
+  const cold = await planVideoRender(file, output, options);
+  assert.equal(
+    cold.storage.components.pictureIntermediates,
+    1280 * 720 * 4 * 4,
+  );
+  const abort = new AbortController();
+  await assert.rejects(
+    renderVideo(file, output, {
+      ...options,
+      signal: abort.signal,
+      onProgress(event) {
+        if (event.stage === 'composition' && event.range?.startFrame === 2)
+          abort.abort();
+      },
+    }),
+    /cancelled/i,
+  );
+  const partial = await planVideoRender(file, output, options);
+  assert.deepEqual(
+    partial.pictureRanges.map((r) => r.status),
+    ['reuse', 'rebuild'],
+  );
+  const budget = 64 * 1024 ** 2;
+  const resumed = invokeCli(
+    [
+      'render',
+      file,
+      ...cachedDelivery(output, controls.processing.cacheDirectory),
+      '--picture-cache',
+      options.pictureCacheDirectory,
+      '--width',
+      '3840',
+      '--height',
+      '2160',
+      '--fps',
+      '60',
+      '--encoder',
+      'software',
+      '--scratch-budget-bytes',
+      String(budget),
+      '--json',
+    ],
+    { timeout: 60000 },
+  );
+  assert.equal(resumed.status, 0, resumed.stderr);
+  const report = JSON.parse(resumed.stdout);
+  assert.equal(report.pictureRanges[0].status, 'reused');
+  assert.ok(report.storage.observed.accountedWriteBytes > 0);
+  assert.ok(report.storage.observed.accountedWriteBytes <= budget);
+  const reference = await renderVideo(
+    file,
+    join(directory, 'reference.mp4'),
+    controls,
+  );
+  verifyVideoTimestamps(output, rate, 10);
+  assert.ok(picture(output).equals(picture(reference.path)));
+});
+
+test('long lesson plans 4K60 within 89 GiB and delivers the full clock at fixture size', async (t) => {
+  const directory = await testDirectory(t, 'lesson-');
+  const file = join(directory, 'lesson.video.ts');
+  const output = join(directory, 'lesson.mp4');
+  const outroStart = 21818;
+  const outroFrames = 144;
+  const budget = 89 * 1024 ** 3;
+  const writeLesson = (width: number, height: number) =>
+    writeVideo(
+      file,
+      defineVideo({
+        canvas: testCanvas(width, height, 24, outroStart + outroFrames),
+        assets: { voice: { kind: 'audio', path: 'tone.wav' } },
+        tracks: [
+          testTrack(
+            'text',
+            {
+              at: 0,
+              duration: outroStart,
+              text: { content: 'Lesson' },
+              ...(width === 1280 && { visual: { rotation: 1 } }),
+            },
+            { at: outroStart, duration: outroFrames, text: { content: 'End' } },
+          ),
+          testTrack('audio', { at: outroStart, asset: 'voice', sourceOut: 24 }),
+        ],
+      }),
+    );
+  ffmpeg([
+    ...lavfi('sine=frequency=440:duration=2:sample_rate=48000'),
+    join(directory, 'tone.wav'),
+  ]);
+  const options = {
+    processing: { cacheDirectory: join(directory, 'recipes') },
+    pictureCacheDirectory: join(directory, 'cache'),
+    encoder: 'software' as const,
+    outputFrameRate: rate,
+  };
+  await writeLesson(1280, 720);
+  const plan = await planVideoRender(file, output, {
+    ...options,
+    outputSize: { width: 3840, height: 2160 },
+    videoBitrateKbps: 44000,
+    scratchBudgetBytes: budget,
+  });
+  assert.equal(plan.delivery.frameCount, 54905);
+  assert.ok(plan.storage.peakScratchBytes < budget);
+  assert.ok(plan.storage.components.transformIntermediates > 0);
+  assert.ok(plan.storage.components.transformIntermediates <= 2 * 1024 ** 3);
+  assert.equal(plan.pictureScheduling.workers, 1);
+  assert.deepEqual(plan.pictureScheduling.losslessCache, {
+    width: 1280,
+    height: 720,
+    pixelFormat: 'bgra',
+  });
+  assert.ok(plan.pictureRanges.length > 2);
+  await writeLesson(128, 72);
+  await renderVideo(file, output, options);
+  verifyVideoTimestamps(output, rate, 54905);
+  const tail = ffmpeg([
+    '-ss',
+    '908',
+    '-i',
+    output,
+    '-map',
+    '0:a:0',
+    '-ar',
+    '48000',
+    '-ac',
+    '1',
+    '-f',
+    'f32le',
+    'pipe:1',
+  ]);
+  const onsets = sampleOnsets(
+    new Float32Array(tail.buffer, tail.byteOffset, tail.byteLength / 4),
+  );
+  assert.equal(onsets.length, 1);
+  assert.ok(Math.abs(908 + onsets[0]! - outroStart / 24) < 0.01);
+});
+
+test('graphic failure reports absolute timeline time and the failing clip', async (t) => {
+  const directory = await testDirectory(t, 'bad-graphic-');
+  await assert.rejects(
+    renderTimelineFrame({
+      output: join(directory, 'frame.png'),
+      width: 160,
+      height: 90,
+      frameCount: 21962,
+      frameRate: fraction(24),
+      range: { startFrame: 3240, endFrame: 3241 },
+      visualClips: [
+        {
+          clipId: 'lesson-title',
+          timelineStartFrame: 3200,
+          sourceStartFrame: 0,
+          frameCount: 100,
+          path: 'graphic',
+          graphic: {
+            width: 160,
+            height: 90,
+            durationFrames: 100,
+            key: 'title',
+            bundleKey: 'title',
+          },
+        },
+      ],
+      async renderGraphic() {
+        throw new Error('empty caption');
+      },
+    }),
+    /lesson-title.*02:15.000.*timeline frame 3240.*empty caption/,
+  );
 });

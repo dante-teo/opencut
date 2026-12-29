@@ -3460,3 +3460,169 @@ test(
     assert.notEqual(await drag('VFR with text', 160), original);
   },
 );
+
+test(
+  'long preview locates a failed React section and can seek past it',
+  { timeout: 60000 },
+  async (t) => {
+    if (process.platform === 'linux' && process.getuid?.() === 0)
+      return t.skip('Sandboxed React graphics require a non-root user');
+    const directory = await makeFixtureDirectory('live-lesson-');
+    const edit = join(directory, 'lesson.video.ts');
+    const title = join(directory, 'Title.tsx');
+    await writeFile(
+      title,
+      `
+    import {useGraphicFrame} from '@opencut/graphics/react';
+    export default function Title(){
+      if(useGraphicFrame() === 2) throw new Error('empty caption');
+      return <svg width="128" height="72"/>;
+    }
+  `,
+    );
+    await writeVideo(edit, {
+      canvas: testCanvas(128, 72, 24, 21962),
+      assets: {
+        title: {
+          kind: 'graphic',
+          renderer: 'react',
+          path: 'Title.tsx',
+          durationFrames: 24,
+        },
+      },
+      tracks: [
+        testTrack('text', {
+          at: 0,
+          duration: 21962,
+          text: { content: 'Lesson' },
+        }),
+        testTrack('video', {
+          id: 'lesson-title',
+          asset: 'title',
+          at: 3240,
+          sourceOut: 24,
+        }),
+      ],
+    });
+    const { url, statusUrl, diagnostics } = await openPreview(
+      t,
+      edit,
+      directory,
+      ['--fps', '12'],
+    );
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage();
+    const playTitle = async () => {
+      await page.keyboard.press('Shift+ArrowRight');
+      await page.locator(liveFrame + '[data-frame="3240"]').waitFor();
+      await page.keyboard.press('Space');
+    };
+    await page.goto(url);
+    await page.locator(liveFrame).waitFor();
+    await playTitle();
+    await page.locator('#error[open]').waitFor();
+    assert.match(
+      await page.locator('#diagnostics').innerText(),
+      /lesson-title.*02:15.083.*3242.*empty caption/s,
+    );
+    assert.equal(await page.locator('#status').innerText(), '');
+    await statusPoller(
+      statusUrl,
+      diagnostics,
+    )((state) =>
+      state.cache?.ranges.some(
+        (r: { start: number; state: string }) =>
+          r.start === 3240 && r.state === 'failed',
+      ),
+    );
+    await page.keyboard.press('End');
+    await page.locator(liveFrame + '[data-frame="21961"]').waitFor();
+    assert.equal(await page.locator('#error').isVisible(), false);
+    const generation = await page
+      .locator(liveFrame)
+      .getAttribute('data-generation');
+    await writeFile(
+      title,
+      'export default function Title(){ return <svg width="128" height="72"/>; }',
+    );
+    await page
+      .locator(liveFrame + ':not([data-generation="' + generation + '"])')
+      .waitFor();
+    await page.keyboard.press('Home');
+    await page.locator(liveFrame + '[data-frame="0"]').waitFor();
+    await playTitle();
+    await page.waitForFunction(
+      () =>
+        Number(
+          document
+            .querySelector('video[data-generation]')
+            ?.getAttribute('data-frame'),
+        ) > 3242,
+    );
+    assert.equal(await page.locator('#error').isVisible(), false);
+  },
+);
+
+test(
+  'a delayed live edit failure reports the requested frame while playback advances',
+  { timeout: 45000 },
+  async (t) => {
+    const directory = await makeFixtureDirectory('live-error-frame-');
+    const edit = join(directory, 'lesson.video.ts');
+    await writePreviewTitle(edit, 'First', 300);
+    const { url, statusUrl, diagnostics } = await openPreview(
+      t,
+      edit,
+      directory,
+    );
+    const initial = await statusPoller(
+      statusUrl,
+      diagnostics,
+    )((state) => state.playbackReady);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage();
+    await hideFullPlayback(page);
+    const release = gate();
+    t.after(release.open);
+    await page.route('**/preview', async (route) => {
+      const request = route.request().postDataJSON();
+      if (
+        request.kind !== 'window' ||
+        request.generation === initial.latestBuildGeneration
+      )
+        return route.continue();
+      await release.promise;
+      await route.fulfill({
+        status: 422,
+        json: { message: 'replacement failed' },
+      });
+    });
+    await page.goto(url);
+    await page.locator(liveFrame).waitFor();
+    await page.keyboard.press('Space');
+    await page.locator(liveVideo).waitFor();
+    const replacement = page.waitForRequest(
+      (request) =>
+        request.url().endsWith('/preview') &&
+        request.postDataJSON().kind === 'window' &&
+        request.postDataJSON().generation !== initial.latestBuildGeneration,
+    );
+    await writePreviewTitle(edit, 'Replacement', 300);
+    const { frame, generation } = (await replacement).postDataJSON();
+    await page.waitForFunction(
+      (frame: number) =>
+        Number(
+          document
+            .querySelector('video[data-generation]')
+            ?.getAttribute('data-frame'),
+        ) >
+        frame + 5,
+      frame,
+    );
+    release.open();
+    await page.locator('#error[open]').waitFor();
+    const detail = await page.locator('#diagnostics').innerText();
+    assert.ok(detail.includes('frame ' + frame + ' · v' + generation), detail);
+    assert.match(detail, /replacement failed/);
+  },
+);

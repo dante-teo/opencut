@@ -267,8 +267,10 @@ gain before mixing and limiting the result. The effect types are
 
 Clips on the same track can touch at exclusive boundaries. A declared
 canvas duration must cover all clips and subtitles. The current renderer
-takes up to 128 clips and 600 seconds, a frame rate of 1–120 fps, and
+takes up to 128 clips and 1,200 seconds (20 minutes), a frame rate of 1–120 fps, and
 even dimensions up to 3840 pixels per side and 3840×2160 pixels total.
+Full-program [professional audio mastering](AUDIO_MIX.md) still has a
+600-second limit. Ordinary timeline audio can run for the full 20 minutes.
 Transparent canvas areas are flattened over black in MP4 and PNG previews.
 Dense overlapping stacks composite in ordered lossless passes when needed.
 These passes use temporary disk space even when picture caching is disabled.

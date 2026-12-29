@@ -147,9 +147,14 @@ export function planValidatedProjectRender(
   const visualClips: VisualRenderClip[] = [];
   const audioClips: AudioRenderClip[] = [];
   const audioTracks = Shared.indexById(project.tracks);
-  if (compareTimes(timeline.duration, { numerator: 600, denominator: 1 }) > 0)
+  if (
+    compareTimes(timeline.duration, {
+      numerator: Shared.maxTimelineSeconds,
+      denominator: 1,
+    }) > 0
+  )
     throw new RenderError(
-      'Rendering supports at most 600 seconds. Shorten the timeline.',
+      `Rendering supports at most ${Shared.maxTimelineSeconds} seconds. Shorten the timeline.`,
     );
   const sampledFrame = (time: RationalTime) => {
     const ticks = time.numerator * numerator;
@@ -160,9 +165,12 @@ export function planValidatedProjectRender(
     return (ticks - remainder) / unit + Number(remainder !== 0);
   };
   const totalFrames = sampledFrame(timeline.duration);
-  if (BigInt(totalFrames) * BigInt(denominator) > 600n * BigInt(numerator))
+  if (
+    BigInt(totalFrames) * BigInt(denominator) >
+    BigInt(Shared.maxTimelineSeconds) * BigInt(numerator)
+  )
     throw new RenderError(
-      'Rendering supports at most 600 seconds after frame sampling. Shorten the timeline.',
+      `Rendering supports at most ${Shared.maxTimelineSeconds} seconds after frame sampling. Shorten the timeline.`,
     );
   const freezes = new Map(
     project.assets.flatMap(({ id, freezeFrame }) =>
