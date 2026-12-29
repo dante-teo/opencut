@@ -458,17 +458,52 @@ trace specific delivery frames. Supply 1–128 zero-based positions.
 `cutSamples.frames` and each transition layer's samples are sorted and
 deduplicated. Inspect `sourceSampleRequest.withoutVideoLayer` for positions
 outside sampled video layers. A `pending-recipe` sample still needs recipe
-output to resolve the source frame.
+output to resolve the source frame. On a repeated decoded frame, an optional
+`heldTranslation` reports a change in the clip's animated x and y position
+since the preceding delivery frame, in composition pixels. Check for a
+resolved sample before reading this field.
 
 Pass `skipEncoderProbe: true` to
 compute a structural plan with `encoderReadiness: "not-checked"`. A blocked saved picture version
 returns `ok: false`. See the [CLI render plan](CLI.md#read-only-render-plan)
 for the report fields.
 
-Pass `approvedAudio: 'approved-review.mp4'` to `planVideoRender` to check
-whether the approved AAC matches the timeline mix on the requested delivery
-clock. The plan reports its decision in `audioReuse`. Use `render --audio-from`
-to deliver the verified copy. [Approved audio workflow](CLI.md#copy-an-approved-audio-mix)
+### Match source video
+
+Share `sourceMatch` between planning and rendering. Set either boolean to
+`false` to leave that setting under ordinary render control. The frame rate
+is independent. This example assumes a moving video source, a common
+oriented size, a known stream bitrate and a new output path.
+
+```ts
+import { planVideoRender, renderVideo } from '@opencut/sdk';
+
+const file = 'edit.video.ts';
+const output = 'master.mp4';
+const options = {
+  sourceMatch: { resolution: true, bitrate: true },
+  outputFrameRate: { numerator: 60, denominator: 1 },
+};
+const plan = await planVideoRender(file, output, options);
+console.log(plan.delivery, plan.encoder.settings.rateControl, plan.warnings);
+if (plan.ok) await renderVideo(file, output, options);
+```
+
+[Source matching](CLI.md#match-source-video) can throw before returning a
+plan, for example on mixed dimensions. To choose a size explicitly, set
+`sourceMatch.resolution` to `false` and supply `outputSize`.
+
+### Plan approved audio reuse
+
+Pass `approvedAudio: 'approved-review.mp4'` to `planVideoRender` to compare
+the timeline encode with the approved AAC. Add `copyApprovedAudio: true`
+only when the approved track should replace the mix. Check
+`plan.audioReuse?.status` and read `reason` when blocked. An eligible
+direct copy reports `mode: 'copy'` and omits the timeline comparison.
+
+These two options apply to planning only. For delivery use
+[`render --audio-from`](CLI.md#copy-an-approved-audio-mix) with the same
+picture settings and add `--audio-copy` for direct copy.
 
 ### Inspect video enlargement
 

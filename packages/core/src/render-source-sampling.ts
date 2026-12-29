@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { pictureRetiming } from '@opencut/shared';
+import { evaluateVisual, pictureRetiming } from '@opencut/shared';
 import * as Media from '@opencut/media';
 import { nativeKernels } from '@opencut/media/native-kernels';
 import type { CompiledVideo } from './video-compiler.js';
@@ -149,6 +149,17 @@ export function planCutSamples(
         }),
       })),
     );
+    function heldTranslation(frame: number, previous: number) {
+      if (!layer.animation || frame === previous) return;
+      const { keyframes, start } = layer.animation;
+      const at = (n: number) =>
+        evaluateVisual(layer, keyframes, frameTime(n, rate), start);
+      const before = at(previous);
+      const after = at(frame);
+      const x = (after.x ?? 0) - (before.x ?? 0);
+      const y = (after.y ?? 0) - (before.y ?? 0);
+      if (x || y) return { x, y };
+    }
     const status =
       interpolationStep !== undefined && !sourceSamples
         ? 'interpolation-provenance-unavailable'
@@ -170,6 +181,12 @@ export function planCutSamples(
           : undefined;
         return {
           ...position,
+          ...(held && {
+            heldTranslation: heldTranslation(
+              position.compositionFrame,
+              compositionFrame(position.outputFrame - 1),
+            ),
+          }),
           sourceFrame: index,
           sourcePts: tick + firstPts,
           kind:

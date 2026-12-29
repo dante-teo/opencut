@@ -41,11 +41,14 @@ export function parseRenderQuality(
   return quality;
 }
 
-export const renderOptionHelp = `  ${qualityFlag} --resolution <${renderResolutions.join('|')}>
+export function renderOptionHelp(batch: boolean) {
+  const source = batch ? '' : 'source|';
+  return `  ${qualityFlag} --resolution <${source}${renderResolutions.join('|')}>
   --width <pixels> --height <pixels> --fps <n|n/d> --codec <${renderCodecs.join('|')}>
   --encoder <${renderEncoders.join('|')}>
-  --keyframe-interval <frames> --video-bitrate <kbps> --audio-bitrate <kbps> --audio-rate <44100|48000>
-  --audio-channels <1|2> --no-subtitles --overwrite`;
+  --keyframe-interval <frames> --video-bitrate <${source}kbps> --audio-bitrate <kbps> --audio-rate <44100|48000>
+  --audio-channels <1|2> --no-subtitles${batch ? '' : ' --overwrite'}`;
+}
 
 export function parseFrameRateOption(flag: string, value: string) {
   if (!/^\d+(?:\/\d+)?$/.test(value))
@@ -61,6 +64,7 @@ export function parseFrameRateOption(flag: string, value: string) {
 
 export function parseRenderControls(
   values: Pick<CommandOptions, keyof typeof renderOptionTypes>,
+  allowSource = false,
 ): VideoRenderOptions {
   function choice<T extends string | number>(
     key: string,
@@ -78,9 +82,20 @@ export function parseRenderControls(
   if ((width === undefined) !== (height === undefined))
     failUsage('Specify both --width and --height.');
   const { quality, resolution, codec } = values;
+  const match = {
+    resolution: allowSource && resolution === 'source',
+    bitrate: allowSource && values['video-bitrate'] === 'source',
+  };
+  if (match.resolution && width !== undefined)
+    failUsage(
+      '--resolution source cannot be combined with --width and --height.',
+    );
   return {
     quality: parseRenderQuality(quality, 'quality'),
-    resolution: choice('resolution', resolution, renderResolutions),
+    ...((match.resolution || match.bitrate) && { sourceMatch: match }),
+    resolution: match.resolution
+      ? undefined
+      : choice('resolution', resolution, renderResolutions),
     codec: choice('codec', codec, renderCodecs),
     encoder: choice('encoder', values.encoder, renderEncoders),
     outputSize:
@@ -92,7 +107,9 @@ export function parseRenderControls(
         ? undefined
         : parseFrameRateOption('fps', values.fps),
     keyframeInterval: positiveIntegerOption(values, 'keyframe-interval'),
-    videoBitrateKbps: positiveIntegerOption(values, 'video-bitrate'),
+    videoBitrateKbps: match.bitrate
+      ? undefined
+      : positiveIntegerOption(values, 'video-bitrate'),
     audioBitrateKbps: positiveIntegerOption(values, 'audio-bitrate'),
     audioSampleRate: choice(
       'audio-rate',

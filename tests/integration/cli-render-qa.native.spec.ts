@@ -1058,6 +1058,11 @@ test('full render copies approved AAC across picture settings and blocks an inco
   ] as const) {
     await write(60, frames, volume);
     const changed = [...args, '--overwrite'];
+    if (frames === 24) {
+      const copy = run('render', 'plan', ...changed, '--audio-copy');
+      assert.equal(copy.status, 1);
+      assert.match(JSON.parse(copy.stdout).audioReuse.reason, reason);
+    }
     const planned = run('render', 'plan', ...changed);
     assert.equal(planned.status, 1, planned.stderr);
     const blocked = JSON.parse(planned.stdout);
@@ -1151,6 +1156,20 @@ test('approved audio can be reused with an uncached picture recipe on muted foot
     /cached media.*camera/,
   );
 
+  await write(false, false);
+  const copy = [...delivery, '--audio-copy'];
+  assert.equal(run('render', 'plan', ...delivery).status, 1);
+  assert.equal(json('render', 'plan', ...copy).data.audioReuse.mode, 'copy');
+  const copied = json('render', ...copy).data;
+  assert.equal(copied.audioReuse.mode, 'copy');
+  assert.equal(copied.audioReuse.content.passed, true);
+  assert.equal(copied.audioReuse.timing.passed, true);
+  assert.equal(copied.revisionEvidence, undefined);
+  const saved = JSON.parse(
+    await readFile(path('delivery.mp4.render.json'), 'utf8'),
+  );
+  assert.deepEqual(saved.audioReuse, copied.audioReuse);
+  delivery.push('--overwrite');
   await write(true, true);
   const plan = json('render', 'plan', ...delivery).data;
   assert.equal(plan.recipes[0].reason, 'entry-missing');
@@ -5183,4 +5202,229 @@ test('picture scan catches shared defects and level assertions catch silent and 
   const broken = JSON.parse(verify('broken', 'all').stdout);
   assert.equal(broken.checks.decode.status, 'failed');
   assert.equal(broken.checks.pictureScan.status, 'not-run');
+});
+
+test('source delivery matches moving video and traces translation on repeated frames', async (t) => {
+  const directory = await testDirectory(t, 'source-match-');
+  const path = (name: string) => join(directory, name);
+  ffmpeg([
+    ...lavfi('testsrc2=s=320x240:r=30:d=1'),
+    ...h264Yuv420,
+    path('camera.mp4'),
+  ]);
+  const definition = path('edit.video.ts');
+  const write = (mixed = false) =>
+    writeVideo(definition, {
+      canvas: testCanvas(640, 480, 60, 60),
+      assets: {
+        camera: { kind: 'video', path: 'camera.mp4' },
+        ...(mixed && { other: { kind: 'video', path: 'other.mp4' } }),
+      },
+      tracks: [
+        testTrack(
+          'video',
+          {
+            asset: 'camera',
+            at: 0,
+            sourceOut: 48,
+            keyframes: {
+              x: [
+                { time: fraction(0), value: 0, easing: 'linear' },
+                { time: fraction(2, 60), value: 6, easing: 'linear' },
+              ],
+            },
+          },
+          ...(mixed ? [{ asset: 'other', at: 48, sourceOut: 12 }] : []),
+        ),
+      ],
+    });
+  await write();
+  const args = [
+    definition,
+    '-o',
+    path('out.mp4'),
+    '--resolution',
+    'source',
+    '--video-bitrate',
+    'source',
+    '--fps',
+    '60',
+    '--encoder',
+    'software',
+  ];
+  const plan = json(
+    'render',
+    'plan',
+    ...args,
+    '--source-samples',
+    '--frames',
+    '1,2',
+  ).data;
+  assert.equal(plan.width, 320);
+  assert.equal(plan.height, 240);
+  assert.equal(plan.delivery.frameRate.numerator, 60);
+  const frames = plan.shots[0].cutSamples.frames;
+  assert.deepEqual(frames[0].heldTranslation, { x: 3, y: 0 });
+  assert.equal(frames[1].heldTranslation, undefined);
+  const source = await probeMedia(path('camera.mp4'));
+  assert.equal(
+    plan.encoder.settings.rateControl.bitrateKbps,
+    Math.round(source.video!.bitRate! / 1000),
+  );
+  const report = json('render', ...args).data;
+  assert.equal(report.width, 320);
+  assert.equal(report.height, 240);
+  assert.deepEqual(
+    report.encoder.settings.rateControl,
+    plan.encoder.settings.rateControl,
+  );
+  ffmpeg([
+    ...lavfi('testsrc2=s=160x120:r=30:d=1'),
+    ...h264Yuv420,
+    path('other.mp4'),
+  ]);
+  await write(true);
+  const bitrateOnly = json(
+    'render',
+    'plan',
+    definition,
+    '-o',
+    path('median.mp4'),
+    '--video-bitrate',
+    'source',
+  ).data;
+  assert.equal(bitrateOnly.width, 640);
+  assert.equal(
+    bitrateOnly.encoder.settings.rateControl.bitrateKbps,
+    plan.encoder.settings.rateControl.bitrateKbps,
+  );
+  assert.match(bitrateOnly.warnings.join(' '), /Mixed video bitrates/);
+  const mixed = run('render', 'plan', ...args, '--overwrite');
+  assert.equal(mixed.status, 1);
+  assert.match(mixed.stderr, /Mixed source sizes.*--width 320 --height 240/);
+});
+
+test('audio copy reports external AAC and blocks graphics driven by the timeline mix', async (t) => {
+  const directory = await testDirectory(t, 'approved-external-');
+  const path = (name: string) => join(directory, name);
+  const file = path('edit.video.ts');
+  const approved = path('approved.mp4');
+  const output = path('master.mp4');
+  ffmpeg([
+    ...lavfi('sine=frequency=440:sample_rate=48000:duration=1'),
+    '-c:a',
+    'aac',
+    '-b:a',
+    '96k',
+    approved,
+  ]);
+  ffmpeg([
+    ...lavfi('sine=frequency=220:sample_rate=48000:duration=1'),
+    path('bed.wav'),
+  ]);
+  const canvas = testCanvas(96, 128, 30, 30);
+  const tracks = ['first', 'second'].map((id) =>
+    testTrack(
+      { type: 'audio', id, audioRole: 'music' },
+      { asset: 'bed', at: 0, sourceOut: 30 },
+    ),
+  );
+  const assets = { bed: { kind: 'audio', path: 'bed.wav' } };
+  await writeVideo(file, {
+    canvas,
+    assets,
+    tracks,
+    musicComparison: {
+      selected: 'first',
+      matchLoudness: false,
+      candidates: [{ trackId: 'first' }, { trackId: 'second' }],
+    },
+  });
+  const args = [
+    file,
+    '-o',
+    output,
+    '--encoder',
+    'software',
+    '--audio-from',
+    approved,
+    '--audio-copy',
+  ];
+  const report = json('render', ...args).data;
+  assert.equal(report.musicComparison, undefined);
+  const tags = JSON.parse(
+    command('ffprobe', [
+      '-v',
+      'error',
+      '-show_entries',
+      'format_tags=opencut_build',
+      '-of',
+      'json',
+      output,
+    ]).toString(),
+  ).format.tags;
+  const embedded = JSON.parse(tags.opencut_build);
+  assert.deepEqual(embedded, report.build);
+  assert.deepEqual(embedded.render.audioReuse, {
+    mode: 'copy',
+    approvedMaster: approved,
+  });
+  for (const key of [
+    'musicSelection',
+    'audioBitrateKbps',
+    'audioComparison',
+    'audioMixEdit',
+  ])
+    assert.ok(!(key in embedded.render), key);
+  assert.equal(embedded.render.audioChannels, 1);
+  assert.equal(embedded.render.audioSampleRate, 48000);
+
+  await writeFile(
+    path('Meter.tsx'),
+    `import {useGraphicAudio} from '@opencut/graphics/react';
+    export default function Meter(){return <svg width="96" height="128"><rect width={(useGraphicAudio()?.rms ?? 0)*96} height="12"/></svg>}`,
+  );
+  const writeMeter = (source: 'mix' | { track: string }) =>
+    writeVideo(file, {
+      canvas,
+      assets: {
+        ...assets,
+        meter: {
+          kind: 'graphic',
+          renderer: 'react',
+          path: 'Meter.tsx',
+          durationFrames: 30,
+          audioAnalysis: {
+            version: 1,
+            source,
+            window: 1024,
+            hop: 512,
+            waveform: 16,
+            bins: 8,
+          },
+        },
+      },
+      tracks: [
+        tracks[0],
+        testTrack('video', { asset: 'meter', at: 0, sourceOut: 30 }),
+      ],
+    });
+  await writeMeter('mix');
+  const overwrite = [...args, '--overwrite'];
+  const before = await readFile(output);
+  const blocked = run('render', 'plan', ...overwrite);
+  assert.equal(blocked.status, 1, blocked.stderr);
+  assert.match(
+    JSON.parse(blocked.stdout).audioReuse.reason,
+    /graphics that analyze the timeline mix/,
+  );
+  const failed = run('render', ...overwrite);
+  assert.equal(failed.status, 1, failed.stderr);
+  assert.match(failed.stderr, /AUDIO_REUSE_PREFLIGHT_FAILED/);
+  assert.deepEqual(await readFile(output), before);
+  await writeMeter({ track: 'first' });
+  assert.equal(
+    json('render', 'plan', ...overwrite).data.audioReuse.status,
+    'eligible',
+  );
 });

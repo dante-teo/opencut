@@ -456,9 +456,16 @@ console.log(report.automation, rendered.audioMix?.output);
 
 Pass `audioMixEdit` to `compileVideo` or `renderVideo` for the same JSON override. Set `audioComparison: 'before'` on analysis, render or clip preview for A/B playback.
 
-Once the mix is approved, you can carry its exact AAC into a new master
-with different picture settings. Use the approved MP4 and the same mix
-settings for preflight. [Copy an approved audio mix](CLI.md#copy-an-approved-audio-mix)
+Once the mix is approved, use `--audio-from approved.mp4` with the original
+mix settings to verify and reuse its AAC. If the packet comparison fails,
+check the selected music, gain, processing and original AAC bitrate. A
+different encoder version can also change the packets.
+
+Use `--audio-from approved.mp4 --audio-copy` only if the file itself is
+the approved soundtrack. This discards timeline mix changes for delivery.
+Omit mix controls and `--audio-bitrate`. Verify `audioReuse.content.passed`
+and `audioReuse.timing.passed` in the delivery report, then listen across
+changed cuts. [Copy an approved audio mix](CLI.md#copy-an-approved-audio-mix)
 
 For a delivery that intentionally changes the mix, use `verify export
 --audio-checks` on the finished MP4. Choose the check that matches the brief.

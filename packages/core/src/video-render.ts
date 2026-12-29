@@ -1,3 +1,4 @@
+import { sourceDelivery, type SourceMatch } from './source-delivery.js';
 import { videoResolutionReport } from './video-resolution.js';
 import { beautyReports } from './video-recipe.js';
 import { stat } from 'node:fs/promises';
@@ -36,6 +37,7 @@ export type VideoRenderOptions = Omit<
   RenderControls,
   'range' | 'maxDimension'
 > & {
+  sourceMatch?: SourceMatch;
   burnSubtitles?: boolean;
   pictureCacheDirectory?: string | undefined;
   pictureVersion?: string | undefined;
@@ -59,6 +61,7 @@ export type VideoRenderConfiguration = Omit<
   'onProgress' | 'signal' | 'overwrite'
 > &
   Pick<CompiledVideoRenderOptions, 'burnSubtitles' | 'pictureVersion'> & {
+    audioReuse?: { mode: 'copy'; approvedMaster: string };
     audioMixEdit?: VideoMixEdit;
     musicSelection?: { candidate: string; matchLoudness: boolean };
   };
@@ -122,11 +125,29 @@ async function executeCompiledRender(
     publishOutput,
     pictureFrom,
     audioFrom,
+    sourceMatch,
     ...options
   }: CompiledVideoRenderOptions = {},
 ) {
   const { onProgress, signal, overwrite, ...settings } = options;
   video = await video.forQuality(quality, !burnSubtitles, signal, true);
+  const matched =
+    sourceMatch &&
+    (await sourceDelivery(
+      video,
+      await compiledExecutionPlan(video),
+      sourceMatch,
+      signal,
+    ));
+  if (matched) Object.assign(settings, matched.settings);
+  const copiedAudio = audioFrom?.copyApprovedAudio
+    ? { mode: 'copy' as const, approvedMaster: audioFrom.path }
+    : undefined;
+  if (copiedAudio) {
+    revisionEvidence = false;
+    delete settings.audioComparison;
+    delete settings.audioBitrateKbps;
+  }
   const checkTimeline = audioFrom?.checkTimeline;
   const checkAudioTimeline =
     checkTimeline &&
@@ -143,7 +164,9 @@ async function executeCompiledRender(
       ? await inspectVideoLayout(video, { burnSubtitles, signal })
       : undefined;
   if (layout && !layout.ok) throw new VideoLayoutError(layout);
-  const musicComparison = describeMusicComparison(video.project);
+  const musicComparison = copiedAudio
+    ? undefined
+    : describeMusicComparison(video.project);
   const musicSelection = musicComparison && {
     candidate: musicComparison.selected,
     matchLoudness: musicComparison.matchLoudness,
@@ -152,10 +175,12 @@ async function executeCompiledRender(
   const { encoder, pictureVersion, audioComparison } = settings;
   const { outputSize, outputFrameRate } = settings;
   const { keyframeInterval, videoBitrateKbps } = settings;
-  const mix = {
-    ...(video.audioMixEdit && { audioMixEdit: video.audioMixEdit }),
-    ...(musicSelection && { musicSelection }),
-  };
+  const mix = copiedAudio
+    ? { audioReuse: copiedAudio }
+    : {
+        ...(video.audioMixEdit && { audioMixEdit: video.audioMixEdit }),
+        ...(musicSelection && { musicSelection }),
+      };
   const build: VideoRenderBuild | undefined = video.build && {
     version: 1,
     ...video.build,
@@ -174,7 +199,9 @@ async function executeCompiledRender(
       }),
       ...(keyframeInterval !== undefined && { keyframeInterval }),
       ...(videoBitrateKbps !== undefined && { videoBitrateKbps }),
-      audioBitrateKbps: settings.audioBitrateKbps ?? 192,
+      ...(!copiedAudio && {
+        audioBitrateKbps: settings.audioBitrateKbps ?? 192,
+      }),
       audioSampleRate: settings.audioSampleRate ?? 48000,
       audioChannels: settings.audioChannels ?? 2,
       burnSubtitles,
@@ -278,6 +305,7 @@ async function executeCompiledRender(
           const describeDelivery = (result: VideoTimelineResult) => {
             resolution ??= videoResolutionReport(video, plan, result);
             const warnings = [
+              ...(matched?.warnings ?? []),
               ...resolution.warnings,
               ...(result.warnings ?? []),
               ...video.recipes.flatMap(

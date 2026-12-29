@@ -110,31 +110,67 @@ function audioInputKey(
   ]);
 }
 
+function copyTimelineKey(plan: ExecutionPlan) {
+  const usesMix = (layer: ExecutionPlan['visualClips'][number]) =>
+    layer.graphic?.audioAnalysis?.source === 'mix';
+  if (
+    plan.visualClips.some(usesMix) ||
+    plan.visualTransitions?.some(({ layers }) => layers.some(usesMix))
+  )
+    throw new AudioReusePreflightError(
+      'Cannot use --audio-copy with graphics that analyze the timeline mix. Use --audio-from without --audio-copy or select a specific track for the graphic.',
+    );
+  return hashJson([plan.frameRate, plan.frameCount]);
+}
+
 export async function inspectVideoAudioReuse(
   video: CompiledVideo,
   plan: ExecutionPlan,
   controls: RenderControls & { output: string },
   approved: string,
   pendingSources: ReadonlyMap<string, string>,
+  copyApprovedAudio = false,
 ) {
   const approvedMaster = resolve(approved);
   try {
-    const key = audioInputKey(video, plan, pendingSources);
+    const inputKey = (
+      current: CompiledVideo,
+      execution: ExecutionPlan,
+      pending?: ReadonlyMap<string, string>,
+    ) =>
+      copyApprovedAudio
+        ? copyTimelineKey(execution)
+        : audioInputKey(current, execution, pending);
+    const key = inputKey(video, plan, pendingSources);
     const { audioFrom, audioControls, comparison, approvedBytes } =
-      await preflightTimelineAudio({ ...plan, ...controls }, approvedMaster);
+      await preflightTimelineAudio(
+        { ...plan, ...controls },
+        approvedMaster,
+        copyApprovedAudio,
+      );
     const checkTimeline = (
       currentVideo: CompiledVideo,
       currentPlan: ExecutionPlan,
     ) => {
-      if (audioInputKey(currentVideo, currentPlan) !== key)
+      if (inputKey(currentVideo, currentPlan) !== key)
         throw new AudioReusePreflightError(
-          'Timeline audio inputs changed after preflight. Run the render again.',
+          copyApprovedAudio
+            ? 'Timeline duration or frame rate changed after audio preflight.'
+            : 'Timeline audio inputs changed after preflight. Run the render again.',
         );
     };
-    checkTimeline(video, plan);
+    if (!copyApprovedAudio) checkTimeline(video, plan);
     return {
-      report: { approvedMaster, status: 'eligible' as const, comparison },
-      audioFrom: { ...audioFrom, checkTimeline },
+      report: {
+        approvedMaster,
+        status: 'eligible' as const,
+        ...(copyApprovedAudio ? { mode: 'copy' as const } : { comparison }),
+      },
+      audioFrom: {
+        ...audioFrom,
+        ...(copyApprovedAudio && { copyApprovedAudio }),
+        checkTimeline,
+      },
       audioControls,
       approvedBytes,
     };
@@ -160,6 +196,7 @@ export async function preflightVideoAudioReuse(
   approved: string,
   compileOptions: VideoCompileOptions,
   controls: RenderControls,
+  copyApprovedAudio = false,
 ) {
   const pendingSources = new Map<string, string>();
   const video = await compileVideoInput(file, {
@@ -173,6 +210,7 @@ export async function preflightVideoAudioReuse(
     { ...controls, output },
     approved,
     pendingSources,
+    copyApprovedAudio,
   );
   if (!result.audioFrom)
     throw new AudioReusePreflightError(result.report.reason);

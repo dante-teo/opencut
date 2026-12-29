@@ -386,7 +386,7 @@ If you specify `--audio-rate` or `--audio-channels`, they must match. The
 audio must start at zero and match the delivery duration, including when
 the picture frame rate changes.
 
-Both render commands run preflight. OpenCut reproduces the timeline mix
+Both render commands run preflight. By default OpenCut reproduces the timeline mix
 as a temporary AAC file and compares its packets and timing before picture
 encoding. Use the same timeline mix settings and any nondefault
 `--audio-bitrate` from the approved render. Different AAC encoder versions
@@ -394,14 +394,41 @@ can prevent an exact match. Recipes that affect the mix must already be
 cached. For example, an uncached picture recipe on muted footage can be
 built during the render when that footage contributes no audio to the mix.
 
-When preflight succeeds, the JSON plan sets `audioReuse.status` to `eligible`
+When the default preflight succeeds, the JSON plan sets `audioReuse.status` to `eligible`
 and includes `audioReuse.comparison`. A blocked copy returns status 1 with
 `ok: false` and `audioReuse.reason`. For `render --json`, a failed audio
 preflight reports `AUDIO_REUSE_PREFLIGHT_FAILED`. The render plan includes
 the full approved MP4 size in `storage.components.approvedAudioSnapshot`
 and lists the `approved-audio-snapshot` stage.
 
-After muxing, OpenCut compares packet payloads, presentation and decode
+### Use the approved file as the soundtrack
+
+If the approved AAC should replace any timeline mix, add `--audio-copy`
+to both commands. A failed comparison alone does not establish that the
+approved file still fits the edit.
+
+```sh
+opencut render plan edit.video.ts -o final.mp4 --audio-from approved.mp4 --audio-copy --json
+opencut render edit.video.ts -o final.mp4 --audio-from approved.mp4 --audio-copy --json
+```
+
+This skips the reference encode and timeline comparison. It keeps the AAC
+format, zero start, duration (within 1.1 ms) and file identity checks.
+The plan and delivery report identify this choice with `audioReuse.mode`
+set to `copy`. Timing checks cannot tell whether speech still matches a
+changed cut. Review sync when the edit changes. Omit mix controls,
+`--audio-bitrate` and `--revision-evidence`. Copy mode produces no revision
+evidence. When a build tag is present, the approved file's absolute path
+travels with the MP4 in `render.audioReuse.approvedMaster` and appears in
+the JSON report under `build.render.audioReuse.approvedMaster`.
+The tag omits the timeline music selection and audio encoding target.
+
+Copy mode blocks graphics that analyze `source: 'mix'`, including transition
+layers. Those graphics would respond to the timeline instead of the copied
+AAC. Use strict `--audio-from` for a matching mix or select an explicit
+timeline track if that track should drive the graphic independently.
+
+In both modes, after muxing OpenCut compares packet payloads, presentation and decode
 timestamps, packet durations, and decoder trim. A failed copy stops
 publication. The delivery report records `audioReuse.approvedMaster`,
 `audioReuse.content`, `audioReuse.timing`, and `audioReuse.passed`.
@@ -492,6 +519,13 @@ samples on the delivery frame grid to identify holds. Interpolation records
 include `interpolationInputMicroseconds` for the contributing source times,
 relative to the interpolation input.
 
+When a sampled frame repeats the previous decoded frame and the clip's
+animated position changes, `heldTranslation` gives the signed x and y
+change in composition pixels before group transforms. Inspect consecutive
+frames with `--source-samples --frames 0,1,2,3`. For tracking, keep the same
+offset on repeats of a source frame. An intentional pan can also produce
+this signal. OpenCut leaves authored motion intact.
+
 `pending-recipe` means the cut samples need recipe output. An older
 interpolation artifact or a recipe that changes sample mapping later can
 report `interpolation-provenance-unavailable`, with `kind: "unknown"` where
@@ -541,6 +575,30 @@ With a scratch budget, OpenCut writes lossless picture ranges one at a time.
 Each writer uses the remaining allowance until its writes can be measured.
 Successful render reports include `storage.observed.accountedWriteBytes`
 and `deliveryBytes` as separate measurements.
+
+### Match source video
+
+```sh
+opencut render plan edit.video.ts -o master.mp4 --resolution source --video-bitrate source --fps 60 --json
+opencut render edit.video.ts -o master.mp4 --resolution source --video-bitrate source --fps 60
+```
+
+Use either option independently on `render plan` and full `render` commands.
+Batch and `--picture-from` workflows do not accept these source values.
+Matching reads the original
+video streams used on the timeline before recipes. It ignores stills, freeze
+frames, mattes and graphics. The composition rate remains the default.
+`--resolution source` uses the common oriented size. Omit `--width` and
+`--height` when using it. Mixed sizes stop the
+request and suggest explicit dimensions based on the most clip frames.
+Review framing if the canvas aspect ratio differs.
+
+`--video-bitrate source` uses the stream rate rounded to kbps. For mixed
+rates the target is the lower weighted median by clip duration, counting
+overlapping layers separately. Check `encoder.settings.rateControl` and
+`warnings` in the plan. Missing rates require an explicit target or omitting
+the flag. The target must be 100–100,000 kbps. Matching a bitrate sets an encoder
+target and cannot guarantee the same quality or file size.
 
 ### Video resolution and enlargement
 

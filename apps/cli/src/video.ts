@@ -49,10 +49,8 @@ export function runVideoCommand(
   if (!Video.isVideoDefinitionPath(file))
     throw new UsageError('Choose a .video.ts definition.');
   const { output } = values;
-  if (
-    (command === 'render' || command === 'render plan') &&
-    !output?.toLowerCase().endsWith('.mp4')
-  )
+  const isRender = command === 'render' || command === 'render plan';
+  if (isRender && !output?.toLowerCase().endsWith('.mp4'))
     throw new UsageError(`Usage: ${commandUsage(command)}`);
 
   const pictureCacheDirectory = values['picture-cache'];
@@ -70,11 +68,8 @@ export function runVideoCommand(
       '--picture-workers requires --picture-cache and an integer from 1 to 4.',
     );
   const controls =
-    command === 'render' ||
-    command === 'render plan' ||
-    command === 'mix inspect' ||
-    command === 'mix analyze'
-      ? parseRenderControls(values)
+    isRender || command === 'mix inspect' || command === 'mix analyze'
+      ? parseRenderControls(values, isRender)
       : {};
   const progress =
     command === 'render'
@@ -112,6 +107,7 @@ async function executeVideoCommand(
     'picture-cache': pictureCacheDirectory,
     'picture-version': pictureVersion,
     'audio-from': approvedAudio,
+    'audio-copy': copyApprovedAudio,
   } = values;
   await withCommandCancellation(async (signal) => {
     const params = await readParams(values.params, signal);
@@ -186,6 +182,7 @@ async function executeVideoCommand(
           pictureVersion,
           scratchBudgetBytes,
           approvedAudio,
+          copyApprovedAudio,
           sourceSamples:
             frameIndices('frames', values.frames) ?? values['source-samples'],
           skipEncoderProbe: values['skip-encoder-probe'],
@@ -220,6 +217,7 @@ async function executeVideoCommand(
             ...mixControls,
             signal,
           },
+          copyApprovedAudio,
         ),
       );
     }

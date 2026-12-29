@@ -40,6 +40,40 @@ timeline to 60 fps to sample those new source frames. For an approved 16:9
 or 9:16 edit, the SDK's [4K60 delivery helper](SDK.md#4k60-delivery-variants)
 builds a 60 fps composition and applies interpolation to selected shots.
 
+## Choose delivery settings from the footage
+
+If the destination has no fixed size or bitrate, start with a
+[source-matched plan](CLI.md#match-source-video). For example, a 750 × 1000
+camera stream at 10 Mbps gives a 750 × 1000 output and a 10,000 kbps video
+target even if the edit includes larger photos. Set `--fps 60` only when
+you need 60 fps delivery. Omit it to keep the composition rate.
+
+```sh
+opencut render plan edit.video.ts -o master.mp4 \
+  --resolution source --video-bitrate source --fps 60 --json
+```
+
+Check `delivery`, `encoder.settings.rateControl` and `warnings` before
+running the same command without `plan`. If source sizes differ, review
+the suggested dimensions against the canvas aspect ratio. You can replace
+`--resolution source` with `--width 750 --height 1000` and keep the bitrate
+option. A crop or zoom can still enlarge individual shots at that size.
+
+### Check movement on repeated frames
+
+If a tracked shot jitters on a 60 fps timeline, add
+`--source-samples --frames 72,73,74,75` to the plan, choosing frames around
+the problem. Compare `sourceFrame` and `heldTranslation` in
+[`shots[].cutSamples.frames`](CLI.md#read-only-render-plan). For example,
+delivery frames 72 and 73 may both show source frame 36. If frame 73 has
+`heldTranslation: { x: 1, y: 0 }`, the clip moved one composition pixel
+right while the source picture stayed still. For tracking, try holding
+the offset until the source frame changes. Preserve intentional camera
+moves. Inspect the original frame at the same crop to check for motion
+blur before adjusting the track.
+
+## Render and publish
+
 For a recipe that inherits the render profile, use `preview --quality quality`
 to match the default export processor. Check the final render warnings
 and review any flagged shots for changes to faces, text and fine detail.
@@ -212,11 +246,17 @@ Recheck estimates from pending recipes in `final.mp4.render.json`.
 Keep the actual definition, its imports, parameter file, source versions and
 both JSON files with the master. A later edit can point to different media.
 
-When the picture needs a full render and the dialogue and music are already
-approved, pass `--audio-from approved-review.mp4` to both `render plan` and
-`render` alongside the desired picture settings. OpenCut checks that the mix
-matches before encoding picture and verifies the copied AAC before publishing
-the master. [Copy an approved audio mix](CLI.md#copy-an-approved-audio-mix)
+For a fresh picture with approved audio, use the same audio options on
+`render plan` and `render`. Choose based on what the approval covers.
+
+- **The timeline mix must still match.** Use `--audio-from approved-review.mp4`.
+  OpenCut checks that a fresh encode matches the approved AAC packets and timing.
+- **The approved file supplies the final soundtrack.** Add `--audio-copy` to
+  replace the timeline mix, even if it has changed. Review dialogue sync
+  against the new cut. Equal duration alone cannot establish sync.
+
+Both modes [verify the copied AAC](CLI.md#copy-an-approved-audio-mix)
+before publication.
 
 During rendering, the CLI reports the current stage, elapsed time and time
 since the last progress update. A long animation can take more than ten
@@ -313,4 +353,8 @@ with an RGB tolerance of 8 out of 255.
 
 ## Professional audio delivery
 
-Mix-enabled definitions measure and normalize the full composition before encoding. OpenCut checks the decoded AAC true peak before publishing the export. See [delivery targets and controls](AUDIO_MIX.md#delivery-and-inspection).
+When encoding a professional mix, OpenCut measures and normalizes the full
+composition and checks the decoded AAC true peak before publication.
+[Direct audio copy](CLI.md#use-the-approved-file-as-the-soundtrack) preserves
+the approved AAC without applying those mix settings. See
+[delivery targets and controls](AUDIO_MIX.md#delivery-and-inspection).

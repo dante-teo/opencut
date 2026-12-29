@@ -1,3 +1,4 @@
+import { sourceDelivery } from './source-delivery.js';
 import {
   indexVideoSources,
   videoResolutionReport,
@@ -65,6 +66,8 @@ export async function planVideoRender(
     musicSelection,
     audioMixCacheDirectory,
     approvedAudio,
+    copyApprovedAudio,
+    sourceMatch,
     burnSubtitles = true,
     pictureCacheDirectory,
     sourceSamples,
@@ -73,6 +76,7 @@ export async function planVideoRender(
     quality = 'quality',
     ...controls
   }: VideoRenderOptions & {
+    copyApprovedAudio?: boolean | undefined;
     approvedAudio?: string | undefined;
     sourceSamples?: boolean | readonly number[] | undefined;
     skipEncoderProbe?: boolean | undefined;
@@ -96,6 +100,9 @@ export async function planVideoRender(
     recipePlan: { steps: recipeSteps, pendingSources },
   });
   const compiled = await compiledExecutionPlan(video);
+  const matched =
+    sourceMatch && (await sourceDelivery(video, compiled, sourceMatch, signal));
+  if (matched) Object.assign(controls, matched.settings);
   const audioReuse =
     approvedAudio === undefined
       ? undefined
@@ -105,6 +112,7 @@ export async function planVideoRender(
           { ...controls, output, signal },
           approvedAudio,
           pendingSources,
+          copyApprovedAudio,
         );
   const audioBlocked = audioReuse?.report.status === 'blocked';
   const { plan: bound } = bindGraphicAudio(
@@ -648,7 +656,11 @@ export async function planVideoRender(
       filesystems: await Promise.all(requestedDirectories.map(freeSpace)),
     },
     videoResolution: resolution.videoResolution,
-    warnings: [...timeline.warnings, ...resolution.warnings],
+    warnings: [
+      ...(matched?.warnings ?? []),
+      ...timeline.warnings,
+      ...resolution.warnings,
+    ],
   };
 }
 

@@ -33,6 +33,7 @@ const optionTypes = {
   progress: { type: 'boolean' },
   checkpoint: { type: 'string' },
   'allow-non-commercial': { type: 'boolean' },
+  'audio-copy': { type: 'boolean' },
   'source-samples': { type: 'boolean' },
   'skip-encoder-probe': { type: 'boolean' },
   'revision-evidence': { type: 'boolean' },
@@ -218,11 +219,11 @@ const commands = {
     `${definition} (--frame <n> | --timestamp <time> | --frames <n,n> | --timestamps <00:00:01.500,2>) [--view <sources|boundary|layers>] [--metadata-only] [--recipe-cache <directory>] ${qualityOption} ${params}`,
   ),
   render: command(
-    `${definition} --output <new.mp4> [--scratch-budget-bytes <bytes>] [--picture-cache <directory> [--picture-version <save|id>] [--picture-workers <1..4>]] [--retry-source-change] [--revision-evidence] [--audio-from <approved.mp4> | --picture-from <baseline.mp4> [--render-report <report.json> | --render-report-dir <directory> ...] [--preflight | --fallback]] ${qualityOption} ${mixUsage} ${params}`,
+    `${definition} --output <new.mp4> [--scratch-budget-bytes <bytes>] [--picture-cache <directory> [--picture-version <save|id>] [--picture-workers <1..4>]] [--retry-source-change] [--revision-evidence] [--audio-from <approved.mp4> [--audio-copy] | --picture-from <baseline.mp4> [--render-report <report.json> | --render-report-dir <directory> ...] [--preflight | --fallback]] ${qualityOption} ${mixUsage} ${params}`,
     deliveryOptions,
   ),
   'render plan': command(
-    `${definition} --output <delivery.mp4> [--audio-from <approved.mp4>] [--scratch-budget-bytes <bytes>] [--picture-cache <directory> [--picture-version <save|id>] [--picture-workers <1..4>]] [--source-samples] [--frames <n,n>] [--skip-encoder-probe] ${qualityOption} ${mixUsage} ${params}`,
+    `${definition} --output <delivery.mp4> [--audio-from <approved.mp4> [--audio-copy]] [--scratch-budget-bytes <bytes>] [--picture-cache <directory> [--picture-version <save|id>] [--picture-workers <1..4>]] [--source-samples] [--frames <n,n>] [--skip-encoder-probe] ${qualityOption} ${mixUsage} ${params}`,
     deliveryOptions,
   ),
   batch: command(
@@ -393,6 +394,16 @@ export function resolveCommand(positionals: string[], options: CommandOptions) {
   for (const key of Object.keys(options))
     if (!allowed.has(key)) failUsage(`--${key} does not apply to ${command}.`);
 
+  if (
+    options['audio-copy'] &&
+    (!options['audio-from'] ||
+      options['audio-bitrate'] ||
+      options['revision-evidence'] ||
+      mixOptions.some((key) => options[key] !== undefined))
+  )
+    failUsage(
+      '--audio-copy requires --audio-from and cannot be combined with mix controls, --audio-bitrate or --revision-evidence.',
+    );
   const operands = positionals.slice(command.includes(' ') ? 2 : 1);
   if (
     operands.length < commands[command].minOperands ||
@@ -433,9 +444,7 @@ export function printHelp(positionals: string[], json: boolean | undefined) {
     ),
     ...section(
       ['render', 'render plan', 'batch'].includes(scope),
-      scope === 'batch'
-        ? renderOptionHelp.replace(' --overwrite', '')
-        : renderOptionHelp,
+      renderOptionHelp(scope === 'batch'),
     ),
     ...section(
       ['render', 'render plan', 'batch', 'validate', 'inspect'].includes(

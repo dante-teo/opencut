@@ -224,7 +224,8 @@ export interface VideoTimelineOptions extends RenderControls {
         timingHash: string;
       }
     | undefined;
-  audioFrom?: { path: string; identity: string } | undefined;
+  audioFrom?:
+    { path: string; identity: string; copyApprovedAudio?: boolean } | undefined;
   publishOutput?:
     | ((
         result: VideoTimelineResult,
@@ -302,7 +303,9 @@ export interface VideoTimelineResult {
   metadata: MediaMetadata;
   warnings?: string[];
   pictureRanges?: PictureRange[];
-  audioReuse?: Awaited<ReturnType<typeof compareAudioPackets>>;
+  audioReuse?: Awaited<ReturnType<typeof compareAudioPackets>> & {
+    mode?: 'copy';
+  };
   pictureFrameRate?: VideoTimelineOptions['frameRate'];
   pictureStartFrame?: number;
   pictureVersion?: { id: string; status: 'saved' | 'reused' };
@@ -2049,7 +2052,7 @@ async function executeVideoTimeline(
         status: 'saved',
       };
     }
-    let audioReuse: Awaited<ReturnType<typeof compareAudioPackets>> | undefined;
+    let audioReuse: VideoTimelineResult['audioReuse'];
     if (options.audioFrom) {
       if (!prepared.externalAudioPath)
         failMedia('The approved audio snapshot is missing.');
@@ -2059,12 +2062,13 @@ async function executeVideoTimeline(
         options.signal,
         { includeTiming: true },
       );
-      if (!audioReuse.passed)
+      if (!audioReuse.passed || !audioReuse.tracks[0]?.expectedPackets)
         failMedia(
           'The approved audio packets did not survive the mux. ' +
             audioPacketMismatch(audioReuse),
         );
       audioReuse.approvedMaster = options.audioFrom.path;
+      if (options.audioFrom.copyApprovedAudio) audioReuse.mode = 'copy';
     }
     await options.onVerifiedOutput?.(
       rendered,
@@ -2160,6 +2164,7 @@ async function executeVideoTimeline(
 export async function preflightTimelineAudio(
   options: VideoTimelineOptions,
   approvedPath: string,
+  copyApprovedAudio = false,
 ) {
   const path = resolve(approvedPath);
   const info = await ifPresent(stat(path, { bigint: true }));
@@ -2220,6 +2225,12 @@ export async function preflightTimelineAudio(
     await ifPresent(stat(resolve(options.output))),
     path,
   );
+  const audioFrom = { path, identity };
+  const approvedBytes = Number(info.size);
+  if (copyApprovedAudio) {
+    checkSource();
+    return { audioFrom, audioControls, approvedBytes };
+  }
   const comparison = await withRenderScratch(
     candidate,
     'opencut-audio-preflight-',
@@ -2244,12 +2255,7 @@ export async function preflightTimelineAudio(
       'The timeline mix could not be matched to the approved audio. ' +
         audioPacketMismatch(comparison),
     );
-  return {
-    audioFrom: { path, identity },
-    audioControls,
-    comparison,
-    approvedBytes: Number(info.size),
-  };
+  return { audioFrom, audioControls, comparison, approvedBytes };
 }
 
 export async function inspectTimelineAudio(options: VideoTimelineOptions) {

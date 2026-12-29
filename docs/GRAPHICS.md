@@ -542,6 +542,13 @@ from FFmpeg and caches the resulting features. FFT bin `i` represents
 Explicit `beats` are increasing rational timeline seconds. A beat is
 active for the project frame covering its time.
 
+[`--audio-copy`](CLI.md#copy-an-approved-audio-mix) replaces the soundtrack
+after timeline analysis, so preflight blocks `source: 'mix'` graphics,
+including those in transitions. To keep a waveform aligned to the final
+mix, use `--audio-from` with a matching timeline. A graphic targeting
+`{ track: 'music-track' }` continues to follow that timeline track even
+when the copied soundtrack differs.
+
 Scene audio nodes support `waveform`, `spectrum`, `rms` and `beat`.
 Trusted React graphics can read `useGraphicAudio()`. Audio flows from the
 compiled sources to analysis and then to graphics. An analysis references
