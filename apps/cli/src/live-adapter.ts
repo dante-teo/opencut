@@ -11,6 +11,7 @@ import { videoRecipeCacheDirectory } from '@opencut/core/video';
 import type { CompiledVideo } from '@opencut/core/video';
 import {
   copyVideoInput,
+  audioInputKey,
   evaluateLiveVideo,
   hashJson,
   identifyVideoInput,
@@ -74,6 +75,7 @@ type Handle = {
   render?: {
     preview: ReturnType<typeof previewPinnedVideo>;
     quick: boolean;
+    reviewAudioKey?: string | undefined;
     playback: ReturnType<typeof planPlayback> | undefined;
   };
   mix?: Awaited<ReturnType<typeof readMixControls>>;
@@ -82,6 +84,7 @@ type Handle = {
 };
 
 const mixCache = liveMix(runtime, maxTemporaryBytes);
+let reviewAudio: { key: string; path: string; identity: string } | undefined;
 async function allowParallelRender() {
   return (
     availableParallelism() >= 6 &&
@@ -357,24 +360,49 @@ async function execute(command: Command, signal: AbortSignal) {
       ({ graphic }) =>
         graphic?.sampling === 'exact' || graphic?.motionBlur !== undefined,
     );
-    const playback =
-      config.recording || config.values.review
-        ? undefined
-        : planPlayback(
-            dependencies,
-            (path) => video.sourceIdentity(path),
-            {
-              ...config,
-              renderer: videoInputIdentity(process.argv[1]!),
-              audioComparison,
-              quick,
-            },
-            handle.bindings,
-          );
-    await mixCache.select(playback?.mixKey, pinnedPlan, audioComparison);
+    const playback = config.recording
+      ? undefined
+      : planPlayback(
+          dependencies,
+          (path) => video.sourceIdentity(path),
+          {
+            ...config,
+            review: config.values.review,
+            ...(config.values.review && {
+              subtitleRasters: await Media.previewSubtitleRasters({
+                ...plan,
+                previewAtSize: quick,
+                maxDimension: config.size,
+                signal,
+              }),
+            }),
+            renderer: videoInputIdentity(process.argv[1]!),
+            audioComparison,
+            quick,
+          },
+          handle.bindings,
+        );
+    let reviewAudioKey: string | undefined;
+    if (config.values.review) {
+      try {
+        reviewAudioKey = hashJson([
+          audioInputKey(video, pinnedPlan),
+          audioComparison,
+          video.audioMixEdit,
+        ]);
+      } catch (error) {
+        if (
+          Media.findSourceChange(error) ||
+          !(error instanceof Media.MediaError)
+        )
+          throw error;
+        signal.throwIfAborted();
+      }
+    } else await mixCache.select(playback?.mixKey, pinnedPlan, audioComparison);
     handle.render = {
       preview: previewPinnedVideo(video, pinnedPlan, runtime),
       quick,
+      reviewAudioKey,
       playback,
     };
 
@@ -395,7 +423,7 @@ async function execute(command: Command, signal: AbortSignal) {
 
   if (!handle.render || !('start' in command))
     throw new Error('This revision has no renderable frames.');
-  const { start, end, op } = command;
+  const { start, end, op, pictures } = command;
   const { audioComparison, audioMixCacheDirectory } = handle.mix;
   const output = join(
     directory,
@@ -408,7 +436,7 @@ async function execute(command: Command, signal: AbortSignal) {
     audioComparison,
     audioMixCacheDirectory,
   };
-  const { preview, quick, playback } = handle.render;
+  const { preview, quick, playback, reviewAudioKey } = handle.render;
   const key =
     op === 'window'
       ? playback?.sections.find((s) => s.start === start && s.end === end)?.key
@@ -417,56 +445,70 @@ async function execute(command: Command, signal: AbortSignal) {
     quality: config.quality,
     composition: quick ? 'preview-size' : 'project-size',
   };
-  if (key) {
+  const review = !!config.values.review;
+  if (key && !review) {
     const hit = await disk.restore(key, output);
     if (hit) return { ...settings, ...hit, restored: true };
   }
-  const pictures = command.pictures;
   const playbackControls = {
-    previewPcm:
-      op === 'frame'
-        ? undefined
-        : await mixCache.read(
-            playback?.mixKey,
-            op === 'window' && start > 0,
-            signal,
-          ),
     ...controls,
     quick,
     maxFrameRate: config.frameRateLimit,
-    ...(pictures?.length &&
-      (pictures.length === 1 || playback?.canJoin) && {
-        previewPictures: pictures,
-      }),
   };
+  const range = { startFrame: start, endFrame: end };
+  async function render() {
+    if (op === 'frame')
+      return preview.frame(start, output, {
+        ...controls,
+        previewAtSize: quick,
+      });
+    if (review) {
+      if (op === 'window')
+        return preview.section(range, output, playbackControls);
+      const prior =
+        reviewAudio &&
+        reviewAudio.key === reviewAudioKey &&
+        videoInputIdentity(reviewAudio.path) === reviewAudio.identity
+          ? { path: reviewAudio.path, identity: reviewAudio.identity }
+          : undefined;
+      const result = await preview.review(
+        output,
+        { ...playbackControls, previewPictures: pictures },
+        prior,
+      );
+      signal.throwIfAborted();
+      if (reviewAudioKey) {
+        const identity = videoInputIdentity(output);
+        if (identity)
+          reviewAudio = { key: reviewAudioKey, path: output, identity };
+      }
+      return result;
+    }
+    const options = {
+      ...playbackControls,
+      previewPcm: await mixCache.read(
+        playback?.mixKey,
+        op === 'window' && start > 0,
+        signal,
+      ),
+      previewPictures: pictures,
+    };
+    return op === 'window'
+      ? preview.clip(range, output, options)
+      : preview.full(output, options);
+  }
   try {
     await mkdir(runtime, { recursive: true, mode: 0o700 });
-    const result = await Media.withDefaultRenderBudget<{
-      width: number;
-      height: number;
-    }>(
-      signal,
-      () =>
-        op === 'frame'
-          ? preview.frame(start, output, {
-              ...controls,
-              previewAtSize: quick,
-            })
-          : op === 'window'
-            ? preview.clip(
-                { startFrame: start, endFrame: end },
-                output,
-                playbackControls,
-              )
-            : preview.full(output, playbackControls),
-      { maxTemporaryBytes },
-    );
+    const result = await Media.withDefaultRenderBudget(signal, render, {
+      maxTemporaryBytes,
+    });
     signal.throwIfAborted();
-    if (key) await disk.store(key, output, result);
+    if (key && !review) await disk.store(key, output, result);
     return {
       width: result.width,
       height: result.height,
       ...settings,
+      ...('reviewReuse' in result && { reviewReuse: result.reviewReuse }),
     };
   } catch (error) {
     await rm(output, { force: true });

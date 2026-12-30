@@ -263,7 +263,13 @@ export function revisionLabel(
   if (current.playbackReady) return label + 'ready';
   if (shown?.generation === generation && !shown.timeline.frameCount)
     return label + 'empty';
-  if (cache) return label + cache.percent + '% cached';
+  if (cache)
+    return (
+      label +
+      (snapshot.review && cache.percent === 100
+        ? 'assembling playback'
+        : cache.percent + '% cached')
+    );
   return (
     label +
     (current.buildStatus === 'succeeded' ? 'preparing playback' : 'building')

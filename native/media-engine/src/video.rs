@@ -5,6 +5,112 @@ use serde::Deserialize;
 use crate::Result;
 use crate::probe_records::{MAX_RECORD_BYTES, MAX_SAFE_TICK, read_record};
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Picture {
+    path: std::path::PathBuf,
+    stream: u32,
+    frames: usize,
+}
+
+fn hashes(
+    source: impl Read,
+    expected: usize,
+    mut consume: impl FnMut(usize, [u8; 32]),
+) -> Result<()> {
+    let mut reader = BufReader::new(source);
+    let mut line = String::new();
+    let mut count = 0;
+    while read_record(&mut reader, &mut line)? > 0 {
+        if line.len() > MAX_RECORD_BYTES {
+            return Err("Oversized frame checksum record.".into());
+        }
+        if line.starts_with('#') || line.trim().is_empty() {
+            continue;
+        }
+        let mut fields = line.split(',').map(str::trim);
+        let digest = fields.nth(5).ok_or("Missing frame checksum.")?;
+        if digest.len() != 64 || !digest.is_ascii() || count >= expected {
+            return Err("Unexpected frame checksum or decoded frame count.".into());
+        }
+        let mut hash = [0; 32];
+        for (i, byte) in hash.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&digest[2 * i..2 * i + 2], 16)?;
+        }
+        consume(count, hash);
+        count += 1;
+    }
+    if count != expected {
+        return Err("Decoded picture count differs from the frame clock.".into());
+    }
+    Ok(())
+}
+
+impl Picture {
+    fn scan(&self, limit: Option<u32>, consume: impl FnMut(usize, [u8; 32])) -> Result<()> {
+        let mut command = crate::media_tool("ffmpeg", limit);
+        command
+            .args([
+                "-nostdin",
+                "-xerror",
+                "-threads",
+                "2",
+                "-noautorotate",
+                "-protocol_whitelist",
+                "file",
+                "-format_whitelist",
+                "mov",
+                "-i",
+            ])
+            .arg(&self.path)
+            .args([
+                "-map",
+                &format!("0:{}", self.stream),
+                "-fps_mode",
+                "passthrough",
+                "-c:v",
+                "rawvideo",
+                "-threads:v",
+                "1",
+                "-pix_fmt",
+                "+",
+                "-noautoscale",
+                "-f",
+                "framehash",
+                "-hash",
+                "sha256",
+                "pipe:1",
+            ]);
+        crate::process_output(command, |source| hashes(source, self.frames, consume))
+    }
+}
+
+pub fn compare(
+    approved: Picture,
+    delivered: Picture,
+    limit: Option<u32>,
+    output: impl Write,
+) -> Result<()> {
+    for picture in [&approved, &delivered] {
+        if !(1..=MAX_RECORDS).contains(&picture.frames) {
+            return Err("Invalid decoded picture count.".into());
+        }
+    }
+    let mut reference = Vec::with_capacity(approved.frames);
+    approved.scan(limit, |_, hash| reference.push(hash))?;
+    let mut mismatch = None;
+    delivered.scan(limit, |frame, hash| {
+        if reference.get(frame) != Some(&hash) {
+            mismatch.get_or_insert(frame);
+        }
+    })?;
+    if delivered.frames < approved.frames {
+        mismatch.get_or_insert(delivered.frames);
+    }
+    serde_json::to_writer(output, &mismatch)?;
+    Ok(())
+}
+
 const MAX_RECORDS: usize = (32 * 1024 * 1024 - 8) / 24;
 const MAX_COUNT_BYTES: usize = 64 * 1024;
 const UNAVAILABLE: i64 = i64::MIN;
@@ -115,6 +221,22 @@ pub fn count(source: impl Read, mut output: impl Write) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_only_picture_hashes_and_rejects_partial_decodes() {
+        let line = format!(
+            "#format: frame checksums\n0, 0, 0, 1, 1536, {}, S=1, 5, ignored\n",
+            "af".repeat(32)
+        );
+        hashes(line.as_bytes(), 1, |i, hash| {
+            assert_eq!(i, 0);
+            assert_eq!(hash, [0xaf; 32]);
+        })
+        .unwrap();
+        assert!(hashes(line.as_bytes(), 2, |_, _| {}).is_err());
+        assert!(hashes(line.as_bytes(), 0, |_, _| {}).is_err());
+        assert!(hashes("0,0,0,1,5,truncated".as_bytes(), 1, |_, _| {}).is_err());
+    }
 
     #[test]
     fn indexes_negative_origin_and_vfr_gap_without_confusing_pts_and_presentation_order() {

@@ -51,6 +51,11 @@ as soon as the opening is ready. Pausing gives OpenCut time to prepare
 the rest of the cut. For a screening where Play should stay disabled until
 the complete video is available, add `--review` at launch.
 
+Keep that session open while correcting captions. OpenCut can reuse
+unchanged picture sections and audio between saves. A font change may
+also affect captions elsewhere in the cut. The player switches only
+when the complete replacement is ready.
+
 When reviewing together, check the header in each tab. **Showing v1 · v2 ready**
 means that tab still shows v1. Wait for **Showing v2 · ready** to discuss
 the new cut. Version numbers apply within one session.
@@ -129,6 +134,26 @@ For the next pass, keep the approved MP4 and its render report together.
 See [audio-only revisions](CLI.md#audio-only-revisions) for a mix change or
 [local picture revisions](CLI.md#local-picture-revisions) for a caption fix.
 
+## Check a rebuilt delivery
+
+Keep the delivered MP4 and report intact and render to a new path. To
+check the rebuild against the delivery and review it against an earlier
+preview in one run, choose a new report directory.
+
+```sh
+opencut verify export rebuilt.mp4 --rebuild-against final.mp4 \
+  --against approved-preview.mp4 --scan-picture all \
+  --output rebuild-check --compact --json
+```
+
+Read `checks.rebuild.status` separately from the overall `status`. A rebuild
+can pass while a shared freeze still needs review. If the rebuild passes
+and `rebuild.fileBytes.identical` is false, report that the checked media
+matches but the files differ. If byte identity is required, check that
+field explicitly. See [exact rebuild checks](CLI.md#compare-an-exact-rebuild)
+for coverage and [closeout](CLI.md#delivered-project-closeout) for the
+external inputs needed to repeat the export.
+
 ## Trace a flagged span
 
 Suppose the delivery is 30 fps and both files are between 1 and 60 seconds long.
@@ -147,6 +172,10 @@ frame after the span. Both verification commands exit 1 with
 `status: "review-required"` when this is the only finding. Read the JSON
 before deciding whether to change the cut. Inspect both sides and trace them
 using the same definition revision, parameters and delivery rate.
+With a distinct reference, look at `pictureScan.reviewFirst` first.
+These are holds where the reference appears to move. For
+`matching-low-motion`, confirm the intended duration of a title or pause.
+A defect shared by both files can still appear here.
 
 ```sh
 opencut verify export final.mp4 --against approved.mp4 \

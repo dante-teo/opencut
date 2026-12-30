@@ -1,6 +1,8 @@
 import { errorMessage } from '@opencut/shared';
 import { authoredFrameRate } from './time.js';
 import {
+  access,
+  constants,
   lstat,
   mkdtemp,
   readdir,
@@ -9,6 +11,8 @@ import {
   stat,
 } from 'node:fs/promises';
 import { nativeKernels } from '@opencut/media/native-kernels';
+import { compareAudioPackets } from '@opencut/media';
+import { preflightVideoAudioReuse } from './video-audio-reuse.js';
 import {
   basename,
   dirname,
@@ -47,7 +51,7 @@ import {
   readMediaEntry,
 } from './video-media-cache.js';
 import type { MediaFingerprint } from './video-media-cache.js';
-import { videoInputIdentity } from './video-input.js';
+import { assertSourceIdentity, videoInputIdentity } from './video-input.js';
 import { readDeliveryReport } from './video-render-report.js';
 
 interface Reference {
@@ -57,15 +61,113 @@ interface Reference {
 }
 const isDeliveryRole = (role: string) =>
   role === 'export' || role === 'unverified-export';
+const renderRoles = new Set([
+  'approved-audio',
+  'original-approved-audio',
+  'replacement-audio',
+  'picture-baseline',
+  'picture-baseline-report',
+]);
+
+async function inspectDependencyPath(
+  path: string,
+  renderInput: boolean,
+  delivery: boolean,
+) {
+  try {
+    const [resolved, info] = await Promise.all([
+      ifPresent(realpath(path)),
+      ifPresent(stat(path)),
+    ]);
+    const resolvedPath = resolved ?? path;
+    if (!info) return { resolvedPath, status: 'missing' } as const;
+    if (!info.isFile()) return { resolvedPath, status: 'not-file' } as const;
+    if (renderInput) await access(path, constants.R_OK);
+    return { resolvedPath, status: 'present', bytes: info.size } as const;
+  } catch (error) {
+    if (error instanceof Error && 'code' in error) {
+      if (error.code === 'ENOTDIR' || error.code === 'ENOENT')
+        return { resolvedPath: path, status: 'missing' } as const;
+      if (
+        (renderInput || delivery) &&
+        (error.code === 'EACCES' ||
+          error.code === 'EPERM' ||
+          error.code === 'ELOOP')
+      )
+        return { resolvedPath: path, status: 'unreadable' } as const;
+    }
+    throw error;
+  }
+}
+
 type Options = {
   params?: unknown;
   signal?: AbortSignal;
   artifactRoots?: string[] | undefined;
   recipeCache?: string | undefined;
   renderReport?: string | undefined;
+  audioFrom?: string | undefined;
   cleanupPlan?: boolean | undefined;
   closeout?: boolean | undefined;
 };
+
+async function checkReplacementAudio(
+  definition: string,
+  cache: string,
+  delivery: Awaited<ReturnType<typeof readDeliveryReport>>,
+  path: string,
+  { params, signal }: Options,
+) {
+  try {
+    if (!delivery.definitionVerified || delivery.reason)
+      throw new Error(
+        'Replacement audio requires a verified delivery for this definition.',
+      );
+    const { audioFrom } = await preflightVideoAudioReuse(
+      definition,
+      delivery.output,
+      path,
+      {
+        params,
+        signal,
+        processing: { cacheDirectory: cache },
+        audioMixEdit: delivery.audioMixEdit,
+        musicSelection: delivery.musicSelection,
+        ...(delivery.quality && { quality: delivery.quality }),
+      },
+      { ...delivery.audioControls, signal },
+      delivery.audioCopy,
+    );
+    if (audioFrom.identity === delivery.observedIdentity)
+      throw new Error(
+        'Use a separate audio source from the delivery being checked.',
+      );
+    const comparison = await compareAudioPackets(
+      delivery.output,
+      path,
+      signal,
+      { includeTiming: true },
+    );
+    if (!comparison.content.passed || !comparison.tracks[0]?.expectedPackets)
+      throw new Error('Replacement AAC packets differ from the delivery.');
+    if (!comparison.timing?.passed)
+      throw new Error('Replacement AAC timing differs from the delivery.');
+    if (
+      videoInputIdentity(path) !== audioFrom.identity ||
+      videoInputIdentity(delivery.output) !== delivery.observedIdentity
+    )
+      throw new Error('Audio source or delivery changed during verification.');
+    return {
+      path,
+      status: 'verified' as const,
+      identity: audioFrom.identity,
+      comparison,
+    };
+  } catch (error) {
+    signal?.throwIfAborted();
+    return { path, status: 'blocked' as const, reason: errorMessage(error) };
+  }
+}
 
 async function* artifacts(root: string, signal?: AbortSignal) {
   const todo = [root];
@@ -260,7 +362,7 @@ export async function inspectVideoDependencies(
   }
 
   const dependenciesComplete = value !== undefined && diagnostics.length === 0;
-  const requiredPaths = new Set(entries.keys());
+  const projectPaths = new Set(entries.keys());
   const cache = videoRecipeCacheDirectory(options.recipeCache);
   for (const artifact of await listDefinitionBuildArtifacts(
     cache,
@@ -275,8 +377,46 @@ export async function inspectVideoDependencies(
   const delivery = options.renderReport
     ? await readDeliveryReport(options.renderReport, path, signal)
     : undefined;
+  if (
+    options.audioFrom !== undefined &&
+    (!options.audioFrom.trim() || !delivery?.approvedAudio)
+  )
+    throw new Error(
+      'A replacement audio source requires a render report with an approved audio master.',
+    );
+  const replacement =
+    options.audioFrom && delivery
+      ? await checkReplacementAudio(
+          path,
+          cache,
+          delivery,
+          resolve(options.audioFrom),
+          options,
+        )
+      : undefined;
   if (delivery) {
     const { reportPath, output, reason } = delivery;
+    if (replacement?.status === 'blocked')
+      diagnostics.push({
+        owner: reportPath,
+        code: 'REPLACEMENT_AUDIO_BLOCKED',
+        message: replacement.reason,
+      });
+    if (delivery.approvedAudio)
+      add(
+        delivery.approvedAudio,
+        replacement?.status === 'verified'
+          ? 'original-approved-audio'
+          : 'approved-audio',
+        reportPath,
+        true,
+      );
+    if (replacement)
+      add(replacement.path, 'replacement-audio', reportPath, true);
+    if (delivery.pictureBaseline)
+      add(delivery.pictureBaseline, 'picture-baseline', reportPath, true);
+    if (delivery.pictureReport)
+      add(delivery.pictureReport, 'picture-baseline-report', reportPath, true);
     add(reportPath, 'render-report', 'render report', true);
     add(output, reason ? 'unverified-export' : 'export', reportPath, false);
     if (reason)
@@ -336,39 +476,38 @@ export async function inspectVideoDependencies(
       references: Reference[];
     }
   >();
-  const requiredFiles = new Set<string>();
+  const projectFiles = new Set<string>();
+  const renderFiles = new Set<string>();
+  const renderInputs = [];
   for (const path of [...entries.keys()].sort()) {
     signal?.throwIfAborted();
     const references = entries.get(path)!;
-    const [resolved, info, lookupStatus] = await Promise.all([
-      ifPresent(realpath(path)),
-      ifPresent(stat(path)),
-    ]).catch((error: unknown) => {
-      if (error instanceof Error && 'code' in error) {
-        if (error.code === 'ENOTDIR')
-          return [undefined, undefined, 'missing'] as const;
-        if (
-          (error.code === 'EACCES' ||
-            error.code === 'EPERM' ||
-            error.code === 'ELOOP') &&
-          references.some(({ role }) => isDeliveryRole(role))
-        )
-          return [undefined, undefined, 'unreadable'] as const;
-      }
-      throw error;
-    });
-    const resolvedPath = resolved ?? path;
-    if (requiredPaths.has(path)) requiredFiles.add(resolvedPath);
+    const inputs = references.filter(({ role }) => renderRoles.has(role));
+    const { resolvedPath, status, bytes } = await inspectDependencyPath(
+      path,
+      inputs.length > 0,
+      references.some(({ role }) => isDeliveryRole(role)),
+    );
+    if (projectPaths.has(path)) projectFiles.add(resolvedPath);
     const record = files.get(resolvedPath) ?? {
       resolvedPath,
       paths: [],
-      status:
-        lookupStatus ??
-        (!info ? 'missing' : info.isFile() ? 'present' : 'not-file'),
-      ...(info?.isFile() && { bytes: info.size }),
+      status,
+      ...(bytes !== undefined && { bytes }),
       references: [],
     };
     record.paths.push(ownerPath(path));
+    for (const { role } of inputs) {
+      const required = role !== 'original-approved-audio';
+      if (required) renderFiles.add(resolvedPath);
+      renderInputs.push({ path, status: record.status, required, role });
+      if (delivery && record.status !== 'present' && required)
+        diagnostics.push({
+          owner: delivery.reportPath,
+          code: 'RENDER_INPUT_UNAVAILABLE',
+          message: `Cannot repeat the render. '${path}' is ${record.status}.`,
+        });
+    }
     const fingerprint = cacheFingerprints.get(path);
     record.references.push(
       ...references.filter(
@@ -380,6 +519,7 @@ export async function inspectVideoDependencies(
     );
     files.set(resolvedPath, record);
   }
+  const requiredFiles = new Set([...projectFiles, ...renderFiles]);
   const inventory = [...files.values()].map((item) => {
     const roles = item.references.length
       ? [...new Set(item.references.map(({ role }) => role))].sort()
@@ -397,6 +537,23 @@ export async function inspectVideoDependencies(
       ...item,
       relativePath: item.paths[0]!,
       roles,
+      purposes: [
+        ...(projectFiles.has(item.resolvedPath) ? ['project-input'] : []),
+        ...(renderFiles.has(item.resolvedPath) ? ['render-input'] : []),
+        ...(roles.some(
+          (role) =>
+            isDeliveryRole(role) ||
+            role === 'render-report' ||
+            role === 'original-approved-audio' ||
+            role === 'picture-baseline-report',
+        )
+          ? ['delivery-evidence']
+          : []),
+        ...(classification === 'regenerable-cache'
+          ? ['regenerable-cache']
+          : []),
+        ...(classification === 'unclassified' ? ['unclassified'] : []),
+      ],
       classification,
       regenerable: classification === 'regenerable-cache',
       references: [
@@ -443,7 +600,10 @@ export async function inspectVideoDependencies(
       signal,
       options.closeout
         ? {
-            delivery,
+            delivery:
+              delivery && replacement?.status === 'verified'
+                ? { ...delivery, replacementAudio: replacement.path }
+                : delivery,
             missingInputs: unavailableInputs,
             requiredFiles: inventory
               .filter(
@@ -464,6 +624,12 @@ export async function inspectVideoDependencies(
           }
         : undefined,
     ));
+  if (replacement?.status === 'verified')
+    assertSourceIdentity(
+      replacement.path,
+      replacement.identity,
+      'replacement audio verification',
+    );
   return {
     inspectionVersion: 1,
     definitionPath: path,
@@ -471,11 +637,21 @@ export async function inspectVideoDependencies(
     projectRoot: root,
     artifactRoots: roots,
     files: inventory,
+    ...(delivery && {
+      renderInputs,
+      recordedRenderMissingInputs: renderInputs
+        .filter(
+          (input) =>
+            input.role !== 'replacement-audio' && input.status !== 'present',
+        )
+        .map((input) => input.path),
+      ...(replacement && { replacementAudio: replacement }),
+    }),
     summary: {
       requiredInputs: {
         status: unavailableInputs.length
           ? 'unavailable'
-          : dependenciesComplete
+          : dependenciesComplete && replacement?.status !== 'blocked'
             ? 'available'
             : 'unknown',
         unavailableCount: unavailableInputs.length,
@@ -530,7 +706,11 @@ async function planRecipeCleanup(
   params?: unknown,
   signal?: AbortSignal,
   closeout?: {
-    delivery: Awaited<ReturnType<typeof readDeliveryReport>> | undefined;
+    delivery:
+      | (Awaited<ReturnType<typeof readDeliveryReport>> & {
+          replacementAudio?: string;
+        })
+      | undefined;
     missingInputs: string[];
     requiredFiles: CloseoutRequiredFile[];
   },

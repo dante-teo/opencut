@@ -313,10 +313,16 @@ when no frames move through the pipeline for ten minutes. See
 for the signals to check. The CLI reports **Ready** after verification and
 publication.
 
+**Stage ETA** covers the current operation. During composition, a stage ETA
+of 50 seconds can mean another 50 seconds of picture work before encoding
+begins. **Export ETA pending** means OpenCut needs observations from the
+final pass before it can estimate when the file will be ready.
+
 For automation, read [whole-export estimates](CLI.md#whole-export-estimates)
-from stderr with `--json`. A temporary encode can reach 100% while a
-picture revision still has ranges to verify. Track `overall.percent` within
-one `attempt` and check the final process exit status before using the MP4.
+from stderr with `--json`. If `overall.estimatedRemainingSeconds` is null,
+show the current stage and progress. Substituting `remainingSeconds` would
+give a stage estimate. Track `overall.percent` within one `attempt` and check
+the final process exit status before using the MP4.
 
 Run `opencut review audit final.mp4 --definition edit.video.ts --json`
 to check the delivered frames, joins and audio timing. Use the same
@@ -339,13 +345,24 @@ intentional remix, use `--audio-checks` to measure silence by channel and
 verify that retained dialogue and effects land at the expected times.
 [Decoded audio checks](CLI.md#decoded-audio-checks)
 
+When reproducing a previous delivery, render to a new path and
+[compare the rebuild](CLI.md#compare-an-exact-rebuild) with the delivered MP4.
+Use the approved preview separately if you also need a visual review.
+
+```sh
+opencut verify export rebuilt.mp4 --rebuild-against final.mp4 --compact --json
+```
+
 Keep the CLI's [delivery report](CLI.md#delivery-reports) beside the exported
 MP4. For `final.mp4`, OpenCut writes `final.mp4.render.json` automatically.
 Pass it to `inspect dependencies --render-report` to check the fingerprint
-and inventory the files used by the definition. Add `--closeout --cleanup-plan`
-to review which recipe cache directories can be rebuilt. Read the plan's
-receipt diagnostics and run the dry run before applying it.
-[Delivered project closeout](CLI.md#delivered-project-closeout)
+and inventory the files used by the definition and render. Check
+`files[].purposes` before removing an old preview. A preview used with
+`--audio-from` can still supply the master's soundtrack. If you have retained
+a separate AAC track, [verify it during closeout](CLI.md#delivered-project-closeout)
+and use its path on the next render. Keep the original report as evidence.
+Use `--closeout --cleanup-plan` to review which recipe cache directories can
+be rebuilt. Read the receipt diagnostics and run the dry run before applying it.
 
 Use [`review export`](CLI.md#review-an-exact-export) to share an offline player
 for the exact MP4 with timecoded checkpoints. Reviewers can download their

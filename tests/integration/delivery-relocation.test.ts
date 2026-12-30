@@ -84,6 +84,47 @@ async function fixture() {
   return { file, output, report, original, root, data, saved, script };
 }
 
+it('tracks picture inputs and their reports separately from historical evidence', async () => {
+  const { file, report, root, original, data } = await fixture();
+  await writeFile(
+    report,
+    JSON.stringify({
+      ...data,
+      pictureReuse: { baseline: 'shared.mp4' },
+      audioReuse: { approvedMaster: 'shared.mp4', mode: 'copy' },
+      preflight: {
+        event: 'picture-preflight',
+        baselineReport: { path: 'baseline.json' },
+      },
+    }),
+  );
+  const result = await inspectVideoDependencies(file, {
+    renderReport: report,
+    recipeCache: join(root, 'cache'),
+    cleanupPlan: true,
+    closeout: true,
+  });
+  const purposes = (name: string) =>
+    result.files.find((f) => f.relativePath === name)?.purposes;
+  expect(purposes('shared.mp4')).toEqual(['project-input', 'render-input']);
+  expect(
+    result.renderInputs
+      ?.filter((input) => input.path === join(original, 'shared.mp4'))
+      .map(({ role }) => role)
+      .sort(),
+  ).toEqual(['approved-audio', 'picture-baseline']);
+  expect(purposes('master.mp4.render.json')).toEqual(['delivery-evidence']);
+  expect(purposes('baseline.json')).toEqual([
+    'render-input',
+    'delivery-evidence',
+  ]);
+  expect(result.cleanupPlan?.missingInputs).toEqual([
+    join(original, 'baseline.json'),
+  ]);
+  expect(result.cleanupPlan?.blocked).toBeTruthy();
+  expect(result.cleanupPlan?.eligible).toEqual([]);
+});
+
 it('keeps strict inspection and cleanup separate from a moved project diagnostic', async () => {
   const { file, output, report, original, root, saved } = await fixture();
   const options = { renderReport: report, recipeCache: join(root, 'cache') };

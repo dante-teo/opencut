@@ -27,7 +27,7 @@ export async function readMp4FrameIndex(file: string, signal?: AbortSignal) {
       throw error;
     }
   }
-  const { video } = await probeMedia(path, signal).catch(
+  const { video, streams } = await probeMedia(path, signal).catch(
     async (error: unknown) => {
       await checkSource(stage);
       throw error;
@@ -60,6 +60,7 @@ export async function readMp4FrameIndex(file: string, signal?: AbortSignal) {
     path,
     fingerprint: { bytes: baseline.bytes, sha256: baseline.sha256 },
     stream: video.index,
+    streams,
     frameRateRatio: video.frameRateRatio,
     nominalFrameRateRatio: video.nominalFrameRateRatio,
     frameClock,

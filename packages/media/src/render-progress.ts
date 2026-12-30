@@ -258,6 +258,9 @@ export function renderProgress(
     emit('rendering', range);
   }
   return {
+    get encodedFrames() {
+      return frames;
+    },
     start: () => emit('rendering'),
     update,
     chunk: (chunk: Buffer) => {

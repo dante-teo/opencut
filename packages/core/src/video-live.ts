@@ -70,6 +70,7 @@ export {
 } from './video-input.js';
 export type { VideoInput } from './video-input.js';
 export { previewPinnedVideo } from './video-preview.js';
+export { audioInputKey } from './video-audio-reuse.js';
 export { hashJson } from './video-integrity.js';
 
 export async function evaluateLiveVideo(

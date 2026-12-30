@@ -546,7 +546,11 @@ export async function runRemix(file: string, values: CommandOptions) {
       candidate,
       signal,
     );
-    const preflight = { event: 'picture-preflight', ...decision };
+    const preflight = {
+      event: 'picture-preflight',
+      ...decision,
+      baselineReport: { path: resolve(reportPath) },
+    };
     if (!pictureFrom || values.preflight) {
       console.log(formatJson(preflight));
       if (!pictureFrom) process.exitCode = 1;

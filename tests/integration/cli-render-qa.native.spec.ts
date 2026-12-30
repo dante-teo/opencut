@@ -9,6 +9,7 @@ import {
   singleThreadH264,
   firstVideoInput,
   h264Yuv420,
+  losslessEncoder,
   probeVideo,
 } from './media-args.js';
 import {
@@ -3821,6 +3822,15 @@ test('dependency inspection reads nested graphic resources and known artifacts w
   assert.deepEqual(get('export.mp4').roles, ['export']);
   assert.equal(get('unknown.mp4').classification, 'unclassified');
   assert.equal(get('export.mp4').classification, 'delivery');
+  const historical = result.files.find(
+    (item: { roles: string[]; resolvedPath: string }) =>
+      item.roles.includes('render-report') &&
+      item.resolvedPath.startsWith(cache + '/'),
+  );
+  assert.deepEqual(historical.purposes, ['delivery-evidence']);
+  assert.deepEqual(get('patches.mov').purposes, ['project-input']);
+  assert.deepEqual(get('export.mp4').purposes, ['delivery-evidence']);
+  assert.deepEqual(get('unknown.mp4').purposes, ['unclassified']);
   assert.ok(result.byteTotals.regenerableCache > 0);
   assert.equal(result.byteTotals.deliveries, (await readFile(output)).length);
   assert.ok(
@@ -5081,6 +5091,201 @@ test('dependency inspection traces nested project modules resolved through packa
   ]);
 });
 
+test('rebuild verification separates bytes, all pixels, clocks, stream settings and packets', async (t) => {
+  const directory = await testDirectory(t, 'exact-rebuild-');
+  const path = (name: string) => join(directory, name + '.mp4');
+  const original = path('delivered');
+  const render = (out: string, frequency = 440, filter = 'null') =>
+    ffmpeg([
+      ...lavfi('testsrc2=s=96x64:r=30:d=1'),
+      ...lavfi(`sine=frequency=${frequency}:sample_rate=48000:duration=1`),
+      '-vf',
+      filter,
+      ...losslessEncoder,
+      '-c:a',
+      'aac',
+      out,
+    ]);
+  render(original);
+  const verify = (out: string, expected: number, ...args: string[]) => {
+    const result = run(
+      'verify',
+      'export',
+      out,
+      '--rebuild-against',
+      original,
+      ...args,
+    );
+    assert.equal(result.status, expected, result.stderr || result.stdout);
+    const data = JSON.parse(result.stdout);
+    assert.equal(data.ok, !expected);
+    assert.equal(data.checks.rebuild.status, expected ? 'failed' : 'passed');
+    assert.ok(data.rebuild, result.stdout);
+    return data.rebuild;
+  };
+  await copyFile(original, path('copy'));
+  assert.equal(verify(path('copy'), 0).fileBytes.identical, true);
+  const flipped = path('flipped');
+  ffmpeg(['-display_vflip', '-i', original, '-c', 'copy', flipped]);
+  const mirrored = verify(flipped, 1);
+  assert.equal(mirrored.picture.passed, true);
+  assert.equal(mirrored.pictureTiming.passed, true);
+  assert.ok(mirrored.streamProperties.differences.includes('displayMatrix'));
+  assert.equal(mirrored.streamProperties.passed, false);
+  const sei = path('sei');
+  ffmpeg([
+    '-i',
+    original,
+    '-c',
+    'copy',
+    '-bsf:v',
+    'h264_metadata=sei_user_data=56af8221-22c4-4247-9983-ccdad71b8b67+rebuild',
+    sei,
+  ]);
+  const supplemental = verify(sei, 0, '--compact');
+  assert.deepEqual(supplemental.fileBytes, { identical: false });
+  assert.equal(supplemental.picture.passed, true);
+  assert.equal(
+    supplemental.audio.tracks[0].expectedPackets,
+    supplemental.audio.tracks[0].actualPackets,
+  );
+  const metadata = path('metadata');
+  ffmpeg([
+    '-i',
+    original,
+    '-c',
+    'copy',
+    '-metadata',
+    'title=rebuilt',
+    '-video_track_timescale',
+    '90000',
+    metadata,
+  ]);
+  const output = join(directory, 'check');
+  const equivalent = verify(metadata, 0, '--output', output);
+  assert.equal(equivalent.fileBytes.identical, false);
+  assert.equal(equivalent.picture.actualFrames, 30);
+  assert.equal(equivalent.pictureTiming.passed, true);
+  assert.equal(equivalent.audio.timing.passed, true);
+  assert.deepEqual(
+    JSON.parse(await readFile(join(output, 'report.json'), 'utf8')).rebuild,
+    equivalent,
+  );
+  render(path('picture'), 440, "drawbox=color=white:t=fill:enable='eq(n,17)'");
+  const changed = verify(path('picture'), 1, '--compact');
+  assert.equal(changed.picture.firstMismatch.frame, 17);
+  assert.equal(changed.pictureTiming.passed, true);
+  assert.equal(changed.audio.content.passed, true);
+  render(path('audio'), 550);
+  const audio = verify(path('audio'), 1);
+  assert.equal(audio.picture.passed, true);
+  assert.equal(audio.audio.content.passed, false);
+  assert.equal(audio.audio.timing.passed, true);
+  for (const stream of ['a', 'v']) {
+    const shifted = path('shifted-' + stream);
+    ffmpeg([
+      '-i',
+      original,
+      '-itsoffset',
+      '0.1',
+      '-i',
+      original,
+      '-map',
+      stream === 'v' ? '1:v' : '0:v',
+      '-map',
+      stream === 'a' ? '1:a' : '0:a',
+      '-c',
+      'copy',
+      '-movie_timescale',
+      '48000',
+      shifted,
+    ]);
+    const mismatch = verify(shifted, 1);
+    assert.equal(mismatch.picture.passed, true);
+    assert.equal(mismatch.pictureTiming.passed, stream !== 'v');
+    assert.equal(mismatch.audio.content.passed, true);
+    assert.equal(mismatch.audio.timing.passed, stream !== 'a');
+  }
+  const rotated = path('rotated');
+  ffmpeg(['-display_rotation', '90', '-i', original, '-c', 'copy', rotated]);
+  const rotation = verify(rotated, 1);
+  assert.equal(rotation.picture.passed, true);
+  assert.equal(rotation.streamProperties.passed, false);
+  assert.ok(rotation.streamProperties.differences.includes('rotation'));
+  const silent = path('silent');
+  ffmpeg(['-i', original, '-an', '-c:v', 'copy', silent]);
+  assert.equal(verify(silent, 1).audio.trackCount, 0);
+  const combined = json(
+    ...verifyAgainst(silent, silent),
+    '--rebuild-against',
+    silent,
+    '--output',
+    join(directory, 'combined'),
+  ).data;
+  assert.equal(combined.rebuild.audio, null);
+  assert.equal(combined.checks.rebuild.status, 'passed');
+});
+
+test('picture scan compares aligned motion at different rates without suppressing holds', async (t) => {
+  const dir = await testDirectory(t, 'reference-motion-');
+  const delivery = join(dir, 'delivery.mp4');
+  ffmpeg([
+    ...lavfi('color=red:s=192x128:r=60:d=1'),
+    ...losslessEncoder,
+    delivery,
+  ]);
+  function check(name: string, filter: string, expected: string, fps = 30) {
+    const reference = join(dir, name + '.mp4');
+    ffmpeg([
+      ...lavfi(`color=red:s=96x64:r=${fps}:d=1`),
+      '-vf',
+      filter,
+      ...losslessEncoder,
+      reference,
+    ]);
+    const result = run(
+      ...verifyAgainst(delivery, reference),
+      '--output',
+      join(dir, name),
+      '--scan-picture',
+      '6:54',
+      '--frames',
+      '0',
+      '--compact',
+    );
+    assert.equal(result.status, 1, result.stderr);
+    const data = JSON.parse(result.stdout);
+    assert.equal(data.checks.pictureScan.status, 'review-required');
+    const [finding] = data.pictureScan.findings;
+    assert.equal(finding.code, 'possible-freeze');
+    assert.equal(finding.referenceMotion.assessment, expected, result.stdout);
+    assert.equal(finding.referenceMotion.startFrame, fps / 10);
+    assert.equal(finding.referenceMotion.endFrame, (fps * 9) / 10);
+    assert.deepEqual(
+      data.pictureScan.reviewFirst,
+      expected === 'reference-moving' ? [6] : [],
+    );
+  }
+  check('title', 'null', 'matching-low-motion');
+  check(
+    'motion',
+    "drawbox=w=24:h=24:color=white:t=fill:enable='mod(n,2)'",
+    'reference-moving',
+  );
+  check('other', 'drawbox=color=white:t=fill', 'inconclusive');
+  check(
+    'between',
+    "drawbox=w=24:h=24:color=white:t=fill:enable='mod(n,2)'",
+    'reference-moving',
+    120,
+  );
+  check(
+    'small',
+    "drawbox=w=2:h=2:color=white:t=fill:enable='mod(n,2)'",
+    'matching-low-motion',
+  );
+});
+
 test('picture scan includes exactly half a second at a nonzero start', async (t) => {
   const dir = await testDirectory(t, 'freeze-threshold-');
   const file = join(dir, 'freeze.mp4');
@@ -5304,6 +5509,82 @@ test('source delivery matches moving video and traces translation on repeated fr
   assert.match(mixed.stderr, /Mixed source sizes.*--width 320 --height 240/);
 });
 
+test('replacement audio restores the delivery clock and recorded mix selections', async (t) => {
+  const directory = await testDirectory(t, 'replacement-clock-');
+  const path = (name: string) => join(directory, name);
+  const file = path('edit.video.ts');
+  const approved = path('review.mp4');
+  const retained = path('retained.m4a');
+  const mix = path('mix.json');
+  const ids = ['first', 'second'];
+  for (const [i, id] of ids.entries())
+    ffmpeg([
+      ...lavfi(`sine=frequency=${220 * (i + 1)}:sample_rate=48000:duration=2`),
+      path(id + '.wav'),
+    ]);
+  await writeVideo(file, {
+    canvas: testCanvas(96, 128, 60, 61),
+    assets: Object.fromEntries(
+      ids.map((id) => [id + '-asset', { kind: 'audio', path: id + '.wav' }]),
+    ),
+    tracks: ids.map((id) =>
+      testTrack(
+        { type: 'audio', id, audioRole: 'music' },
+        { asset: id + '-asset', at: 0, sourceOut: 61 },
+      ),
+    ),
+    musicComparison: {
+      selected: 'first',
+      matchLoudness: false,
+      candidates: ids.map((trackId) => ({ trackId })),
+    },
+    professionalMix: { preset: 'natural-cinematic' },
+  });
+  await writeJson(mix, { mix: null });
+  const args = [
+    'render',
+    file,
+    '--encoder',
+    'software',
+    '--fps',
+    '30',
+    '--music-candidate',
+    'second',
+    '--mix-settings',
+    mix,
+  ];
+  json(...args, '-o', approved);
+  const report = json(
+    ...args,
+    '-o',
+    path('master.mp4'),
+    '--audio-from',
+    approved,
+  ).data;
+  assert.equal(report.frameCount, 31);
+  assert.equal(report.build.render.musicSelection.candidate, 'second');
+  assert.deepEqual(report.build.render.audioMixEdit, { mix: null });
+  ffmpeg(['-i', approved, '-vn', '-c:a', 'copy', retained]);
+  await rename(approved, path('archived.mp4'));
+  const result = json(
+    'inspect',
+    'dependencies',
+    file,
+    '--render-report',
+    report.renderReport,
+    '--closeout',
+    '--cleanup-plan',
+    '--audio-from',
+    retained,
+  ).data;
+  assert.equal(
+    result.replacementAudio.status,
+    'verified',
+    result.replacementAudio.reason,
+  );
+  assert.equal(result.cleanupPlan.blocked, null);
+});
+
 test('audio copy reports external AAC and blocks graphics driven by the timeline mix', async (t) => {
   const directory = await testDirectory(t, 'approved-external-');
   const path = (name: string) => join(directory, name);
@@ -5378,6 +5659,58 @@ test('audio copy reports external AAC and blocks graphics driven by the timeline
     assert.ok(!(key in embedded.render), key);
   assert.equal(embedded.render.audioChannels, 1);
   assert.equal(embedded.render.audioSampleRate, 48000);
+
+  const inspection = [
+    'inspect',
+    'dependencies',
+    file,
+    '--render-report',
+    report.renderReport,
+    '--closeout',
+    '--cleanup-plan',
+  ];
+  const savedReport = await readFile(report.renderReport);
+  const present = json(...inspection).data;
+  assert.equal(present.cleanupPlan.blocked, null);
+  assert.ok(
+    present.cleanupPlan.requiredFiles.some(
+      (f: { path: string }) => f.path === approved,
+    ),
+  );
+  const replacement = path('retained.m4a');
+  ffmpeg(['-i', approved, '-c:a', 'copy', replacement]);
+  await rename(approved, path('archived.mp4'));
+  const missing = json(...inspection).data;
+  assert.deepEqual(missing.cleanupPlan.missingInputs, [approved]);
+  assert.ok(missing.cleanupPlan.blocked);
+  assert.deepEqual(missing.cleanupPlan.eligible, []);
+  assert.equal(missing.summary.requiredInputs.status, 'unavailable');
+  assert.deepEqual(missing.recordedRenderMissingInputs, [approved]);
+  const wrong = path('wrong.m4a');
+  ffmpeg(['-i', path('bed.wav'), '-c:a', 'aac', wrong]);
+  const mismatch = json(...inspection, '--audio-from', wrong).data;
+  assert.equal(mismatch.replacementAudio.status, 'blocked');
+  assert.ok(mismatch.cleanupPlan.blocked);
+  const substituted = json(...inspection, '--audio-from', replacement).data;
+  assert.equal(substituted.replacementAudio.status, 'verified');
+  assert.equal(substituted.replacementAudio.comparison.timing.passed, true);
+  assert.equal(substituted.cleanupPlan.blocked, null);
+  assert.deepEqual(substituted.cleanupPlan.missingInputs, []);
+  assert.deepEqual(substituted.recordedRenderMissingInputs, [approved]);
+  assert.ok(
+    substituted.renderInputs.some(
+      (input: { path: string; required: boolean }) =>
+        input.path === approved && !input.required,
+    ),
+  );
+  assert.equal(substituted.cleanupPlan.delivery.replacementAudio, replacement);
+  assert.ok(
+    substituted.cleanupPlan.requiredFiles.some(
+      (f: { path: string }) => f.path === replacement,
+    ),
+  );
+  assert.deepEqual(await readFile(report.renderReport), savedReport);
+  await rename(path('archived.mp4'), approved);
 
   await writeFile(
     path('Meter.tsx'),

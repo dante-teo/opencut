@@ -24,7 +24,6 @@ export class ExportEstimate {
   private clips: NonNullable<VideoTimelineOptions['visualClips']> = [];
   private workers = 1;
   private persistent = false;
-  private reused = 0;
 
   private encoding = 0;
   private audio = 0;
@@ -60,7 +59,8 @@ export class ExportEstimate {
   }
   private rate = 0;
   private lastTime = 0;
-  private lastWork = 0;
+  private lastFraction = 0;
+  private stageStarted = 0;
   private samples = 0;
   private unstable = 0;
   private maximum = 0;
@@ -315,7 +315,6 @@ export class ExportEstimate {
       this.pictureSnapshot = undefined;
     }
     const { picture, donePicture, unseen, counters } = this.pictureProgress();
-    const reused = counters.reusedRanges ?? 0;
     const fraction = Math.min(
       1,
       e.processedFrames / Math.max(1, e.totalFrames),
@@ -344,32 +343,34 @@ export class ExportEstimate {
       );
     }
     const mode = encode
-      ? 'encode'
+      ? stage
       : verify
         ? 'verify'
         : stage?.startsWith('audio')
           ? 'audio'
           : 'picture';
-    if (this.mode !== mode || reused !== this.reused || !known) {
+    if (this.mode !== mode || !known || e.indeterminate) {
       this.mode = mode;
-      this.reused = reused;
-      this.lastTime = time;
-      this.lastWork = work;
+      this.stageStarted = this.lastTime = time;
+      this.lastFraction = fraction;
       this.samples = this.rate = this.unstable = 0;
       this.estimate = null;
     }
-    if (!e.heartbeat && work > this.lastWork && time - this.lastTime >= 0.2) {
-      const speed = (work - this.lastWork) / (time - this.lastTime);
+    if (
+      encode &&
+      !e.heartbeat &&
+      fraction > this.lastFraction &&
+      time - this.lastTime >= 0.2
+    ) {
+      const speed = (fraction - this.lastFraction) / (time - this.lastTime);
       if (this.rate && (speed < this.rate * 0.4 || speed > this.rate * 2.5))
         this.unstable = 3;
       else this.unstable = Math.max(0, this.unstable - 1);
       this.rate = this.rate ? this.rate * 0.6 + speed * 0.4 : speed;
       this.lastTime = time;
-      this.lastWork = work;
+      this.lastFraction = fraction;
       this.samples++;
-      this.estimate = Math.ceil(
-        (total - work + this.encoding * 0.02) / this.rate,
-      );
+      this.estimate = Math.ceil((1 - fraction + 0.02) / this.rate);
     }
     const stalled = idle >= 30;
     let reason: string | null = null;
@@ -379,8 +380,14 @@ export class ExportEstimate {
       else if (verify || idle >= 10 || work >= total)
         reason = 'waiting-for-dependency';
       else if (unseen) reason = 'unobserved-renderer';
+      else if (!encode) reason = 'unobserved-stage';
       else if (this.samples < 2) reason = 'insufficient-samples';
       else if (this.unstable) reason = 'unstable-throughput';
+      else if (
+        (picture || this.audio) &&
+        (this.samples < 4 || this.lastTime - this.stageStarted < 2)
+      )
+        reason = 'insufficient-samples';
     }
     const eta = ready ? 0 : reason ? null : this.estimate;
     const bottleneck =

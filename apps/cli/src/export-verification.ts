@@ -96,11 +96,67 @@ async function checkAudio(
   }
 }
 
+async function checkRebuild(
+  reference: string,
+  file: string,
+  signal: AbortSignal,
+  delivered?: Mp4FrameIndex,
+  preview?: Mp4FrameIndex,
+) {
+  try {
+    const actual = delivered ?? (await Media.readMp4FrameIndex(file, signal));
+    const expected =
+      [preview, actual].find((index) => index?.path === resolve(reference)) ??
+      (await Media.readMp4FrameIndex(reference, signal));
+    const rebuild = await Media.compareRebuild(expected, actual, signal);
+    return { check: verdict(rebuild.passed), rebuild };
+  } catch (error) {
+    return { check: checkFailure(error, signal), rebuild: undefined };
+  }
+}
+
+type Rebuild = Awaited<ReturnType<typeof Media.compareRebuild>>;
+
+function compactRebuild({
+  passed,
+  fileBytes,
+  picture,
+  pictureTiming,
+  streamProperties,
+  audio,
+}: Rebuild) {
+  return {
+    passed,
+    fileBytes: { identical: fileBytes.identical },
+    picture,
+    pictureTiming,
+    streamProperties: {
+      passed: streamProperties.passed,
+      differences: streamProperties.differences,
+      unsupported: streamProperties.unsupported,
+    },
+    audio: audio && {
+      content: audio.content,
+      timing: audio.timing,
+      passed: audio.passed,
+      tracks: audio.tracks.map(
+        ({ track, expectedPackets, actualPackets, content, timing }) => ({
+          track,
+          expectedPackets,
+          actualPackets,
+          ...(content.firstMismatch && { content }),
+          ...(timing?.firstMismatch && { timing }),
+        }),
+      ),
+    },
+  };
+}
+
 async function publishVerification<T extends Record<string, Check>>(
-  scratch: string,
-  output: string,
+  scratch: string | undefined,
+  output: string | undefined,
   checks: T,
-  evidence: Record<string, unknown>,
+  evidence: Record<string, unknown> & { rebuild?: Rebuild | undefined },
   values: CommandOptions,
   signal: AbortSignal,
 ) {
@@ -113,7 +169,7 @@ async function publishVerification<T extends Record<string, Check>>(
       ? 'review-required'
       : 'passed';
   const ok = status === 'passed';
-  const path = join(output, 'report.json');
+  const path = output && join(output, 'report.json');
   const report = {
     verificationVersion: 3,
     ok,
@@ -123,9 +179,11 @@ async function publishVerification<T extends Record<string, Check>>(
     ...evidence,
   };
   const json = formatJson(report) + '\n';
-  await writeFile(join(scratch, 'report.json'), json, { flag: 'wx', signal });
-  signal.throwIfAborted();
-  await withNewOutputDirectory(output, () => rename(scratch, output));
+  if (scratch && output) {
+    await writeFile(join(scratch, 'report.json'), json, { flag: 'wx', signal });
+    signal.throwIfAborted();
+    await withNewOutputDirectory(output, () => rename(scratch, output));
+  }
   const summary = values.compact && {
     ok,
     status,
@@ -141,6 +199,7 @@ async function publishVerification<T extends Record<string, Check>>(
     ),
     ...(checks.decode?.status === 'failed' && { decode: checks.decode }),
     pictureScan: evidence.pictureScan,
+    rebuild: evidence.rebuild && compactRebuild(evidence.rebuild),
     firstVisualWarning: checks.visual?.warnings?.[0],
     ...(checks.frameTiming?.status === 'failed' && { timing: evidence.timing }),
     audioFailures: evidence.audioFailures,
@@ -153,7 +212,7 @@ async function publishVerification<T extends Record<string, Check>>(
         status === 'review-required'
           ? 'Visual review required. Decode, frame timing, geometry and requested audio checks passed. Inspect the flagged frames.'
           : `Verification failed on ${failed.join(', ')}.`;
-      process.stderr.write(`${message} Report: ${path}\n`);
+      process.stderr.write(message + (path ? ` Report: ${path}` : '') + '\n');
     }
   }
 }
@@ -225,11 +284,18 @@ async function checkPictureScan(
   signal: AbortSignal,
   timeline: ContactTimeline | undefined,
   projectTime: (frame: number) => RationalTime,
+  reference: NonNullable<Parameters<typeof Media.scanPicture>[4]>,
 ) {
   const [start = 0, end = delivered.ticks.length] =
     range === 'all' ? [] : range.split(':').map(Number);
   try {
-    const result = await Media.scanPicture(delivered, start, end, signal);
+    const result = await Media.scanPicture(
+      delivered,
+      start,
+      end,
+      signal,
+      reference,
+    );
     const check: Check = {
       status: result.total ? 'review-required' : 'passed',
     };
@@ -551,6 +617,46 @@ export async function runExportVerification(
   values: CommandOptions,
 ) {
   const { against, output: destination } = values;
+  const reference = values['rebuild-against'];
+  if (reference !== undefined) {
+    if (
+      !mp4(file) ||
+      !mp4(reference) ||
+      (destination !== undefined && !destination.trim())
+    )
+      throw new UsageError(
+        'Choose two MP4 files for rebuild verification and an optional new output directory.',
+      );
+    if (against === undefined) {
+      if (
+        Object.keys(values).some(
+          (key) =>
+            !['rebuild-against', 'output', 'compact', 'json'].includes(key),
+        )
+      )
+        throw new UsageError(
+          'Add --against and --output to combine rebuild verification with other checks.',
+        );
+      return withCommandCancellation(async (signal) => {
+        const output = destination && resolve(destination);
+        if (output && (await Media.ifPresent(lstat(output))))
+          throw new UsageError('Verification requires a new report directory.');
+        const { check, rebuild } = await checkRebuild(reference, file, signal);
+        const publish = (scratch?: string) =>
+          publishVerification(
+            scratch,
+            output,
+            { rebuild: check },
+            { reference: resolve(reference), export: resolve(file), rebuild },
+            values,
+            signal,
+          );
+        return output
+          ? withOutputScratch(dirname(output), 'opencut-verify-', publish)
+          : publish();
+      });
+    }
+  }
   if (!mp4(file) || !against || !mp4(against) || !destination?.trim())
     throw new UsageError(
       'Choose a delivered MP4, --against <approved-preview.mp4> and --output <new-directory>.',
@@ -672,6 +778,7 @@ export async function runExportVerification(
             output,
             {
               decode: { ...verdict(false), inputs },
+              ...(reference && { rebuild: notRun }),
               frameTiming: notRun,
               geometry: notRun,
               ...audioChecks,
@@ -903,6 +1010,9 @@ export async function runExportVerification(
         });
         const { checks: audioChecks, evidence: audioEvidence } =
           await verifyAudio(delivered);
+        const rebuildCheck = reference
+          ? await checkRebuild(reference, file, signal, delivered, preview)
+          : undefined;
         const subtitles =
           subtitleFile &&
           (await checkSubtitleFile(
@@ -918,6 +1028,23 @@ export async function runExportVerification(
               signal,
               trackClockMatches ? timeline : undefined,
               (frame) => toProject(deliveryTime.at(frame)),
+              {
+                media: preview,
+                frameAt: (frame, exclusiveEnd) => {
+                  if (!trackClockMatches || !geometry.passed || frame > length)
+                    return;
+                  const time =
+                    frame === delivered.ticks.length
+                      ? deliveryTime.end
+                      : deliveryTime.at(frame);
+                  if (exclusiveEnd)
+                    return compareTimes(time, previewTime.end) <= 0
+                      ? previewTime.boundaryAt(time)
+                      : undefined;
+                  if (frame < length)
+                    return previewTime.boundaryAt(time, true) - 1;
+                },
+              },
             )
           : undefined;
         await Promise.all([preview.checkSource(), delivered.checkSource()]);
@@ -1040,6 +1167,7 @@ export async function runExportVerification(
             },
             frameTiming: verdict(timing.passed),
             geometry: verdict(geometry.passed),
+            ...(rebuildCheck && { rebuild: rebuildCheck.check }),
             ...audioChecks,
             ...(subtitles && { subtitles }),
             ...(pictureScan && { pictureScan: pictureScan.check }),
@@ -1054,6 +1182,7 @@ export async function runExportVerification(
           },
           {
             ...paths,
+            ...(rebuildCheck && { rebuild: rebuildCheck.rebuild }),
             ...(recovered && {
               definitionEvidence: {
                 status: recovered.status,

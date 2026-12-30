@@ -44,6 +44,8 @@ type Settings = Pick<
   renderer: string | null;
   audioComparison: 'before' | 'after' | undefined;
   quick: boolean;
+  review?: boolean | undefined;
+  subtitleRasters?: ReadonlyMap<Plan['visualClips'][number], string>;
 };
 
 function playbackGrid(
@@ -66,6 +68,7 @@ function playbackGrid(
   const opening =
     step * Math.max(1, Math.ceil(numerator / (3 * step * denominator)));
   return {
+    span,
     next: (start: number) =>
       start === 0 ? opening : (Math.floor(start / span) + 1) * span,
     aligned: (frames: number) => BigInt(frames) % period === 0n,
@@ -112,16 +115,46 @@ export function planPlayback(
   const canvas = { width, height, frameRate, backgroundColor, visualGroups };
   const { numerator, denominator } = canvas.frameRate;
   const grid = playbackGrid(frameRate, frameRateLimit);
+  const review = settings.review;
+  if (review)
+    controls.push(
+      'review-picture',
+      grid.aligned(frameCount) ? null : String(frameCount),
+    );
   const bind = <T extends { path?: string | undefined }>(clip: T) => {
     const source = clip.path && bindings.get(clip.path);
     return source
       ? [{ ...clip, path: undefined }, source]
       : [clip, clip.path && identity(clip.path)];
   };
-  const layer = ({ clipId, ...clip }: Plan['visualClips'][number]) => [
-    visualTransitions?.some((t) => t.afterClipId === clipId) ? clipId : null,
-    bind(clip),
-  ];
+  const layer = (
+    input: Plan['visualClips'][number],
+    start: number,
+    end: number,
+  ) => {
+    const { clipId, ...clip } = input;
+    const transitionOwner = visualTransitions?.some(
+      (t) => t.afterClipId === clipId,
+    );
+    const raster = review && settings.subtitleRasters?.get(input);
+    if (raster && clip.text) clip.text = { ...clip.text, embeddedFont: raster };
+    if (
+      review &&
+      !transitionOwner &&
+      clip.path &&
+      !clip.graphic &&
+      !clip.animation &&
+      !clip.retiming &&
+      !clip.freezeFrame
+    ) {
+      const from = Math.max(start, clip.timelineStartFrame);
+      const to = Math.min(end, clip.timelineStartFrame + clip.frameCount);
+      clip.sourceStartFrame += from - clip.timelineStartFrame;
+      clip.timelineStartFrame = from;
+      clip.frameCount = to - from;
+    }
+    return [transitionOwner ? clipId : null, bind(clip)];
+  };
   const globalMix =
     professionalMix ||
     musicComparison ||
@@ -144,8 +177,19 @@ export function planPlayback(
   const history = Math.ceil((0.05 * numerator) / denominator);
   const ahead = Math.ceil((0.005 * numerator) / denominator);
   const sections = [];
+  const mixKey = hashJson([audio, frameCount, frameRate, audioComparison]);
+  if (
+    review &&
+    (frameCount < grid.span + numerator / denominator ||
+      frameCount > 150 * grid.span)
+  )
+    return { sections: [], canJoin: false, mixKey };
   for (let start = 0; start < frameCount;) {
-    const end = Math.min(frameCount, grid.next(start));
+    const next = review && start === 0 ? grid.span : grid.next(start);
+    const end =
+      review && frameCount - next < numerator / denominator
+        ? frameCount
+        : Math.min(frameCount, next);
     const visible = visualClips.filter(
       (c) =>
         c.timelineStartFrame < end &&
@@ -161,6 +205,7 @@ export function planPlayback(
       ...(transitions ?? []).flatMap((t) => t.layers),
     ].some((c) => c.graphic?.audioAnalysis);
     const held =
+      !review &&
       !globalMix &&
       !audioClips.length &&
       !transitions?.length &&
@@ -185,26 +230,36 @@ export function planPlayback(
                 frameCount: end - start,
               }
             : c,
+          start,
+          end,
         ),
       ),
       transitions?.map((t) => [t.afterClipId, t.layers.map(bind)]) ?? [],
       reactive && [audio, frameCount],
     ]);
-    const sound = globalMix
-      ? audio
-      : audioClips
-          .filter(
-            (c) =>
-              c.timelineStartFrame < end + ahead &&
-              c.timelineStartFrame + c.frameCount > start - history,
-          )
-          .map((c) => bind({ ...c, clipId: undefined }));
-    sections.push({ start, end, picture, key: hashJson([picture, sound]) });
+    const sound = review
+      ? null
+      : globalMix
+        ? audio
+        : audioClips
+            .filter(
+              (c) =>
+                c.timelineStartFrame < end + ahead &&
+                c.timelineStartFrame + c.frameCount > start - history,
+            )
+            .map((c) => bind({ ...c, clipId: undefined }));
+    sections.push({
+      start,
+      end,
+      picture,
+      key: review ? picture : hashJson([picture, sound]),
+    });
     start = end;
   }
   return {
     sections,
-    canJoin: sections.every(({ start, end }) => grid.aligned(end - start)),
-    mixKey: hashJson([audio, frameCount, frameRate, audioComparison]),
+    canJoin:
+      !!review || sections.every(({ start, end }) => grid.aligned(end - start)),
+    mixKey,
   };
 }

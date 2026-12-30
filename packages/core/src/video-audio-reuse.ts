@@ -30,7 +30,7 @@ class AudioReusePreflightError extends MediaError {
   readonly code = 'AUDIO_REUSE_PREFLIGHT_FAILED';
 }
 
-function audioInputKey(
+export function audioInputKey(
   video: CompiledVideo,
   plan: ExecutionPlan,
   pendingSources?: ReadonlyMap<string, string>,

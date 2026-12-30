@@ -69,6 +69,10 @@ enum Job {
         path: PathBuf,
         stream: u32,
     },
+    CompareDecodedPicture {
+        approved: video::Picture,
+        delivered: video::Picture,
+    },
     FrameTiles {
         request: frame_selection::Tiles,
     },
@@ -314,6 +318,12 @@ fn execute(request: Request) -> Result<()> {
                     .map(|_| ())
                     .map_err(Into::into)
             })?;
+        }
+        Job::CompareDecodedPicture {
+            approved,
+            delivered,
+        } => {
+            video::compare(approved, delivered, limit, &mut output)?;
         }
         Job::FrameIndex { path, stream } => {
             let command = probe_records_command(

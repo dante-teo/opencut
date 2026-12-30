@@ -929,7 +929,7 @@ impl Session {
             return None;
         }
         let key = make_key(version, Kind::Full, 0, None)?;
-        if let [section] = resolved.plan.sections.as_slice() {
+        if let (false, [section]) = (self.snapshot.review, resolved.plan.sections.as_slice()) {
             let window = section.window();
             if let Some((id, _)) = self.lookup(&window) {
                 self.cache.insert(key.clone(), id);
@@ -937,7 +937,9 @@ impl Session {
         }
         let cached = self.lookup(&key).is_some();
         if !cached {
-            if !resolved.plan.failures.is_empty() || Instant::now() < self.background_after {
+            if (!self.snapshot.review && !resolved.plan.failures.is_empty())
+                || Instant::now() < self.background_after
+            {
                 return None;
             }
             if let FullPlayback::WaitingForStorage(bytes) = resolved.full {
@@ -1218,6 +1220,12 @@ impl Session {
             .is_some_and(|version| version.generation == generation)
         {
             let resolved = &self.revisions[&generation];
+            if self.snapshot.review
+                && resolved.version.full.is_none()
+                && resolved.version.timeline.frame_count > 0
+            {
+                return;
+            }
             self.adapter_error = None;
             if self.snapshot.last_good.as_ref().is_some_and(|version| {
                 version.generation == generation
@@ -1591,15 +1599,19 @@ impl Session {
             .candidate
             .as_ref()
             .filter(|v| self.dirty.is_none() && v.generation == latest);
-        let section_error = candidate.filter(|v| v.full.is_none()).and_then(|v| {
-            let plan = &self.revisions.get(&v.generation)?.plan;
-            let (start, message) = plan.failures.iter().min_by_key(|(start, _)| *start)?;
-            Some(Failure {
-                generation: v.generation,
-                message: format!("Playback section starting at frame {start} failed: {message}"),
-                retryable: true,
-            })
-        });
+        let section_error = candidate
+            .filter(|v| !self.snapshot.review && v.full.is_none())
+            .and_then(|v| {
+                let plan = &self.revisions.get(&v.generation)?.plan;
+                let (start, message) = plan.failures.iter().min_by_key(|(start, _)| *start)?;
+                Some(Failure {
+                    generation: v.generation,
+                    message: format!(
+                        "Playback section starting at frame {start} failed: {message}"
+                    ),
+                    retryable: true,
+                })
+            });
         let build_error = self.snapshot.error.as_ref().filter(|failure| {
             Some(failure.generation) != self.successful_build && self.adapter_error.is_none()
         });
@@ -1651,6 +1663,7 @@ impl Session {
             "buildStatus": build_status,
             "review": self.snapshot.review,
             "playbackReady": candidate.is_some_and(|v| v.full.is_some()),
+            "reviewReuse": candidate.and_then(|v| v.full.as_ref()?.settings.review_reuse.as_ref()),
             "buildError": build_error,
             "adapterStatus": adapter_status,
             "adapterError": self.adapter_error,
@@ -1663,6 +1676,7 @@ impl Session {
     async fn enqueue(&mut self, request: PreviewRequest, answer: Answer<Media>) -> io::Result<()> {
         if request.protocol != PROTOCOL
             || request.kind == Kind::Full
+            || (self.snapshot.review && request.kind == Kind::Window)
             || (request.kind != Kind::Window
                 && (request.wait_for_full_ms.is_some() || request.lead_frames.is_some()))
         {
@@ -2211,6 +2225,7 @@ mod tests {
     fn settings() -> model::Settings {
         model::Settings {
             restored: false,
+            review_reuse: None,
             width: 640,
             height: 360,
             quality: "fast".into(),
@@ -2905,6 +2920,41 @@ mod tests {
             }
         }
         stop_running(session).await;
+    }
+
+    #[tokio::test]
+    async fn review_keeps_sections_private_and_recovers_with_a_full_render() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut session = playback_session(&temp);
+        session.snapshot.review = true;
+        session.dirty = None;
+        session.successful_build = Some(1);
+        let parts = test_sections(&mut session, 2, false);
+        cache_sections(&mut session, &parts[..1], 10);
+        assert!(session.snapshot.last_good.is_none());
+        let window = enqueue(&mut session, preview(1, 1, Kind::Window, 0)).await;
+        assert!(window.await.unwrap().is_err());
+        mark_attempted(&mut session, 1, parts[1].start);
+        session
+            .complete_reply(
+                active_job(2, 1, Job::Render(RenderJob::Warm(parts[1].window()))),
+                Event::Error {
+                    cancelled: false,
+                    message: "Section unavailable".into(),
+                },
+            )
+            .unwrap();
+        assert!(session.next_section().is_none());
+        assert!(session.status()["previewError"].is_null());
+        assert_eq!(session.status()["playbackReady"], false);
+        let (job, generation, _) = session.next_full_render().unwrap();
+        assert!(session.picture_sources(generation, &job).is_empty());
+        let Job::Render(render) = job else {
+            panic!("Expected a full render")
+        };
+        finish_output(&mut session, 3, 1, render, 40);
+        assert_eq!(session.status()["playbackReady"], true);
+        assert!(session.snapshot.last_good.unwrap().full.is_some());
     }
 
     #[tokio::test]

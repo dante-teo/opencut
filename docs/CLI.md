@@ -150,28 +150,27 @@ after publishing the final file. If a running revision falls back to a
 full render, the attempt number increases.
 Preparation, recipes and other unbounded work can report null progress.
 
-The estimate weights planned picture spans, layer density, pixels, animated
+The overall percentage weights planned picture spans, layer density, pixels, animated
 capture vs still graphics, audio mastering and encoder cost. It reserves
 3% for preparation and 3% for finishing. These weights are heuristics.
 Direct composition, live mixing and encoding share a pass. Capture and its
 intermediate writer share credit. Browser work retains its serial cost
-even with parallel picture workers. The first uncached browser capture
-starts fresh throughput sampling. Later clips share that browser estimate
-at low confidence until a change in speed warrants recalibration.
-Throughput comes from elapsed wall
-time across workers. Verified cache hits add work credit without inflating
-the observed rate. Stage changes between picture, audio, encoding and
-verification reset the rate. Historical timing is not required.
+even with parallel picture workers. Verified cache hits add work credit once.
 
-- `overall.estimatedRemainingSeconds` uses smoothed throughput and includes
-  an allowance for verification. Null means no usable estimate. Confidence
-  starts at `unknown`, becomes `low` after two samples at least 200 ms apart,
-  then `medium` and `high` at four and eight stable encoding samples.
-  This is a heuristic, not a probability. Early cross-stage projections can
-  change substantially. A browser capture can contain React and Three.js.
+- `remainingSeconds` and the terminal's **stage ETA** cover the current
+  stage. During separate composition or audio work, the **export ETA**
+  stays pending because the encoder has yet to run.
+- `overall.estimatedRemainingSeconds` uses only progress from the current
+  final encoding or muxing pass, with a small allowance for verification.
+  A change of pass resets sampling. A direct render needs two stable
+  observations at least 200 ms apart. After separate picture or audio work,
+  the minimum is four observations spanning two seconds. Confidence is
+  `unknown` without an estimate, then `low`, `medium` at four samples and
+  `high` at eight. Verification can take an unknown time, so its ETA is
+  null. Only publication reports zero.
   `bottleneckEvidence: "inferred"` names the active operation without
   diagnosing the device.
-- Reasons include `unbounded-stage`, `unobserved-renderer`,
+- Reasons include `unbounded-stage`, `unobserved-renderer`, `unobserved-stage`,
   `insufficient-samples`, `unstable-throughput`, `waiting-for-dependency`
   and `stalled-progress`. Heartbeats keep the last estimate fixed, withdraw
   it after 10 idle seconds and flag `suspectedStall` at 30. Check the logs
@@ -692,7 +691,7 @@ interpreter environment.
 `files` reports `relativePath` and any alias `paths` relative to the
 definition directory, the physical `resolvedPath`, `bytes` for regular
 files, and a `status` of `present`, `missing`, `not-file` or `unreadable`.
-`unreadable` identifies an export path that inspection cannot access.
+`unreadable` identifies an export or render input that inspection cannot access.
 `roles` includes every known role and `references` reports each role,
 its owner and whether it is directly declared or discovered transitively.
 `diagnostics` reports dependency discovery failures with their reference
@@ -701,8 +700,9 @@ inventory with `definitionEvaluated: false`.
 
 `summary.requiredInputs.status` reports `available`, `unavailable`, or
 `unknown`. `unavailableCount` counts required files the inspection found
-missing or unusable. `unknown` means discovery was incomplete and no
-unavailable inputs were found so far. For a cleanup script, this command
+missing or unusable. `unknown` means discovery was incomplete or a requested
+replacement failed verification, with no missing paths found so far.
+For a cleanup script, this command
 exits successfully only when all discovered required inputs are available
 and discovery completed.
 
@@ -754,6 +754,24 @@ Each file has a `classification` and a `regenerable` flag. `byteTotals`
 reports logical sizes by classification across resolved paths. Deliveries
 and unclassified files have their own totals alongside regenerable cache
 artifacts and other dependencies.
+
+Use `files[].purposes` to decide what to retain. A path can have several
+purposes, including when two paths resolve to the same file.
+
+| Purpose             | Use                                                                                        |
+| ------------------- | ------------------------------------------------------------------------------------------ |
+| `project-input`     | Reopen and render the authored project.                                                    |
+| `render-input`      | Repeat the selected delivery with its external audio, picture baseline or baseline report. |
+| `delivery-evidence` | Check a past delivery. This includes historical reports found in shared recipe caches.     |
+| `regenerable-cache` | Inspect the cleanup plan for eligibility.                                                  |
+| `unclassified`      | Review manually.                                                                           |
+
+With `--render-report`, `renderInputs` gives each external path, role, status
+and whether it is required. `recordedRenderMissingInputs` lists missing or
+unreadable paths from the original command even after a verified substitution.
+For older picture reuse reports without a recorded report path, inspection
+checks the adjacent `.render.json` for the baseline. Input availability
+alone cannot establish that a rebuild matches the delivery.
 
 ### Inspect a preserved master after relocation
 
@@ -901,6 +919,27 @@ directory must have exclusive ownership in the cache's build receipts and
 match a recipe that the current definition can rebuild with available inputs.
 Other timelines recorded in the same cache, uncertain entries, source
 dependencies, delivery files, and receipts stay protected.
+
+If the report records `audioReuse.approvedMaster`, losing that file can
+prevent the original command from running. The path appears in
+`cleanupPlan.missingInputs` and blocks closeout. To check a retained AAC
+track, supply it explicitly.
+
+```sh
+opencut inspect dependencies edit.video.ts --recipe-cache ./recipes \
+  --render-report final.mp4.render.json --audio-from retained.m4a \
+  --closeout --cleanup-plan --json
+```
+
+OpenCut verifies the delivered MP4's fingerprint and reruns audio reuse
+preflight using the recorded output frame rate, mix edits and music selection.
+It then checks AAC packet contents and timing against that MP4.
+This optional preflight can render temporary reference audio for a timeline
+mix. A successful check reports `replacementAudio.status: "verified"` and
+protects the replacement. A missing original still blocks closeout if the
+project also uses it. Reuse the same options for dry run and apply.
+The report and project remain unchanged. Supply the replacement on the next
+render and retain `--audio-copy` if the original used it.
 
 The closeout dry run shows `wouldMove`, with paths, reasons, and estimated bytes.
 Apply rechecks the plan under the cache lease and moves eligible directories to
@@ -1157,6 +1196,39 @@ timing errors, failed audio ranges and a path to the full report. The full
 report includes preview and delivery fingerprints after successful indexing.
 See [verification results](#verification-results) for exit codes and follow-up actions.
 
+### Compare an exact rebuild
+
+```sh
+opencut verify export rebuilt.mp4 --rebuild-against delivered.mp4 --compact --json
+```
+
+This opt-in check decodes both MP4s in full. It can run by itself with
+an optional `--output <new-directory>` for the complete report. Combine
+it with `--against approved-preview.mp4 --output <new-directory>` to
+also run the normal sampled preview checks. The two references can differ.
+
+| Field under `rebuild`              | What it compares                                                                                                                                           |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fileBytes.identical`              | File lengths and SHA-256 fingerprints.                                                                                                                     |
+| `picture`                          | Frame count and a SHA-256 per decoded frame in its native pixel format, before display rotation.                                                           |
+| `pictureTiming`                    | Every frame's presentation timestamp and duration as exact fractions of a second.                                                                          |
+| `streamProperties`                 | Dimensions, format, display matrix (including flips), rotation, aspect, color, field order and audio track settings.                                       |
+| `audio.content` and `audio.timing` | Encoded packets on each audio track and their clocks, including skip samples and padding. Two silent files have `audio: null` when both lack audio tracks. |
+
+Different file bytes alone can pass. For example, H.264 supplemental
+metadata may change while all decoded frames and AAC packets match.
+Read `checks.rebuild.status` and the first mismatches in the report.
+If `picture.passed` is true but `streamProperties.differences` includes
+`displayMatrix`, check the orientation in a player. The same decoded
+pixels can appear flipped. Omit `--compact` or open `report.json` in the
+output directory to compare the expected and actual stream properties.
+Missing frame timing, differing media or unsupported stream properties
+fail the check. Use a single main video track with known pixel format and
+no HDR metadata. The comparison does not cover chapters, subtitle tracks
+or the editorial correctness of either cut.
+
+### Scan the delivery
+
 - `--scan-picture all` checks every delivery frame independently of the preview.
   Use `--scan-picture 60:150` for frames 60 through 149. Each scan accepts up
   to 28,800 frames, has a 120 second process timeout and collects at most
@@ -1175,6 +1247,16 @@ See [verification results](#verification-results) for exit codes and follow-up a
   available and start times align. Include at least half a second of overlap
   when splitting a suspected freeze across scans. See the
   [worked example](REVIEW.md#trace-a-flagged-span).
+- With a distinct `--against` reference, possible freezes get a second
+  check over the corresponding presentation times. OpenCut decodes the
+  reference from the first to the last reported candidate, subject to the
+  same frame, byte and timeout limits. `pictureScan.reviewFirst` lists
+  delivery start frames where `referenceMotion.assessment` is
+  `reference-moving`. These have a matching sample within four luma
+  levels and mean reference change above 0.5. A peak change at most
+  0.25 and all paired errors at most four give `matching-low-motion`.
+  Other cases, including uncertain alignment or exceeded limits, are
+  `inconclusive`. A matching title or hold still requires review.
 - `--subtitle-file captions.vtt` or `--subtitle-file captions.srt` requires
   a matching full-timeline render report with caption text. OpenCut compares
   parsed cues in file order to the exported millisecond timing and text.
@@ -1318,6 +1400,10 @@ report, inspect stderr for input errors such as a mismatched render report.
 Only `passed` sets `ok: true`. The compact summary's `failed` array lists
 hard failures. It can be empty on exit 1 when review is required.
 
+- With `--rebuild-against` alone, `checks` contains only `rebuild`.
+  When indexing or decoding fails, read `checks.rebuild.message`. The
+  detailed `rebuild` object may be absent. Add `--against` and `--output`
+  for the preview checks below.
 - `checks.decode`, `frameTiming` and `geometry` describe the files and clocks.
   The full report's `checks.decode.inputs` identifies which file failed.
 - `checks.visual` compares sampled pairs. The compact summary includes
@@ -2345,6 +2431,20 @@ the update. When the new video is ready, playback switches at the current
 audio time. A save that leaves the revision unchanged can reuse the same
 file. For an exact project frame, use the arrow keys.
 
+Review keeps private picture sections in the running session. On an
+eligible save, a caption change rebuilds the roughly five-second sections
+it intersects. Replacing an embedded font also invalidates sections where
+the rendered glyphs or layout change. The encoder uses the whole cut's
+playback clock, including when the last frame falls between capped ticks.
+Unchanged audio can be copied from the preceding review. A mix change
+can reuse the complete picture unless an audio-reactive layer changes.
+
+The first load has extra work to prepare reusable sections. Short cuts
+with fewer than two sections, cuts over 150 section spans, missing section
+media or an unsuccessful join can require a full pass. A tab never plays
+a private section. Wait for the header to show the new save. Review
+sections stay out of the persistent playback cache.
+
 **Preview settings.** `--size` sets the longest side in pixels (64–1920, default 640).
 `--fps` caps playback at 30 fps by default. Choose a rate from 1 to 120 as an
 integer or a fraction such as `30000/1001`. Use `--fps project` to play at the
@@ -2425,13 +2525,20 @@ Read these fields together when checking readiness.
 | Field           | Meaning                                                                                                                                                                      |
 | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `review`        | True when the session was launched with `--review`.                                                                                                                          |
+| `reviewReuse`   | On a ready review file, `assembly` describes how it was built (`full`, `previous`, `sections` or `fallback`). `audioReused` indicates a packet copy from a prior review.     |
 | `buildStatus`   | `succeeded` means the definition built successfully. Video rendering may still be underway.                                                                                  |
 | `playbackReady` | The latest revision has a complete playback file and no newer save is queued. Streaming can play short sections while this is false. An empty timeline has no playback file. |
 | `previewError`  | A preview failure, including render or storage errors. Check its generation and message.                                                                                     |
 
+For example, `assembly: "sections"` with `audioReused: true` means OpenCut
+joined picture sections and copied the previous audio. Sections can be
+freshly rendered or reused. `previous` reuses a whole picture, `full`
+renders it in one pass, and `fallback` retries without picture or audio
+reuse after an assembly error.
+
 For a nonempty cut, wait for `playbackReady` before reporting the full
 video ready. The server can reach this state before anyone opens the player.
-If a playback section fails, `previewError` reports its starting frame and
+In default mode, if a playback section fails, `previewError` reports its starting frame and
 diagnostic even with no viewer connected. Stop waiting for that generation
 and investigate the error. A successful build can still fail during playback.
 To check a particular save, first confirm that the watcher has seen it,
@@ -2440,9 +2547,11 @@ To check a particular save, first confirm that the watcher has seen it,
 
 #### Reading the timeline cache
 
-In default mode, match `cache.generation` to `latestSuccessfulBuildGeneration`.
-The `cache` object can be null during a rebuild, on an empty timeline, or in
-review and recording sessions.
+Match `cache.generation` to `latestSuccessfulBuildGeneration`.
+The `cache` object can be null during a rebuild, on an empty timeline, in
+recording sessions or when review uses a single full pass. In review,
+100% means all pictures are available for assembly. Check `playbackReady`
+for the complete video and `viewers` for what each tab is actually showing.
 
 | Field under `cache`                           | Meaning                                                                                                                                    |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -3168,7 +3277,7 @@ system browser.
 ```sh
 cargo test --locked -p opencut-live-preview
 node --import tsx --test \
-  --test-name-pattern='^(restarts restore|review prepares|capped playback captures|full preview keeps|pausing a 1 fps|cold playback|window playback)' \
+  --test-name-pattern='^(restarts restore|review reuses|review prepares|capped playback captures|full preview keeps|pausing a 1 fps|cold playback|window playback)' \
   tests/integration/live-preview.browser.spec.ts
 ```
 

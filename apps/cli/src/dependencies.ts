@@ -39,6 +39,13 @@ export function runDependencies(file: string, values: CommandOptions) {
     const { cacheDirectory: recipeCache } = parseProcessingControls(values);
     const planId = values['apply-cleanup'];
     if (
+      values['audio-from'] !== undefined &&
+      (!values['audio-from'].trim() || !values['render-report'])
+    )
+      throw new UsageError(
+        '--audio-from requires a replacement path and --render-report.',
+      );
+    if (
       values.closeout &&
       (!values['render-report'] || (!values['cleanup-plan'] && !planId))
     )
@@ -60,6 +67,7 @@ export function runDependencies(file: string, values: CommandOptions) {
       recipeCache,
       artifactRoots: values['artifact-root'],
       renderReport: values['render-report'],
+      audioFrom: values['audio-from'],
       closeout: values.closeout,
     };
     if (planId !== undefined) {

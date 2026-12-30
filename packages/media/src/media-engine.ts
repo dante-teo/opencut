@@ -103,7 +103,13 @@ type SuperResolutionAudit = {
   inputArgs: string[];
 };
 
+type IndexedPicture = { path: string; stream: number; frames: number };
 type Job =
+  | {
+      kind: 'compareDecodedPicture';
+      approved: IndexedPicture;
+      delivered: IndexedPicture;
+    }
   | { kind: 'auditSuperResolution'; audit: SuperResolutionAudit }
   | ({
       kind: 'graphicAudio';
@@ -722,6 +728,19 @@ export async function writeReviewAudio(
     signal,
     undefined,
     600_000,
+  );
+}
+
+export function firstDecodedPictureMismatch(
+  approved: IndexedPicture,
+  delivered: IndexedPicture,
+  signal?: AbortSignal,
+) {
+  return runJsonJob<number | null>(
+    { kind: 'compareDecodedPicture', approved, delivered },
+    'comparing decoded video frames',
+    128,
+    signal,
   );
 }
 

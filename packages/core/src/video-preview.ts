@@ -1,6 +1,9 @@
 import {
+  findSourceChange,
+  findRenderDiskBudgetError,
   renderContactSheet,
   renderTimelineFrame,
+  renderReviewSection,
   renderVideoTimeline,
 } from '@opencut/media';
 import type { RenderControls, VideoTimelineOptions } from '@opencut/media';
@@ -40,6 +43,8 @@ export function previewVideo(video: CompiledVideo) {
   return createVideoPreview(video, false);
 }
 
+type ReviewOptions = Pick<VideoTimelineOptions, 'audioFrom'>;
+
 export function previewPinnedVideo(
   video: CompiledVideo,
   pinnedPlan: Awaited<ReturnType<CompiledVideo['resolveRender']>>,
@@ -51,15 +56,93 @@ export function previewPinnedVideo(
     pinnedPlan,
     scratchDirectory,
   );
+  type PlaybackOptions = NonNullable<Parameters<typeof clip>[2]>;
+  const range = { startFrame: 0, endFrame: video.frameCount };
+  function full(
+    output: string,
+    options?: PlaybackOptions,
+    review?: ReviewOptions,
+  ) {
+    return createVideoPreview(
+      video,
+      true,
+      pinnedPlan,
+      scratchDirectory,
+      review,
+    ).clip(range, output, options);
+  }
   return {
     frame,
     clip,
-    full(output: string, options?: Parameters<typeof clip>[2]) {
-      return createVideoPreview(video, true, pinnedPlan, scratchDirectory).clip(
-        { startFrame: 0, endFrame: video.frameCount },
-        output,
-        options,
+    section(
+      range: Required<VideoPreviewRange>,
+      output: string,
+      options: PlaybackOptions,
+    ) {
+      const {
+        signal,
+        quality,
+        maxDimension,
+        quick,
+        audioComparison,
+        maxFrameRate,
+      } = options;
+      return withRenderSources(
+        video,
+        signal,
+        (plan) =>
+          renderReviewSection({
+            ...plan,
+            range,
+            output,
+            signal,
+            quality,
+            maxDimension,
+            previewAtSize: quick,
+            previewFrameRateLimit: maxFrameRate,
+            indexedPictureSeek: true,
+            scratchDirectory,
+          }),
+        { pinnedPlan, audioComparison },
       );
+    },
+    full(output: string, options?: PlaybackOptions) {
+      return full(output, options);
+    },
+    async review(
+      output: string,
+      options: PlaybackOptions,
+      audioFrom?: VideoTimelineOptions['audioFrom'],
+    ) {
+      const count = options.previewPictures?.length ?? 0;
+      try {
+        const { width, height } = await full(output, options, { audioFrom });
+        const assembly =
+          count === 0 ? 'full' : count === 1 ? 'previous' : 'sections';
+        return {
+          width,
+          height,
+          reviewReuse: { assembly, audioReused: !!audioFrom },
+        };
+      } catch (error) {
+        options.signal?.throwIfAborted();
+        if (
+          (!audioFrom && !count) ||
+          findSourceChange(error) ||
+          findRenderDiskBudgetError(error)
+        )
+          throw error;
+        const { width, height } = await full(
+          output,
+          { ...options, previewPictures: undefined },
+          {},
+        );
+        return {
+          width,
+          height,
+          reviewReuse: { assembly: 'fallback', audioReused: false },
+        };
+      }
     },
   };
 }
@@ -69,6 +152,7 @@ function createVideoPreview(
   fullPlayback: boolean,
   pinnedPlan?: Awaited<ReturnType<CompiledVideo['resolveRender']>>,
   scratchDirectory?: string,
+  review?: ReviewOptions,
 ) {
   const { project, path, frameCount } = video;
   const { frameRate } = project.settings;
@@ -293,6 +377,8 @@ function createVideoPreview(
               indexedPictureSeek: true,
               previewPictures: options.previewPictures,
               previewPcm: options.previewPcm,
+              previewReview: !!review,
+              audioFrom: review?.audioFrom,
             }),
             ...(pictureCacheDirectory !== undefined && {
               pictureCache: await openPictureCache(

@@ -195,6 +195,9 @@ it('distinguishes displayed, cached, queued and playable versions', () => {
     'Showing v1 · v2 100% cached',
   );
   const ready = { ...progress, playbackReady: true };
+  expect(revisionLabel({ ...snapshot, review: true }, shown, progress)).toBe(
+    'Showing v1 · v2 assembling playback',
+  );
   expect(revisionLabel(snapshot, candidate, ready)).toBe('Showing v2 · ready');
   expect(
     revisionLabel(snapshot, shown, { ...ready, buildStatus: 'queued' }),

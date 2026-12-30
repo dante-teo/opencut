@@ -73,6 +73,8 @@ export {
 export {
   renderVideoTimeline,
   renderTimelineFrame,
+  renderReviewSection,
+  previewSubtitleRasters,
   preflightTimelineAudio,
   inspectTimelineAudio,
   analyzeTimelineAudioMix,
@@ -109,6 +111,7 @@ export {
   ExportFrameDecodeError,
 } from './export-verification.js';
 export type { AudioPacketComparison } from './export-verification.js';
+export { compareRebuild } from './rebuild-verification.js';
 export { scanPicture } from './picture-scan.js';
 export {
   verifyDecodedAudio,

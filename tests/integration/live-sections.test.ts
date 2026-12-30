@@ -1,5 +1,7 @@
 import { fraction } from '../fixture-values.js';
 import { it, expect } from 'vitest';
+import { readFile } from 'node:fs/promises';
+import { previewSubtitleRasters } from '../../packages/media/src/render.js';
 import {
   planPlayback,
   previewDependencies,
@@ -62,6 +64,89 @@ function plan(changes: Partial<Plan> = {}, asset = 'art') {
   ).sections;
 }
 const original = plan();
+function review(
+  plan: Plan,
+  rasters?: Map<Plan['visualClips'][number], string>,
+) {
+  return planPlayback(plan, (p) => p, {
+    ...settings,
+    review: true,
+    ...(rasters && { subtitleRasters: rasters }),
+  });
+}
+
+it('uses absolute review boundaries and keeps unaffected picture on odd lengths, trims and mix edits', () => {
+  const media = (cut: number) => ({
+    ...base,
+    frameCount: 2071,
+    visualClips: [
+      {
+        clipId: 'a',
+        path: 'video',
+        timelineStartFrame: 0,
+        sourceStartFrame: 0,
+        frameCount: cut,
+      },
+      {
+        clipId: 'b',
+        path: 'video',
+        timelineStartFrame: cut,
+        sourceStartFrame: cut + 120,
+        frameCount: 2071 - cut,
+      },
+    ],
+  });
+  const { sections, canJoin } = review(media(900));
+  expect(canJoin).toBe(true);
+  expect(sections.map((s) => s.end)).toEqual([
+    300, 600, 900, 1200, 1500, 1800, 2071,
+  ]);
+  const misses = (plan: Plan) =>
+    review(plan)
+      .sections.filter((s, i) => s.key !== sections[i]?.key)
+      .map((s) => s.start);
+  expect(misses(media(930))).toEqual([900]);
+  expect(misses({ ...media(900), audioClips: [] })).toEqual([]);
+  expect(misses({ ...media(900), frameCount: 2072 })).toHaveLength(7);
+  expect(review({ ...base, frameCount: 355 }).sections).toEqual([]);
+  expect(
+    review({ ...base, frameCount: 907 }).sections.map((s) => s.end),
+  ).toEqual([300, 600, 907]);
+  expect(review({ ...base, frameCount: 45001 }).sections).toEqual([]);
+});
+
+it('uses actual caption ink when regenerating an embedded font and keeps the pinned plan intact', async () => {
+  const font = await readFile('packages/media/fonts/NotoEmoji.ttf');
+  async function captions(fontBytes: Buffer, content: string) {
+    const embeddedFont = fontBytes.toString('base64');
+    const plan = {
+      ...base,
+      frameCount: 900,
+      visualClips: ['😀', content].map((title, i) => ({
+        clipId: 'cue' + i,
+        subtitle: true as const,
+        timelineStartFrame: i * 300,
+        frameCount: 60,
+        sourceStartFrame: 0,
+        text: { content: title, embeddedFont, fontSize: 110 },
+      })),
+    };
+    const rasters = await previewSubtitleRasters({
+      ...plan,
+      maxDimension: 640,
+      previewAtSize: true,
+    });
+    expect(rasters.size).toBe(2);
+    const keys = review(plan, rasters).sections.map((s) => s.key);
+    expect(plan.visualClips[0]?.text.embeddedFont).toBe(embeddedFont);
+    return keys;
+  }
+  const first = await captions(font, '😮');
+  const padded = Buffer.concat([font, Buffer.alloc(4)]);
+  expect(await captions(padded, '😮')).toEqual(first);
+  const edited = await captions(padded, '😆');
+  expect(edited.filter((key, i) => key !== first[i])).toEqual([edited[1]]);
+});
 const changed = (next: ReturnType<typeof plan>) =>
   next.filter((s, i) => s.key !== original[i]?.key).map((s) => s.start);
 it('keeps the opener and outro when a subtitle changes', () => {

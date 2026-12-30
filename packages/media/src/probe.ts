@@ -38,6 +38,7 @@ export interface MediaStream {
   fieldOrder?: string | null;
   hasAlpha?: boolean;
   rotation?: number;
+  displayMatrix?: string;
   sampleRate: number | null;
   channels: number | null;
   channelLayout: string | null;
@@ -108,6 +109,12 @@ function parseStream(value: unknown): MediaStream {
   const disposition = record(data.disposition);
   const frameRate = parseFrameRate(data.avg_frame_rate);
   const durationTicks = finiteNumber(data.duration_ts);
+  const sideData = Array.isArray(data.side_data_list)
+    ? data.side_data_list.map(record)
+    : [];
+  const displayMatrix = text(
+    sideData.find((side) => side.displaymatrix !== undefined)?.displaymatrix,
+  );
   const [timeNumerator, timeDenominator] =
     text(data.time_base)?.split('/').map(Number) ?? [];
   return {
@@ -137,13 +144,11 @@ function parseStream(value: unknown): MediaStream {
     frameRateRatio: frameRate === null ? null : text(data.avg_frame_rate),
     frameCount: finiteNumber(data.nb_frames),
     nominalFrameRateRatio: text(data.r_frame_rate),
-    hasHdrMetadata:
-      Array.isArray(data.side_data_list) &&
-      data.side_data_list.some((side) =>
-        /HDR|DOVI|Dolby Vision|Mastering display|Content light/i.test(
-          String(record(side).side_data_type ?? ''),
-        ),
+    hasHdrMetadata: sideData.some((side) =>
+      /HDR|DOVI|Dolby Vision|Mastering display|Content light/i.test(
+        String(side.side_data_type ?? ''),
       ),
+    ),
     pixelFormat: text(data.pix_fmt),
     colorSpace: text(data.color_space),
     colorRange: text(data.color_range),
@@ -157,15 +162,12 @@ function parseStream(value: unknown): MediaStream {
       ) || String(record(data.tags).alpha_mode) === '1',
     sampleAspectRatio:
       parseFrameRate(text(data.sample_aspect_ratio)?.replace(':', '/')) ?? 1,
+    ...(displayMatrix && {
+      displayMatrix: displayMatrix.trim().replace(/\s+/g, ' '),
+    }),
     rotation:
       finiteNumber(
-        record(
-          Array.isArray(data.side_data_list)
-            ? data.side_data_list.find(
-                (side) => record(side).rotation !== undefined,
-              )
-            : null,
-        ).rotation,
+        sideData.find((side) => side.rotation !== undefined)?.rotation,
         -Infinity,
       ) ?? 0,
     sampleRate: finiteNumber(data.sample_rate, 1),

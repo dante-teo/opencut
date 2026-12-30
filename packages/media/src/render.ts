@@ -1,8 +1,9 @@
+import { createHash } from 'node:crypto';
 import { inspectMixFile } from './mix-inspection.js';
 import { estimates } from './export-estimate.js';
 import * as Shared from '@opencut/shared';
 import { ifPresent } from './file-status.js';
-import { playbackTiming } from './playback-timing.js';
+import { playbackBoundary, playbackTiming } from './playback-timing.js';
 import { previewLayers } from './preview-layers.js';
 import {
   validateRenderOptions,
@@ -236,6 +237,7 @@ export interface VideoTimelineOptions extends RenderControls {
   encoderProbe?: RenderEncoderProbe | undefined;
   pictureCache?: PictureCache | undefined;
   previewPcm?: string | undefined;
+  previewReview?: boolean | undefined;
   previewPictures?: readonly { path: string; frames: number }[] | undefined;
   previewAtSize?: boolean | undefined;
   previewFrameRateLimit?: RenderControls['outputFrameRate'];
@@ -455,6 +457,7 @@ interface TimelineInspection {
 }
 
 interface TimelinePreparation {
+  reviewSection?: boolean;
   storeRgb?: boolean;
   samplePicture?: ReturnType<typeof createPictureSampler>;
   inspect?: TimelineInspection;
@@ -462,7 +465,10 @@ interface TimelinePreparation {
     ((range: NonNullable<RenderProgress['range']>) => void) | undefined;
 }
 
-function deliveryGeometry(options: VideoTimelineOptions, singleFrame = false) {
+function deliveryGeometry(
+  options: Omit<VideoTimelineOptions, 'output'>,
+  singleFrame = false,
+) {
   try {
     return nativeKernels().planDeliveryGeometry({
       canvas: options,
@@ -485,6 +491,54 @@ function deliveryGeometry(options: VideoTimelineOptions, singleFrame = false) {
   }
 }
 
+const transformsLayer = (clip: VisualTimelineClip) =>
+  !!(clip.grade || clip.crop) ||
+  Shared.usesLayerTransform(clip.rotation, !!clip.animation);
+
+export async function previewSubtitleRasters(
+  options: Pick<
+    VideoTimelineOptions,
+    | 'width'
+    | 'height'
+    | 'frameRate'
+    | 'frameCount'
+    | 'visualClips'
+    | 'previewAtSize'
+    | 'maxDimension'
+    | 'signal'
+  >,
+) {
+  const keys = new Map<VisualTimelineClip, string>();
+  const captions = options.visualClips?.filter(
+    (c) => c.subtitle && c.text.embeddedFont,
+  );
+  if (!captions?.length) return keys;
+  const { outputWidth, outputHeight } = deliveryGeometry(options);
+  const { width, height, visualClips } = previewLayers(
+    { ...options, visualClips: captions },
+    outputWidth,
+    outputHeight,
+  );
+  for (const [index, clip] of visualClips.entries()) {
+    const { png, x, y } = await rasterizeTextLayer(
+      width,
+      height,
+      clip.text!,
+      clip,
+      options.signal,
+      transformsLayer(clip),
+    );
+    keys.set(
+      captions[index]!,
+      createHash('sha256')
+        .update(JSON.stringify([x, y]))
+        .update(png ?? '')
+        .digest('hex'),
+    );
+  }
+  return keys;
+}
+
 async function prepareTimeline(
   options: VideoTimelineOptions,
   mode: 'mp4' | 'png' | 'picture' = 'mp4',
@@ -494,6 +548,7 @@ async function prepareTimeline(
     samplePicture: sharedSampler,
     inspect,
     onCompositionRange,
+    reviewSection = false,
   }: TimelinePreparation = {},
 ) {
   const png = mode === 'png';
@@ -521,6 +576,20 @@ async function prepareTimeline(
     reusePreviewPicture,
   } = options;
   const geometry = deliveryGeometry(options, png);
+  if (reviewSection) {
+    const { outputFrameRate } = deliveryGeometry({
+      ...options,
+      range: undefined,
+    });
+    const boundary = (frame: number) =>
+      playbackBoundary(frame, frameRate, outputFrameRate);
+    const count = boundary(geometry.endFrame) - boundary(geometry.startFrame);
+    if (count < 1) failMedia('Review section has no playback frames.');
+    geometry.outputFrameRate = outputFrameRate;
+    geometry.outputFrameCount = count;
+    geometry.durationSeconds =
+      (count * outputFrameRate.denominator) / outputFrameRate.numerator;
+  }
   const {
     outputWidth,
     outputHeight,
@@ -531,7 +600,11 @@ async function prepareTimeline(
     durationSeconds,
   } = geometry;
   const { rangeFrameCount, resamplePlayback, playbackStride, resample } =
-    playbackTiming(geometry, options.previewFrameRateLimit);
+    playbackTiming(
+      geometry,
+      options.previewFrameRateLimit,
+      reviewSection ? frameRate : undefined,
+    );
   const {
     width,
     height,
@@ -813,9 +886,6 @@ async function prepareTimeline(
           : 'sequential',
       options.signal,
     );
-  const transformsLayer = (clip: VisualTimelineClip) =>
-    !!(clip.grade || clip.crop) ||
-    Shared.usesLayerTransform(clip.rotation, !!clip.animation);
   const heldLayerPng = (clip: VisualTimelineClip) => {
     if (!useRustPicture() || clip.animation) return false;
     if (clip.text || clip.freezeFrame) return true;
@@ -1449,14 +1519,23 @@ async function prepareTimeline(
   if (!pictureCache) estimate?.plan(costPlan, [], 1, geometry);
   let videoMap = '[video]';
   if (sections && scratch) {
+    let cursor = 0;
+    const position = (frame: number) =>
+      (playbackBoundary(frame, frameRate, outputRate) *
+        outputRate.denominator) /
+      outputRate.numerator;
     const list = sections
       .map(({ path, frames }) => {
         if (/[\r\n]/.test(path)) failMedia('Invalid preview section path.');
+        const duration = options.previewReview
+          ? position(cursor + frames) - position(cursor)
+          : (frames * denominator) / numerator;
+        cursor += frames;
         return (
           "file '" +
           path.replaceAll("'", "'\\''") +
           "'\nduration " +
-          ((frames * denominator) / numerator).toFixed(9) +
+          duration.toFixed(9) +
           '\n'
         );
       })
@@ -1688,9 +1767,11 @@ async function prepareTimeline(
     return prepared;
   }
   const reusedAudio = scratch && options.audioFrom;
-  let audioMap = '[audio]';
+  let audioMap: string | undefined = '[audio]';
   try {
-    if (options.indexedPictureSeek && options.previewPcm) {
+    if (reviewSection) {
+      audioMap = undefined;
+    } else if (options.indexedPictureSeek && options.previewPcm) {
       const from = audioSampleAtFrame(startFrame, frameRate);
       const count = audioSampleAtFrame(endFrame, frameRate) - from;
       args.push(
@@ -1797,14 +1878,23 @@ async function prepareTimeline(
       : []),
     '-map',
     videoMap,
-    '-map',
-    audioMap,
+    ...(audioMap ? ['-map', audioMap] : ['-an']),
     '-map_metadata',
     String(metadataInput),
     ...(prepared.sourcePicture
-      ? ['-c:v', 'copy']
+      ? [
+          '-c:v',
+          'copy',
+          ...(options.previewReview && sections && sections.length > 1
+            ? [
+                '-bsf:v',
+                `setts=pts=N*${outputRate.denominator}:dts=N*${outputRate.denominator}:duration=${outputRate.denominator}:time_base=1/${outputRate.numerator}`,
+              ]
+            : []),
+        ]
       : [
           ...encoderArguments(encoder!),
+          ...(reviewSection ? ['-bf', '0'] : []),
           ...(codec === 'hevc' ? ['-tag:v', 'hvc1'] : []),
           '-fps_mode',
           'passthrough',
@@ -1818,9 +1908,11 @@ async function prepareTimeline(
         ]),
     '-video_track_timescale',
     String(outputRate.numerator),
-    ...(prepared.audioMix || reusedAudio
-      ? ['-c:a', 'copy']
-      : aacEncoderArguments(options)),
+    ...(reviewSection
+      ? []
+      : prepared.audioMix || reusedAudio
+        ? ['-c:a', 'copy']
+        : aacEncoderArguments(options)),
     '-movflags',
     metadataInput < 0 ? '+faststart' : '+faststart+use_metadata_tags',
     '-f',
@@ -1934,6 +2026,31 @@ async function withRenderScratch<T>(
     const path = await temporary?.catch(() => undefined);
     if (path) await rm(path, { recursive: true, force: true });
   }
+}
+
+export function renderReviewSection(options: VideoTimelineOptions) {
+  return withRenderScratch(options, '.opencut-review-', async (scratch) => {
+    const prepared = await prepareTimeline(options, 'mp4', scratch, {
+      reviewSection: true,
+    });
+    await scratch.stage(prepared, options.signal);
+    const file = join(await scratch.open(), 'picture.mp4');
+    const progress = renderProgress(prepared.frameCount);
+    await runPictureCommand([...prepared.args, file], {
+      signal: options.signal,
+      onStdout: progress.chunk,
+      videoToolboxEncoder: prepared.encoder?.selected === 'videotoolbox',
+      writesFile: true,
+      stage: 'rendering a private review section',
+    });
+    if (progress.encodedFrames !== prepared.frameCount)
+      failMedia('Review section length differs from the playback clock.');
+    await accountRenderFile(file);
+    checkRenderSignal(options.signal);
+    checkRenderBudget();
+    await link(file, prepared.path);
+    return { width: prepared.outputWidth, height: prepared.outputHeight };
+  });
 }
 
 export function renderVideoTimeline(options: VideoTimelineOptions) {

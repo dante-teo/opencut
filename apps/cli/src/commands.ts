@@ -92,6 +92,7 @@ const optionTypes = {
     'luma-tolerance',
     'boundary-tolerance',
     'audio-master',
+    'rebuild-against',
     'audio-checks',
     'scan-picture',
     'subtitle-file',
@@ -208,7 +209,7 @@ const commands = {
   ),
   inspect: command(`${definition} ${params}`, processingOptions),
   'inspect dependencies': command(
-    `${definition} [--artifact-root <directory> ...] [--render-report <report.json>] [--recipe-cache <directory>] [--cleanup-plan | --apply-cleanup <plan-id> [--dry-run]] [--closeout] ${params} | ${definition} --render-report <report.json> --relocated-output <master.mp4> ${params}`,
+    `${definition} [--artifact-root <directory> ...] [--render-report <report.json> [--audio-from <replacement.m4a>]] [--recipe-cache <directory>] [--cleanup-plan | --apply-cleanup <plan-id> [--dry-run]] [--closeout] ${params} | ${definition} --render-report <report.json> --relocated-output <master.mp4> ${params}`,
   ),
   'recipes inspect': command(`${definition} ${qualityOption} ${params}`),
   'recipes validate': command(`${definition} ${qualityOption} ${params}`),
@@ -253,7 +254,7 @@ const commands = {
     processingOptions,
   ),
   'verify export': command(
-    `<export.mp4> --against <approved-preview.mp4> --output <new-directory> [--frames <n,n>] [--timestamps <time,time>] [--boundaries <n,n>] [--boundary-timestamps <time,time>] [--expect-fps <n|n/d>] [--render-report <report.json>] [--definition <definition.video.ts> [--recipe-cache <directory>] ${params}] [--audio-master <master.mp4>] [--audio-checks <checks.json>] [--scan-picture <all|start:end>] [--subtitle-file <captions.srt|captions.vtt>] [--compact] [--luma-tolerance <n>] [--boundary-tolerance <n>] [--size <64..640>]`,
+    `<export.mp4> --rebuild-against <delivery.mp4> [--output <new-directory>] [--compact] | <export.mp4> --against <approved-preview.mp4> [--rebuild-against <delivery.mp4>] --output <new-directory> [--frames <n,n>] [--timestamps <time,time>] [--boundaries <n,n>] [--boundary-timestamps <time,time>] [--expect-fps <n|n/d>] [--render-report <report.json>] [--definition <definition.video.ts> [--recipe-cache <directory>] ${params}] [--audio-master <master.mp4>] [--audio-checks <checks.json>] [--scan-picture <all|start:end>] [--subtitle-file <captions.srt|captions.vtt>] [--compact] [--luma-tolerance <n>] [--boundary-tolerance <n>] [--size <64..640>]`,
   ),
   'subtitles export': command(
     `${definition} --output <new.srt|new.vtt> ${params}`,

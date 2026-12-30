@@ -264,9 +264,31 @@ pub struct Media {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReviewAssembly {
+    Full,
+    Previous,
+    Sections,
+    Fallback,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewReuse {
+    pub assembly: ReviewAssembly,
+    pub audio_reused: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Settings {
     #[serde(default, skip_serializing)]
     pub restored: bool,
+    #[serde(
+        default,
+        rename = "reviewReuse",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub review_reuse: Option<ReviewReuse>,
     pub width: u32,
     pub height: u32,
     pub quality: String,

@@ -1213,6 +1213,181 @@ test(
   },
 );
 
+test(
+  'review reuses a caption edit and audio independently on an odd project clock',
+  { timeout: 60000 },
+  async (t) => {
+    const directory = await testDirectory(t, 'review-refresh-');
+    await run('ffmpeg', [
+      '-v',
+      'error',
+      ...lavfi('testsrc2=s=320x180:r=60:d=13'),
+      '-vf',
+      "drawbox=color=white:t=fill:enable='mod(n,2)'",
+      ...singleThreadH264,
+      join(directory, 'clock.mp4'),
+    ]);
+    await run('ffmpeg', [
+      '-v',
+      'error',
+      ...lavfi('sine=frequency=440:sample_rate=48000:duration=13'),
+      join(directory, 'tone.wav'),
+    ]);
+    const file = join(directory, 'edit.video.ts');
+    const save = (text: string, volume = 0.5, fileName = file) =>
+      writeVideo(fileName, {
+        canvas: testCanvas(320, 180, 60, 721),
+        assets: {
+          clock: { kind: 'video', path: 'clock.mp4' },
+          tone: { kind: 'audio', path: 'tone.wav' },
+        },
+        tracks: [
+          testTrack('video', {
+            id: 'video',
+            asset: 'clock',
+            at: 0,
+            sourceOut: 721,
+            muted: true,
+          }),
+          testTrack('audio', {
+            id: 'sound',
+            asset: 'tone',
+            at: 0,
+            sourceOut: 721,
+            volume,
+          }),
+        ],
+        subtitles: {
+          style: { fontSize: 24 },
+          cues: [
+            {
+              id: 'opening',
+              text: 'Opening',
+              start: fraction(1),
+              end: fraction(3),
+            },
+            { id: 'middle', text, start: fraction(6), end: fraction(8) },
+          ],
+        },
+      });
+    async function session(path: string) {
+      const { url, statusUrl, diagnostics } = await openPreview(
+        t,
+        path,
+        undefined,
+        ['--review', '--size', '320', '--fps', '30'],
+      );
+      const poll = statusPoller(statusUrl, diagnostics);
+      const snapshot = async () =>
+        (await (await fetch(url + 'snapshot')).json()) as Snapshot;
+      async function download(name: string, after = 0) {
+        const state = await poll(
+          (s) => s.playbackReady && s.latestBuildGeneration > after,
+        );
+        const { lastGood } = await snapshot();
+        assert.equal(lastGood?.generation, state.latestBuildGeneration);
+        assert.ok(lastGood?.full);
+        const response = await fetch(url + 'media/' + lastGood.full.resource);
+        assert.ok(response.ok);
+        const path = join(directory, name + '.mp4');
+        await writeFile(path, Buffer.from(await response.arrayBuffer()));
+        return { state, path, generation: lastGood.generation };
+      }
+      return { download, snapshot, poll };
+    }
+    await save('First');
+    const live = await session(file);
+    const first = await live.download('first');
+    assert.equal(first.state.cache.misses, 3);
+    await save('Second');
+    await live.poll(
+      (s) =>
+        s.latestBuildGeneration > first.generation &&
+        s.buildStatus === 'succeeded',
+    );
+    const during = await live.snapshot();
+    if (!during.candidate?.full)
+      assert.equal(during.lastGood?.generation, first.generation);
+    const edited = await live.download('edited', first.generation);
+    assert.deepEqual(edited.state.reviewReuse, {
+      assembly: 'sections',
+      audioReused: true,
+    });
+    assert.equal(edited.state.cache.hits, 2);
+    assert.equal(edited.state.cache.diskHits, 0);
+    assert.equal(edited.state.cache.ranges[1].reason, 'picture');
+    const { stdout: brightness } = await run(
+      'ffmpeg',
+      [
+        ...quietInput(edited.path),
+        '-vf',
+        'scale=1:1,format=gray',
+        '-fps_mode',
+        'passthrough',
+        '-f',
+        'rawvideo',
+        '-',
+      ],
+      { encoding: 'buffer' },
+    );
+    assert.equal(brightness.length, 360);
+    assert.equal(
+      brightness.findIndex((value) => value > 230),
+      -1,
+      'the capped clock should select even frames throughout',
+    );
+    const hashes = async (path: string, stream: string) => {
+      const { stdout } = await run('ffmpeg', [
+        ...quietInput(path),
+        '-map',
+        '0:' + stream,
+        ...(stream === 'a' ? ['-c:a', 'copy'] : ['-fps_mode', 'passthrough']),
+        '-f',
+        'framehash',
+        '-',
+      ]);
+      return stdout
+        .trim()
+        .split('\n')
+        .filter((line) => !line.startsWith('#'));
+    };
+    const before = await hashes(first.path, 'v');
+    const after = await hashes(edited.path, 'v');
+    assert.deepEqual(before.slice(0, 150), after.slice(0, 150));
+    assert.notDeepEqual(before.slice(150, 300), after.slice(150, 300));
+    assert.deepEqual(before.slice(300), after.slice(300));
+    assert.deepEqual(
+      await hashes(first.path, 'a'),
+      await hashes(edited.path, 'a'),
+    );
+    const freshPath = join(directory, 'fresh.video.ts');
+    await save('Second', 0.5, freshPath);
+    const fresh = await (await session(freshPath)).download('fresh');
+    assert.equal(fresh.state.cache.hits, 0);
+    const { stdout } = await run(process.execPath, [
+      cli,
+      'verify',
+      'export',
+      edited.path,
+      '--rebuild-against',
+      fresh.path,
+      '--json',
+    ]);
+    assert.ok(JSON.parse(stdout).rebuild.passed, stdout);
+    await save('Second', 0.2);
+    const remix = await live.download('remix', edited.generation);
+    assert.deepEqual(remix.state.reviewReuse, {
+      assembly: 'previous',
+      audioReused: false,
+    });
+    assert.deepEqual(await hashes(remix.path, 'v'), after);
+    assert.notDeepEqual(
+      await hashes(remix.path, 'a'),
+      await hashes(edited.path, 'a'),
+    );
+  },
+);
+
 test('review prepares a full video before playback and reuses it across seeks and reloads', async (t) => {
   const directory = await makeFixtureDirectory('live-review-');
   const edit = join(directory, 'edit.video.ts');

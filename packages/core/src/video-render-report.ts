@@ -15,6 +15,9 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { MediaError, renderDiskUsage } from '@opencut/media';
 import { getApplicationInfo } from './application-info.js';
+import { frameRateSchema } from './time.js';
+import { videoMixEditSchema } from './professional-mix.js';
+import { musicSelectionSchema } from './music-comparison.js';
 import { describeProjectContactTimeline } from './contact-timeline.js';
 import type { CompiledVideo } from './video-compiler.js';
 import type { FileFingerprint } from './video-integrity.js';
@@ -39,7 +42,20 @@ const reportSchema = z.object({
   frameCount: z.int().positive(),
   definitionPath: z.string().min(1).optional(),
   metadata: z.object({ path: z.string() }).optional(),
-  preflight: z.object({ event: z.string() }).optional(),
+  audioReuse: z
+    .object({
+      approvedMaster: z.string().min(1),
+      mode: z.literal('copy').optional(),
+    })
+    .optional(),
+  pictureReuse: z.object({ baseline: z.string().min(1) }).optional(),
+  preflight: z
+    .object({
+      event: z.string(),
+      baseline: z.string().min(1).optional(),
+      baselineReport: z.object({ path: z.string().min(1) }).optional(),
+    })
+    .optional(),
   verification: z.object({ completeDecode: z.boolean() }).optional(),
   outputFingerprint: z.unknown().optional(),
   build: z
@@ -53,7 +69,18 @@ const reportSchema = z.object({
         .optional()
         .catch(undefined),
       render: z
-        .object({ quality: z.enum(['fast', 'quality', 'maximum']).optional() })
+        .object({
+          quality: z.enum(['fast', 'quality', 'maximum']).optional(),
+          outputFrameRate: frameRateSchema.optional(),
+          audioMixEdit: videoMixEditSchema.optional(),
+          musicSelection: musicSelectionSchema.optional(),
+          audioSampleRate: z
+            .union([z.literal(44100), z.literal(48000)])
+            .optional(),
+          audioChannels: z.union([z.literal(1), z.literal(2)]).optional(),
+          audioBitrateKbps: z.int().positive().optional(),
+          audioComparison: z.enum(['before', 'after']).optional(),
+        })
         .optional(),
     })
     .optional()
@@ -120,13 +147,28 @@ export async function readDeliveryReport(
       );
   }
   const output = fromReport(report.path);
+  const baseline = report.pictureReuse?.baseline ?? report.preflight?.baseline;
+  const baselineReport = report.preflight?.baselineReport?.path;
+  const { quality, audioMixEdit, musicSelection, ...audioControls } =
+    report.build?.render ?? {};
   const delivery = {
     reportPath,
     output,
     definitionVerified: report.definitionPath !== undefined,
-    quality:
-      report.build?.render?.quality ??
-      report.revisionEvidence?.settings.quality,
+    ...(report.audioReuse && {
+      approvedAudio: fromReport(report.audioReuse.approvedMaster),
+      audioCopy: report.audioReuse.mode === 'copy',
+      audioMixEdit,
+      musicSelection,
+      audioControls,
+    }),
+    ...(baseline && {
+      pictureBaseline: fromReport(baseline),
+      pictureReport: baselineReport
+        ? fromReport(baselineReport)
+        : deliveryReportPath(fromReport(baseline)),
+    }),
+    quality: quality ?? report.revisionEvidence?.settings.quality,
   };
   return {
     ...delivery,

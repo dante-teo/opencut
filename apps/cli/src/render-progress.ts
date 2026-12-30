@@ -47,8 +47,10 @@ export function writeRenderProgress(event: RenderProgress, json?: boolean) {
       `stage ETA ${event.remainingSeconds.toFixed(1)}s`,
     overall?.percent != null && `Overall ${overall.percent}%`,
     overall?.estimatedRemainingSeconds != null
-      ? `ETA ${overall.estimatedRemainingSeconds}s (${overall.confidence})`
-      : overall?.reason,
+      ? `export ETA ${overall.estimatedRemainingSeconds}s (${overall.confidence})`
+      : overall?.reason === 'unobserved-stage'
+        ? 'export ETA pending'
+        : overall?.reason,
     overall?.totalRanges &&
       `${overall.completedRanges}/${overall.totalRanges} ranges (${overall.reusedRanges} reused)`,
     overall?.bottleneck && `likely ${overall.bottleneck}`,

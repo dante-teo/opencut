@@ -26,6 +26,24 @@ function event(stage: RenderProgress['stage'], n = 0): RenderProgress {
   };
 }
 describe('whole invocation estimates', () => {
+  it('does not turn early encoder progress into a total ETA during a heartbeat or a mux switch', () => {
+    const e = new ExportEstimate();
+    e.plan(base, ranges);
+    for (let i = 0; i <= 5; i++)
+      expect(
+        e.observe(event('encoding', i), i / 4, 0).estimatedRemainingSeconds,
+      ).toBeNull();
+    expect(
+      e.observe({ ...event('encoding', 5), heartbeat: true }, 3, 1.75)
+        .estimatedRemainingSeconds,
+    ).toBeNull();
+    expect(
+      e.observe(event('encoding', 12), 3, 0).estimatedRemainingSeconds,
+    ).toBeGreaterThan(0);
+    expect(
+      e.observe(event('muxing', 13), 4, 0).estimatedRemainingSeconds,
+    ).toBeNull();
+  });
   it('converges on stable encoding, loses confidence on a slowdown and stops counting down', () => {
     const estimate = new ExportEstimate();
     expect(estimate.observe(event('preparation'), 0, 0).percent).toBeNull();
@@ -118,7 +136,7 @@ describe('whole invocation estimates', () => {
   });
 });
 
-it('learns browser speed across placements without learning from cached captures', () => {
+it('keeps browser throughput separate from the unobserved encoder', () => {
   const e = new ExportEstimate();
   e.plan({
     ...base,
@@ -145,12 +163,66 @@ it('learns browser speed across placements without learning from cached captures
     e.capture('0', 5);
     const result = e.observe(event('graphics', 5 + i * 5), i, 0);
     if (i >= 3) {
-      expect(result.estimatedRemainingSeconds).toBeGreaterThan(0);
-      expect(result.confidence).toBe('low');
+      expect(result.estimatedRemainingSeconds).toBeNull();
+      expect(result.reason).toBe('unobserved-stage');
+      expect(result.confidence).toBe('unknown');
     }
   }
   e.capture('1', 5);
   expect(e.observe(event('graphics', 5), 20, 0).reason).toBe(
-    'unstable-throughput',
+    'unobserved-stage',
   );
 });
+
+it.each([
+  [2071, 50, 100, 225],
+  [2671, 93, 148, 270],
+])(
+  'withholds cross-stage estimates for a %i-frame composition',
+  (frames, sample, encodeAt, readyAt) => {
+    const e = new ExportEstimate();
+    e.plan({ ...base, frameCount: frames }, [
+      { startFrame: 0, endFrame: frames },
+    ]);
+    e.activate(0);
+    for (let time = 0; time <= sample; time++) {
+      const processedFrames = Math.floor((frames * time) / encodeAt);
+      const v = e.observe(
+        {
+          ...event('composition'),
+          processedFrames,
+          totalFrames: frames,
+          range: { startFrame: 0, endFrame: frames, processedFrames },
+        },
+        time,
+        0,
+      );
+      expect(v.reason).toBe('unobserved-stage');
+      expect(v.estimatedRemainingSeconds).toBeNull();
+    }
+    e.finish(0, 'rendered');
+    for (let t = 0; t <= 10; t++) {
+      const v = e.observe(
+        {
+          ...event('encoding'),
+          processedFrames: Math.floor((frames * t) / (readyAt - encodeAt)),
+          totalFrames: frames,
+        },
+        encodeAt + t,
+        0,
+      );
+      if (t < 4) expect(v.estimatedRemainingSeconds).toBeNull();
+      else
+        expect(
+          Math.abs(v.estimatedRemainingSeconds! - (readyAt - encodeAt - t)),
+        ).toBeLessThan(8);
+    }
+    expect(
+      e.observe(event('verification', 50), readyAt - 1, 0)
+        .estimatedRemainingSeconds,
+    ).toBeNull();
+    expect(
+      e.observe(event('ready', 100), readyAt, 0).estimatedRemainingSeconds,
+    ).toBe(0);
+  },
+);
