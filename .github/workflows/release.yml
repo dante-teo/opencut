@@ -91,8 +91,8 @@ jobs:
           export OPENCUT_LIVE_BROWSER_PATH
           test -x "$OPENCUT_LIVE_BROWSER_PATH"
           pnpm test:tools
-          python3 tests/reference-motion/fixtures.py --adapters-only
           pnpm fixtures:generate
+          python3 tests/reference-motion/fixtures.py --adapters-only
           pnpm fixtures:validate
           pnpm test:fixtures
           pnpm exec vitest run --mode e2e
