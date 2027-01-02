@@ -21,7 +21,6 @@ const card = {
 describe('graphic asset contract', () => {
   it('accepts independently authored React and SVG surfaces and per-placement props', () => {
     const definition = parseVideoDefinition({
-      version: 2,
       canvas,
       assets: {
         card,

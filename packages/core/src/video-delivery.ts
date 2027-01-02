@@ -24,7 +24,9 @@ import {
   type VideoDefinition,
 } from './video-definition.js';
 
-export interface Delivery4K60Options {
+export interface DeliveryOptions {
+  longEdge?: number;
+  frameRate?: number;
   interpolateShots?: readonly string[];
   nativeSources?: readonly string[];
 }
@@ -38,23 +40,37 @@ interface InterpolationShot {
   end: RationalTime;
 }
 
-export function create4K60Delivery(
+export function createDelivery(
   approved: VideoDefinition,
-  { interpolateShots = [], nativeSources = [] }: Delivery4K60Options = {},
+  {
+    interpolateShots = [],
+    nativeSources = [],
+    longEdge = 3840,
+    frameRate = 60,
+  }: DeliveryOptions = {},
 ): VideoDefinition {
   const definition = parseVideoDefinition(approved);
   const { canvas } = definition;
   const rate = authoredFrameRate(canvas.frameRate);
-  const multiplier = (60 * rate.denominator) / rate.numerator;
-  const portrait = canvas.height * 9 === canvas.width * 16;
-  if (!portrait && canvas.width * 9 !== canvas.height * 16)
-    failDefinition('4K60 delivery requires a 16:9 or 9:16 canvas.');
+  const multiplier = (frameRate * rate.denominator) / rate.numerator;
+  const portrait = canvas.height > canvas.width;
+  if (
+    !Number.isSafeInteger(frameRate) ||
+    frameRate < 1 ||
+    !Number.isSafeInteger(longEdge) ||
+    longEdge < 1
+  )
+    failDefinition('Choose a positive integer delivery rate and long edge.');
   if (!Number.isSafeInteger(multiplier) || multiplier < 1)
     failDefinition(
-      '4K60 delivery requires a canvas frame rate that divides 60 so every cut stays on its approved time.',
+      'Delivery requires a canvas frame rate that divides the output rate so every cut stays on its approved time.',
     );
-  const width = portrait ? 2160 : 3840;
-  const height = portrait ? 3840 : 2160;
+  const width = portrait ? (longEdge * canvas.width) / canvas.height : longEdge;
+  const height = portrait
+    ? longEdge
+    : (longEdge * canvas.height) / canvas.width;
+  if (width % 2 || height % 2)
+    failDefinition('Delivery must preserve aspect ratio with even dimensions.');
   const scale = width / canvas.width;
   const assets = (definition.assets ??= {});
   const native = new Set(nativeSources);
@@ -70,7 +86,7 @@ export function create4K60Delivery(
     if (compareTimes(authoredFrameRate(graph.deliveryRate), rate) !== 0)
       failDefinition('Timing delivery rate must match canvas.');
     graph.markerRate ??= graph.deliveryRate;
-    graph.deliveryRate = 60;
+    graph.deliveryRate = frameRate;
     for (const entry of graph.entries) {
       const points =
         'marker' in entry ? [entry.marker] : [entry.start, entry.end];
@@ -181,7 +197,7 @@ export function create4K60Delivery(
         Math.floor(targetFrames / 2)
       )
         failDefinition(
-          `Transition '${transition.id}' needs an even frame count to preserve its cut window at 60 fps.`,
+          `Transition '${transition.id}' needs an even frame count to preserve its cut window at ${frameRate} fps.`,
         );
       if (selected.has(transition.from) || selected.has(transition.to)) {
         const window = resolveTransition(transition, clips, rate);
@@ -206,7 +222,7 @@ export function create4K60Delivery(
     ...(definition.markers ?? []).map(({ id }) => id),
   ]);
   for (const { clip, asset, source, start, end } of selected.values()) {
-    const prefix = `${clip.asset}-4k60`;
+    const prefix = `${clip.asset}-${longEdge}p${frameRate}`;
     let assetId = prefix;
     for (let suffix = 2; used.has(assetId); suffix++)
       assetId = `${prefix}-${suffix}`;
@@ -224,7 +240,7 @@ export function create4K60Delivery(
       },
       {
         type: 'interpolateFrames',
-        numerator: 60,
+        numerator: frameRate,
         denominator: 1,
         sceneCuts: [],
         sceneThreshold: 8,
@@ -342,7 +358,7 @@ export function create4K60Delivery(
       ...canvas,
       width,
       height,
-      frameRate: 60,
+      frameRate,
       durationFrames: position(canvas.durationFrames),
     },
     ...(definition.markers && {

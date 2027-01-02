@@ -41,7 +41,7 @@ import {
 } from '../fixture-paths.js';
 
 const cli = resolve('apps/cli/dist/index.js');
-const example = videoExample('review.video.ts');
+const example = videoExample('review.sequence.ts');
 
 async function watchFixture(t: TestContext, prefix: string) {
   const directory = await mkdtemp(join(fixtureDirectory, prefix));
@@ -73,7 +73,7 @@ function reportsChangedSource(path: string, content?: 'changed' | 'unchanged') {
 
 test('watch falls back to authored music when an auditioned candidate is removed', async (t) => {
   const { directory, onClose } = await watchFixture(t, 'watch-music-');
-  const file = join(directory, 'music.video.ts');
+  const file = join(directory, 'music.sequence.ts');
   const definition = {
     canvas: testCanvas(64, 64, 24, 12),
     assets: { tone: { kind: 'audio', path: '../audio-tone.wav' } },
@@ -145,7 +145,7 @@ test('watch falls back to authored music when an auditioned candidate is removed
 
 test('TypeScript watch preserves playback through truncation and follows atomic saves', async (t) => {
   const { directory, onClose } = await watchFixture(t, 't46-atomic-');
-  const file = join(directory, 'blank.video.ts');
+  const file = join(directory, 'blank.sequence.ts');
   const body = {
     name: 'First revision',
     canvas: testCanvas(64, 64, 24, 4),
@@ -182,7 +182,7 @@ test('TypeScript watch preserves playback through truncation and follows atomic 
 
 test('watch observes imports, missing files and in-place media changes without mixing revisions', async (t) => {
   const { directory, onClose } = await watchFixture(t, 't46-watch-');
-  const file = join(directory, 'live.video.ts');
+  const file = join(directory, 'live.sequence.ts');
   const helper = join(directory, 'helper.ts');
   const still = join(directory, 'still.png');
   await copyFile(join(fixtureDirectory, 'still.png'), still);
@@ -325,7 +325,7 @@ test('watch observes imports, missing files and in-place media changes without m
 
 test('CLI watch streams JSON revisions, cancels a superseded build and cleans up on SIGINT', async (t) => {
   const { directory, onClose } = await watchFixture(t, 't46-cli-');
-  const file = join(directory, 'blank.video.ts');
+  const file = join(directory, 'blank.sequence.ts');
   const body = (name: string) =>
     `export default { name: '${name}', canvas: { width: 64, height: 64, frameRate: 24, durationFrames: 4 }, tracks: [] };`;
   await writeFile(file, body('First'));
@@ -391,7 +391,7 @@ test('CLI watch streams JSON revisions, cancels a superseded build and cleans up
 
 test('watch tracks imports made while an async default export resolves', async (t) => {
   const { directory, onClose } = await watchFixture(t, 't46-async-');
-  const file = join(directory, 'async.video.ts');
+  const file = join(directory, 'async.sequence.ts');
   const helper = join(directory, 'helper.ts');
   await writeFile(helper, "export const name = 'First';");
   await writeFile(
@@ -433,7 +433,7 @@ test('watch tracks imports made while an async default export resolves', async (
 
 test('definition previews stage media only when decoding it', async (t) => {
   const directory = await testDirectory(t, 't46-staging-');
-  const file = join(directory, 'staging.video.ts');
+  const file = join(directory, 'staging.sequence.ts');
   const image = join(directory, 'insert.png');
   const audio = join(directory, 'tone.wav');
   await copyFile(join(fixtureDirectory, 'still.png'), image);
@@ -595,7 +595,7 @@ test('definition previews agree with final composited frames and audio timing', 
   const skew = Math.abs(fullOnsets[0]! - 6 / 24 - clipOnsets[0]!);
   assert.ok(skew <= 0.01, `Audio onset error ${skew}s`);
 
-  const showcase = videoExample('showcase.video.ts');
+  const showcase = videoExample('showcase.sequence.ts');
   const showcaseBefore = await readFile(showcase);
   const showcaseSheet = await run(
     'preview',
@@ -630,4 +630,59 @@ test('definition previews agree with final composited frames and audio timing', 
   t.diagnostic(
     `Maximum mean RGB error ${Math.max(...means).toFixed(2)}/255 across five frames; shifted audio onset error ${(skew * 1000).toFixed(1)} ms.`,
   );
+});
+
+test('project watch follows shot imports and the selected profile, and holds cleanup', async (t) => {
+  const {
+    initializeProject,
+    withDeliveryProfile,
+    housekeeping,
+    importAsset,
+    restoreArchive,
+  } = await import('@opencut/sdk');
+  const { directory, onClose } = await watchFixture(t, 'channel-');
+  const { root, target } = initializeProject(join(directory, 'Studio'));
+  const shot = join(root, 'shots/title.shot.ts');
+  const profile = join(root, 'profiles/review.json');
+  await writeFile(profile, JSON.stringify({ longEdge: 640, frameRate: 30 }));
+  const changes = new Changes();
+  let latest: VideoWatchStatus | undefined;
+  const watcher = await withDeliveryProfile('review', () =>
+    watchVideo(join(root, target), {
+      maxDimension: 320,
+      onStatus: (event) => {
+        latest = event;
+        changes.notify();
+      },
+    }),
+  );
+  onClose(() => watcher.close());
+  const ready = (after = 0) =>
+    changes.until(
+      () => {
+        if (!latest || latest.generation <= after) return;
+        if (latest.status === 'error') assert.fail(latest.error);
+        if (latest.status === 'ready') return latest.current ?? undefined;
+      },
+      () =>
+        `Waiting on project revision after ${after}. Last state ${latest?.status}`,
+    );
+  const first = await ready();
+  assert.equal(first.video.project.settings.width, 640);
+  await assert.rejects(housekeeping(root, '0'.repeat(64)), /busy/);
+  await assert.rejects(restoreArchive(root, '0'.repeat(64)), /busy/);
+  await assert.rejects(
+    importAsset(root, 'pending', 'audio', join(root, 'pending.wav')),
+    /busy/,
+  );
+  await writeFile(
+    shot,
+    (await readFile(shot, 'utf8')).replace('Opening', 'Revision'),
+  );
+  const changed = await ready(first.generation);
+  assert.notEqual(changed.sourceRevision, first.sourceRevision);
+  assert.equal(changed.video.project.settings.width, 640);
+  await writeFile(profile, JSON.stringify({ longEdge: 960, frameRate: 30 }));
+  const resized = await ready(changed.generation);
+  assert.equal(resized.video.project.settings.width, 960);
 });

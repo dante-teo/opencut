@@ -11,5 +11,5 @@ mkdir "$out"
 for scene in field-notes prism waterline signal relay; do
   bundle="$relocated/$scene"
   "$opencut_bin" package verify "$bundle" --json > "$out/$scene.verify.json"
-  "$opencut_bin" render "$bundle/opencut.bundle.video.ts" --output "$out/$scene.mp4" --json > "$out/$scene.render.json"
+  "$opencut_bin" render "$bundle/opencut.bundle.sequence.ts" --output "$out/$scene.mp4" --json > "$out/$scene.render.json"
 done

@@ -177,7 +177,7 @@ class Evaluation:
 
 
 def verify_social(test, files):
-    definition = "social.video.ts"
+    definition = "social.sequence.ts"
     test.run("social-valid", "validate", definition)
     draft = test.run("social-preview", "preview", "clip", definition,
                      "--from", "0", "--to", "96", "-o", "social-preview.mp4")
@@ -235,7 +235,7 @@ def verify_social(test, files):
 
 
 def verify_motion(test, files):
-    definition = "motion.video.ts"
+    definition = "motion.sequence.ts"
     ai_start(test, "motion-preview", "preview", "clip", definition,
              "--quality", "quality", "--recipe-cache", "cache/draft-motion",
              "--from", "44", "--to", "52", "-o", "motion-preview.mp4",
@@ -265,7 +265,7 @@ def verify_motion(test, files):
 
 
 def verify_uhd(test, files):
-    definition = "enhance.video.ts"
+    definition = "enhance.sequence.ts"
     test.run("uhd-fast-unsupported", "preview", "frame", definition,
              "--frame", "0", "-o", "uhd-fast.png", expected=1)
     fast_error = (test.project / "uhd-fast-unsupported.log").read_text()
@@ -279,10 +279,14 @@ def verify_uhd(test, files):
     result = test.render("uhd", definition)
     assert result["recipeProcessing"][0]["status"] == "completed"
     files["uhd"] = test.probe("uhd.mp4", 3840, 2160, 12, 12)
+    files["uhd"]["textureFallback"] = (
+        "Asset 'picture' recipe step 0 used Lanczos for 1 shot(s) after the texture check."
+        in result["warnings"]
+    )
 
 
 def verify_lanczos(test, files):
-    test.render("lanczos", "enhance.video.ts", *test.params("lanczos", method="lanczos"))
+    test.render("lanczos", "enhance.sequence.ts", *test.params("lanczos", method="lanczos"))
     files["lanczos"] = test.probe("lanczos.mp4", 3840, 2160, 12, 12)
     args = ("-filter_complex", "psnr", "-an", "-f", "null", "-")
     for output in ("uhd", "lanczos") if "uhd" in files else ("lanczos",):
@@ -295,26 +299,29 @@ def verify_lanczos(test, files):
         return
     ai = test.frames("uhd.mp4", [0, 4, 8], 960, 540)
     baseline = test.frames("lanczos.mp4", [0, 4, 8], 960, 540)
-    assert all(a != b for a, b in zip(ai, baseline))
+    if files["uhd"]["textureFallback"]:
+        assert ai == baseline, "The reported Lanczos fallback did not match the reference"
+    else:
+        assert all(a != b for a, b in zip(ai, baseline)), "Unreported Lanczos substitution"
 
 
 def revise(test, name, old, new):
     path = test.project / name
     original = path.read_text(encoding="utf8")
     assert original.count(old) == 1, f"{name} must contain exactly one {old!r}"
-    path.with_name(name.replace(".video.ts", "-draft.video.ts")).write_text(
+    path.with_name(name.replace(".sequence.ts", "-draft.sequence.ts")).write_text(
         original, encoding="utf8",
     )
     path.write_text(original.replace(old, new), encoding="utf8")
 
 
 def verify_failures(test):
-    invalid = test.project / "invalid.video.ts"
+    invalid = test.project / "invalid.sequence.ts"
     invalid.write_text("export default { canvas: { width: 0 } };\n")
     test.run("invalid", "validate", invalid.name, expected=1)
     test.run("missing", "separate-dialogue", "media/music.wav", "-o", "stems", expected=1)
     resize = test.params("memory-limit", method="lanczos")
-    test.run("memory-limit", "render", "enhance.video.ts", *resize,
+    test.run("memory-limit", "render", "enhance.sequence.ts", *resize,
              "--recipe-memory-bytes", str(32 * 1024 * 1024), "--recipe-cache", "cache/limited",
              "-o", "failed.mp4", expected=1)
     assert not (test.project / "failed.mp4").exists()
@@ -325,7 +332,7 @@ def verify_failures(test):
 
 
 def verify_denoise(test, files, reason):
-    definition = "enhance.video.ts"
+    definition = "enhance.sequence.ts"
     flags = test.params("denoise", method="denoise")
     if reason in ("temporal-noise-filter: hardware-unsupported", "temporal-noise-filter: os-unavailable"):
         test.run("denoise-unsupported", "render", definition, *flags,
@@ -342,7 +349,7 @@ def verify_denoise(test, files, reason):
 
 
 def verify_recovery(test, files, *, software):
-    definition = "motion.video.ts"
+    definition = "motion.sequence.ts"
     flags = test.params("sustained", seconds=30, software=software)
     count = 720 if software else 1440
     test.render("sustained", definition, *flags)
@@ -359,10 +366,12 @@ def verify_recovery(test, files, *, software):
 
 
 def verify_package(test, package, files):
-    example = Path("examples/video/opening-card.video.ts")
+    example = Path("examples/video/opening-card.sequence.ts")
+    for directory in (package / "examples").rglob(".opencut"):
+        raise AssertionError(f"Packaged runtime state: {directory}")
     for relative in (
         "docs/INSTALL.md", "docs/CLI.md", "docs/SDK.md",
-        "docs/VIDEO_DEFINITIONS.md", example,
+        "docs/VIDEO_DEFINITIONS.md", "docs/PROJECTS.md", "examples/channel/opencut.json", example,
     ):
         path = package / relative
         assert path.is_file() and path.stat().st_size > 0, f"Missing installed file {relative}"
@@ -385,9 +394,10 @@ def main():
     args = parser.parse_args()
     project = args.project.resolve()
     project.mkdir()
+    (project / "opencut.json").write_text(json.dumps({"name":"Distribution"}))
     shutil.copytree(args.media, project / "media")
     for name in ("social", "motion", "enhance"):
-        shutil.copyfile(Path(__file__).with_name(f"{name}.video.ts"), project / f"{name}.video.ts")
+        shutil.copyfile(Path(__file__).with_name(f"{name}.sequence.ts"), project / f"{name}.sequence.ts")
     test = Evaluation(args.cli.absolute(), project)
     files = {}
     problems = {}
@@ -434,7 +444,7 @@ def main():
     finally:
         summary = {
             "inputs": {path.name: digest(path) for path in sorted((project / "media").iterdir())},
-            "definitions": {path.name: digest(path) for path in sorted(project.glob("*.video.ts"))},
+            "definitions": {path.name: digest(path) for path in sorted(project.glob("*.sequence.ts"))},
             "commands": test.metrics, "decodedMedia": files, "skipped": skipped, "failures": problems,
         }
         (project / "evaluation.json").write_text(json.dumps(summary, indent=2) + "\n")

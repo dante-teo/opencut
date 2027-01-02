@@ -11,7 +11,7 @@
 </div>
 
 OpenCut is an open-source video editing CLI for coding agents. Cut footage, mix
-audio, add captions, and build motion graphics in a `.video.ts` file you can
+audio, add captions, and build motion graphics in a [channel project](docs/PROJECTS.md) you can
 review in Git. Edit it yourself or work with a coding agent, then preview the
 timeline in your browser and export an MP4 from the terminal.
 
@@ -40,9 +40,9 @@ Paste this into Codex or another coding agent that can run commands on your comp
 ```text
 Please set up OpenCut for me using https://github.com/dante-teo/opencut.
 Follow the setup guide for my computer and verify that OpenCut works.
-Create a folder for my first video project. Run `opencut skills show`
+Create my first channel with `opencut project init Channel`. Run `opencut skills show`
 to read and use the bundled `video-editor` skill.
-Show me the opening-card example in Live Preview or export a sample MP4
+Show me the starter episode in Live Preview or export a sample MP4
 I can open. Tell me where my project is in plain language.
 ```
 
@@ -53,11 +53,13 @@ opening card needs no source footage.
 
 ```sh
 brew install dante-teo/tap/opencut
-cp -n "$(brew --prefix opencut)/libexec/examples/video/opening-card.video.ts" .
-opencut preview opening-card.video.ts --watch --ui
+opencut project init Channel
+cd Channel
+opencut project graph .
+opencut preview sequences/episode.sequence.ts --watch --ui
 ```
 
-Change the title in `opening-card.video.ts` and save. Live Preview updates the
+Change the title in `shots/title.shot.ts` and save. Live Preview updates the
 browser player and timeline. Press Ctrl+C to stop the preview, or keep it
 running and export from a second terminal in the same directory.
 
@@ -76,10 +78,15 @@ rendered sections can persist across restarts. Set
 [local cache](docs/CLI.md#preview-cache-storage).
 
 ```sh
-opencut validate opening-card.video.ts
-opencut preview frame opening-card.video.ts --frame 24 --output review.png
-opencut render opening-card.video.ts --output final.mp4
+opencut validate shots/title.shot.ts
+opencut preview frame shots/title.shot.ts --frame 24 --output review.png
+opencut render sequences/episode.sequence.ts --profile youtube --output deliveries/episode.mp4
 ```
+
+For the next episode, add another file under `sequences/` and import the
+shots you want to reuse. The [channel example](examples/channel) shares a
+signoff between an episode and a trailer. See the [project guide](docs/PROJECTS.md)
+for importing media, finding affected edits and managing disk space.
 
 For the bundled SDK, optional React graphics browser, and local model setup,
 see the [installation guide](docs/INSTALL.md). For low-resolution video,
@@ -88,7 +95,7 @@ OpenCut can use [SwiftVR](docs/INSTALL.md#swiftvr) locally on Apple Silicon.
 
 ## What an edit looks like
 
-Save this as `hello.video.ts`. At 24 fps, 48 frames make a two-second title card.
+Save this as `hello.sequence.ts` inside the channel directory. At 24 fps, 48 frames make a two-second title card.
 
 ```ts
 import { defineVideo } from '@opencut/sdk';
@@ -115,7 +122,7 @@ export default defineVideo({
 });
 ```
 
-Run `opencut preview hello.video.ts --watch --ui` to see it. The same definition
+Run `opencut preview hello.sequence.ts --watch --ui` to see it. The same definition
 can add timed footage, audio fades, subtitles, transitions, and keyframes.
 The CLI and SDK use the same timeline evaluator and renderer.
 [How Metal composition works and what it speeds up](docs/RENDERING.md)
@@ -134,7 +141,7 @@ The CLI and SDK use the same timeline evaluator and renderer.
   [External frame renderers](docs/GRAPHICS.md#external-frame-renderers)
 - **Shape the sound without changing the recordings.** Reorder effects on a clip
   or a group of tracks, then check loudness, peaks and the frequency spectrum
-  with `opencut mix inspect edit.video.ts --json`.
+  with `opencut mix inspect edit.sequence.ts --json`.
   [Audio effects](docs/AUDIO_MIX.md#effect-chains) · [Compare mixes](docs/AUDIO_MIX.md#measure-and-revise)
 - **Render a whole set of deliverables.** Parameterize a definition and batch
   render landscape, portrait, and square videos from the same source.
@@ -173,17 +180,17 @@ timeline focused, use **Left** or **Right** to step one frame at a time.
 
 Click **Copy context** and paste the result into your agent chat with a request
 such as “Keep this title on screen for another half second.” The agent edits
-the `.video.ts` file and the browser updates on save.
+the `.sequence.ts` file and the browser updates on save.
 
 [Agent skill installation guide](docs/INSTALL.md#install-the-agent-skill-in-a-project)
 
 ## Examples
 
 - [Agent-assisted short](https://dante-teo.github.io/opencut/agent-edit/) trims synthetic footage, preserves speech, adds captions, and exports a vertical MP4.
-- [Opening card](examples/video/opening-card.video.ts) pairs an animated title with a Chinese subtitle and needs no source footage.
-- [Showcase](examples/video/showcase.video.ts) brings footage, audio, and captions together with the repository’s synthetic media. Follow the [showcase setup](docs/VIDEO_DEFINITIONS.md#run-the-example).
-- [Coffee demo](examples/video/coffee.video.ts) shows how a caption, cutaway, label, sound effect and fade follow the word “pour” after a retake. [Compare both versions](docs/SDK.md#semantic-timing) · [Design and source comparison](docs/SEMANTIC_AUTHORING.md)
-- [Batch shorts](examples/video/short-batch.video.ts) generates multiple aspect ratios from one edit using a [variant manifest](examples/video/short-batch.variants.json).
+- [Opening card](examples/video/opening-card.sequence.ts) pairs an animated title with a Chinese subtitle and needs no source footage.
+- [Showcase](examples/video/showcase.sequence.ts) brings footage, audio, and captions together with the repository’s synthetic media. Follow the [showcase setup](docs/VIDEO_DEFINITIONS.md#run-the-example).
+- [Coffee demo](examples/video/coffee.sequence.ts) shows how a caption, cutaway, label, sound effect and fade follow the word “pour” after a retake. [Compare both versions](docs/SDK.md#semantic-timing) · [Design and source comparison](docs/SEMANTIC_AUTHORING.md)
+- [Batch shorts](examples/video/short-batch.sequence.ts) generates multiple aspect ratios from one edit using a [variant manifest](examples/video/short-batch.variants.json).
 - [Image sequence upscaling](docs/CLI.md#upscale-an-image-sequence) doubles the width and height of numbered JPEG or PNG frames before compositing. On supported Macs, you can resume interrupted jobs.
 - [External animation](examples/external-animation/README.md) uses one shot list for review and delivery, replaces a single shot and checks frame order and audio sync.
 - [Motion gallery](examples/motion/README.md) includes parameterized compositions and examples using Lottie.
@@ -207,7 +214,7 @@ the source without building the CLI or requiring FFmpeg, a browser or
 Docker. See [Running tests](docs/INSTALL.md#running-tests) for focused
 checks and media tests.
 
-[Source quick start](docs/README.md) · [CI and release checks](docs/INSTALL.md#ci-and-release-checks) · [Agent context audit and replay](audits/agent-context/RESULTS.md) · [Media preprocessing](docs/VIDEO_DEFINITIONS.md#media-preprocessing-recipes) · [Convert a legacy JSON project](docs/CLI.md#convert-a-legacy-definition)
+[Source quick start](docs/README.md) · [CI and release checks](docs/INSTALL.md#ci-and-release-checks) · [Agent context audit and replay](audits/agent-context/RESULTS.md) · [Media preprocessing](docs/VIDEO_DEFINITIONS.md#media-preprocessing-recipes) · [Channel projects and retention](docs/PROJECTS.md)
 
 ## Support OpenCut
 

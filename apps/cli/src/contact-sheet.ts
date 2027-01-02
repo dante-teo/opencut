@@ -69,14 +69,16 @@ function clipIds(
 export async function runContactSheet(file: string, values: CommandOptions) {
   const mp4 = extname(file).toLowerCase() === '.mp4';
   if (!mp4 && !Video.isVideoDefinitionPath(file))
-    failUsage('Choose a .video.ts definition or a finished .mp4.');
+    failUsage('Choose a project shot or sequence or a finished .mp4.');
   if (extname(values.output ?? '').toLowerCase() !== '.png')
     failUsage('Contact sheets require --output <new.png>.');
   if (
     values.definition !== undefined &&
     (!mp4 || !Video.isVideoDefinitionPath(values.definition))
   )
-    failUsage('--definition requires an MP4 input and a .video.ts definition.');
+    failUsage(
+      '--definition requires an MP4 input and a .sequence.ts definition.',
+    );
   if (
     mp4 &&
     (values.quality !== undefined ||

@@ -62,7 +62,7 @@ results = {}
 for arm in ("baseline", "manual", "studies"):
     video = out / (arm + ".mp4")
     start = monotonic()
-    render(root / (arm + ".video.ts"), video, out / (arm + ".log"))
+    render(root / (arm + ".sequence.ts"), video, out / (arm + ".log"))
     elapsed = monotonic() - start
     source = (root / (arm + ".tsx")).read_text()
     results[arm] = metrics(video)
@@ -87,7 +87,7 @@ print("Worst manual vs recipe PSNR", worst)
 assert worst > 40
 for i, n in enumerate((120, 65, 14, 120)):
     preview = out / f"seek-{i}.png"
-    run([*cli, "preview", "frame", root / "studies.video.ts", "--frame", str(n),
+    run([*cli, "preview", "frame", root / "studies.sequence.ts", "--frame", str(n),
          "-o", preview], check=True, timeout=60)
     if i == 3:
         assert rgb(preview) == rgb(out / "seek-0.png")
@@ -105,15 +105,15 @@ def render_draft(arm, definition, source):
     folder = out / arm
     folder.mkdir()
     video = out / (arm + ".mp4")
-    copyfile(drafts / definition, folder / "film.video.ts")
+    copyfile(drafts / definition, folder / "film.sequence.ts")
     (folder / "Film.tsx").write_text(source)
-    render(folder / "film.video.ts", video, folder / "render.log")
+    render(folder / "film.sequence.ts", video, folder / "render.log")
     return video
 
 
 for definition, left, right, pair in [
-    ("film.video.ts", "north", "south", "night-line.mp4"),
-    ("badge.video.ts", "east", "west", "badge.mp4"),
+    ("film.sequence.ts", "north", "south", "night-line.mp4"),
+    ("badge.sequence.ts", "east", "west", "badge.mp4"),
 ]:
     left_source = (drafts / (left + ".tsx.txt")).read_text()
     right_source = (drafts / (right + ".tsx.txt")).read_text()

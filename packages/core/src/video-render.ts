@@ -6,7 +6,8 @@ import { dirname, resolve } from 'node:path';
 import * as Media from '@opencut/media';
 import type { RenderControls } from '@opencut/media';
 import { authoredInputs, checkpointRender } from './video-build.js';
-import { withDefaultVideoCacheRetention } from './video-cache-retention.js';
+import { withProjectCacheUse } from './studio-storage.js';
+import { projectCache } from './studio.js';
 import { withRenderSources } from './render-sources.js';
 import { compiledExecutionPlan, type CompiledVideo } from './video-compiler.js';
 import type { VerifiedAudioSource } from './video-audio-reuse.js';
@@ -438,11 +439,14 @@ export async function renderVideo(
     ...options
   }: VideoRenderOptions = {},
 ) {
+  const workspace = projectCache(file);
   return Media.withExportProgress(
     options.onProgress,
     (onProgress, signal) =>
-      withDefaultVideoCacheRetention(
-        processing?.cacheDirectory,
+      withProjectCacheUse(
+        workspace,
+        processing?.cacheDirectory ?? workspace,
+        signal,
         async () => {
           const video = await compileVideo(file, {
             signal,
@@ -460,8 +464,6 @@ export async function renderVideo(
             onProgress ? { ...options, onProgress, signal } : options,
           );
         },
-        (message) => process.emitWarning(message),
-        signal,
       ),
     options.signal,
   );

@@ -54,6 +54,12 @@ const optionTypes = {
   output: { type: 'string', short: 'o' },
   ...stringOptions([
     'root',
+    'profile',
+    'asset-id',
+    'media-kind',
+    'input-file',
+    'apply',
+    'archive-id',
     'params',
     'variants',
     'output-dir',
@@ -119,7 +125,7 @@ const optionTypes = {
   version: { type: 'boolean', short: 'v' },
 } as const;
 
-const definition = '<definition.video.ts>';
+const definition = '<target> [--profile <name>]';
 const params = '[--params <params.json>]';
 export const windowCount = 8;
 export const patchDestination = ['dry-run', 'output'] as const;
@@ -157,19 +163,26 @@ const audioInspection = command(
 const audioDirectory = command(`${audioRequest} --output <new-directory>`);
 
 const commands = {
+  'project init': command('<directory>'),
+  'project graph': command('<directory>'),
+  'project import': command(
+    '<directory> --asset-id <id> --media-kind <video|image|audio> --input-file <path>',
+  ),
+  'project clean': command('<directory> [--apply <action-id>]'),
+  'project restore': command('<directory> --archive-id <id>'),
   'review audit': command(
-    `<export.mp4> [--definition <definition.video.ts> [--source-mapping <mapping.json>] ${params}] [--render-report <report.json>] [--boundaries <n,n>] [--audit-options <checks.json>] [--strict] [--output <new-directory>]`,
+    `<export.mp4> [--definition ${definition} [--source-mapping <mapping.json>] ${params}] [--render-report <report.json>] [--boundaries <n,n>] [--audit-options <checks.json>] [--strict] [--output <new-directory>]`,
     [...mixOptions, ...processingOptions],
   ),
   'review export': command(
-    `<export.mp4> --output <new-directory> [--marks <marks.json>] [--render-report <report.json>] [--definition <definition.video.ts> [--source-mapping <mapping.json>] ${params}]`,
+    `<export.mp4> --output <new-directory> [--marks <marks.json>] [--render-report <report.json>] [--definition ${definition} [--source-mapping <mapping.json>] ${params}]`,
     [...mixOptions, ...processingOptions],
   ),
   'review notes': command(
     '<export.mp4> --notes <notes.json> [--against <new.mp4> [--candidate-report <report.json>]]',
   ),
   review: command(
-    `<definition.video.ts> --semantic --against <baseline.video.ts> [--restore <patch.json> --output <new.video.ts>] | <definition.video.ts|export.mp4> (--source-comparison --definition <definition.video.ts> (--timestamp <time> | --from <frame> --to <frame>) [--source-clip <id>] [--source-mapping <mapping.json>] [--size <64..3840>] | --against <definition.video.ts|export.mp4> [--size <64..1920>]) --output <new-directory> [--marks <marks.json>] [--notes <notes.json>] [--candidate <definition.video.ts|export.mp4> ...] [--music-option <track-id> ...] [--against-music <track-id>] [--render-report <report.json>] [--candidate-report <report.json>] ${mixUsage} ${params}`,
+    `<definition.sequence.ts> --semantic --against <baseline.sequence.ts> [--restore <patch.json> --output <new.sequence.ts>] | <definition.sequence.ts|export.mp4> (--source-comparison --definition ${definition} (--timestamp <time> | --from <frame> --to <frame>) [--source-clip <id>] [--source-mapping <mapping.json>] [--size <64..3840>] | --against <definition.sequence.ts|export.mp4> [--size <64..1920>]) --output <new-directory> [--marks <marks.json>] [--notes <notes.json>] [--candidate <definition.sequence.ts|export.mp4> ...] [--music-option <track-id> ...] [--against-music <track-id>] [--render-report <report.json>] [--candidate-report <report.json>] ${mixUsage} ${params}`,
     ['against-params', 'quality', ...processingOptions],
   ),
   remix: command(
@@ -177,10 +190,10 @@ const commands = {
     processingOptions,
   ),
   'timeline merge': command(
-    `${definition} (--branch <fetched-ref> | --base <common.video.ts> --incoming <other.video.ts>) (--dry-run | --output <new.video.ts>)`,
+    `${definition} (--branch <fetched-ref> | --base <common.sequence.ts> --incoming <other.sequence.ts>) (--dry-run | --output <new.sequence.ts>)`,
   ),
   'timeline patch': command(
-    `${definition} --edit <changes.json> (--dry-run | --output <new.video.ts>) ${params}`,
+    `${definition} --edit <changes.json> (--dry-run | --output <new.sequence.ts>) ${params}`,
   ),
   'mix inspect': command(
     `${definition} [--audio-bitrate <kbps>] [--audio-rate <44100|48000>] [--audio-channels <1|2>] ${mixUsage} ${params}`,
@@ -195,7 +208,6 @@ const commands = {
   'process frames': command(
     '--input <sequence> --super-resolution 2 --output <sequence.png> [--overwrite] [--progress]',
   ),
-  convert: command('<definition.video.json>'),
   package: command(
     `${definition} --output <new-directory> [--root <directory>] [--resource <path> ...] ${params}`,
   ),
@@ -214,7 +226,7 @@ const commands = {
   'recipes inspect': command(`${definition} ${qualityOption} ${params}`),
   'recipes validate': command(`${definition} ${qualityOption} ${params}`),
   'timeline edit-graphic': command(
-    `${definition} --edit <edit.json> --output <new.video.ts> [--component <component.tsx>] ${params}`,
+    `${definition} --edit <edit.json> --output <new.sequence.ts> [--component <component.tsx>] ${params}`,
   ),
   'timeline inspect': command(
     `${definition} (--frame <n> | --timestamp <time> | --frames <n,n> | --timestamps <00:00:01.500,2>) [--view <sources|boundary|layers>] [--metadata-only] [--recipe-cache <directory>] ${qualityOption} ${params}`,
@@ -250,11 +262,11 @@ const commands = {
     processingOptions,
   ),
   'preview contact-sheet': command(
-    `<definition.video.ts|export.mp4> --output <new.png> [--frames <n,n>] [--timestamps <time,time>] [--around <cuts,captions,picture>] [--definition <definition.video.ts>] [--render-report <report.json>] [--from <n>] [--to <n>] [--count <1..16>] [--columns <1..16>] [--size <64..640>] [--retry-source-change] ${qualityOption} ${params}`,
+    `<definition.sequence.ts|export.mp4> --output <new.png> [--frames <n,n>] [--timestamps <time,time>] [--around <cuts,captions,picture>] [--definition ${definition}] [--render-report <report.json>] [--from <n>] [--to <n>] [--count <1..16>] [--columns <1..16>] [--size <64..640>] [--retry-source-change] ${qualityOption} ${params}`,
     processingOptions,
   ),
   'verify export': command(
-    `<export.mp4> --rebuild-against <delivery.mp4> [--output <new-directory>] [--compact] | <export.mp4> --against <approved-preview.mp4> [--rebuild-against <delivery.mp4>] --output <new-directory> [--frames <n,n>] [--timestamps <time,time>] [--boundaries <n,n>] [--boundary-timestamps <time,time>] [--expect-fps <n|n/d>] [--render-report <report.json>] [--definition <definition.video.ts> [--recipe-cache <directory>] ${params}] [--audio-master <master.mp4>] [--audio-checks <checks.json>] [--scan-picture <all|start:end>] [--subtitle-file <captions.srt|captions.vtt>] [--compact] [--luma-tolerance <n>] [--boundary-tolerance <n>] [--size <64..640>]`,
+    `<export.mp4> --rebuild-against <delivery.mp4> [--output <new-directory>] [--compact] | <export.mp4> --against <approved-preview.mp4> [--rebuild-against <delivery.mp4>] --output <new-directory> [--frames <n,n>] [--timestamps <time,time>] [--boundaries <n,n>] [--boundary-timestamps <time,time>] [--expect-fps <n|n/d>] [--render-report <report.json>] [--definition ${definition} [--recipe-cache <directory>] ${params}] [--audio-master <master.mp4>] [--audio-checks <checks.json>] [--scan-picture <all|start:end>] [--subtitle-file <captions.srt|captions.vtt>] [--compact] [--luma-tolerance <n>] [--boundary-tolerance <n>] [--size <64..640>]`,
   ),
   'subtitles export': command(
     `${definition} --output <new.srt|new.vtt> ${params}`,
@@ -318,7 +330,7 @@ const commands = {
   'audio render': command(
     `${definition} ${params} [--request <request.json>] [--mix-settings <mix.json>] --output <new.wav>`,
   ),
-  'audio revise': command(`${audioRequest} [--output <new.video.ts>]`),
+  'audio revise': command(`${audioRequest} [--output <new.sequence.ts>]`),
   'models inspect': command('[<model>]'),
   'models list': command(''),
   'models install': command(
@@ -405,6 +417,12 @@ export function resolveCommand(positionals: string[], options: CommandOptions) {
     failUsage(
       '--audio-copy requires --audio-from and cannot be combined with mix controls, --audio-bitrate or --revision-evidence.',
     );
+  if (
+    allowed.has('definition') &&
+    options.profile !== undefined &&
+    !options.definition
+  )
+    failUsage('--profile requires --definition for this command.');
   const operands = positionals.slice(command.includes(' ') ? 2 : 1);
   if (
     operands.length < commands[command].minOperands ||
@@ -438,6 +456,15 @@ export function printHelp(positionals: string[], json: boolean | undefined) {
   const help = [
     'Usage: opencut <command> [options]',
     ...selected.map(({ usage }) => '  ' + usage),
+    ...section(
+      !scope ||
+        scope.startsWith('project') ||
+        scope === 'render' ||
+        scope === 'preview',
+      '  Start with opencut project init Channel. A target is a .shot.ts or .sequence.ts file under opencut.json.',
+      '  Use --profile youtube to select profiles/youtube.json. Project graph and cleanup execute trusted TypeScript.',
+      '  Project clean only reports candidates until --apply names one reviewed action ID.',
+    ),
     ...section(
       !scope ||
         ['validate', 'render', 'preview', 'package', 'doctor'].includes(scope),

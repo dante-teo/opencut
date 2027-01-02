@@ -11,7 +11,7 @@
 ### 最小调用
 
 ```sh
-opencut review uhd60.mp4 --definition uhd60.video.ts --render-report uhd60.render.json --source-comparison --timestamp 24.15 --source-clip after --roi 320,820,900,240 --output review-after-uhd --json
+opencut review uhd60.mp4 --definition uhd60.sequence.ts --render-report uhd60.render.json --source-comparison --timestamp 24.15 --source-clip after --roi 320,820,900,240 --output review-after-uhd --json
 ```
 
 只增加 `--roi x,y,width,height` 即启用区域诊断。无需独立命令或 `--color-analysis`。可选增强增加 `--display-reference apple`。省略 ROI 时保持原有行为和结果结构。首版要求 `--source-comparison` 和单个 `--timestamp`，沿用原有报告或显式 `--source-mapping`、输出目录及片段消歧规则。普通比较若生成一段面板，区域诊断仅分析所选起始帧，明确列出该帧。错误组合、重复 ROI、非安全整数、负坐标、非正尺寸、越界和多片段歧义沿用 CLI 用法错误，禁止静默裁切。显示参考需要 ROI。

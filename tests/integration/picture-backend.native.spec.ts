@@ -29,7 +29,7 @@ const duration = 24;
 test('cold picture workers can render adjacent ranges of the same React graphic', async (t) => {
   const directory = await testDirectory(t, 'picture-workers-');
   const path = (name: string) => join(directory, name);
-  const project = path('edit.video.ts');
+  const project = path('edit.sequence.ts');
   await writeFile(
     path('Widget.tsx'),
     `
@@ -113,7 +113,7 @@ test('cold picture workers can render adjacent ranges of the same React graphic'
 test('quick clip and frame previews scale group crops and offsets into preview pixels', async (t) => {
   const directory = await testDirectory(t, 'preview-group-');
   const path = (name: string) => join(directory, name);
-  const project = path('edit.video.ts');
+  const project = path('edit.sequence.ts');
   const output = path('preview.mp4');
   await writeFile(
     path('Red.svg'),
@@ -193,7 +193,7 @@ test('quick clip and frame previews scale group crops and offsets into preview p
 test('bounded quick preview applies the same clip transforms as a single frame', async (t) => {
   const directory = await testDirectory(t, 'preview-bounded-');
   const path = (name: string) => join(directory, name);
-  const project = path('edit.video.ts');
+  const project = path('edit.sequence.ts');
   const frameCount = 34;
   await writeFile(
     path('Red.svg'),
@@ -266,7 +266,7 @@ test('bounded readback preserves rotated video pixels and timestamps at canvas e
       easing: 'linear' as const,
     },
   ];
-  const project = path('edit.video.ts');
+  const project = path('edit.sequence.ts');
   const definition: VideoDefinition = {
     canvas: {
       width: 384,
@@ -363,7 +363,7 @@ test('bounded readback preserves rotated video pixels and timestamps at canvas e
 test('a held transformed title preserves the reference pixels through preview and export', async (t) => {
   const directory = await testDirectory(t, 'held-title-');
   const path = (name: string) => join(directory, name);
-  const project = path('edit.video.ts');
+  const project = path('edit.sequence.ts');
   const definition: VideoDefinition = {
     canvas: {
       width: 320,
@@ -427,7 +427,7 @@ test('a held transformed title preserves the reference pixels through preview an
 test('held still overlays preserve translucent pixels without intermediate video encoding', async (t) => {
   const directory = await testDirectory(t, 'held-overlay-');
   const path = (name: string) => join(directory, name);
-  const project = path('edit.video.ts');
+  const project = path('edit.sequence.ts');
   await writeFile(
     path('Panel.svg'),
     `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="96">
@@ -571,7 +571,7 @@ test('a fixed crop and zoom preserves visible detail from an oversized source', 
         testTrack('video', { asset: 'detail', at: 0, sourceOut: 1, visual }),
       ],
     };
-    const project = path(name + '.video.ts');
+    const project = path(name + '.sequence.ts');
     const output = path(name + '.png');
     await writeVideo(project, definition);
     const video = await compileVideo(project, {
@@ -611,7 +611,7 @@ test('a fixed crop and zoom preserves visible detail from an oversized source', 
   );
 
   const controls = [
-    path('visual-zoom.video.ts'),
+    path('visual-zoom.sequence.ts'),
     '--encoder',
     'software',
     '--quality',
@@ -650,7 +650,7 @@ test(
   async (t) => {
     const directory = await testDirectory(t, 'picture-backend-');
     const path = (name: string) => join(directory, name);
-    const project = path('edit.video.ts');
+    const project = path('edit.sequence.ts');
     const poster =
       '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="60"><rect x="2" y="3" width="50" height="40" fill="#69a2fc" opacity=".78"/><text x="5" y="31" font-size="12" fill="white">静态</text></svg>';
     const mask =
@@ -680,7 +680,6 @@ test(
       path('Video.mp4'),
     ]);
     const definition: VideoDefinition = {
-      version: 3,
       canvas: {
         width,
         height,

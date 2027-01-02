@@ -135,7 +135,7 @@ function syntheticCache(root: string) {
 it('predicts actual range materialization across provider, shared and corrupt inputs', async () => {
   const root = await mkdtemp(join(process.cwd(), '.picture-deps-'));
   try {
-    const path = join(root, 'edit.video.ts');
+    const path = join(root, 'edit.sequence.ts');
     const put = (file: string, data: string) =>
       writeFile(join(root, file), data);
     await put('first.ts', "import 'module.ts'; import 'prop.ts'");
@@ -162,7 +162,6 @@ it('predicts actual range materialization across provider, shared and corrupt in
       second: { ...asset, path: 'second.ts' },
     };
     const definition = parseVideoDefinition({
-      version: 3,
       canvas,
       assets,
       tracks: [
@@ -537,7 +536,7 @@ it('blocks delivery work when source coverage fails preflight', async () => {
   const files = await import('./video-files.js');
   const coverage = await import('./video-source-coverage.js');
   const { planVideoRender } = await import('./video-render-plan.js');
-  const path = join(process.cwd(), 'coverage.video.ts');
+  const path = join(process.cwd(), 'coverage.sequence.ts');
   const compile = vi.spyOn(files, 'compileVideoInput').mockResolvedValue({
     path,
     project: createProject({ name: 'coverage' }),
@@ -561,6 +560,7 @@ it('blocks delivery work when source coverage fails preflight', async () => {
     });
   try {
     const report = await planVideoRender(path, options.output, {
+      processing: { cacheDirectory: join(process.cwd(), 'coverage-cache') },
       skipEncoderProbe: true,
     });
     expect(report).toMatchObject({

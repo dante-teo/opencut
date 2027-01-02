@@ -130,7 +130,7 @@ test(
   { timeout: 65_000 },
   async () => {
     const dir = await makeFixtureDirectory('anime-seek-');
-    const source = join(dir, 'edit.video.ts');
+    const source = join(dir, 'edit.sequence.ts');
     const write = (path: string, value: VideoDefinition) =>
       writeVideo(path, value);
     let onFontRequest: (() => void) | undefined;
@@ -223,7 +223,7 @@ test(
         { operation: 'split', clip: 'first', at: 5 },
         'split',
       );
-      const splitPath = join(dir, 'split.video.ts');
+      const splitPath = join(dir, 'split.sequence.ts');
       await write(splitPath, split);
       const edited = await compileVideo(splitPath);
       const moved = editMotionDefinition(
@@ -296,7 +296,7 @@ test(
       const portable = join(dir, 'portable');
       await packageVideo(splitPath, portable);
       const reopened = await compileVideo(
-        join(portable, 'opencut.bundle.video.ts'),
+        join(portable, 'opencut.bundle.sequence.ts'),
       );
       const relocatedFrame = join(dir, 'relocated.png');
       await previewVideo(reopened).frame(15, relocatedFrame, {
@@ -414,7 +414,7 @@ test('motion trim and split preserve clamped spring samples and whole transition
   const rate = fraction(30);
   const time = (frame: number) => frameTime(frame, rate);
   const compile = async (name: string, definition: VideoDefinition) => {
-    const path = join(dir, name + '.video.ts');
+    const path = join(dir, name + '.sequence.ts');
     await writeVideo(path, definition);
     return compileVideo(path);
   };

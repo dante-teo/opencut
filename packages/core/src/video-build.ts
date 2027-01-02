@@ -1,3 +1,4 @@
+import { withRecipeCacheUse } from './studio-storage.js';
 import { errorMessage, type RenderQuality } from '@opencut/shared';
 import {
   lstat,
@@ -71,21 +72,6 @@ const compileSchema = z.object({
   frameCount: z.int().positive().optional(),
   error: z.string().optional(),
 });
-const legacyCompileSchema = compileSchema
-  .extend({
-    inputs: z.array(
-      z.strictObject({ path: z.string(), sha256: sha256.optional() }),
-    ),
-    steps: z.array(stageSchema.strict()),
-  })
-  .partial({
-    id: true,
-    definition: true,
-    compositionSha256: true,
-    preview: true,
-  })
-  .strict();
-
 const renderSchema = z.object({
   version: z.literal(1),
   output: z.string(),
@@ -116,28 +102,6 @@ const scratchPrefix = 'opencut-build-render-';
 
 export function buildReceiptsDirectory(cache: string) {
   return join(cache, '.builds-v1');
-}
-
-export const recipeCleanupLeasePath = (cache: string) =>
-  join(cache, '.cleanup-v1.sqlite');
-
-export async function withRecipeCacheUse<T>(
-  cache: string,
-  signal: AbortSignal | undefined,
-  use: () => Promise<T>,
-) {
-  await mkdir(cache, { recursive: true, mode: 0o700 });
-  const release = await fileLease(
-    recipeCleanupLeasePath(cache),
-    signal,
-    true,
-    'read',
-  );
-  try {
-    return await use();
-  } finally {
-    release?.();
-  }
 }
 
 export async function prepareVideoBuild(
@@ -673,7 +637,6 @@ export async function inspectBuildCheckpoint(
 
 type CompileRecord = { path: string } & (
   | { shape: 'current'; receipt: CompileReceipt }
-  | { shape: 'legacy'; receipt: z.infer<typeof legacyCompileSchema> }
   | {
       shape: 'unverified';
       reason: 'unreadable-receipt' | 'invalid-or-unsupported-receipt';
@@ -727,27 +690,11 @@ export async function* readCompileReceipts(
       yield { path, shape: 'current', receipt: current.data };
       continue;
     }
-    const legacy = current.success
-      ? undefined
-      : legacyCompileSchema.safeParse(raw).data;
-    if (
-      legacy &&
-      (legacy.id === undefined ||
-        legacy.definition === undefined ||
-        legacy.compositionSha256 === undefined ||
-        legacy.preview === undefined) &&
-      (legacy.id === undefined || legacy.id === name) &&
-      (legacy.definition === undefined ||
-        resolve(legacy.definition) === legacy.definition) &&
-      (legacy.state !== 'compiled' || legacy.frameCount !== undefined)
-    )
-      yield { path, shape: 'legacy', receipt: legacy };
-    else
-      yield {
-        path,
-        shape: 'unverified',
-        reason: 'invalid-or-unsupported-receipt',
-      };
+    yield {
+      path,
+      shape: 'unverified',
+      reason: 'invalid-or-unsupported-receipt',
+    };
   }
 }
 

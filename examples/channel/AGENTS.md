@@ -1,0 +1,1 @@
+Edit shots and sequences in TypeScript. Reference assets by ID. Run opencut project graph . before changing shared inputs. Keep published masters in deliveries/. Never edit managed sources or archives directly. Review opencut project clean . and request approval before applying a plan.

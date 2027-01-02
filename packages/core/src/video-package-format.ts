@@ -17,7 +17,7 @@ import {
 } from './video-recipe-schema.js';
 
 export const packageManifestName = 'opencut-package.json';
-export const packageEntryName = 'opencut.bundle.video.ts';
+export const packageEntryName = 'opencut.bundle.sequence.ts';
 
 const entryPrefix = 'export default ';
 const entrySuffix = ';\n';
@@ -73,7 +73,7 @@ const requirements = z.strictObject({
 });
 const manifestSchema = z.strictObject({
   format: z.literal('opencut-video-package'),
-  version: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+  version: z.literal(4),
   opencut: z.string(),
   node: z.string(),
   entry: z.literal(packageEntryName),
@@ -228,8 +228,9 @@ export async function verifyPackageContents(
   const paths = new Set(inventory);
   const sourceName = manifest.source;
   if (!isVideoDefinitionPath(sourceName))
-    failDefinition('Package source must be a .video.ts definition.');
+    failDefinition('Package source must be a .sequence.ts definition.');
   if (
+    !paths.has('opencut.json') ||
     !paths.has(manifest.entry) ||
     !paths.has(sourceName) ||
     !sourceName.startsWith('project/') ||
@@ -352,8 +353,6 @@ export async function verifyPackageContents(
   }
   if (
     reactCount !== graphics.size ||
-    manifest.version !==
-      (definition.version === 3 ? 3 : graphicAssets.length ? 2 : 1) ||
     (!graphicAssets.length && manifest.graphics !== undefined) ||
     JSON.stringify([...backends].sort()) !==
       JSON.stringify(manifest.requirements.graphics ?? [])

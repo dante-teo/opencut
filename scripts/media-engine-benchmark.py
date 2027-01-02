@@ -67,8 +67,7 @@ def make_projects(cases):
                              ("late", [7000])):
             length = 180 // len(starts)
             source = "late.mp4" if name == "late" else "cuts.mp4"
-            write_definition(Path(name + ".video.ts"), {
-                "version": 3,
+            write_definition(Path(name + ".sequence.ts"), {
                 "canvas": {"width": 1920, "height": 1080, "frameRate": 30, "durationFrames": 180},
                 "assets": {"plate": {"kind": "video", "path": source}},
                 "tracks": [{"id": "picture", "type": "video", "clips": [
@@ -92,7 +91,7 @@ def make_projects(cases):
                "-threads", "1", "-c:v", "libx264", f"{assets[0]}.mp4")
         for asset in assets[1:]:
             shutil.copyfile(f"{assets[0]}.mp4", f"{asset}.mp4")
-        write_definition(Path("asset-probes.video.ts"), {
+        write_definition(Path("asset-probes.sequence.ts"), {
             "canvas": {"width": 192, "height": 108, "frameRate": 24,
                        "durationFrames": len(assets)},
             "assets": {asset: {"kind": "video", "path": f"{asset}.mp4"} for asset in assets},
@@ -100,8 +99,7 @@ def make_projects(cases):
                 {"asset": asset, "at": i, "sourceOut": 1} for i, asset in enumerate(assets)
             ]}],
         })
-    write_definition(Path("spectrum.video.ts"), {
-        "version": 3,
+    write_definition(Path("spectrum.sequence.ts"), {
         "canvas": {
             "width": 192, "height": 108, "frameRate": 30,
             "durationFrames": frames, "backgroundColor": "#101818",
@@ -134,7 +132,6 @@ def make_projects(cases):
         ],
     })
     ordinary_cuts = {
-        "version": 3,
         "canvas": {"width": 640, "height": 360, "frameRate": 30, "durationFrames": 72},
         "assets": {"plate": {"kind": "video", "path": "plate.mp4"}},
         "tracks": [{"id": "picture", "type": "video", "clips": [
@@ -142,10 +139,10 @@ def make_projects(cases):
             {"asset": "plate", "at": 36, "sourceIn": 30, "sourceOut": 66},
         ]}],
     }
-    write_definition(Path("media.video.ts"), ordinary_cuts)
+    write_definition(Path("media.sequence.ts"), ordinary_cuts)
     if "codec-waits" in cases:
         clips = ordinary_cuts["tracks"][0]["clips"]
-        write_definition(Path("codec-waits.video.ts"), {
+        write_definition(Path("codec-waits.sequence.ts"), {
             **ordinary_cuts,
             "tracks": [{"id": "picture", "type": "video", "clips": [
                 {**clip, "visual": {"rotation": 7, "opacity": 0.8}}
@@ -154,7 +151,7 @@ def make_projects(cases):
         })
     if "render-cancellation" in cases:
         clip = ordinary_cuts["tracks"][0]["clips"][0]
-        write_definition(Path("cancellation.video.ts"), {
+        write_definition(Path("cancellation.sequence.ts"), {
             **ordinary_cuts,
             "canvas": {**ordinary_cuts["canvas"], "durationFrames": 720},
             "tracks": [{"id": "picture", "type": "video", "clips": [
@@ -162,7 +159,7 @@ def make_projects(cases):
             ]}],
         })
     if "portrait-render" in cases:
-        write_definition(Path("portrait.video.ts"), {
+        write_definition(Path("portrait.sequence.ts"), {
             **ordinary_cuts,
             "canvas": {**ordinary_cuts["canvas"], "width": 360, "height": 640},
             "assets": {"plate": {"kind": "video", "path": "portrait.mp4"}},
@@ -190,14 +187,14 @@ def make_projects(cases):
                         "scale": (0.25, 0.32), "rotation": (17, -21),
                     }.items()
                 }
-            write_definition(Path(f"{variant}-{height}.video.ts"), {
+            write_definition(Path(f"{variant}-{height}.sequence.ts"), {
                 "canvas": {"width": width, "height": height, "frameRate": 24, "durationFrames": 48,
                            "backgroundColor": "#203750"},
                 "assets": ordinary_cuts["assets"],
                 "tracks": [{"id": "picture", "type": "video", "clips": [inset]}],
             })
     if "held-transform" in cases:
-        write_definition(Path("held-transform.video.ts"), {
+        write_definition(Path("held-transform.sequence.ts"), {
             "canvas": {"width": 1920, "height": 1080, "frameRate": 24, "durationFrames": 72},
             "tracks": [
                 {"id": f"track-{track}", "type": "text", "clips": [
@@ -219,7 +216,7 @@ def make_projects(cases):
         )
         ffmpeg("-f", "lavfi", "-i", "color=0x81beed@0.43:s=160x96,format=rgba",
                "-frames:v", "1", "-threads", "1", "overlay.png")
-        write_definition(Path("held-overlay.video.ts"), {
+        write_definition(Path("held-overlay.sequence.ts"), {
             "canvas": {"width": 1920, "height": 1080, "frameRate": 24, "durationFrames": 72},
             "assets": {
                 "panel": {"kind": "graphic", "renderer": "svg", "path": "overlay.svg"},
@@ -242,7 +239,7 @@ def authoring_benchmark(entry, work, runs):
     (work / "local.ts").write_text(
         "export const values = new Array(131072).fill(42);\n", encoding="utf-8",
     )
-    (work / "authoring.video.ts").write_text(
+    (work / "authoring.sequence.ts").write_text(
         "import { values } from './local.ts';\n"
         "export default { name: String(values[0]), canvas: { width: 192, height: 108, "
         "frameRate: 30, durationFrames: 1 }, tracks: [] };\n", encoding="utf-8",
@@ -256,7 +253,7 @@ const retained = [];
 const compileMs = [];
 for (let i = 1; i <= 160; i++) {
   const started = performance.now();
-  const video = await compileVideo('authoring.video.ts', {
+  const video = await compileVideo('authoring.sequence.ts', {
     processing: { cacheDirectory: 'authoring-cache' },
   });
   assert.equal(video.project.metadata.name, '42');
@@ -284,7 +281,7 @@ def make_maximum_timeline(work):
     def at(frame):
         return {"numerator": frame * 1001, "denominator": 60_000}
 
-    write_definition(work / "maximum.video.ts", {
+    write_definition(work / "maximum.sequence.ts", {
         "canvas": {"width": 1080, "height": 1920,
                    "frameRate": {"numerator": 60_000, "denominator": 1001},
                    "durationFrames": 35_964},
@@ -312,7 +309,7 @@ import { planProjectRender } from """ + benchmark_module(entry, "core") + """;
 const rows = [];
 for (let i = 0; i < 6; i++) {
   const before = performance.now();
-  const video = await compileVideo('maximum.video.ts', {
+  const video = await compileVideo('maximum.sequence.ts', {
     preview: true,
     processing: { cacheDirectory: 'planning-cache' },
   });
@@ -333,7 +330,7 @@ console.log(JSON.stringify(rows));
 
 
 def layout_benchmark(entry, work, runs):
-    write_definition(work / "layout.video.ts", {
+    write_definition(work / "layout.sequence.ts", {
         "canvas": {"width": 320, "height": 180, "frameRate": 60, "durationFrames": 36000},
         "tracks": [{"type": "text", "clips": [
             {"id": "title", "at": 0, "duration": 36000, "text": {"content": "OpenCut", "fontSize": 24}},
@@ -344,7 +341,7 @@ def layout_benchmark(entry, work, runs):
     script.write_text("""
 import assert from 'node:assert/strict';
 import { compileVideo, inspectVideoLayout } from """ + benchmark_module(entry, "sdk") + """;
-const video = await compileVideo('layout.video.ts');
+const video = await compileVideo('layout.sequence.ts');
 const samples = [];
 for (let i = 0; i < 11; i++) {
   const start = performance.now();
@@ -370,7 +367,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { compileVideo, previewVideo } from """ + benchmark_module(entry, "sdk") + """;
 
-const video = await compileVideo('maximum.video.ts', { preview: true });
+const video = await compileVideo('maximum.sequence.ts', { preview: true });
 const preview = previewVideo(video);
 const hash = createHash('sha256');
 const samplesMs = [];
@@ -403,7 +400,7 @@ import { createHash } from 'node:crypto';
 import { compileVideo } from """ + benchmark_module(entry, "sdk") + """;
 import { liveTimeline } from """ + benchmark_module(entry, "core", "video-live.js") + """;
 
-const { project, definition } = await compileVideo('maximum.video.ts', {
+const { project, definition } = await compileVideo('maximum.sequence.ts', {
   preview: true,
   processing: { cacheDirectory: 'live-timeline-cache' },
 });
@@ -539,7 +536,7 @@ def watch_idle_benchmark(entry, work, runs):
         name = f"source-{i}.ts"
         (inputs / name).write_text(f"export const value = {i};\n", encoding="utf-8")
         imports.append(f"import {{ value as source{i} }} from './{name}';")
-    fixture = inputs / "watch.video.ts"
+    fixture = inputs / "watch.sequence.ts"
     fixture.write_text("\n".join(imports) + "\nexport default " + json.dumps({
         "canvas": {"width": 96, "height": 64, "frameRate": 24, "durationFrames": 1},
         "tracks": [],
@@ -611,7 +608,7 @@ def watch_decodes_benchmark(entry, work, runs, helpers, shared_source=False):
     for name in footage:
         shutil.copyfile("preview-4k.mp4", name + ".mp4")
     label = "watch-source-queue" if shared_source else "watch-decodes"
-    definition = work / (label + ".video.ts")
+    definition = work / (label + ".sequence.ts")
     offsets = [at * 2 if shared_source and at < 6 else 0 for at in range(count)]
     if shared_source:
         tools = work / "slow-preview-probe"
@@ -799,7 +796,7 @@ def render_process_starts(entry, work, runs, project="media"):
             "strace", "-ff", "-qq", "-y", "-e",
             "trace=execve,openat,read,pread64,readv,write,pwrite64,writev,copy_file_range,wait4,waitid",
             "-o", str(trace),
-            "node", str(entry), "render", project + ".video.ts", "--encoder", "software",
+            "node", str(entry), "render", project + ".sequence.ts", "--encoder", "software",
             "--quality", "fast", "--width", "1920", "--height", "1080",
             "--output", str(output), "--json",
         ], capture_output=True, text=True, timeout=60)
@@ -908,7 +905,7 @@ def benchmark(entry, repeats, work, cases):
         if "asset-probes" in cases:
             name = f"{repeat}-asset-probes"
             result = measure([
-                "node", str(entry), "validate", "asset-probes.video.ts", "--json",
+                "node", str(entry), "validate", "asset-probes.sequence.ts", "--json",
             ], work, scratch, name, 8 * 2**30, 10 * 2**30)
             if result["exitCode"]:
                 raise RuntimeError((work / (name + ".stderr")).read_text())
@@ -916,7 +913,7 @@ def benchmark(entry, repeats, work, cases):
         if "spectrum" in cases:
             for mode in ("cold", "warm"):
                 run(f"spectrum-{mode}", repeat, [
-                    "preview", "frame", "spectrum.video.ts", "--frame", "7500",
+                    "preview", "frame", "spectrum.sequence.ts", "--frame", "7500",
                     "--recipe-cache", f"recipe-{repeat}",
                 ], "png")
         if "index" in cases:
@@ -926,18 +923,18 @@ def benchmark(entry, repeats, work, cases):
         if "cut-export" in cases:
             for name in ("single", "reverse-cuts", "late"):
                 run(name, repeat, [
-                    "render", name + ".video.ts", "--encoder", "software", "--quality", "fast",
+                    "render", name + ".sequence.ts", "--encoder", "software", "--quality", "fast",
                 ], "mp4")
         if "render" in cases:
             for name, width, height in [("1080p", "1920", "1080"), ("4K", "3840", "2160")]:
                 run(name + "-render", repeat, [
-                    "render", "media.video.ts", "--encoder", "software",
+                    "render", "media.sequence.ts", "--encoder", "software",
                     "--quality", "fast", "--width", width, "--height", height,
                 ], "mp4")
         for held in ("held-transform", "held-overlay"):
             if held in cases:
                 run(held, repeat, [
-                    "render", held + ".video.ts", "--encoder", "software", "--quality", "fast",
+                    "render", held + ".sequence.ts", "--encoder", "software", "--quality", "fast",
                 ], "mp4")
         for variant in ("rotated-video", "animated-video"):
             if variant not in cases:
@@ -945,19 +942,19 @@ def benchmark(entry, repeats, work, cases):
             for height in (1080, 2160):
                 name = f"{variant}-{height}"
                 run(name, repeat, [
-                    "render", name + ".video.ts", "--encoder", "software", "--quality", "fast",
+                    "render", name + ".sequence.ts", "--encoder", "software", "--quality", "fast",
                 ], "mp4")
         if "portrait-render" in cases:
             for name, width, height in [("1080p", "1080", "1920"), ("4K", "2160", "3840")]:
                 run(name + "-portrait", repeat, [
-                    "render", "portrait.video.ts", "--encoder", "software", "--quality", "fast",
+                    "render", "portrait.sequence.ts", "--encoder", "software", "--quality", "fast",
                     "--width", width, "--height", height,
                 ], "mp4")
         if "render-cancellation" in cases:
             name = f"{repeat}-render-cancellation"
             output = scratch / f"{name}.mp4"
             result = measure([
-                "node", str(entry), "render", "cancellation.video.ts", "--encoder",
+                "node", str(entry), "render", "cancellation.sequence.ts", "--encoder",
                 "software", "--quality", "fast", "--width", "3840", "--height", "2160",
                 "--output", str(output), "--json",
             ], work, scratch, name, 8 * 2**30, 10 * 2**30, stop_after=2)
@@ -987,16 +984,16 @@ def benchmark(entry, repeats, work, cases):
     if "codec-waits" in cases:
         rows["codec-waits"] = render_process_starts(entry, work, repeats, "codec-waits")
     fixtures = {}
-    for name in ("tōne.wav", "plate.mp4", "long.mp4", "spectrum.video.ts", "media.video.ts", "held-transform.video.ts",
-                 "portrait.mp4", "portrait.video.ts", "cancellation.video.ts", "codec-waits.video.ts",
-                 "cuts.mp4", "late.mp4", "single.video.ts", "reverse-cuts.video.ts", "late.video.ts",
-                 "held-overlay.video.ts", "overlay.png", "overlay.svg",
-                 "rotated-video-1080.video.ts", "rotated-video-2160.video.ts",
-                 "animated-video-1080.video.ts", "animated-video-2160.video.ts",
-                 "watch-decodes.video.ts", "watch-source-queue.video.ts", "preview-4k.mp4", "preview-tone.wav",
+    for name in ("tōne.wav", "plate.mp4", "long.mp4", "spectrum.sequence.ts", "media.sequence.ts", "held-transform.sequence.ts",
+                 "portrait.mp4", "portrait.sequence.ts", "cancellation.sequence.ts", "codec-waits.sequence.ts",
+                 "cuts.mp4", "late.mp4", "single.sequence.ts", "reverse-cuts.sequence.ts", "late.sequence.ts",
+                 "held-overlay.sequence.ts", "overlay.png", "overlay.svg",
+                 "rotated-video-1080.sequence.ts", "rotated-video-2160.sequence.ts",
+                 "animated-video-1080.sequence.ts", "animated-video-2160.sequence.ts",
+                 "watch-decodes.sequence.ts", "watch-source-queue.sequence.ts", "preview-4k.mp4", "preview-tone.wav",
                  "recipe-passthrough.py", "recipe-pipe.mjs",
-                 "asset-probes.video.ts", "source-00.mp4",
-                 "authoring.video.ts", "local.ts", "maximum.video.ts", "layout.video.ts", "embedded.mp4"):
+                 "asset-probes.sequence.ts", "source-00.mp4",
+                 "authoring.sequence.ts", "local.ts", "maximum.sequence.ts", "layout.sequence.ts", "embedded.mp4"):
         file = work / name
         if file.is_file():
             with file.open("rb") as source:

@@ -11,8 +11,8 @@
 在隔离测试目录准备两个独立的合成定义及其对应交付文件和带 revision evidence 的渲染 JSON。两份定义均在 24.15 秒显示名为 `after` 的色块图层，输出目录须尚不存在。以下使用已构建的 CLI，未执行。
 
 ```sh
-opencut review hd30.mp4 --definition hd30.video.ts --source-comparison --render-report hd30.render.json --timestamp 24.15 --source-clip after --output review-hd30 --json
-opencut review uhd60.mp4 --definition uhd60.video.ts --source-comparison --render-report uhd60.render.json --timestamp 24.15 --source-clip after --output review-uhd60 --json
+opencut review hd30.mp4 --definition hd30.sequence.ts --source-comparison --render-report hd30.render.json --timestamp 24.15 --source-clip after --output review-hd30 --json
+opencut review uhd60.mp4 --definition uhd60.sequence.ts --source-comparison --render-report uhd60.render.json --timestamp 24.15 --source-clip after --output review-uhd60 --json
 ```
 
 分别保存两份 JSON 和面板。先核对片段、资产、时间、映射状态和交付身份，再比较画面。24.15 秒在 30 fps 下位于两个帧时刻之间，在 60 fps 下对应第 1449 帧（从零开始）。应记录实际选中的帧和时间，不能假定两个版本取到了完全相同的动画状态。跨规格复用区域时要重新计算取景，不能仅按分辨率倍增坐标。
@@ -32,9 +32,9 @@ opencut review uhd60.mp4 --definition uhd60.video.ts --source-comparison --rende
 仅在已有合成交付、回执与缓存的隔离目录执行。`PLAN_ID` 取自第二条命令返回的结案计划，所有步骤使用相同定义、参数及缓存路径。以下仅生成计划和预演。
 
 ```sh
-opencut inspect dependencies edit.video.ts --cleanup-plan
-opencut inspect dependencies edit.video.ts --cleanup-plan --closeout --render-report master.render.json
-opencut inspect dependencies edit.video.ts --closeout --render-report master.render.json --apply-cleanup "$PLAN_ID" --dry-run
+opencut inspect dependencies edit.sequence.ts --cleanup-plan
+opencut inspect dependencies edit.sequence.ts --cleanup-plan --closeout --render-report master.render.json
+opencut inspect dependencies edit.sequence.ts --closeout --render-report master.render.json --apply-cleanup "$PLAN_ID" --dry-run
 ```
 
 另测省略 `--render-report`、不带执行 ID 的 `--dry-run` 和过期 ID，分别检查用法错误或计划变化。`blocked` 为空也不代表所有目录均可处理，仍须逐项审阅 `keep`、`uncertain` 和诊断。现有入口足以完成策略选择及预演，无需另建清理命令。

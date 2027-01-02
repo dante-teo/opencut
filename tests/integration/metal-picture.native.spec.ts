@@ -41,7 +41,7 @@ test(
   async (t) => {
     const directory = await testDirectory(t, 'metal-picture-');
     const path = (name: string) => join(directory, name);
-    const project = path('edit.video.ts');
+    const project = path('edit.sequence.ts');
     const rate = { numerator: 30000, denominator: 1001 };
     ffmpeg([
       ...lavfi('testsrc2=size=320x180:rate=30000/1001:duration=1'),
@@ -163,7 +163,7 @@ test(
       ...h264Yuv420,
       path('dual.mp4'),
     ]);
-    const project = path('edit.video.ts');
+    const project = path('edit.sequence.ts');
     await writeVideo(project, {
       canvas: { width: 640, height: 360, frameRate: 25, durationFrames: 5 },
       assets: { v: { kind: 'video', path: 'dual.mp4' } },

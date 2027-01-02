@@ -101,7 +101,6 @@ test('an isolated track group applies opacity once and applies a matte and blend
       path: id + '.svg',
     });
     const definition: VideoDefinition = {
-      version: 3,
       canvas: {
         width: 64,
         height: 64,
@@ -129,7 +128,7 @@ test('an isolated track group applies opacity once and applies a matte and blend
         { id: 'isolated', tracks: ['first', 'second'], opacity: 0.5 },
       ],
     };
-    const path = join(directory, 'groups.video.ts');
+    const path = join(directory, 'groups.sequence.ts');
     await writeDefinition(path, definition);
     const opacity = join(directory, 'opacity.png');
     await previewVideo(await compileVideo(path)).frame(0, opacity);
@@ -207,7 +206,6 @@ test('Lottie round-trips through the public CLI with shuffled and repeated sampl
     const renderer = 'lottie',
       source = 'relay.json';
     const definition = {
-      version: 3,
       canvas: {
         width: 384,
         height: 216,
@@ -232,7 +230,7 @@ test('Lottie round-trips through the public CLI with shuffled and repeated sampl
         }),
       ],
     };
-    const file = join(directory, `${renderer}.video.ts`);
+    const file = join(directory, `${renderer}.sequence.ts`);
     await writeDefinition(file, definition);
     const packagePath = join(directory, `relocatable-${renderer}`);
     const { entry } = run('package', file, '--output', packagePath);
@@ -262,14 +260,13 @@ test('adapter validation rejects Lottie expressions before opening Chromium', as
     join(fixtureDirectory, 'adapter-unsupported-'),
   );
   try {
-    const file = join(directory, 'negative.video.ts');
+    const file = join(directory, 'negative.sequence.ts');
     const lottie = JSON.parse(
       await readFile(join(adapterFixtures, 'relay.json'), 'utf8'),
     );
     lottie.layers[0].ks.p.x = 'time * 10';
     await writeFile(join(directory, 'negative.json'), JSON.stringify(lottie));
     const base = {
-      version: 3,
       canvas: { width: 384, height: 216, frameRate: 30 },
       tracks: [
         { type: 'video', clips: [{ asset: 'bad', at: 0, sourceOut: 120 }] },
@@ -327,9 +324,8 @@ test('audio-dependent pixels follow the resolved mix and reject stale encoded-pi
   try {
     await writeFile(join(directory, 'low.wav'), tone(220));
     await writeFile(join(directory, 'high.wav'), tone(880));
-    const file = join(directory, 'signal.video.ts');
+    const file = join(directory, 'signal.sequence.ts');
     const make = (path: string) => ({
-      version: 3,
       canvas: {
         width: 192,
         height: 108,
@@ -478,7 +474,7 @@ test('audio-dependent pixels follow the resolved mix and reject stale encoded-pi
 test('parameterized TypeScript watch preserves a kinetic preset through an invalid edit', async (t) => {
   requireTool('ffmpeg');
   const directory = await testDirectory(t, 'preset-watch-');
-  const file = join(directory, 'preset.video.ts');
+  const file = join(directory, 'preset.sequence.ts');
   const events: VideoWatchStatus[] = [];
   const changes = new Changes();
   const make = (backgroundColor: string) => `
@@ -486,7 +482,6 @@ test('parameterized TypeScript watch preserves a kinetic preset through an inval
     export default defineVideo(
       { title: videoParams.string().default('Local title') },
       ({ title }) => ({
-      version: 3,
       canvas: { width: 192, height: 108, frameRate: 24, backgroundColor: ${JSON.stringify(backgroundColor)} },
       assets: {
         title: {
@@ -559,7 +554,6 @@ test('media-frame offsets select the frame at an exact rational boundary', async
     numerator: number;
     denominator: number;
   }): VideoDefinition => ({
-    version: 3,
     canvas: { width: 64, height: 64, frameRate: 10 },
     assets: {
       input: { kind: 'video', path: 'input.mp4' },
@@ -600,7 +594,7 @@ test('media-frame offsets select the frame at an exact rational boundary', async
       blue,
     ],
   ] as const) {
-    const path = join(directory, id + '.video.ts');
+    const path = join(directory, id + '.sequence.ts');
     await writeDefinition(path, make(offset));
     const preview = previewVideo(await compileVideo(path));
     const before = join(directory, id + '-before.png');
@@ -637,7 +631,6 @@ test('dense overlapping stacks preserve ordering and the group backdrop in previ
     ),
   );
   const definition: VideoDefinition = {
-    version: 3,
     canvas: { width: 64, height: 64, frameRate: 24, durationFrames: 4 },
     assets: Object.fromEntries(
       Object.keys(colors).map((id) => [
@@ -655,8 +648,8 @@ test('dense overlapping stacks preserve ordering and the group backdrop in previ
       },
     ],
   };
-  const dense = join(directory, 'dense.video.ts');
-  const sparse = join(directory, 'sparse.video.ts');
+  const dense = join(directory, 'dense.sequence.ts');
+  const sparse = join(directory, 'sparse.sequence.ts');
   await writeDefinition(dense, definition);
   await writeDefinition(sparse, {
     ...definition,
@@ -714,7 +707,6 @@ test('professional mix delivery controls invalidate audio-reactive picture and r
     join(directory, 'dialogue.wav'),
   ]);
   const definition: VideoDefinition = {
-    version: 3,
     canvas: { width: 64, height: 64, frameRate: 12 },
     professionalMix: { preset: 'natural-cinematic' },
     assets: {
@@ -756,7 +748,7 @@ test('professional mix delivery controls invalidate audio-reactive picture and r
       },
     ],
   };
-  const path = join(directory, 'master.video.ts');
+  const path = join(directory, 'master.sequence.ts');
   await writeDefinition(path, definition);
   const cache = join(directory, 'picture');
   const render = (name: string, ...settings: string[]) =>

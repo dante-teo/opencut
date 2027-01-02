@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { clipSpeed, clipSpeedSchema } from './clip-timing.js';
 import {
   addTimes,
@@ -12,6 +13,7 @@ import {
 } from './time.js';
 import {
   isStillAsset,
+  sampledAssetIds,
   videoId,
   type VideoDefinition,
 } from './video-definition.js';
@@ -206,4 +208,87 @@ export function placeSequence(
     frame: shift(marker.frame),
   }));
   return { tracks, transitions, visualGroups, cues, markers };
+}
+
+export function sequence(...shots: VideoDefinition[]): VideoDefinition {
+  const first = shots[0];
+  if (!first) throw new Error('A sequence needs at least one shot.');
+  const canvas = { ...first.canvas };
+  delete canvas.durationFrames;
+  const tracks: VideoDefinition['tracks'] = [];
+  const transitions: NonNullable<VideoDefinition['transitions']> = [];
+  const markers: NonNullable<VideoDefinition['markers']> = [];
+  const visualGroups: NonNullable<VideoDefinition['visualGroups']> = [];
+  const assets: NonNullable<VideoDefinition['assets']> = {};
+  const fonts: NonNullable<VideoDefinition['fonts']> = {};
+  const cues: Cues = [];
+  const catalogIds = new Set<string>();
+  let at = 0;
+  for (const [index, shot] of shots.entries()) {
+    const { durationFrames, ...settings } = shot.canvas;
+    if (!durationFrames || !isDeepStrictEqual(canvas, settings))
+      throw new Error('Shots need matching canvases and explicit durations.');
+    if (
+      shot.professionalMix ||
+      shot.musicComparison ||
+      shot.audioProcessing ||
+      shot.timing ||
+      shot.layoutAssertions ||
+      !isDeepStrictEqual(first.subtitles?.style, shot.subtitles?.style)
+    )
+      throw new Error(
+        'Apply global timing, assertions, subtitle style and mixing on the sequence.',
+      );
+    const referenced = sampledAssetIds(shot.assets);
+    for (const track of shot.tracks)
+      for (const clip of track.clips)
+        if ('asset' in clip) referenced.add(clip.asset);
+    for (const id of referenced) {
+      if (Object.hasOwn(shot.assets ?? {}, id)) continue;
+      catalogIds.add(id);
+    }
+    for (const [dest, src] of [
+      [assets, shot.assets],
+      [fonts, shot.fonts],
+    ] as const) {
+      for (const [id, item] of Object.entries(src ?? {})) {
+        if (Object.hasOwn(dest, id) && !isDeepStrictEqual(dest[id], item))
+          throw new Error('Conflicting shot resource: ' + id);
+        Object.defineProperty(dest, id, {
+          value: item,
+          enumerable: true,
+          configurable: true,
+        });
+      }
+    }
+    const placed = placeSequence(
+      {
+        tracks: shot.tracks,
+        transitions: shot.transitions,
+        markers: shot.markers,
+        visualGroups: shot.visualGroups,
+        cues: shot.subtitles?.cues ?? [],
+      },
+      { scope: 'shot' + index, at, frameRate: canvas.frameRate },
+    );
+    tracks.push(...placed.tracks);
+    transitions.push(...placed.transitions);
+    markers.push(...placed.markers);
+    visualGroups.push(...placed.visualGroups);
+    cues.push(...placed.cues);
+    at += durationFrames;
+  }
+  for (const id of catalogIds)
+    if (Object.hasOwn(assets, id))
+      throw new Error('Conflicting shot resource: ' + id);
+  return {
+    canvas: { ...canvas, durationFrames: at },
+    assets,
+    fonts,
+    tracks,
+    transitions,
+    markers,
+    visualGroups,
+    ...(cues.length && { subtitles: { ...first.subtitles!, cues } }),
+  };
 }

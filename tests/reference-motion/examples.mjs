@@ -99,7 +99,6 @@ const clip = (id, asset, at, sourceOut, sourceIn = 0, extra = {}) => ({
 });
 const media = (filename, kind = 'video') => ({ kind, path: source + filename });
 const video = (name, durationFrames, assets, tracks, extra = {}) => ({
-  version: 3,
   name,
   canvas: {
     width: 1920,
@@ -490,7 +489,7 @@ const Relay = video(
 );
 
 async function writeDefinition(name, code) {
-  const filepath = fileURLToPath(new URL(name + '.video.ts', project));
+  const filepath = fileURLToPath(new URL(name + '.sequence.ts', project));
   const config = await resolveConfig(filepath);
   await writeFile(filepath, await format(code, { ...config, filepath }));
 }

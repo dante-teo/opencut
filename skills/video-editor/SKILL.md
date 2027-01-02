@@ -1,7 +1,13 @@
 ---
 name: video-editor
-description: Select takes, edit raw footage, design motion graphics and animation, preview, render and review OpenCut .video.ts projects.
+description: Select takes, edit raw footage, design motion graphics and animation, preview, render and review OpenCut channel projects.
 ---
+
+Use one project per channel. Start with `opencut project init Channel` or locate `opencut.json`. Read `opencut skills show --reference references/projects.md`. Run `opencut project graph .` on trusted code before changing shared inputs. Import rendered media once, reference its ID, author independent shots and assemble sequences. Validate and preview the smallest affected target, then render the sequence with the requested profile. Protect deliveries and active edits.
+
+When checking a delivery with `--definition`, repeat the original profile, parameters and any custom recipe cache. Keep the render report alongside the master. On a read-only checkout use `timeline inspect --metadata-only` for authored timing. It cannot establish media coverage.
+
+Only run housekeeping when requested. Review `opencut project clean .` with the user. Each action needs explicit approval for its subject and stage. Never rewrite managed source paths by hand or infer retirement from age. Stop active sessions before project writes. Replan after each approved action. Record the returned `archiveId` and restore archived sources before changing their dependencies.
 
 Follow the cut restrictions and preserve the originals. Run `opencut --help` for commands and `opencut skills show --help` for the editing, motion, audio and review guides.
 

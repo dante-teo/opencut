@@ -5,8 +5,9 @@ import { readDefinitionScript } from './video-script.js';
 
 const port = parentPort!;
 port.ref();
-const { path, params, traceImports } = workerData as {
+const { path, params, traceImports, profile } = workerData as {
   path: string;
+  profile?: string;
   traceImports: boolean;
   params?: VideoParameters;
 };
@@ -16,6 +17,7 @@ try {
     (input) => port.postMessage({ input }),
     params,
     traceImports ? (edge) => port.postMessage({ edge }) : undefined,
+    profile,
   );
   port.postMessage({ result });
 } catch (error) {

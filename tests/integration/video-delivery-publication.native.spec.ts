@@ -24,7 +24,7 @@ async function project(t: TestContext) {
   t.after(() => rm(directory, { recursive: true, force: true }));
   t.after(() => rm(scratch, { recursive: true, force: true }));
   const path = (name: string) => join(directory, name);
-  const definition = path('film.video.ts');
+  const definition = path('film.sequence.ts');
   const output = path('film.mp4');
   const report = output + '.render.json';
   const args = (command: string[], useDefaultCache = false) => [
@@ -247,7 +247,7 @@ test('render plan checks orphaned reports and an explicit recipe cache works wit
   assert.deepEqual(approved, JSON.parse(await readFile(report, 'utf8')));
 });
 
-test('the default cache evicts the oldest owned entries when its last user leaves', async (t) => {
+test('render leaves old cache entries intact without authorized project cleanup', async (t) => {
   const { path, scratch, args } = await project(t);
   const cacheHome = path('cache-home');
   const cache = join(cacheHome, 'opencut', 'recipes-v3');
@@ -270,7 +270,6 @@ test('the default cache evicts the oldest owned entries when its last user leave
     ...process.env,
     XDG_CACHE_HOME: cacheHome,
     OPENCUT_SCRATCH_DIR: scratch,
-    OPENCUT_CACHE_MAX_BYTES: String(160 * 1024),
   };
   const cacheReader = new DatabaseSync(join(cache, '.cleanup-v1.sqlite'));
   try {
@@ -282,7 +281,7 @@ test('the default cache evicts the oldest owned entries when its last user leave
     cacheReader.close();
   }
   run([...args(['render'], true), '--overwrite'], { env });
-  await assert.rejects(readFile(join(old, 'media.mov')), { code: 'ENOENT' });
+  assert.equal((await readFile(join(old, 'media.mov'))).length, 96 * 1024);
   assert.equal((await readFile(join(recent, 'media.mov'))).length, 96 * 1024);
   assert.equal(await readFile(join(unknown, 'keep.txt'), 'utf8'), 'user data');
   assert.equal(await readFile(join(otherApp, 'keep.txt'), 'utf8'), 'other app');

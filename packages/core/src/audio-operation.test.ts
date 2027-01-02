@@ -17,7 +17,7 @@ test.each([
   const asset = { path: 'fixture.wav', sha256: 'a'.repeat(64) };
   const entry = (id: string) => ({
     id,
-    definition: id + '.video.ts',
+    definition: id + '.sequence.ts',
     revisionId: id + '-revision',
     pcm: asset,
     renderReport: asset,

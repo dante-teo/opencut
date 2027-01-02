@@ -1,5 +1,7 @@
 # OpenCut CLI
 
+Start with the [channel project guide](PROJECTS.md). Target paths below refer to files inside a project with an `opencut.json` manifest.
+
 `opencut --help` lists the primary commands. From a checkout use
 `node apps/cli/dist/index.js` after `pnpm build:packages` and
 `pnpm --filter @opencut/cli build`. FFmpeg and ffprobe are required for
@@ -16,8 +18,8 @@ and message, with keys for unknown fields, plus a zero-based operationIndex when
 has code `invalid_json` and an empty path.
 
 ```sh
-opencut timeline inspect edit.video.ts --frames 59,60,61 --view sources --json
-opencut timeline inspect edit.video.ts --timestamps 1,2,1 --metadata-only --view boundary --json
+opencut timeline inspect edit.sequence.ts --frames 59,60,61 --view sources --json
+opencut timeline inspect edit.sequence.ts --timestamps 1,2,1 --metadata-only --view boundary --json
 opencut media window take.mov --start 1 --end 3 --transcript take.json --words --json
 ```
 
@@ -36,14 +38,14 @@ sampling and returns digest rows under `transcript` in source time.
 `--words` expands intersecting words. No recognition runs.
 
 ```sh
-opencut validate edit.video.ts
-opencut inspect edit.video.ts --json
-opencut timeline inspect edit.video.ts --frame 60 --json
-opencut preview edit.video.ts --watch --ui
-opencut preview frame edit.video.ts --frame 60 --output review.png
-opencut render edit.video.ts --output final.mp4
-opencut review audit final.mp4 --definition edit.video.ts --json
-opencut subtitles export edit.video.ts --output captions.srt
+opencut validate edit.sequence.ts
+opencut inspect edit.sequence.ts --json
+opencut timeline inspect edit.sequence.ts --frame 60 --json
+opencut preview edit.sequence.ts --watch --ui
+opencut preview frame edit.sequence.ts --frame 60 --output review.png
+opencut render edit.sequence.ts --output final.mp4
+opencut review audit final.mp4 --definition edit.sequence.ts --json
+opencut subtitles export edit.sequence.ts --output captions.srt
 ```
 
 Use `opencut render --help` for quality, resolution, codec, frame rate and
@@ -53,13 +55,41 @@ including when picture is cached. Use `--json` for machine output and SIGINT
 or SIGTERM to cancel foreground work. Render runs in the CLI with FFmpeg
 subprocesses.
 
+## Channel projects
+
+Pass the project directory to `project` commands and a target file to editing
+commands. Both `.shot.ts` and `.sequence.ts` support validation, preview and
+rendering. The nearest `opencut.json` identifies the project.
+
+| Command                                                                                  | Result                                                                                            |
+| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `opencut project init Channel`                                                           | Creates a new directory with a title shot, episode and YouTube profile.                           |
+| `opencut project graph . --json`                                                         | Lists targets, imported files, catalog consumers and blockers. Executes trusted TypeScript.       |
+| `opencut project import . --asset-id intro --media-kind video --input-file ../intro.mp4` | Copies and verifies media under a new ID. Kinds are `video`, `audio` and `image`.                 |
+| `opencut project clean . --json`                                                         | Computes a dry run from the lifecycle policy. All stages default to off.                          |
+| `opencut project clean . --apply <actionId> --json`                                      | Rechecks and applies one explicitly approved action. Request a fresh plan before the next action. |
+| `opencut project restore . --archive-id <archiveId>`                                     | Verifies the archive and its dependencies, then restores one managed source.                      |
+
+Select `profiles/youtube.json` with `--profile youtube`. Keep that selection
+when recompiling a delivered cut for review. For example, from the new
+channel directory, run
+
+```sh
+opencut render sequences/episode.sequence.ts --profile youtube -o deliveries/episode.mp4
+opencut review audit deliveries/episode.mp4 --definition sequences/episode.sequence.ts --profile youtube --json
+```
+
+Stop active sessions before importing, restoring or applying a cleanup action.
+See [retention and recovery](PROJECTS.md#retention-and-recovery) for the
+eligibility rules, estimates and restore procedure.
+
 ## Verify audio deliveries
 
 The authorized host supplies `OPENCUT_FACTORY_CANDIDATE` as the JSON contents of its current `candidate.json`. Keep this value outside project files and request JSON. Use the same host identity for both commands.
 
 ```sh
 opencut audio capabilities --json
-opencut audio verify edit.video.ts --request verify.json --json
+opencut audio verify edit.sequence.ts --request verify.json --json
 ```
 
 Verification is read-only. Omit `--output`. Use the same `--params` as both renders. The [verification request and evidence](AUDIO_MIX.md#audio-verification) identify the revision, scope and two deliveries. An incomplete or failed result exits nonzero. Missing identity requires a hold. A successful check leaves release approval with the operator.
@@ -87,8 +117,8 @@ agent discovery, repeat installs, and JSON output.
 ## Encoder selection and render progress
 
 ```sh
-opencut render edit.video.ts --output portrait.mp4 --width 2160 --height 3840 --fps 60 --codec hevc --encoder auto
-opencut render edit.video.ts --output hardware.mp4 --codec hevc --encoder videotoolbox
+opencut render edit.sequence.ts --output portrait.mp4 --width 2160 --height 3840 --fps 60 --codec hevc --encoder auto
+opencut render edit.sequence.ts --output hardware.mp4 --codec hevc --encoder videotoolbox
 ```
 
 Omit `--encoder` to keep the default software encoder. With `auto`,
@@ -133,7 +163,7 @@ Composition events can include a `range` on the project frame grid. Its
 
 ```sh
 render_status=0
-opencut render edit.video.ts -o final.mp4 --picture-cache .picture \
+opencut render edit.sequence.ts -o final.mp4 --picture-cache .picture \
   --picture-workers 2 --retry-source-change --json >result.json 2>events.jsonl || render_status=$?
 jq -Rc 'fromjson? | objects | select(.event=="progress") | {attempt,stage,idleSeconds,overall}' events.jsonl
 test "$render_status" -eq 0 || exit "$render_status"
@@ -200,7 +230,7 @@ individual browser captures and recipe steps have separate time limits.
 Use `process frames` to double the width and height of numbered PNG or JPEG
 stills before compositing. For example, upscale the background from an
 external renderer, then add characters and text at delivery resolution.
-You can work directly from the stills without a movie or a `.video.ts` file.
+You can work directly from the stills without a movie or a `.sequence.ts` file.
 
 ```sh
 opencut process frames --input "walk/%04d.jpg" --super-resolution 2 \
@@ -271,10 +301,10 @@ ranges need work.
 ## Frame-targeted contact sheets
 
 ```sh
-opencut preview contact-sheet edit.video.ts --frames 59,60 --timestamps 3/2 --retry-source-change --output edit-qa.png
-opencut render edit.video.ts --output final.mp4 --picture-cache ./render-cache
+opencut preview contact-sheet edit.sequence.ts --frames 59,60 --timestamps 3/2 --retry-source-change --output edit-qa.png
+opencut render edit.sequence.ts --output final.mp4 --picture-cache ./render-cache
 opencut preview contact-sheet final.mp4 --render-report final.mp4.render.json --around cuts,captions,picture --from 55 --to 75 --output export-qa.png
-opencut preview contact-sheet final.mp4 --definition edit.video.ts --frames 59,60 --output decoded-qa.png
+opencut preview contact-sheet final.mp4 --definition edit.sequence.ts --frames 59,60 --output decoded-qa.png
 ```
 
 Frames are zero-based. Timestamps accept seconds, fractions or clock
@@ -329,7 +359,7 @@ of the inspected MP4. Samples are sorted by actual frame index.
 ## Layout assertions
 
 Declare `layoutAssertions` in a video definition and run
-`opencut validate edit.video.ts --json` before rendering. The render command
+`opencut validate edit.sequence.ts --json` before rendering. The render command
 checks the same requirements before encoding.
 
 `layout.checks` reports the `assertionId`, `objectId`, worst zero-based
@@ -370,9 +400,9 @@ picture. This example uses a 1080p30 review to supply AAC for a vertical
 report is unavailable.
 
 ```sh
-opencut render plan master.video.ts --audio-from approved-review.mp4 \
+opencut render plan master.sequence.ts --audio-from approved-review.mp4 \
   --width 2160 --height 3840 --fps 60 --codec hevc -o master.mp4 --json
-opencut render master.video.ts --audio-from approved-review.mp4 \
+opencut render master.sequence.ts --audio-from approved-review.mp4 \
   --width 2160 --height 3840 --fps 60 --codec hevc -o master.mp4 --json
 opencut verify export master.mp4 --against approved-review.mp4 \
   --render-report master.mp4.render.json --expect-fps 60 \
@@ -407,8 +437,8 @@ to both commands. A failed comparison alone does not establish that the
 approved file still fits the edit.
 
 ```sh
-opencut render plan edit.video.ts -o final.mp4 --audio-from approved.mp4 --audio-copy --json
-opencut render edit.video.ts -o final.mp4 --audio-from approved.mp4 --audio-copy --json
+opencut render plan edit.sequence.ts -o final.mp4 --audio-from approved.mp4 --audio-copy --json
+opencut render edit.sequence.ts -o final.mp4 --audio-from approved.mp4 --audio-copy --json
 ```
 
 This skips the reference encode and timeline comparison. It keeps the AAC
@@ -438,7 +468,7 @@ command above reports exact audio under `checks.aacPayload` and
 ## Read-only render plan
 
 ```sh
-opencut render plan edit.video.ts --output portrait.mp4 --recipe-cache ./recipes --picture-cache ./render-cache --json
+opencut render plan edit.sequence.ts --output portrait.mp4 --recipe-cache ./recipes --picture-cache ./render-cache --json
 ```
 
 Use the intended render options and parameters, including `--overwrite` when
@@ -464,7 +494,7 @@ nominal source cadence, composition sampling, and delivery sampling. Methods
 include `native`, `frame-repetition`, `frame-selection`, and `interpolation`.
 The rate is read from source metadata or the declared recipe output. Variable
 frame rates can vary within a shot. For a fresh 4K60 composition with selected
-shot interpolation, use [`create4K60Delivery`](SDK.md#4k60-delivery-variants).
+shot interpolation, use [`createDelivery`](SDK.md#4k60-delivery-variants).
 Output overrides sample and scale the completed composition.
 
 Check [video resolution and enlargement](#video-resolution-and-enlargement)
@@ -500,7 +530,7 @@ trim after an uncached recipe step, the actual input becomes available when
 that step finishes.
 
 To trace a warning at delivery frame 73, run
-`opencut render plan edit.video.ts -o planned.mp4 --source-samples --frames 72,73,74 --skip-encoder-probe --json`.
+`opencut render plan edit.sequence.ts -o planned.mp4 --source-samples --frames 72,73,74 --skip-encoder-probe --json`.
 Use the same definition revision, parameters, recipes and delivery rate.
 This looks up at most 128 requested positions without encoding. Read
 `shots[].cutSamples` and `transitionSamples` together. Positions outside
@@ -594,8 +624,8 @@ and `deliveryBytes` as separate measurements.
 ### Match source video
 
 ```sh
-opencut render plan edit.video.ts -o master.mp4 --resolution source --video-bitrate source --fps 60 --json
-opencut render edit.video.ts -o master.mp4 --resolution source --video-bitrate source --fps 60
+opencut render plan edit.sequence.ts -o master.mp4 --resolution source --video-bitrate source --fps 60 --json
+opencut render edit.sequence.ts -o master.mp4 --resolution source --video-bitrate source --fps 60
 ```
 
 Use either option independently on `render plan` and full `render` commands.
@@ -670,8 +700,8 @@ or verify perceived sharpness.
 ## Read-only dependency inventory
 
 ```sh
-opencut inspect dependencies edit.video.ts --json
-opencut inspect dependencies edit.video.ts --recipe-cache ./recipes --artifact-root ./render-cache --artifact-root ./exports --render-report portrait.mp4.render.json --json
+opencut inspect dependencies edit.sequence.ts --json
+opencut inspect dependencies edit.sequence.ts --recipe-cache ./recipes --artifact-root ./render-cache --artifact-root ./exports --render-report portrait.mp4.render.json --json
 ```
 
 The command evaluates the trusted TypeScript definition and its imports.
@@ -707,7 +737,7 @@ exits successfully only when all discovered required inputs are available
 and discovery completed.
 
 ```sh
-opencut inspect dependencies edit.video.ts --json |
+opencut inspect dependencies edit.sequence.ts --json |
   jq -e '.summary.requiredInputs.status == "available"'
 ```
 
@@ -781,7 +811,7 @@ move. Keep the original report intact. From the new project directory, run
 this separate diagnostic with a trusted definition and report:
 
 ```sh
-opencut inspect dependencies delivery.video.ts \
+opencut inspect dependencies delivery.sequence.ts \
   --render-report exports/day-off-4k60.mp4.render.json \
   --relocated-output exports/day-off-4k60.mp4 --json
 ```
@@ -826,7 +856,7 @@ or re-render is needed to check delivery bytes.
 To inspect the default recipe cache without deleting anything, run
 
 ```sh
-opencut inspect dependencies edit.video.ts --cleanup-plan --json |
+opencut inspect dependencies edit.sequence.ts --cleanup-plan --json |
   jq '.cleanupPlan | {recipeUsage, eligibleBytes}'
 ```
 
@@ -842,18 +872,18 @@ once. That total also includes `unownedBytes` with no recorded owner.
 Only `cleanupPlan.eligibleBytes` measures what this plan proposes to remove.
 Even an exclusive entry can still be needed by the current cut.
 
-These figures cover logical file sizes in recipe directories. The default
-recipe cache has a 20 GiB target, configurable with `OPENCUT_CACHE_MAX_BYTES`.
-Explicit `--recipe-cache` directories, [preview storage](#preview-cache-storage),
-picture caches and audio mix caches are managed separately.
+The figures cover logical file sizes in recipe directories. This command
+checks recorded recipe ownership for a target. For a channel-wide dry run
+using the lifecycle policy in `opencut.json`, use `opencut project clean . --json`.
+The two commands issue separate plan and action IDs.
 
 To inspect a custom cache and apply a reviewed plan, keep the same
 definition, cache path and inspection options across all three commands.
 
 ```sh
-opencut inspect dependencies edit.video.ts --recipe-cache ./recipes --artifact-root ./exports --render-report final.mp4.render.json --cleanup-plan --json
-opencut inspect dependencies edit.video.ts --recipe-cache ./recipes --artifact-root ./exports --render-report final.mp4.render.json --apply-cleanup "$plan_id" --dry-run --json
-opencut inspect dependencies edit.video.ts --recipe-cache ./recipes --artifact-root ./exports --render-report final.mp4.render.json --apply-cleanup "$plan_id" --json
+opencut inspect dependencies edit.sequence.ts --recipe-cache ./recipes --artifact-root ./exports --render-report final.mp4.render.json --cleanup-plan --json
+opencut inspect dependencies edit.sequence.ts --recipe-cache ./recipes --artifact-root ./exports --render-report final.mp4.render.json --apply-cleanup "$plan_id" --dry-run --json
+opencut inspect dependencies edit.sequence.ts --recipe-cache ./recipes --artifact-root ./exports --render-report final.mp4.render.json --apply-cleanup "$plan_id" --json
 ```
 
 `cleanupPlan` lists absolute paths under `keep`, `eligible`, and `uncertain`,
@@ -883,17 +913,7 @@ applying a plan.
 For recipe directories, `referencedBy` lists definition paths from build
 receipts. If entries are unexpectedly under `uncertain`, check
 `cleanupPlan.receiptDiagnostics`. Each diagnostic gives the receipt path,
-its shape (`current`, `legacy`, or `unverified`), and the reason for its status.
-
-- `clear` means a terminal legacy receipt has no recipe or cache-input
-  references to protect. `missingExternalInputs` lists paths confirmed
-  missing outside the cache, such as deleted temporary files.
-- `protects-entries` lists the legacy receipt's known cache references in
-  `recipeKeys`. Other directories can still qualify for cleanup.
-- `blocking` means ownership is uncertain. Look for a compile still marked
-  in progress, an unreadable or unsupported receipt, or input paths in
-  `inputs` that could still point into the cache. A dangling symlink is
-  one example.
+its shape (`current` or `unverified`), and the blocking reason. Unreadable or unsupported receipts prevent cleanup.
 
 The dry run repeats `receiptDiagnostics` and `uncertain` alongside the
 proposed changes. `--artifact-root` broadens the inventory.
@@ -904,11 +924,11 @@ temporary files require manual review.
 ### Delivered project closeout
 
 ```sh
-opencut inspect dependencies edit.video.ts --recipe-cache ./recipes \
+opencut inspect dependencies edit.sequence.ts --recipe-cache ./recipes \
   --render-report final.mp4.render.json --closeout --cleanup-plan --json
-opencut inspect dependencies edit.video.ts --recipe-cache ./recipes \
+opencut inspect dependencies edit.sequence.ts --recipe-cache ./recipes \
   --render-report final.mp4.render.json --closeout --apply-cleanup "$plan_id" --dry-run --json
-opencut inspect dependencies edit.video.ts --recipe-cache ./recipes \
+opencut inspect dependencies edit.sequence.ts --recipe-cache ./recipes \
   --render-report final.mp4.render.json --closeout --apply-cleanup "$plan_id" --json
 ```
 
@@ -926,7 +946,7 @@ prevent the original command from running. The path appears in
 track, supply it explicitly.
 
 ```sh
-opencut inspect dependencies edit.video.ts --recipe-cache ./recipes \
+opencut inspect dependencies edit.sequence.ts --recipe-cache ./recipes \
   --render-report final.mp4.render.json --audio-from retained.m4a \
   --closeout --cleanup-plan --json
 ```
@@ -991,9 +1011,9 @@ before reusing it. A mismatched pair is reported as an unverified export.
 
 ```sh
 opencut review audit final.mp4 --json
-opencut review audit final.mp4 --definition edit.video.ts \
+opencut review audit final.mp4 --definition edit.sequence.ts \
   --render-report final.mp4.render.json --strict --json
-opencut review audit assembled.mp4 --definition edit.video.ts --params job.json \
+opencut review audit assembled.mp4 --definition edit.sequence.ts --params job.json \
   --boundaries 600,1200 --audit-options checks.json --output audit --json
 opencut review export assembled.mp4 --marks audit/marks.json --output playback
 opencut preview contact-sheet assembled.mp4 --frames 599,600,601 --output seam.png
@@ -1004,7 +1024,9 @@ presentation clock. OpenCut discovers the adjacent `.render.json`. A report
 must match the file fingerprint and decoded frame count before contributing
 properties, ranges or timeline evidence. A segment sidecar cannot establish
 master provenance. Supply the trusted definition explicitly to resolve
-clips and check source-dependent revision keys. Pass the original parameters,
+clips and check source-dependent revision keys. If the export used a delivery
+profile, include the same `--profile` with `--definition` in audit, review,
+contact sheet and verification commands. Pass the original parameters,
 music selection and mix controls. Compilation may prepare required recipes.
 No full picture render runs. A missing asset can prevent the whole
 definition from resolving. Check the revision diagnostic and remaining
@@ -1297,8 +1319,9 @@ comparisons include the following preview frame and its PNG when available.
 The report retains the original luma checks and exit status. `nearShotCut`
 and `nearSubtitleChange` describe boundaries within one delivery frame.
 Boundary checks link the frames immediately before and at the boundary.
-For older reports, add `--definition edit.video.ts --recipe-cache ./recipes`
-to recover timeline evidence from retained recipe outputs. OpenCut checks
+To recover timeline evidence from retained recipe outputs, supply
+`--definition edit.sequence.ts`. Repeat the original `--profile` and any
+custom `--recipe-cache` used for delivery. OpenCut checks
 the definition against the report's picture evidence before using it.
 With `--definition`, OpenCut reads the adjacent report when you omit `--render-report`.
 
@@ -1432,9 +1455,9 @@ timed caption.
 ## Reuse picture between exports
 
 ```sh
-opencut render edit.video.ts --picture-cache ./render-cache -o first.mp4
+opencut render edit.sequence.ts --picture-cache ./render-cache -o first.mp4
 # Edit the definition, then pass the same cache directory.
-opencut render edit.video.ts --picture-cache ./render-cache -o revision.mp4
+opencut render edit.sequence.ts --picture-cache ./render-cache -o revision.mp4
 ```
 
 The picture cache uses the FFV1 encoder in FFmpeg to store lossless composited
@@ -1452,7 +1475,7 @@ The [recipe cache](#media-recipes) stores upstream processing such as frame
 interpolation.
 
 To inspect a revision without populating the cache, run
-`opencut render plan edit.video.ts -o revised.mp4 --picture-cache ./render-cache --json`.
+`opencut render plan edit.sequence.ts -o revised.mp4 --picture-cache ./render-cache --json`.
 Compare the JSON with a plan captured before editing:
 
 - `pictureRanges` uses half-open project frames, not resampled delivery frames.
@@ -1517,7 +1540,7 @@ MP4 with its render report by [capturing revision evidence](#replace-audio-using
 
 ```sh
 cache="$PWD/render-cache"
-opencut render edit.video.ts -o approved.mp4 --picture-cache "$cache" \
+opencut render edit.sequence.ts -o approved.mp4 --picture-cache "$cache" \
   --picture-version save
 ```
 
@@ -1526,9 +1549,9 @@ report. Plan the new export with the same cache and video settings.
 
 ```sh
 id=$(jq -er '.pictureVersion.id' approved.mp4.render.json)
-opencut render plan edit.video.ts -o revised.mp4 --picture-cache "$cache" \
+opencut render plan edit.sequence.ts -o revised.mp4 --picture-cache "$cache" \
   --picture-version "$id" --json > revision.plan.json &&
-opencut render edit.video.ts -o revised.mp4 --picture-cache "$cache" \
+opencut render edit.sequence.ts -o revised.mp4 --picture-cache "$cache" \
   --picture-version "$id"
 ```
 
@@ -1577,9 +1600,9 @@ between keyframes. Software encoders use closed groups at the chosen
 interval, which gives later edits more independent starting points.
 
 ```sh
-opencut render edit.video.ts -o approved.mp4
-opencut render revised.video.ts -o revised.mp4 --picture-from approved.mp4 --preflight --json
-opencut render revised.video.ts -o revised.mp4 --picture-from approved.mp4 --fallback
+opencut render edit.sequence.ts -o approved.mp4
+opencut render revised.sequence.ts -o revised.mp4 --picture-from approved.mp4 --preflight --json
+opencut render revised.sequence.ts -o revised.mp4 --picture-from approved.mp4 --fallback
 opencut preview contact-sheet revised.mp4 --render-report revised.mp4.render.json \
   --around cuts,captions,picture --from 350 --to 645 --output revision-qa.png
 ```
@@ -1654,7 +1677,7 @@ Keep the newly written MP4 and report together for the next revision.
 
 ### Vertical 4K60 delivery
 
-Copy [vertical-4k60.video.ts](../examples/video/vertical-4k60.video.ts) into
+Copy [vertical-4k60.sequence.ts](../examples/video/vertical-4k60.sequence.ts) into
 your project. Save the inputs in `vertical.params.json`. Media paths are
 relative to the definition. This example uses 600 frames for 10 seconds,
 and shows a step card from two to four seconds.
@@ -1673,14 +1696,14 @@ starts with the picture and covers the same duration. OpenCut uses the
 video's embedded audio when `soundtrack` is omitted.
 
 ```sh
-opencut render vertical-4k60.video.ts --params vertical.params.json \
+opencut render vertical-4k60.sequence.ts --params vertical.params.json \
   --output vertical.mp4 --codec hevc --encoder software --keyframe-interval 120 \
   --json
 ```
 
 ## React and SVG graphics
 
-Register and place React/Anime.js clips in the `.video.ts` project by editing
+Register and place React/Anime.js clips in the `.sequence.ts` project by editing
 its `assets` and `tracks`. Set declared asset `props` as parameter defaults
 and override them on individual clips. See the
 [Anime.js authoring and rendering workflow](GRAPHICS.md#animejs-motion-graphics).
@@ -1690,7 +1713,7 @@ definition beside the original. The new definition resolves the selected
 `--params` variant and keeps the TSX and media paths editable. Choose a
 filename that is available in the same directory.
 
-For a local copy of the [Tideline example](../examples/motion/tideline/tideline.video.ts),
+For a local copy of the [Tideline example](../examples/motion/tideline/tideline.sequence.ts),
 save this as `graphic-edit.json` to split the overlay at project frame 154.
 
 ```json
@@ -1698,7 +1721,7 @@ save this as `graphic-edit.json` to split the overlay at project frame 154.
 ```
 
 ```sh
-opencut timeline edit-graphic tideline.video.ts --edit graphic-edit.json --output tideline-split.video.ts --json
+opencut timeline edit-graphic tideline.sequence.ts --edit graphic-edit.json --output tideline-split.sequence.ts --json
 ```
 
 Use clip and asset IDs from the authored definition or timeline inspection.
@@ -1732,7 +1755,7 @@ do not require Chromium.
 
 ```sh
 opencut review export approved.mp4 --marks marks.json --output export-review
-opencut review export final.mp4 --definition edit.video.ts \
+opencut review export final.mp4 --definition edit.sequence.ts \
   --render-report final.mp4.render.json --marks marks.json --output dialogue-review
 opencut review notes approved.mp4 --notes review-notes.json --json
 opencut review notes approved.mp4 --notes review-notes.json --against revised.mp4 --json
@@ -1814,7 +1837,7 @@ export ends before the note's range does.
 ## Compare saved definitions and restore selected clips
 
 ```sh
-opencut review edit.video.ts --semantic --against approved.video.ts --json > comparison.json
+opencut review edit.sequence.ts --semantic --against approved.sequence.ts --json > comparison.json
 ```
 
 This evaluates both definitions (including optional `--params` and
@@ -1840,7 +1863,7 @@ array in `restore.json`. Inspect the expected placement, previous placement
 and asset definitions before applying:
 
 ```sh
-opencut review edit.video.ts --semantic --against approved.video.ts --restore restore.json --output restored.video.ts
+opencut review edit.sequence.ts --semantic --against approved.sequence.ts --restore restore.json --output restored.sequence.ts
 ```
 
 Use sibling definitions and a new sibling output. Restore writes an evaluated
@@ -1864,8 +1887,8 @@ exhaustive checks remain outstanding scheduled-CI evidence.
 ## Review a revision
 
 ```zsh
-opencut review edit.video.ts --against approved.video.ts --marks marks.json --output review
-opencut review edit.video.ts --against approved.mp4 --render-report approved.mp4.render.json --output changes --json
+opencut review edit.sequence.ts --against approved.sequence.ts --marks marks.json --output review
+opencut review edit.sequence.ts --against approved.mp4 --render-report approved.mp4.render.json --output changes --json
 ```
 
 Open `index.html` to play both versions together and switch between their audio.
@@ -1920,12 +1943,12 @@ the report’s default for both change detection and preview rendering. A
 subtitle-free report keeps subtitles out of those previews.
 
 ```zsh
-opencut review edit.video.ts --against baseline.video.ts --marks marks.json \
+opencut review edit.sequence.ts --against baseline.sequence.ts --marks marks.json \
   --music-candidate music-a --music-option music-b --music-loudness matched \
   --output music-review
 ```
 
-Add `--candidate other.video.ts` to compare another definition in the same
+Add `--candidate other.sequence.ts` to compare another definition in the same
 review directory. With `--music-loudness authored`, audio plays at authored
 settings. Matched comparisons use TypeScript candidates and the same
 `musicComparison` group across definitions with music. Use `--against-music`
@@ -1941,7 +1964,7 @@ OpenCut can identify their role in the report.
 ### Compare a delivered shot with its sources
 
 ```sh
-opencut review approved.mp4 --source-comparison --definition edit.video.ts \
+opencut review approved.mp4 --source-comparison --definition edit.sequence.ts \
   --timestamp 9.2 --source-clip hat --render-report approved.mp4.render.json \
   --output source-review --json
 ```
@@ -1967,9 +1990,9 @@ editor-supplied correspondence as unverified.
 ## Replace audio using an existing export
 
 ```zsh
-opencut render edit.video.ts --output approved.mp4
-opencut remix revised.video.ts --picture-from approved.mp4 --output revised.mp4 --preflight --json
-opencut remix revised.video.ts --picture-from approved.mp4 --output revised.mp4
+opencut render edit.sequence.ts --output approved.mp4
+opencut remix revised.sequence.ts --picture-from approved.mp4 --output revised.mp4 --preflight --json
+opencut remix revised.sequence.ts --picture-from approved.mp4 --output revised.mp4
 ```
 
 The report captures visual dependencies and output settings together with
@@ -1995,13 +2018,13 @@ compatible lossless ranges during that render.
 
 ## Merge timeline definitions
 
-Use `timeline merge` to combine two versions of one `.video.ts` file.
+Use `timeline merge` to combine two versions of one `.sequence.ts` file.
 For a branch, fetch it first. For an offline review, supply the common
 starting file and the other person's version. Both forms require Git.
 
 ```sh
-opencut timeline merge cut.video.ts --branch origin/peer --dry-run --json
-opencut timeline merge cut.video.ts --base base.video.ts --incoming peer.video.ts --output review.video.ts
+opencut timeline merge cut.sequence.ts --branch origin/peer --dry-run --json
+opencut timeline merge cut.sequence.ts --base base.sequence.ts --incoming peer.sequence.ts --output review.sequence.ts
 ```
 
 The first form uses the same path at the unique Git merge base and incoming
@@ -2019,8 +2042,8 @@ media separately. Check the combined timeline for overlapping or missing edits.
 ## Patch a timeline
 
 ```zsh
-opencut timeline patch edit.video.ts --edit changes.json --dry-run --json
-opencut timeline patch edit.video.ts --edit changes.json --output revised.video.ts --json
+opencut timeline patch edit.sequence.ts --edit changes.json --dry-run --json
+opencut timeline patch edit.sequence.ts --edit changes.json --output revised.sequence.ts --json
 ```
 
 For audio, `{"operations":[{"operation":"audio-effects","id":"voice-take","effects":[{"type":"eq","frequency":2500,"q":1.2,"db":2}]}]}` replaces a clip chain. Send an empty array to clear it. Use `bus-effects` with an existing bus ID and a nonempty array to replace the chain on every member. Both operations report the full mix as the review range because dynamics and tails can affect later audio.
@@ -2180,8 +2203,8 @@ for scheduled CI.
 ## Review a short timeline clip
 
 ```sh
-opencut preview clip revised.video.ts --from 560 --to 760 --size 960 --quick -o dialogue-preview.mp4
-opencut preview clip revised.video.ts --from 560 --to 760 --size 960 --quality quality --picture-cache ./render-cache -o delivery-preview.mp4
+opencut preview clip revised.sequence.ts --from 560 --to 760 --size 960 --quick -o dialogue-preview.mp4
+opencut preview clip revised.sequence.ts --from 560 --to 760 --size 960 --quality quality --picture-cache ./render-cache -o delivery-preview.mp4
 ```
 
 Choose either `--quick` or `--picture-cache`. `--quick` composites at the
@@ -2196,13 +2219,15 @@ size. `--from` and `--to` are project frames, with an exclusive end and a
 ## Inspect one timeline frame
 
 ```sh
-opencut timeline inspect edit.video.ts --timestamp 9.2 --metadata-only --json
-opencut timeline inspect edit.video.ts --timestamp 9.2 --recipe-cache ./recipe-cache --json
+opencut timeline inspect edit.sequence.ts --timestamp 9.2 --metadata-only --json
+opencut timeline inspect edit.sequence.ts --timestamp 9.2 --recipe-cache ./recipe-cache --json
 ```
 
 Metadata-only inspection lists authored tracks, clip placements, intended
 source times and crop. It skips media recipes, graphic compilation and cache
 writes. The TypeScript definition still runs as trusted authoring code.
+Use this mode on a read-only checkout. Resolved inspection requires a
+writable project cache for locking, even when `--recipe-cache` points elsewhere.
 Resolved inspection adds source paths, SHA-256 fingerprints, processed
 stream information, recipe steps and the resolved view into source pixels.
 For media clips, `source.sourceTime` is the time in the processed asset, and
@@ -2251,10 +2276,10 @@ same environment to confirm the processor can initialize.
 
 Live Preview is read-only. Watch the cut, select a clip and share **Copy context**
 with your agent alongside the change you want. The agent edits the watched
-`.video.ts` definition or uses [timeline patch](#patch-a-timeline) to prepare
+`.sequence.ts` definition or uses [timeline patch](#patch-a-timeline) to prepare
 a new definition. The viewer rebuilds when the watched source changes.
 
-Run `opencut preview edit.video.ts --watch --ui` to open the local browser
+Run `opencut preview edit.sequence.ts --watch --ui` to open the local browser
 player and timeline. Use `--no-open` to print the session URL without opening a
 browser. Keep that URL private. Closing a tab leaves the session running.
 Press Ctrl+C in the terminal to stop it.
@@ -2370,10 +2395,10 @@ working directory.
 Both modes prepare the whole cut, even before a browser connects. Choose
 when the viewer can start watching.
 
-| Mode    | Command                                               | When Play becomes available                                                            |
-| ------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| Default | `opencut preview edit.video.ts --watch --ui`          | After the opening section renders. Playback can pause if it catches up with rendering. |
-| Review  | `opencut preview edit.video.ts --watch --ui --review` | After the complete video loads.                                                        |
+| Mode    | Command                                                  | When Play becomes available                                                            |
+| ------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Default | `opencut preview edit.sequence.ts --watch --ui`          | After the opening section renders. Playback can pause if it catches up with rendering. |
+| Review  | `opencut preview edit.sequence.ts --watch --ui --review` | After the complete video loads.                                                        |
 
 When playback pauses to buffer, read the stage and zero-based frame in
 the status bar. For example, `Buffering… preview request · frame 120 · 1532 ms`
@@ -2454,7 +2479,7 @@ authored rate. Both options are set when you launch the browser preview. For
 a 16:9 edit, this gives you up to 1920×1080 at 30 fps.
 
 ```sh
-opencut preview edit.video.ts --watch --ui --size 1920 --fps 30
+opencut preview edit.sequence.ts --watch --ui --size 1920 --fps 30
 ```
 
 The frame-rate cap applies to short playback windows and the complete
@@ -2486,21 +2511,13 @@ New recipe output written to scratch has a separate per-revision limit.
 Verified recipe cache hits are counted separately.
 
 **Across restarts.** Default streaming mode also stores rendered audio and
-video sections locally in `$XDG_CACHE_HOME/opencut/live-v1` (normally
-`~/.cache/opencut/live-v1`). These files can contain private project media.
-OpenCut checks each section's identity and checksum before copying it into a
-new session. It skips files over 32 MiB and evicts least recently used
-entries on write to stay within 512 entries and 512 MiB by default.
-Set `OPENCUT_LIVE_DISK_BYTES` to change the byte limit or use
-`OPENCUT_LIVE_DISK_BYTES=0` to disable both reads and writes. Disabling
-the cache leaves existing files in place. To clear them, stop the preview
-and remove the `live-v1` directory. The final joined video remains temporary.
+video sections in `live-v1/` under the recipe cache, normally `.opencut/cache/live-v1`. These files can contain private media. OpenCut checks identity and checksum before copying each section. It skips sections over 32 MiB and stops admitting new sections at 512 MiB by default. Set `OPENCUT_LIVE_DISK_BYTES` to adjust that limit or zero to disable persistent reads and writes. The project cache policy controls age-based cleanup.
 
 For a session that keeps playback sections only until the server stops,
 launch with the disk cache disabled.
 
 ```sh
-OPENCUT_LIVE_DISK_BYTES=0 opencut preview edit.video.ts --watch --ui
+OPENCUT_LIVE_DISK_BYTES=0 opencut preview edit.sequence.ts --watch --ui
 ```
 
 If older files are still in use, close unused tabs. OpenCut retries when
@@ -2513,7 +2530,7 @@ sections. Review mode requires the complete file.
 To monitor preparation while editing, start a session without opening a tab.
 
 ```sh
-opencut preview edit.video.ts --watch --ui --no-open --json
+opencut preview edit.sequence.ts --watch --ui --no-open --json
 ```
 
 The startup record contains a private player `url` and a `statusUrl`.
@@ -2624,7 +2641,7 @@ browser UI.
 ### Record a Live Preview walkthrough
 
 ```sh
-opencut preview record edit.video.ts --output walkthrough.mp4 --json
+opencut preview record edit.sequence.ts --output walkthrough.mp4 --json
 ```
 
 This command opens the actual Live Preview in headless Chromium and records
@@ -2664,7 +2681,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
 const project = await mkdtemp(join(tmpdir(), 'opencut-walkthrough-'));
-const definition = join(project, 'edit.video.ts');
+const definition = join(project, 'edit.sequence.ts');
 const output = join(project, 'walkthrough.mp4');
 const opening = {
   id: 'opening',
@@ -2884,9 +2901,9 @@ See the [definition reference and examples](VIDEO_DEFINITIONS.md).
 ## Media recipes
 
 ```sh
-opencut recipes inspect edit.video.ts --json
-opencut recipes validate edit.video.ts
-opencut render edit.video.ts --recipe-cache ./recipe-cache --recipe-workers 2 --output final.mp4
+opencut recipes inspect edit.sequence.ts --json
+opencut recipes validate edit.sequence.ts
+opencut render edit.sequence.ts --recipe-cache ./recipe-cache --recipe-workers 2 --output final.mp4
 ```
 
 `recipes inspect` and `recipes validate` check source streams and ordered
@@ -2899,7 +2916,7 @@ recipes.
 
 | Option                     | Default and scope                                                                                                                                                                                                                                                 |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--recipe-cache`           | `$XDG_CACHE_HOME/opencut/recipes-v3`, or `~/.cache/opencut/recipes-v3`. Use a private local directory that supports file locks and atomic rename.                                                                                                                 |
+| `--recipe-cache`           | Project targets default to `.opencut/cache` under the project root. A custom directory must support file locks and atomic rename. Keep it private. Project cleanup excludes external caches.                                                                      |
 | `--recipe-workers`         | Defaults to 1. Accepts up to 16 as a ceiling, with a host cap based on CPUs and memory (at most 4). macOS memory-pressure warnings limit new work to one active stage.                                                                                            |
 | `--recipe-temp-bytes`      | 4 GiB for staged media per invocation, split evenly among workers. The OS file limit rounds down and can be stricter on Linux depending on the shell.                                                                                                             |
 | `--recipe-memory-bytes`    | Total native budget, capped at a quarter of installed memory (up to 8 GiB on Apple Silicon). Stages reserve up to 1 GiB normally, 2 GiB for offline interpolation, and 4 GiB for offline super-resolution.                                                        |
@@ -2912,13 +2929,7 @@ profiles, algorithm settings, and backend fingerprints reuse completed entries.
 A change to the worker, encoder settings or system version can rebuild affected
 steps and their dependents on the next run.
 
-The CLI defaults to 20 GiB for the shared recipe cache. Set
-`OPENCUT_CACHE_MAX_BYTES` to a positive whole number of bytes to override it.
-When a cache-using command finishes and the cache has no active users, the CLI
-evicts the oldest recipe and beauty analysis entries first, using modification
-time. Build receipts and unknown files are preserved. An explicit custom
-`--recipe-cache` and optional picture and audio mix caches have their own
-lifecycle. Stop active builds before manually clearing any cache directory.
+The CLI keeps cache entries in `.opencut/cache` inside the project. Use [project housekeeping](PROJECTS.md) to review and authorize cleanup.
 
 Export scratch defaults to the system temporary directory. Set
 `OPENCUT_SCRATCH_DIR` to an existing directory outside the project and output
@@ -2955,7 +2966,7 @@ check the host defaults and the plan for the specific clip.
 
 ```sh
 opencut system inspect --json
-opencut recipes inspect edit.video.ts --quality quality --json
+opencut recipes inspect edit.sequence.ts --quality quality --json
 ```
 
 Check `parameters.backend` and `inferenceSize` on the upscaling step before
@@ -2977,10 +2988,10 @@ samples the composition on a 30 fps grid even if the export is set to 60.
 
 ```sh
 opencut probe source.mp4 --json > source.probe.json
-opencut inspect processed.video.ts --json > processed.inspect.json
-opencut timeline inspect processed.video.ts --frame 60 --json > sample.json
-opencut render baseline.video.ts -o baseline.mp4 --fps 60
-opencut render processed.video.ts -o processed.mp4 --fps 60
+opencut inspect processed.sequence.ts --json > processed.inspect.json
+opencut timeline inspect processed.sequence.ts --frame 60 --json > sample.json
+opencut render baseline.sequence.ts -o baseline.mp4 --fps 60
+opencut render processed.sequence.ts -o processed.mp4 --fps 60
 opencut probe processed.mp4 --expect-fps 60 --json > delivery.probe.json
 opencut preview contact-sheet baseline.mp4 --frames 59,60,61 --output baseline.png
 opencut preview contact-sheet processed.mp4 --frames 59,60,61 --output processed.png
@@ -3009,8 +3020,8 @@ timestamp against an approved export, use [`verify export`](#post-export-verific
 ## Build recovery
 
 ```sh
-opencut build inspect edit.video.ts --recipe-cache ./cache --json
-opencut render edit.video.ts --recipe-cache ./cache --output final.mp4
+opencut build inspect edit.sequence.ts --recipe-cache ./cache --json
+opencut render edit.sequence.ts --recipe-cache ./cache --output final.mp4
 ```
 
 Foreground compilation and rendering write local receipts in the recipe
@@ -3076,15 +3087,15 @@ declared inputs together. Recreate the interpreter environment on the
 destination and check a preview frame there.
 
 ```sh
-opencut package src/edit.video.ts --root . --resource src/captions.txt --output ./bundle
+opencut package src/edit.sequence.ts --root . --resource src/captions.txt --output ./bundle
 opencut package verify ./bundle --json
-opencut render ./bundle/opencut.bundle.video.ts --output ./final.mp4
+opencut render ./bundle/opencut.bundle.sequence.ts --output ./final.mp4
 ```
 
 Move the entire bundle. The generated TypeScript entry rebuilds the selected
 composition using the bundled inputs, even without the original TypeScript
 packages installed. Use `--params` at packaging time to choose a variant.
-Keep the generated entry named `opencut.bundle.video.ts` at the bundle root.
+Keep the generated entry named `opencut.bundle.sequence.ts` at the bundle root.
 When rendering that entry, OpenCut verifies the package inventory and hashes,
 then reads the generated default export as data. Verification rejects symlinks
 at the manifest or entry and anywhere along a listed dependency path.
@@ -3092,8 +3103,7 @@ Copy the editable sources from `project/` to make changes, then package them
 again.
 
 Choose a new output directory under an existing parent. The default root is
-the authored definition's directory. Use `--root` to include shared files
-in a common ancestor. The package collects declared media and fonts, static
+the directory containing `opencut.json`. Use `--root` to narrow the packaging boundary. The package collects declared media and fonts, static
 relative imports (including type imports), and computed imports run for
 the selected composition. Supply `--resource` once per additional local
 authoring file, such as a subtitle file read directly with Node. Resource
@@ -3130,10 +3140,10 @@ only run the archived TypeScript if you trust it.
 ## Batch rendering
 
 ```sh
-opencut render examples/video/short-batch.video.ts --params examples/video/short-batch.params.json -o final.mp4
-opencut batch examples/video/short-batch.video.ts --variants examples/video/short-batch.variants.json --output-dir ./outputs --concurrency 2 --json
+opencut render examples/video/short-batch.sequence.ts --params examples/video/short-batch.params.json -o final.mp4
+opencut batch examples/video/short-batch.sequence.ts --variants examples/video/short-batch.variants.json --output-dir ./outputs --concurrency 2 --json
 # After correcting a failed tall variant in the manifest
-opencut batch examples/video/short-batch.video.ts --variants examples/video/short-batch.variants.json --output-dir ./outputs --only tall
+opencut batch examples/video/short-batch.sequence.ts --variants examples/video/short-batch.variants.json --output-dir ./outputs --only tall
 ```
 
 The variant file is a JSON array of entries with `id`, optional `params`,
@@ -3457,39 +3467,16 @@ recognition errors separately from word timing errors.
 
 ## Professional Dialogue Mix
 
-Use `opencut mix inspect <definition.video.ts> --json` on any mix for decoded AAC loudness, peaks, crest factor and an octave spectrum. Match the delivery flags `--audio-rate`, `--audio-channels` and `--audio-bitrate`. Use [effect chains](AUDIO_MIX.md#effect-chains) to compare revisions.
+Use `opencut mix inspect <definition.sequence.ts> --json` on any mix for decoded AAC loudness, peaks, crest factor and an octave spectrum. Match the delivery flags `--audio-rate`, `--audio-channels` and `--audio-bitrate`. Use [effect chains](AUDIO_MIX.md#effect-chains) to compare revisions.
 
-When `professionalMix` is enabled, use `opencut mix analyze <definition.video.ts> --json` to obtain editable automation and measured loudness without rendering picture. `render`, `preview --watch` and `preview clip` use the mix authored in the definition. See [mix settings, overrides and comparison options](AUDIO_MIX.md#delivery-and-inspection).
-
-## Convert a legacy definition
-
-```sh
-opencut convert edit.video.json
-opencut validate edit.video.ts
-```
-
-`convert` accepts UTF-8 `.video.json` files up to 8 MiB. It writes the
-TypeScript file beside the resolved JSON source so relative asset paths work
-through symlinks. `opencut.bundle.video.json` becomes
-`opencut.bundle.converted.video.ts`. The input is preserved and the destination
-must be new. The destination filesystem must support hard links.
-
-Add `--json` when converting to get the absolute output path as
-`{ "path": "…" }`. Use `opencut validate edit.video.ts --params variant.json`
-when the definition has required parameters or to check a specific variant.
-
-To rebuild an older bundle whose editable source is a `.video.json` file,
-convert that file under `project/` and [package the result](#portable-projects)
-into a new directory. Pass the old bundle’s `project/` directory as `--root` to
-keep its layout. If the old manifest records `params`, save those values to a
-parameter file and pass it with `--params` to package the same variant.
+When `professionalMix` is enabled, use `opencut mix analyze <definition.sequence.ts> --json` to obtain editable automation and measured loudness without rendering picture. `render`, `preview --watch` and `preview clip` use the mix authored in the definition. See [mix settings, overrides and comparison options](AUDIO_MIX.md#delivery-and-inspection).
 
 ## Motion definition diagnostics
 
 Use `doctor --json` to discover graphics capabilities and optional browser and
 adapter readiness. `validate --json` lists custom executable graphics.
 OpenCut keeps structured errors on stderr. Render a portable package from its
-verified `opencut.bundle.video.ts` entry.
+verified `opencut.bundle.sequence.ts` entry.
 
 ## Beauty and body reshaping
 

@@ -46,9 +46,13 @@ const after = (anchor: string) =>
   ({ anchor, boundary: 'end', clock: 'delivery' }) as const;
 async function fixture(fixed = false, transition = false) {
   const dir = await mkdtemp(join(process.cwd(), '.patch-'));
+  await writeFile(
+    join(dir, 'opencut.json'),
+    JSON.stringify({ name: 'Revision' }),
+  );
   onTestFinished(() => rm(dir, { recursive: true, force: true }));
-  const path = join(dir, 'input.video.ts');
-  const output = join(dir, 'next.video.ts');
+  const path = join(dir, 'input.sequence.ts');
+  const output = join(dir, 'next.sequence.ts');
   const { graph, markers } = resolveTiming({
     authorRate: 30,
     deliveryRate: 60,

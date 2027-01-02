@@ -9,7 +9,7 @@ in place of `opencut`.
 [shots.ts](shots.ts) uses the original 24 fps clock. The three spans are
 [0, 24), [24, 48) and [48, 72). End frames are exclusive. The generator
 paints the global frame number into eight squares above a moving bar.
-Each file starts at local frame zero. [cut.video.ts](cut.video.ts) places it
+Each file starts at local frame zero. [cut.sequence.ts](cut.sequence.ts) places it
 at the global start and uses the span length as its source out point.
 One continuous 48 kHz audio file carries a short sync pulse at each cut.
 
@@ -27,8 +27,8 @@ shots to the encoder to bound memory.
 
 ```sh
 pnpm exec node generate.ts
-opencut render plan cut.video.ts --params review.json -o generated/review.mp4 --encoder software --json > generated/review.plan.json
-opencut render cut.video.ts --params review.json -o generated/review.mp4 --encoder software
+opencut render plan cut.sequence.ts --params review.json -o generated/review.mp4 --encoder software --json > generated/review.plan.json
+opencut render cut.sequence.ts --params review.json -o generated/review.mp4 --encoder software
 pnpm exec node verify.ts generated/review.mp4
 ```
 
@@ -45,8 +45,8 @@ Omit the review parameters to use native-size sources. Inspect `videoResolution`
 and `warnings` in the saved plan before running the matching render.
 
 ```sh
-opencut render plan cut.video.ts -o generated/base.mp4 --encoder software --picture-cache generated/cache --json > generated/base.plan.json
-opencut render cut.video.ts -o generated/base.mp4 --encoder software --picture-cache generated/cache
+opencut render plan cut.sequence.ts -o generated/base.mp4 --encoder software --picture-cache generated/cache --json > generated/base.plan.json
+opencut render cut.sequence.ts -o generated/base.mp4 --encoder software --picture-cache generated/cache
 pnpm exec node verify.ts generated/base.mp4
 ```
 
@@ -55,8 +55,8 @@ the background to orange. Keep the same shot list and continuous audio.
 
 ```sh
 pnpm exec node generate.ts revise
-opencut render plan cut.video.ts -o generated/revised.mp4 --encoder software --picture-cache generated/cache --json > generated/revised.plan.json
-opencut render cut.video.ts -o generated/revised.mp4 --encoder software --picture-cache generated/cache
+opencut render plan cut.sequence.ts -o generated/revised.mp4 --encoder software --picture-cache generated/cache --json > generated/revised.plan.json
+opencut render cut.sequence.ts -o generated/revised.mp4 --encoder software --picture-cache generated/cache
 pnpm exec node verify.ts generated/revised.mp4
 ```
 
@@ -69,7 +69,7 @@ For a clean comparison, render the revised definition without the cache and
 compare decoded video and audio hashes on the same machine.
 
 ```sh
-opencut render cut.video.ts -o generated/clean.mp4 --encoder software
+opencut render cut.sequence.ts -o generated/clean.mp4 --encoder software
 ffmpeg -v error -i generated/revised.mp4 -f streamhash -
 ffmpeg -v error -i generated/clean.mp4 -f streamhash -
 ```

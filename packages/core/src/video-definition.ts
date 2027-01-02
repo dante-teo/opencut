@@ -136,7 +136,6 @@ const font = z.union([
 
 export const videoDefinitionSchema = z.strictObject({
   audioProcessing: audioProcessingSchema.optional(),
-  version: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
   ...snapshotSchema.shape.metadata.partial().shape,
   canvas: settingsSchema.extend({
     frameRate: z.union([frameCount, frameRateSchema]),
@@ -178,8 +177,18 @@ export const videoDefinitionSchema = z.strictObject({
 export type VideoDefinition = z.input<typeof videoDefinitionSchema>;
 
 export const videoDefinitionFormats = {
-  typescript: { suffix: '.video.ts', authoringCode: true },
+  shot: { suffix: '.shot.ts', authoringCode: true },
+  sequence: { suffix: '.sequence.ts', authoringCode: true },
 } as const;
+
+export function sampledAssetIds(assets: VideoDefinition['assets']) {
+  const ids = new Set<string>();
+  for (const asset of Object.values(assets ?? {}))
+    if (asset.kind === 'graphic' && 'mediaFrames' in asset)
+      for (const frame of Object.values(asset.mediaFrames ?? {}))
+        ids.add(frame.asset);
+  return ids;
+}
 
 export function isStillAsset(
   asset: NonNullable<VideoDefinition['assets']>[string] | undefined,
@@ -191,7 +200,9 @@ export function isStillAsset(
 }
 
 export function isVideoDefinitionPath(file: string) {
-  return file.endsWith(videoDefinitionFormats.typescript.suffix);
+  return Object.values(videoDefinitionFormats).some(({ suffix }) =>
+    file.endsWith(suffix),
+  );
 }
 
 export {
@@ -245,20 +256,7 @@ export function parseVideoDefinition(value: unknown) {
         .join('\n'),
     );
 
-  const definition = expandGraphicPropSpans(parsed.data);
-  const graphics = Object.values(definition.assets ?? {}).flatMap((asset) =>
-    asset.kind === 'graphic' ? [asset.renderer] : [],
-  );
-  if (graphics.some((renderer) => renderer !== 'react' && renderer !== 'svg')) {
-    if (definition.version !== undefined && definition.version < 3)
-      failDefinition('version: Built-in graphic assets require version 3.');
-    return { ...definition, version: 3 as const };
-  }
-  if (graphics.length && definition.version === 1)
-    failDefinition('version: Graphics require version 2 or 3.');
-  if (graphics.length && definition.version === undefined)
-    return { ...definition, version: 2 as const };
-  return definition;
+  return expandGraphicPropSpans(parsed.data);
 }
 
 function expandGraphicPropSpans(

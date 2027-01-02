@@ -20,7 +20,7 @@ import { testDirectory } from '../fixture-paths.js';
 test('a caption revision ships a fresh delivery report and carries forward exact audio and timecoded review', async (t) => {
   const directory = await testDirectory(t, 'delivery-review-');
   const path = (name: string) => join(directory, name);
-  const definition = path('edit.video.ts');
+  const definition = path('edit.sequence.ts');
   const baseline = path('first.mp4');
   const baselineReport = baseline + '.render.json';
   const next = path('next.mp4');
@@ -322,7 +322,7 @@ test('a caption revision ships a fresh delivery report and carries forward exact
 test('dialogue review follows a trimmed camera, processed voice and ducked delivery without changing remix picture', async (t) => {
   const directory = await testDirectory(t, 'dialogue-export-review-');
   const path = (name: string) => join(directory, name);
-  const definition = path('dialogue.video.ts');
+  const definition = path('dialogue.sequence.ts');
   const exportPath = path('dialogue.mp4');
   const remixed = path('revised.mp4');
   const review = path('review');

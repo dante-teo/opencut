@@ -179,8 +179,12 @@ test(
   { timeout: 60000 },
   async (t) => {
     const root = await testDirectory(t, 'live-restart-');
-    const file = join(root, 'mix.video.ts'),
-      cache = join(root, 'opencut', 'live-v1');
+    const file = join(root, 'mix.sequence.ts'),
+      cache = join(root, '.opencut', 'cache', 'live-v1');
+    await writeFile(
+      join(root, 'opencut.json'),
+      JSON.stringify({ name: 'Live' }),
+    );
     await run('ffmpeg', [
       '-v',
       'error',
@@ -299,7 +303,7 @@ test(
   { timeout: 45_000 },
   async (t) => {
     const directory = await makeFixtureDirectory('live-status-');
-    const edit = join(directory, 'edit.video.ts');
+    const edit = join(directory, 'edit.sequence.ts');
     await writePreviewTitle(edit, 'Original opening');
     const { url, statusUrl, diagnostics } = await openPreview(
       t,
@@ -526,7 +530,7 @@ test(
   { timeout: 55_000 },
   async (t) => {
     const directory = await makeFixtureDirectory('live-recovery-');
-    const file = join(directory, 'edit.video.ts');
+    const file = join(directory, 'edit.sequence.ts');
     const adapter = join(directory, 'adapter.mjs');
     const stuck = join(directory, 'stuck');
     const rejectRestart = join(directory, 'reject-restart');
@@ -632,7 +636,7 @@ test(
   { timeout: 45_000 },
   async (t) => {
     const directory = await makeFixtureDirectory('live-edit-queue-');
-    const file = join(directory, 'edit.video.ts');
+    const file = join(directory, 'edit.sequence.ts');
     const save = join(directory, 'save.tmp');
     const clips = Array.from({ length: 100 }, (_, index) => ({
       id: 'entry-' + index,
@@ -759,7 +763,7 @@ test(
   { timeout: 45_000 },
   async (t) => {
     const directory = await makeFixtureDirectory('live-recording-');
-    const file = join(directory, 'edit.video.ts');
+    const file = join(directory, 'edit.sequence.ts');
     const output = join(directory, 'walkthrough.mp4');
     const write = (duration: number, card: boolean) =>
       writeVideo(file, {
@@ -1233,7 +1237,7 @@ test(
       ...lavfi('sine=frequency=440:sample_rate=48000:duration=13'),
       join(directory, 'tone.wav'),
     ]);
-    const file = join(directory, 'edit.video.ts');
+    const file = join(directory, 'edit.sequence.ts');
     const save = (text: string, volume = 0.5, fileName = file) =>
       writeVideo(fileName, {
         canvas: testCanvas(320, 180, 60, 721),
@@ -1360,7 +1364,7 @@ test(
       await hashes(first.path, 'a'),
       await hashes(edited.path, 'a'),
     );
-    const freshPath = join(directory, 'fresh.video.ts');
+    const freshPath = join(directory, 'fresh.sequence.ts');
     await save('Second', 0.5, freshPath);
     const fresh = await (await session(freshPath)).download('fresh');
     assert.equal(fresh.state.cache.hits, 0);
@@ -1390,7 +1394,7 @@ test(
 
 test('review prepares a full video before playback and reuses it across seeks and reloads', async (t) => {
   const directory = await makeFixtureDirectory('live-review-');
-  const edit = join(directory, 'edit.video.ts');
+  const edit = join(directory, 'edit.sequence.ts');
   await writePreviewTitle(edit, 'First', 240);
   const { url, waitForFull } = await startFpsPreview(
     t,
@@ -1499,7 +1503,7 @@ async function checkCappedPlayback(
 
 test('capped playback shows the SVG at frame 4 and omits off-grid overlays', async (t) => {
   const directory = await makeFixtureDirectory('live-svg-');
-  const edit = join(directory, 'edit.video.ts');
+  const edit = join(directory, 'edit.sequence.ts');
   await writeFile(
     join(directory, 'blue.svg'),
     '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="blue"/></svg>',
@@ -1530,7 +1534,7 @@ test('capped playback captures only the visible React frames in order', async (t
   if (process.platform === 'linux' && process.getuid?.() === 0)
     return t.skip('Sandboxed React graphics require a non-root user');
   const directory = await makeFixtureDirectory('live-graphic-');
-  const edit = join(directory, 'edit.video.ts');
+  const edit = join(directory, 'edit.sequence.ts');
   await writeFile(
     join(directory, 'Scene.tsx'),
     `
@@ -1569,7 +1573,7 @@ test(
   { timeout: 60_000 },
   async (t) => {
     const directory = await makeFixtureDirectory('live-preview-long-');
-    const edit = join(directory, 'edit.video.ts');
+    const edit = join(directory, 'edit.sequence.ts');
     const frameCount = 71_927;
     const frameRate = fraction(120_000, 1001);
     await writeVideo(edit, {
@@ -1614,7 +1618,7 @@ test(
   { timeout: 35_000 },
   async (t) => {
     const directory = await makeFixtureDirectory('live-preview-pause-');
-    const edit = join(directory, 'edit.video.ts');
+    const edit = join(directory, 'edit.sequence.ts');
     await run(process.env.FFMPEG_PATH ?? 'ffmpeg', [
       '-v',
       'error',
@@ -1690,7 +1694,7 @@ test(
   { timeout: 35_000 },
   async (t) => {
     const directory = await makeFixtureDirectory('live-preview-loop-');
-    const file = join(directory, 'edit.video.ts');
+    const file = join(directory, 'edit.sequence.ts');
     const ffmpeg = process.env.FFMPEG_PATH ?? 'ffmpeg';
     await run(ffmpeg, [
       '-v',
@@ -1869,7 +1873,7 @@ test(
       ...lavfi('sine=frequency=480:sample_rate=48000:duration=25'),
       join(directory, 'tone.wav'),
     ]);
-    const file = join(directory, 'window.video.ts');
+    const file = join(directory, 'window.sequence.ts');
     await writeVideo(file, {
       canvas: testCanvas(128, 72, fraction(30_000, 1001), 740),
       assets: { tone: { kind: 'audio', path: 'tone.wav' } },
@@ -2356,7 +2360,7 @@ test(
   },
   async (t) => {
     const directory = await testDirectory(t, 'live-preview-');
-    const file = join(directory, 'edit.video.ts');
+    const file = join(directory, 'edit.sequence.ts');
     const source = join(directory, 'source.mp4');
     const ffmpeg = process.env.FFMPEG_PATH ?? 'ffmpeg';
     const rate = '30000/1001';
@@ -2504,7 +2508,7 @@ test(
       ? Object.fromEntries(
           await Promise.all(
             [
-              'edit.video.ts',
+              'edit.sequence.ts',
               'title.ts',
               'caption.txt',
               'source.mp4',
@@ -3399,7 +3403,7 @@ test(
   { timeout: 60000 },
   async (t) => {
     const directory = await makeFixtureDirectory('review-only-');
-    const edit = join(directory, 'review.video.ts');
+    const edit = join(directory, 'review.sequence.ts');
     const initial = `// @opencut-edit
 export default {
   canvas:{width:128,height:72,frameRate:30,durationFrames:90},
@@ -3512,7 +3516,7 @@ test(
   { timeout: 90000 },
   async (t) => {
     const dir = await makeFixtureDirectory('scrub-handoff-');
-    const file = join(dir, 'split.video.ts');
+    const file = join(dir, 'split.sequence.ts');
     const ffmpeg = process.env.FFMPEG_PATH ?? 'ffmpeg';
     await run(ffmpeg, [
       '-v',
@@ -3643,7 +3647,7 @@ test(
     if (process.platform === 'linux' && process.getuid?.() === 0)
       return t.skip('Sandboxed React graphics require a non-root user');
     const directory = await makeFixtureDirectory('live-lesson-');
-    const edit = join(directory, 'lesson.video.ts');
+    const edit = join(directory, 'lesson.sequence.ts');
     const title = join(directory, 'Title.tsx');
     await writeFile(
       title,
@@ -3743,7 +3747,7 @@ test(
   { timeout: 45000 },
   async (t) => {
     const directory = await makeFixtureDirectory('live-error-frame-');
-    const edit = join(directory, 'lesson.video.ts');
+    const edit = join(directory, 'lesson.sequence.ts');
     await writePreviewTitle(edit, 'First', 300);
     const { url, statusUrl, diagnostics } = await openPreview(
       t,
@@ -3807,7 +3811,7 @@ test(
   { timeout: 30000 },
   async (t) => {
     const directory = await makeFixtureDirectory('drag-frame-');
-    const edit = join(directory, 'drag.video.ts');
+    const edit = join(directory, 'drag.sequence.ts');
     await writeVideo(edit, {
       canvas: testCanvas(640, 360, 30, 90),
       tracks: [

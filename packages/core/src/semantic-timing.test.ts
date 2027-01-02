@@ -1,4 +1,4 @@
-import { create4K60Delivery } from './video-delivery.js';
+import { createDelivery } from './video-delivery.js';
 import { expect, it } from 'vitest';
 import { createTiming, retargetSpeech } from './semantic-timing.js';
 import { buildSpeechEdit, type PhrasePick } from './speech-edit.js';
@@ -397,7 +397,7 @@ it('rejects speech IDs that cannot become project markers', () => {
 });
 
 it('keeps new speech on the delivery grid after conversion', () => {
-  const converted = create4K60Delivery({
+  const converted = createDelivery({
     canvas: { width: 1080, height: 1920, frameRate: 30, durationFrames: 120 },
     assets: {},
     tracks: [],

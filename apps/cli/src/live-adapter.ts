@@ -1,5 +1,5 @@
 import { liveDisk } from './live-disk.js';
-import { availableParallelism, freemem, totalmem, homedir } from 'node:os';
+import { availableParallelism, freemem, totalmem } from 'node:os';
 import { planPlayback, previewDependencies } from './live-sections.js';
 import { liveMix } from './live-mix.js';
 import { randomUUID } from 'node:crypto';
@@ -7,7 +7,10 @@ import { mkdir, realpath, rm, stat, statfs } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, join, relative } from 'node:path';
 import { createInterface } from 'node:readline';
 import * as Media from '@opencut/media';
-import { videoRecipeCacheDirectory } from '@opencut/core/video';
+import {
+  videoRecipeCacheDirectory,
+  withDeliveryProfile,
+} from '@opencut/core/video';
 import type { CompiledVideo } from '@opencut/core/video';
 import {
   copyVideoInput,
@@ -37,11 +40,7 @@ const runtime = join(directory, 'adapter');
 const sources = join(runtime, 'sources');
 const derived = videoRecipeCacheDirectory(config.processing.cacheDirectory);
 const disk = liveDisk(
-  join(
-    process.env.XDG_CACHE_HOME || join(homedir(), '.cache'),
-    'opencut',
-    'live-v1',
-  ),
+  join(derived, 'live-v1'),
   Number(process.env.OPENCUT_LIVE_DISK_BYTES ?? 512 * 1024 ** 2),
 );
 const sourceLimit = Number(process.env.OPENCUT_LIVE_SOURCE_BYTES);
@@ -210,48 +209,52 @@ async function evaluate(command: Command, signal: AbortSignal) {
   const params = await readParams(config.values.params, signal);
   const mix = await readMixControls(config.values, signal);
   handle.mix = mix;
-  const evaluated = await evaluateLiveVideo(config.file, {
-    signal,
-    params,
-    audioMixEdit: mix.audioMixEdit,
-    musicSelection: mix.musicSelection,
-    preview: true,
-    quality: config.quality,
-    processing: config.processing,
-    probes,
-    inputs: {
-      record,
-      async snapshotMedia(file, kind = 'media') {
-        const canonical = await realpath(file).catch(() => file);
-        const input = identifyVideoInput(canonical, kind);
-        if (!contains(derived, canonical)) record(input);
-        if (input.identity === null)
-          throw new Error('Cannot read ' + kind + ' file: ' + file);
-        const { key, pending } = prepareSnapshot(
-          canonical,
-          input.identity,
-          handle.signal,
-        );
-        const snapshot = await pending;
-        handle.bindings.set(snapshot.path, key);
-        if (!handle.snapshots.has(key)) {
-          handle.snapshots.add(key);
-          snapshot.refs++;
-        }
-        if (snapshot.original !== canonical) {
-          const observed = videoInputIdentity(canonical);
-          if (observed !== input.identity)
-            throw new Media.SourceChangedError(
-              canonical,
-              'Live Preview source snapshot',
-              input.identity,
-              observed,
-            );
-        }
-        return snapshot.path;
+  const evaluate = () =>
+    evaluateLiveVideo(config.file, {
+      signal,
+      params,
+      audioMixEdit: mix.audioMixEdit,
+      musicSelection: mix.musicSelection,
+      preview: true,
+      quality: config.quality,
+      processing: config.processing,
+      probes,
+      inputs: {
+        record,
+        async snapshotMedia(file, kind = 'media') {
+          const canonical = await realpath(file).catch(() => file);
+          const input = identifyVideoInput(canonical, kind);
+          if (!contains(derived, canonical)) record(input);
+          if (input.identity === null)
+            throw new Error('Cannot read ' + kind + ' file: ' + file);
+          const { key, pending } = prepareSnapshot(
+            canonical,
+            input.identity,
+            handle.signal,
+          );
+          const snapshot = await pending;
+          handle.bindings.set(snapshot.path, key);
+          if (!handle.snapshots.has(key)) {
+            handle.snapshots.add(key);
+            snapshot.refs++;
+          }
+          if (snapshot.original !== canonical) {
+            const observed = videoInputIdentity(canonical);
+            if (observed !== input.identity)
+              throw new Media.SourceChangedError(
+                canonical,
+                'Live Preview source snapshot',
+                input.identity,
+                observed,
+              );
+          }
+          return snapshot.path;
+        },
       },
-    },
-  });
+    });
+  const evaluated = await (config.values.profile
+    ? withDeliveryProfile(config.values.profile, evaluate)
+    : evaluate());
   verifyInputs(handle);
   handle.evaluated = evaluated;
   return { timeline: evaluated.timeline, empty: evaluated.empty };

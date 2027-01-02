@@ -79,7 +79,7 @@ exec "$OPENCUT_TEST_REAL_${tool.toUpperCase()}" "$@"
         { mode: 0o755 },
       );
     }
-    const definition = join(dir, 'edit.video.ts');
+    const definition = join(dir, 'edit.sequence.ts');
     await draft(definition, {
       canvas: testCanvas(96, 64, 24, 12),
       tracks: [
@@ -137,7 +137,7 @@ exec "$OPENCUT_TEST_REAL_${tool.toUpperCase()}" "$@"
 test('approved picture and audio use private inputs and reject a changed source before publication', (t) =>
   fixture(async (dir) => {
     const scratchDirectory = await testDirectory(t, 'revision-scratch-');
-    const definition = join(dir, 'edit.video.ts');
+    const definition = join(dir, 'edit.sequence.ts');
     const approved = join(dir, 'approved.mp4');
     const output = join(dir, 'delivery.mp4');
     runTool('ffmpeg', [
@@ -281,7 +281,7 @@ test('a stage change after MP4 verification leaves the previous delivery in plac
 test('render plan distinguishes holds from fresh samples on a slower delivery grid', () =>
   fixture(async (dir) => {
     const media = join(dir, 'camera.mp4');
-    const definition = join(dir, 'edit.video.ts');
+    const definition = join(dir, 'edit.sequence.ts');
     ffmpeg(
       ...lavfi('testsrc2=size=64x96:rate=24:duration=1'),
       '-c:v',
@@ -374,15 +374,15 @@ test('linked dialogue can be planned, patched and reviewed with quick or cached 
         ),
       ],
     };
-    await draft(path('before.video.ts'), definition);
-    await draft(path('long.video.ts'), {
+    await draft(path('before.sequence.ts'), definition);
+    await draft(path('long.sequence.ts'), {
       ...definition,
       canvas: testCanvas(2160, 3840, 60, 1200),
     });
     const planRender = [
       'render',
       'plan',
-      path('long.video.ts'),
+      path('long.sequence.ts'),
       '-o',
       path('long.mp4'),
     ];
@@ -414,7 +414,7 @@ test('linked dialogue can be planned, patched and reviewed with quick or cached 
     const patch = [
       'timeline',
       'patch',
-      path('before.video.ts'),
+      path('before.sequence.ts'),
       '--edit',
       path('edit.json'),
     ];
@@ -429,7 +429,7 @@ test('linked dialogue can be planned, patched and reviewed with quick or cached 
         ({ startFrame }: { startFrame: number }) => startFrame === 29,
       ),
     );
-    command([...patch, '-o', path('after.video.ts')]);
+    command([...patch, '-o', path('after.sequence.ts')]);
     await writeJson(path('edit.json'), {
       operations: [
         insert,
@@ -445,7 +445,7 @@ test('linked dialogue can be planned, patched and reviewed with quick or cached 
     const plan = command([
       'render',
       'plan',
-      path('after.video.ts'),
+      path('after.sequence.ts'),
       '-o',
       path('final.mp4'),
       '--source-samples',
@@ -472,7 +472,7 @@ test('linked dialogue can be planned, patched and reviewed with quick or cached 
     const full = invokeCli(
       [
         'render',
-        path('after.video.ts'),
+        path('after.sequence.ts'),
         '-o',
         path('final.mp4'),
         '--picture-cache',
@@ -497,7 +497,7 @@ test('linked dialogue can be planned, patched and reviewed with quick or cached 
     const preview = [
       'preview',
       'clip',
-      path('after.video.ts'),
+      path('after.sequence.ts'),
       '--from',
       '17',
       '--to',
@@ -600,33 +600,33 @@ test('review and remix use bounded ranges and verified export picture without a 
         ],
       },
     };
-    await draft(path('before.video.ts'), baseline);
+    await draft(path('before.sequence.ts'), baseline);
     await writeJson(path('edit.json'), {
       operations: [{ operation: 'caption', id: 'word', text: 'After' }],
     });
-    const original = await readFile(path('before.video.ts'));
+    const original = await readFile(path('before.sequence.ts'));
     const dryRun = command([
       'timeline',
       'patch',
-      path('before.video.ts'),
+      path('before.sequence.ts'),
       '--edit',
       path('edit.json'),
       '--dry-run',
     ]);
-    assert.deepEqual(await readFile(path('before.video.ts')), original);
+    assert.deepEqual(await readFile(path('before.sequence.ts')), original);
     assert.deepEqual(dryRun.affectedRange, { startFrame: 12, endFrame: 24 });
     command([
       'timeline',
       'patch',
-      path('before.video.ts'),
+      path('before.sequence.ts'),
       '--edit',
       path('edit.json'),
       '--output',
-      path('after.video.ts'),
+      path('after.sequence.ts'),
     ]);
     const report = command([
       'render',
-      path('before.video.ts'),
+      path('before.sequence.ts'),
       '--revision-evidence',
       '--output',
       path('baseline.mp4'),
@@ -651,12 +651,12 @@ test('review and remix use bounded ranges and verified export picture without a 
       ...args,
     ];
     const preflight = command(
-      remix('before.video.ts', 'baseline.mp4', 'mix.mp4', '--preflight'),
+      remix('before.sequence.ts', 'baseline.mp4', 'mix.mp4', '--preflight'),
     );
     assert.equal(preflight.status, 'reuse');
     await assert.rejects(stat(path('mix.mp4')), { code: 'ENOENT' });
     const revised = command(
-      remix('before.video.ts', 'baseline.mp4', 'mix.mp4'),
+      remix('before.sequence.ts', 'baseline.mp4', 'mix.mp4'),
     );
     for (const [name, result] of [
       ['baseline', report],
@@ -665,7 +665,7 @@ test('review and remix use bounded ranges and verified export picture without a 
       const reportPath = path(`${name}.render.json`);
       await writeJson(reportPath, result);
       const inspection = command([
-        ...recipeDependencies(path('before.video.ts'), path('recipes')),
+        ...recipeDependencies(path('before.sequence.ts'), path('recipes')),
         '--render-report',
         reportPath,
       ]);
@@ -696,7 +696,7 @@ test('review and remix use bounded ranges and verified export picture without a 
     );
     assert.equal(changedAudio.passed, false);
     const blocked = command(
-      remix('after.video.ts', 'baseline.mp4', 'blocked.mp4'),
+      remix('after.sequence.ts', 'baseline.mp4', 'blocked.mp4'),
       1,
     );
     assert.equal(blocked.status, 'blocked');
@@ -705,7 +705,7 @@ test('review and remix use bounded ranges and verified export picture without a 
     assert.equal(blocked.affectedRanges[0].endFrame, 24);
     assert.ok(blocked.affectedRanges[0].reasons.includes('caption word'));
     const wrong = command(
-      remix('before.video.ts', 'picture.mp4', 'blocked.mp4'),
+      remix('before.sequence.ts', 'picture.mp4', 'blocked.mp4'),
       1,
     );
     assert.equal(wrong.status, 'blocked');
@@ -713,7 +713,7 @@ test('review and remix use bounded ranges and verified export picture without a 
       outputFingerprint: report.outputFingerprint,
     });
     const legacy = command(
-      remix('before.video.ts', 'baseline.mp4', 'blocked.mp4'),
+      remix('before.sequence.ts', 'baseline.mp4', 'blocked.mp4'),
       1,
     );
     assert.equal(legacy.status, 'blocked');
@@ -732,7 +732,7 @@ export default function Meter() {
 }
 `,
     );
-    await draft(path('reactive.video.ts'), {
+    await draft(path('reactive.sequence.ts'), {
       ...baseline,
       assets: {
         ...baseline.assets,
@@ -761,14 +761,14 @@ export default function Meter() {
     });
     const reactive = command([
       'render',
-      path('reactive.video.ts'),
+      path('reactive.sequence.ts'),
       '--revision-evidence',
       '--output',
       path('reactive.mp4'),
     ]);
     await writeJson(path('baseline.render.json'), reactive);
     const reaction = command(
-      remix('reactive.video.ts', 'reactive.mp4', 'reaction.mp4'),
+      remix('reactive.sequence.ts', 'reactive.mp4', 'reaction.mp4'),
       1,
     );
     assert.equal(reaction.status, 'blocked');
@@ -793,7 +793,7 @@ export default function Meter() {
 
     const automatic = command([
       'review',
-      path('after.video.ts'),
+      path('after.sequence.ts'),
       '--against',
       path('baseline.mp4'),
       '--render-report',
@@ -815,9 +815,9 @@ export default function Meter() {
     ]);
     const pairs = command([
       'review',
-      path('before.video.ts'),
+      path('before.sequence.ts'),
       '--against',
-      path('before.video.ts'),
+      path('before.sequence.ts'),
       '--against-music',
       'bed-1',
       '--music-candidate',
@@ -886,8 +886,8 @@ export default function Card() {
         ),
       ],
     };
-    await draft(path('normal.video.ts'), definition);
-    await draft(path('hold.video.ts'), {
+    await draft(path('normal.sequence.ts'), definition);
+    await draft(path('hold.sequence.ts'), {
       ...definition,
       assets: {
         card: { ...asset, staticRanges: [{ startFrame: 5, endFrame: 24 }] },
@@ -895,7 +895,7 @@ export default function Card() {
     });
     const render = (name: string, output: string) =>
       command([
-        ...renderTo(path(name + '.video.ts'), path(output)),
+        ...renderTo(path(name + '.sequence.ts'), path(output)),
         '--picture-cache',
         path('cache'),
       ]);
@@ -928,7 +928,7 @@ test('clip ripple moves the next shot, transition and caption and rejects an inv
       ...singleThreadH264,
       path('source.mp4'),
     );
-    await draft(path('before.video.ts'), {
+    await draft(path('before.sequence.ts'), {
       canvas: testCanvas(72, 128, 12, 36),
       assets: { plate: { kind: 'video', path: 'source.mp4' } },
       tracks: [
@@ -968,12 +968,12 @@ test('clip ripple moves the next shot, transition and caption and rejects an inv
     const run = (...args: string[]) => [
       'timeline',
       'patch',
-      path('before.video.ts'),
+      path('before.sequence.ts'),
       '--edit',
       path('changes.json'),
       ...args,
     ];
-    const original = await readFile(path('before.video.ts'));
+    const original = await readFile(path('before.sequence.ts'));
     await patch(24);
     const dry = command(run('--dry-run'));
     assert.equal(dry.operations[0].rippleFrames, 6);
@@ -990,13 +990,16 @@ test('clip ripple moves the next shot, transition and caption and rejects an inv
       6,
     );
     await patch(50);
-    const invalid = command(run('--output', path('after.video.ts')), 1);
+    const invalid = command(run('--output', path('after.sequence.ts')), 1);
     assert.match(invalid.error.message, /Insufficient source footage/);
-    await assert.rejects(stat(path('after.video.ts')), { code: 'ENOENT' });
-    assert.deepEqual(await readFile(path('before.video.ts')), original);
+    await assert.rejects(stat(path('after.sequence.ts')), { code: 'ENOENT' });
+    assert.deepEqual(await readFile(path('before.sequence.ts')), original);
     await patch(24);
-    command(run('--output', path('after.video.ts')));
-    assert.equal(command(['validate', path('after.video.ts')]).frameCount, 42);
+    command(run('--output', path('after.sequence.ts')));
+    assert.equal(
+      command(['validate', path('after.sequence.ts')]).frameCount,
+      42,
+    );
   }));
 
 async function renderReport(
@@ -1016,7 +1019,7 @@ async function renderReport(
 
 test('review quality override is reflected in the picture comparison against a render report', () =>
   fixture(async (dir) => {
-    const definition = join(dir, 'edit.video.ts');
+    const definition = join(dir, 'edit.sequence.ts');
     const baseline = join(dir, 'baseline.mp4');
     await draft(definition, {
       canvas: testCanvas(72, 128, 12, 12),
@@ -1058,7 +1061,7 @@ test('review quality override is reflected in the picture comparison against a r
 
 test('review of a subtitle-free report accepts a definition above the subtitle burn-in limit', () =>
   fixture(async (dir) => {
-    const definition = join(dir, 'edit.video.ts');
+    const definition = join(dir, 'edit.sequence.ts');
     const baseline = join(dir, 'baseline.mp4');
     const marks = join(dir, 'marks.json');
     const cues = Array.from(
@@ -1132,13 +1135,16 @@ test('changing an unselected music candidate flags audio differences in matched 
         candidates: [{ trackId: 'selected' }, { trackId: 'alternate' }],
       },
     });
-    await draft(path('before.video.ts'), definition(1));
-    await draft(path('after.video.ts'), definition(0.02));
+    await draft(path('before.sequence.ts'), definition(1));
+    await draft(path('after.sequence.ts'), definition(0.02));
     const before = await renderReport(
-      path('before.video.ts'),
+      path('before.sequence.ts'),
       path('before.mp4'),
     );
-    const after = await renderReport(path('after.video.ts'), path('after.mp4'));
+    const after = await renderReport(
+      path('after.sequence.ts'),
+      path('after.mp4'),
+    );
     assert.ok(
       after.report.musicLoudness.targetLufs <
         before.report.musicLoudness.targetLufs,
@@ -1182,7 +1188,7 @@ test('timeline patch trims detached audio while preserving padding past the deco
       'aac',
       path('short-audio.mp4'),
     );
-    await draft(path('before.video.ts'), {
+    await draft(path('before.sequence.ts'), {
       canvas: { width: 72, height: 128, frameRate: 12 },
       assets: { source: { kind: 'video', path: 'short-audio.mp4' } },
       tracks: [
@@ -1213,7 +1219,7 @@ test('timeline patch trims detached audio while preserving padding past the deco
     const patch = [
       'timeline',
       'patch',
-      path('before.video.ts'),
+      path('before.sequence.ts'),
       '--edit',
       path('edit.json'),
     ];
@@ -1223,9 +1229,9 @@ test('timeline patch trims detached audio while preserving padding past the deco
       after: { startFrame: 0, endFrame: 9 },
       availableThroughFrame: 6,
     });
-    command([...patch, '--output', path('after.video.ts')]);
+    command([...patch, '--output', path('after.sequence.ts')]);
     const result = command([
-      ...renderTo(path('after.video.ts'), path('after.mp4')),
+      ...renderTo(path('after.sequence.ts'), path('after.mp4')),
     ]);
     assert.equal(result.frameCount, 12);
     assert.equal(result.metadata.audio.durationSeconds, 1);

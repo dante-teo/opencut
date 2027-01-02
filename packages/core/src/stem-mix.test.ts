@@ -206,7 +206,7 @@ it('publishes new stereo remix, isolated and full tracks with revision and overw
     vi.restoreAllMocks();
     await rm(root, { recursive: true, force: true });
   });
-  const definition = join(root, 'fixture.video.ts');
+  const definition = join(root, 'fixture.sequence.ts');
   const source = join(root, 'original.wav');
   const route = await resolveStemMix(
     asset(),

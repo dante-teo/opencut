@@ -19,31 +19,14 @@ const digest = (key: string, data: Uint8Array) =>
 
 export function liveDisk(directory: string, limit: number) {
   const enabled = Number.isSafeInteger(limit) && limit > header;
-  async function trim() {
-    const records = [];
-    let bytes = 0;
+  async function fits(size: number) {
+    let bytes = size;
     for (const name of await readdir(directory)) {
-      if (/^[a-f0-9-]{36}\.part$/.test(name)) {
-        const path = join(directory, name);
-        const file = await lstat(path).catch(() => null);
-        if (file?.isFile() && Date.now() - file.mtimeMs > 86400000)
-          await rm(path, { force: true });
-        continue;
-      }
       if (!/^[a-f0-9]{64}\.section$/.test(name)) continue;
-      const path = join(directory, name);
-      const file = await lstat(path).catch(() => null);
-      if (!file?.isFile()) continue;
-      bytes += file.size;
-      records.push({ path, size: file.size, used: file.mtimeMs });
+      bytes += (await lstat(join(directory, name))).size;
+      if (bytes > limit) return false;
     }
-    let count = records.length;
-    for (const record of records.sort((a, b) => a.used - b.used)) {
-      if (bytes <= limit && count <= 512) break;
-      count--;
-      await rm(record.path, { force: true });
-      bytes -= record.size;
-    }
+    return true;
   }
   return {
     async restore(key: string, output: string) {
@@ -88,6 +71,7 @@ export function liveDisk(directory: string, limit: number) {
         const file = await stat(path);
         if (!file.size || file.size + header > Math.min(limit, maximum)) return;
         await mkdir(directory, { recursive: true, mode: 0o700 });
+        if (!(await fits(file.size + header))) return;
         const dimensions = Buffer.alloc(8);
         dimensions.writeUInt32LE(size.width);
         dimensions.writeUInt32LE(size.height, 4);
@@ -97,7 +81,6 @@ export function liveDisk(directory: string, limit: number) {
           mode: 0o600,
         });
         await rename(temp, join(directory, key + '.section'));
-        await trim();
       } catch {
         await rm(temp, { force: true }).catch(() => {});
       }

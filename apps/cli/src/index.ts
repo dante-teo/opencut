@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { existsSync } from 'node:fs';
 import {
   isSubcommand,
   parseCommandLine,
@@ -66,6 +67,19 @@ async function run(args: string[]) {
     command.startsWith('preview ')
   )
     await cacheRenderModules();
+  let workspaceCache: string | undefined;
+  if (file && !command.startsWith('project ')) {
+    const { projectCache, isVideoDefinitionPath } =
+      await import('@opencut/core/video');
+    const target = values.definition ?? file;
+    if (
+      isVideoDefinitionPath(target) &&
+      (!values.definition || existsSync(target))
+    ) {
+      workspaceCache = projectCache(target);
+      if (!values.definition) values['recipe-cache'] ??= workspaceCache;
+    }
+  }
   const executeCommandWithRetry = async () => {
     try {
       return await executeCommand(command, file, values);
@@ -92,22 +106,34 @@ async function run(args: string[]) {
       return executeCommand(command, file, values);
     }
   };
-  const execute = async () => {
+  const executeWithCache = async () => {
     if (!retainCache) return executeCommandWithRetry();
-    const { withDefaultVideoCacheRetention } =
+    const { withProjectCacheUse, videoRecipeCacheDirectory } =
       await import('@opencut/core/video');
-    return withDefaultVideoCacheRetention(
-      values['recipe-cache'],
-      executeCommandWithRetry,
-      (message) => {
-        process.stderr.write(
-          json
-            ? JSON.stringify({ event: 'cache-retention-warning', message }) +
-                '\n'
-            : `opencut: ${message}\n`,
-        );
-      },
+    const cache = videoRecipeCacheDirectory(
+      values['recipe-cache'] ?? workspaceCache,
     );
+    return withProjectCacheUse(
+      workspaceCache,
+      cache,
+      undefined,
+      executeCommandWithRetry,
+    ).catch(async (error: unknown) => {
+      if (command !== 'timeline inspect') throw error;
+      const { reportInspectionFailure } = await import('./inspection.js');
+      return reportInspectionFailure(
+        error,
+        file,
+        values,
+        cache,
+        workspaceCache,
+      );
+    });
+  };
+  const execute = async () => {
+    if (values.profile === undefined) return executeWithCache();
+    const { withDeliveryProfile } = await import('@opencut/core/video');
+    return withDeliveryProfile(values.profile, executeWithCache);
   };
   if (command !== 'render') return execute();
   const maxTemporaryBytes = positiveIntegerOption(
@@ -169,10 +195,10 @@ async function executeCommand(
           ? base !== undefined || incoming !== undefined
           : !base || !incoming) ||
         Boolean(dry) === Boolean(output) ||
-        (output && !output.endsWith('.video.ts'))
+        (output && !output.endsWith('.sequence.ts'))
       )
         throw new UsageError(
-          'Choose --branch or both --base and --incoming, and either --dry-run or --output <new.video.ts>.',
+          'Choose --branch or both --base and --incoming, and either --dry-run or --output <new.sequence.ts>.',
         );
       const { mergeVideoSource } = await import('@opencut/core/video');
       const { text, inputs, conflicts } = await mergeVideoSource(
@@ -201,8 +227,41 @@ async function executeCommand(
     }
     case 'process frames':
       return (await import('./process-frames.js')).runProcessFrames(values);
-    case 'convert':
-      return (await import('./convert.js')).runConvert(file, json);
+    case 'project init':
+    case 'project graph':
+    case 'project import':
+    case 'project clean':
+    case 'project restore': {
+      const studio = await import('@opencut/core/video');
+      const print = (value: unknown) =>
+        console.log(JSON.stringify(value, null, json ? 0 : 2));
+      switch (command) {
+        case 'project init':
+          return print(studio.initializeProject(file));
+        case 'project graph':
+          return print(await studio.inspectProjectGraph(file));
+        case 'project import': {
+          const {
+            'asset-id': id,
+            'media-kind': kind,
+            'input-file': source,
+          } = values;
+          if (!id || !kind || !source)
+            throw new UsageError(
+              'Provide --asset-id, --media-kind and --input-file.',
+            );
+          return print(await studio.importAsset(file, id, kind, source));
+        }
+        case 'project restore':
+          if (!values['archive-id'])
+            throw new UsageError(
+              'Provide --archive-id from a verified archive receipt.',
+            );
+          return print(await studio.restoreArchive(file, values['archive-id']));
+        default:
+          return print(await studio.housekeeping(file, values.apply));
+      }
+    }
     case 'package':
     case 'package verify':
     case 'build inspect':

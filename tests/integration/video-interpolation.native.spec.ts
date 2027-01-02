@@ -174,7 +174,7 @@ test('render plan maps original picture time through trims on both sides of inte
 });
 
 async function writeDefinition(dir: string, value: VideoDefinition) {
-  const path = join(dir, 'edit.video.ts');
+  const path = join(dir, 'edit.sequence.ts');
   await writeFile(path, `export default ${JSON.stringify(value)};\n`);
   return path;
 }

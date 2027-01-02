@@ -55,7 +55,7 @@ const fullBodyOriginal = join(
   'jumping-jacks.webm',
 );
 const fullBodyDefinition = fileURLToPath(
-  new URL('../fixtures/beauty-full-body.video.ts', import.meta.url),
+  new URL('../fixtures/beauty-full-body.sequence.ts', import.meta.url),
 );
 const portraits = join(
   fixtureDirectory,
@@ -135,7 +135,7 @@ async function definition(
   recipe?: VideoRecipe,
   clip: { sourceIn?: number; sourceOut?: number } = {},
 ) {
-  const file = join(directory, name + '.video.ts');
+  const file = join(directory, name + '.sequence.ts');
   const project: VideoDefinition = {
     canvas: { width: 320, height: 180, frameRate: 24 },
     assets: {

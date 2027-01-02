@@ -1,3 +1,4 @@
+import { authoredTarget } from './studio.js';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import {
@@ -46,12 +47,16 @@ export async function prepareRevisionOutput(input: string, output: string) {
     !isVideoDefinitionPath(path) ||
     basename(path) === packageEntryName
   )
-    failDefinition('Choose a new .video.ts file beside the input definition.');
+    failDefinition(
+      'Choose a new .sequence.ts file beside the input definition.',
+    );
 
   return async (revision: ParsedVideoDefinition, signal?: AbortSignal) => {
     await publishNewText(
       join(parent, basename(path)),
-      'export default ' + JSON.stringify(revision, null, 2) + ';\n',
+      'export default ' +
+        JSON.stringify(authoredTarget(input, revision), null, 2) +
+        ';\n',
       { prefix: 'opencut-revision-', signal },
     );
     return path;

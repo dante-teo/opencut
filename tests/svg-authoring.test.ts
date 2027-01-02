@@ -5,7 +5,7 @@ import { image } from '../examples/roll/image.ts';
 import { cut } from '../examples/roll/cut.ts';
 import { graphicFrameSamples } from '../packages/core/src/graphic-sampling.ts';
 import { frameTime } from '../packages/core/src/time.ts';
-import { create4K60Delivery } from '../packages/core/src/video-delivery.ts';
+import { createDelivery } from '../packages/core/src/video-delivery.ts';
 import { parseVideoDefinition } from '../packages/core/src/video-definition.ts';
 import { compileDeclaredTimeline } from '../packages/core/src/video-compiler.ts';
 import { evaluateTimelineFrame } from '../packages/core/src/evaluation.ts';
@@ -141,7 +141,7 @@ it.each([42, 51])(
   async (impact) => {
     const original = cut({ impact });
     const before = structuredClone(original);
-    const delivery = create4K60Delivery(original, { nativeSources: ['plate'] });
+    const delivery = createDelivery(original, { nativeSources: ['plate'] });
     expect(original).toEqual(before);
     for (const [definition, scale] of [
       [original, 1],
@@ -149,7 +149,7 @@ it.each([42, 51])(
     ] as const) {
       const parsed = parseVideoDefinition(definition);
       const project = await compileDeclaredTimeline(
-        { path: '/edit.video.ts', definition: parsed },
+        { path: '/edit.sequence.ts', definition: parsed },
         {},
       );
       const plan = planProjectRender(project);

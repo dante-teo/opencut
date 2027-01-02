@@ -13,15 +13,7 @@ import {
 import { nativeKernels } from '@opencut/media/native-kernels';
 import { compareAudioPackets } from '@opencut/media';
 import { preflightVideoAudioReuse } from './video-audio-reuse.js';
-import {
-  basename,
-  dirname,
-  isAbsolute,
-  relative,
-  resolve,
-  join,
-  sep,
-} from 'node:path';
+import { basename, dirname, relative, resolve, join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { compileGraphic } from './video-graphics.js';
 import { compileVideoInput, readVideoInput } from './video-files.js';
@@ -43,8 +35,8 @@ import {
   buildRetainsRecipeMedia,
   listDefinitionBuildArtifacts,
   readCompileReceipts,
-  recipeCleanupLeasePath,
 } from './video-build.js';
+import { recipeCleanupLeasePath } from './studio-storage.js';
 import {
   hasOnlyMediaArtifacts,
   mediaStageDirectory,
@@ -248,6 +240,8 @@ export async function inspectVideoDependencies(
         add(module, 'package-dependency', ownerPath(path), false);
   } else {
     for (const module of imports) {
+      if (module.endsWith('.json'))
+        add(module, 'project-input', ownerPath(path), true);
       if (!(await ifPresent(stat(module)))) continue;
       for (const { specifier } of await scanPackageImports(module, signal)) {
         if (
@@ -673,26 +667,6 @@ const pathMissing = (error: unknown) =>
   'code' in error &&
   (error.code === 'ENOENT' || error.code === 'ENOTDIR');
 
-async function resolveLegacyInput(path: string, signal?: AbortSignal) {
-  if (resolve(path) !== path) return;
-  for (let ancestor = path; ; ancestor = dirname(ancestor)) {
-    signal?.throwIfAborted();
-    try {
-      await lstat(ancestor);
-    } catch (error) {
-      if (!pathMissing(error) || dirname(ancestor) === ancestor) return;
-      continue;
-    }
-    const physical = await realpath(ancestor).catch(() => undefined);
-    if (physical)
-      return {
-        path: resolve(physical, relative(ancestor, path)),
-        missing: ancestor !== path,
-      };
-    return;
-  }
-}
-
 async function planRecipeCleanup(
   cache: string,
   definition: string,
@@ -731,17 +705,14 @@ async function planRecipeCleanup(
   >();
   type ReceiptDiagnostic = {
     path: string;
-    shape: 'current' | 'legacy' | 'unverified';
-    status: 'clear' | 'protects-entries' | 'blocking';
+    shape: 'current' | 'unverified';
+    status: 'blocking';
+    inputs?: string[];
     reason: string;
     state?: 'compiled' | 'failed' | 'compiling';
-    recipeKeys?: string[];
-    inputs?: string[];
-    missingExternalInputs?: string[];
   };
   const receiptDiagnostics: ReceiptDiagnostic[] = [];
   const protectedKeys = new Set<string>();
-  const legacyKeys = new Set<string>();
   const deliveryKeys = new Set<string>();
   const currentKeys = new Set<string>();
   const currentSteps: RecipePlanStep[] = [];
@@ -793,56 +764,6 @@ async function planRecipeCleanup(
         status: 'blocking',
         reason: 'compilation-in-progress-or-interrupted',
       });
-    }
-    if (shape === 'legacy') {
-      if (state === 'compiling') continue;
-      const keys = new Set(receipt.steps.map(({ key }) => key));
-      const unresolved = new Set<string>();
-      const missingExternal = new Set<string>();
-      for (const { path: input } of receipt.inputs) {
-        signal?.throwIfAborted();
-        const direct = keyFor(input);
-        if (direct) keys.add(direct);
-        const physical = await resolveLegacyInput(input, signal);
-        if (!physical) {
-          unresolved.add(input);
-          continue;
-        }
-        const key = keyFor(physical.path);
-        if (key) keys.add(key);
-        if (physical.missing && !direct && !key) {
-          const fromRoot = relative(root, physical.path);
-          if (
-            fromRoot === '..' ||
-            fromRoot.startsWith('..' + sep) ||
-            isAbsolute(fromRoot)
-          )
-            missingExternal.add(input);
-          else unresolved.add(input);
-        }
-      }
-      for (const key of keys) legacyKeys.add(key);
-      const outcome: Pick<ReceiptDiagnostic, 'status' | 'reason'> =
-        unresolved.size
-          ? { status: 'blocking', reason: 'unresolved-legacy-input-references' }
-          : keys.size
-            ? { status: 'protects-entries', reason: 'legacy-cache-references' }
-            : {
-                status: 'clear',
-                reason: 'legacy-terminal-without-cache-references',
-              };
-      receiptDiagnostics.push({
-        path,
-        shape,
-        state,
-        ...outcome,
-        ...(keys.size && { recipeKeys: [...keys].sort() }),
-        ...(unresolved.size && { inputs: [...unresolved].sort() }),
-        ...(missingExternal.size && {
-          missingExternalInputs: [...missingExternal].sort(),
-        }),
-      });
-      continue;
     }
     const { definition: owner } = record.receipt;
     const ours = owner === definition;
@@ -963,9 +884,7 @@ async function planRecipeCleanup(
           ? 'referenced-by-delivery-or-render-attempt'
           : !closeout && currentKeys.has(key)
             ? 'referenced-by-current-timeline'
-            : legacyKeys.has(key)
-              ? 'referenced-by-legacy-build'
-              : undefined;
+            : undefined;
     if (keepReason) {
       keep.push({ ...item, reason: keepReason });
       continue;

@@ -430,7 +430,7 @@ synthetic overlapping mix and padded to ten seconds with AAC at 48 kHz.
 
 ```sh
 /usr/bin/time -l node apps/cli/dist/index.js review audit benchmark.mp4 \
-  --definition benchmark.video.ts --json >bench.json 2>time.log
+  --definition benchmark.sequence.ts --json >bench.json 2>time.log
 ```
 
 All 600 frames and 480,000 audio samples were decoded. Both eligible cues

@@ -47,7 +47,8 @@ def inputs(root, width, height):
            "video": [{"id": f"v{i}", "kind": "clip", "source": "plate", "in": s,
                       "out": s+1, "audio": "voice", "reason": "Reverse shot order."}
                      for i, s in enumerate(ORDER)]}
-    (root/"edit.video.ts").write_text("export default " + json.dumps(project))
+    (root/"opencut.json").write_text(json.dumps({"name":"Benchmark"}))
+    (root/"edit.sequence.ts").write_text("export default " + json.dumps(project))
     (root/"edit.json").write_text(json.dumps(edl))
 
 
@@ -153,15 +154,15 @@ def main():
               python=output(repo/".venv/bin/python", "-V").decode().strip(),
               uneditedWorstFrameLumaMae=round(unedited_error, 3), maxLumaMae=MAX_LUMA_MAE,
               sourceSha256=digest(root/"source.mp4"), driverSha256=digest(Path(__file__)),
-              editSha256=[digest(root/f) for f in ("edit.video.ts","edit.json")])), flush=True)
-        commands = {"opencut": ["node", CLI, "render", "edit.video.ts", "-o", "final.mp4", "--json"],
+              editSha256=[digest(root/f) for f in ("edit.sequence.ts","edit.json")])), flush=True)
+        commands = {"opencut": ["node", CLI, "render", "edit.sequence.ts", "-o", "final.mp4", "--json"],
                     "cutscene": [repo/".venv/bin/python", "-B", "-m", "cutscene", "render",
                                  "edit.json", "--out-dir", "out/final", "--no-draft"]}
         for run in range(options.runs):
             for name in list(commands)[::1 if run%2==0 else -1]:
                 with tempfile.TemporaryDirectory(dir=root) as folder:
                     work = Path(folder)
-                    for item in ("source.mp4","edit.video.ts","edit.json"):
+                    for item in ("source.mp4","edit.sequence.ts","edit.json"):
                         shutil.copyfile(root/item, work/item)
                     env = dict(os.environ, XDG_CACHE_HOME=str(work/"cache"), TMPDIR=folder,
                                PYTHONPATH=str(repo/"src"))

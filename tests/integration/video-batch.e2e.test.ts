@@ -13,7 +13,7 @@ let file: string;
 beforeEach(async () => {
   await mkdir(generatedFixtures, { recursive: true });
   directory = await mkdtemp(join(generatedFixtures, 't52-headless-'));
-  file = join(directory, 'sample.video.ts');
+  file = join(directory, 'sample.sequence.ts');
   await writeFile(
     join(directory, 'counter.ts'),
     'export let count = 0; export function next() { return ++count; }',
@@ -123,7 +123,7 @@ describe('T52 parameterized video definitions', () => {
     await expect(compileVideo(file, { params: null })).rejects.toThrow(
       /params.*object|params.*record/i,
     );
-    const plain = join(directory, 'static.video.ts');
+    const plain = join(directory, 'static.sequence.ts');
     await writeFile(plain, 'export default {};');
     await expect(compileVideo(plain, { params: {} })).rejects.toThrow(
       /does not declare external parameters/,

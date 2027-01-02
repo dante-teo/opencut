@@ -104,7 +104,7 @@ def live(path):
 
 
 if label in ('live', 'play'):
-    live(root / 'layers.video.ts')
+    live(root / 'layers.sequence.ts')
     sys.exit()
 
 
@@ -150,7 +150,8 @@ def run(name, width, height, fps, layers, titles):
                            visual=dict(y=100 * (i - titles // 2)),
                            text=dict(content=f'OpenCut {i}', fontSize=84),
                            keyframes=dict(opacity=keys))]))
-    project = root / f'{name}.video.ts'
+    fixture(root / 'opencut.json', json.dumps({'name':'Benchmark'}))
+    project = root / f'{name}.sequence.ts'
     assets = dict(v=dict(kind='video', path=video.name))
     if name == 'independent':
         for index in range(1, layers):

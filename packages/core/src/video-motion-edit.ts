@@ -267,8 +267,6 @@ export function editMotionDefinition(
     );
     return parseVideoDefinition({
       ...definition,
-      ...(edit.operation === 'import' &&
-        definition.version === 1 && { version: 2 }),
       assets:
         edit.operation === 'import'
           ? { ...assets, [assetId]: graphic }

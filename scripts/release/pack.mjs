@@ -108,13 +108,17 @@ async function createCliArchive() {
     copyFileSync(join(root, 'docs', name), join(path, 'docs', name));
   }
   for (const directory of [
+    'examples/channel',
     'examples/video',
     'examples/graphics',
     'examples/motion',
   ])
     cpSync(join(root, directory), join(path, directory), {
       recursive: true,
-      filter: (source) => basename(source) !== '.DS_Store',
+      filter: (source) =>
+        !['.DS_Store', '.opencut', 'deliveries', 'archives'].includes(
+          basename(source),
+        ),
     });
   writeManifest(path, {
     name: manifest.name,

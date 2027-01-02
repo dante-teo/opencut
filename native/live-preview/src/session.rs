@@ -2321,7 +2321,7 @@ mod tests {
     #[tokio::test]
     async fn save_queued_during_adapter_restart_advances_the_build_source_revision() {
         let temp = tempfile::tempdir().unwrap();
-        let source = temp.path().join("edit.video.ts");
+        let source = temp.path().join("edit.sequence.ts");
         fs::write(&source, "before").unwrap();
         let (mut session, mut changes) =
             Session::new(reader_launch(&temp), vec![source.clone()], "test".into()).unwrap();
@@ -2354,7 +2354,7 @@ mod tests {
     #[tokio::test]
     async fn detecting_a_source_edit_on_adapter_reply_advances_the_source_revision() {
         let temp = tempfile::tempdir().unwrap();
-        let source = temp.path().join("edit.video.ts");
+        let source = temp.path().join("edit.sequence.ts");
         fs::write(&source, "before").unwrap();
         let (mut session, _) =
             Session::new(test_launch(&temp), vec![source.clone()], "test".into()).unwrap();

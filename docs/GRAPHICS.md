@@ -70,7 +70,6 @@ top level, including complete nested objects and arrays.
 import { defineVideo } from '@opencut/sdk';
 
 export default defineVideo({
-  version: 2,
   canvas: { width: 640, height: 360, frameRate: 24 },
   assets: {
     headline: {
@@ -100,9 +99,7 @@ export default defineVideo({
 
 Omit `width` or `height` to use the corresponding project canvas dimension.
 The component always lays out at its logical size. The existing preview size
-and output resolution controls scale the complete composition. Explicit
-version 1 definitions accept the original media kinds. A definition with
-only React or SVG graphics defaults to version 2; providers require version 3.
+and output resolution controls scale the complete composition.
 
 Animated graphics require `durationFrames` and an exclusive `sourceOut`.
 At the placement above, timeline frame 24 samples source frame 6. Trimming
@@ -114,7 +111,7 @@ remain clip-local. Use opacity keyframes or component animation for graphics
 entrances and exits.
 
 For a graphics-heavy cut, try
-`opencut preview edit.video.ts --watch --ui --size 540 --fps 15`.
+`opencut preview edit.sequence.ts --watch --ui --size 540 --fps 15`.
 When the preview samples evenly spaced project frames, OpenCut can skip
 drawing the frames in between. For example, a one-second animation at
 60 fps can use frames 0, 4, 8, …, 56 for a 15 fps preview. Clips that start
@@ -255,7 +252,7 @@ contract. Use ordinary OpenCut tracks for audio and video.
 Use `opencut timeline edit-graphic --help` for the CLI commands to import,
 place, and edit motion clips in a new definition.
 
-The [Tideline example](../examples/motion/tideline/tideline.video.ts) is a
+The [Tideline example](../examples/motion/tideline/tideline.sequence.ts) is a
 13-second 1080p30 project with transparent Anime.js layers, an ordinary SVG
 underlay, and audio cues on an OpenCut track. It includes compatible path
 morphs, staggered and clipped type, a drawn stroke, motion paths and layered
@@ -263,10 +260,10 @@ transitions. Its [asset credits](../examples/motion/tideline/ASSETS.md) travel
 with the example.
 
 ```sh
-opencut validate examples/motion/tideline/tideline.video.ts --json
-opencut preview frame examples/motion/tideline/tideline.video.ts --frame 154 --quality quality --output tideline-frame.png
-opencut render examples/motion/tideline/tideline.video.ts --quality quality --output Tideline.mp4
-opencut package examples/motion/tideline/tideline.video.ts --resource ASSETS.md --output tideline-bundle
+opencut validate examples/motion/tideline/tideline.sequence.ts --json
+opencut preview frame examples/motion/tideline/tideline.sequence.ts --frame 154 --quality quality --output tideline-frame.png
+opencut render examples/motion/tideline/tideline.sequence.ts --quality quality --output Tideline.mp4
+opencut package examples/motion/tideline/tideline.sequence.ts --resource ASSETS.md --output tideline-bundle
 opencut package verify tideline-bundle
 ```
 
@@ -360,16 +357,16 @@ surface edge for very long content.
 ## Preview, export and transfer
 
 ```sh
-opencut validate graphics.video.ts --json
-opencut preview frame graphics.video.ts --frame 65 --quality quality --output frame.png
-opencut preview contact-sheet graphics.video.ts --output sheet.png
-opencut preview graphics.video.ts --watch
-opencut render graphics.video.ts --picture-cache ./render-cache --output final.mp4
-opencut package graphics.video.ts --output ./bundle
+opencut validate graphics.sequence.ts --json
+opencut preview frame graphics.sequence.ts --frame 65 --quality quality --output frame.png
+opencut preview contact-sheet graphics.sequence.ts --output sheet.png
+opencut preview graphics.sequence.ts --watch
+opencut render graphics.sequence.ts --picture-cache ./render-cache --output final.mp4
+opencut package graphics.sequence.ts --output ./bundle
 opencut package verify ./bundle
 ```
 
-For the checkout example, use `examples/video/graphics.video.ts` as the
+For the checkout example, use `examples/video/graphics.sequence.ts` as the
 definition and `--root examples` when packaging. OpenCut reuses a browser
 within each render and bounds the source-frame memory cache. The existing
 picture cache also stores verified graphic PNG samples, up to 256 MiB of
@@ -379,7 +376,7 @@ between exports. Previews use the same frame renderer as
 export. Compare equivalent quality and size settings to separate animation
 timing from normal MP4 compression differences.
 
-A version 2 package includes editable local sources and a captured executable
+A verified package includes editable local sources and a captured executable
 React bundle. It renders without the original project's dependencies once the
 matching Chromium Headless Shell and OpenCut runtime are installed. Use the
 package manifest's `graphics` map to look up a bundle by asset ID. Add any
@@ -392,7 +389,7 @@ from sources you trust.
 
 ## Declarative scenes
 
-Use a version 3 definition and a graphic asset with `renderer: 'scene'`.
+Use a graphic asset with `renderer: 'scene'`.
 Set `scene: { version: 1, units: 'px', children: [...] }`. Use
 `defineGraphicScene` for contextual types.
 
@@ -592,9 +589,11 @@ matching OpenCut version until you have verified the replacement.
    handles. For transparency, supply straight-alpha RGBA frames through an
    [external frame renderer](#external-frame-renderers). For opaque shots,
    export a BT.709 SDR movie.
-2. Replace the asset under the same ID with a video asset such as
-   `{ kind: 'video', path: 'shot.mp4' }` or the external renderer. Remove
-   the old scene, shader, resource and sampling fields. Bake any effects
+2. For a finished movie, run `opencut project import . --asset-id hero --media-kind video --input-file ../renders/shot.mp4` from the channel root.
+   Substitute the existing clip's asset ID for `hero`. Remove the old inline
+   declaration so the clip resolves to the catalog. Reuse that ID in other
+   shots. For transparent frames, keep the external renderer declaration.
+   Remove the old scene, shader, resource and sampling fields. Bake any effects
    that depended on source footage, or port them to a 2D frame provider.
    Keep trims, transforms, audio and timeline timing in OpenCut.
 3. Rebuild packages from the edited definitions. Check first, last, cut
@@ -603,30 +602,29 @@ matching OpenCut version until you have verified the replacement.
 
 ## Frame-driven SVG projects
 
-Start with [the chart](https://github.com/dante-teo/opencut/tree/main/examples/chart) (`edit.video.ts`, `Chart.tsx`, manifest and lock) or [the roll](https://github.com/dante-teo/opencut/tree/main/examples/roll) (also `cut.ts`, nested artwork, JSON palette, synthetic footage and sound). Copy either directory **without node_modules** to work independently. Use Node 24.12.0, pnpm 11.20.0 and an installed OpenCut CLI. Follow [optional Chromium setup](#install-the-optional-react-browser) for both. From the checkout root:
+Start with [the chart](https://github.com/dante-teo/opencut/tree/main/examples/chart) (`edit.sequence.ts`, `Chart.tsx`, manifest and lock) or [the roll](https://github.com/dante-teo/opencut/tree/main/examples/roll) (also `cut.ts`, nested artwork, JSON palette, synthetic footage and sound). Copy the project including `opencut.json` and any `profiles/` directory. Leave out `node_modules/` and `.opencut/`. Use Node 24.12.0, pnpm 11.20.0 and an installed OpenCut CLI. Follow [optional Chromium setup](#install-the-optional-react-browser) for both. From the checkout root:
 
 ```sh
 cd examples/chart
 pnpm --ignore-workspace install --frozen-lockfile --ignore-scripts
 opencut doctor --json
-opencut preview edit.video.ts --watch --ui
+opencut preview edit.sequence.ts --watch --ui
 # In another terminal in the same project directory:
-opencut preview frame edit.video.ts --frame 42 --quality quality -o frame.png
-opencut preview clip edit.video.ts --from 36 --to 48 --size 720 --quality quality --picture-cache ./cache -o range.mp4
-opencut render edit.video.ts --picture-cache ./cache -o final.mp4
+opencut preview frame edit.sequence.ts --frame 42 --quality quality -o frame.png
+opencut preview clip edit.sequence.ts --from 36 --to 48 --size 720 --quality quality --picture-cache ./cache -o range.mp4
+opencut render edit.sequence.ts --picture-cache ./cache -o final.mp4
 # Use a fresh destination; stop if packaging fails.
-opencut package edit.video.ts --output ../chart-bundle && opencut package verify ../chart-bundle
+opencut package edit.sequence.ts --output ../chart-bundle && opencut package verify ../chart-bundle
 # Transfer only chart-bundle to a clean runtime host. From its parent:
-opencut package verify ./chart-bundle && opencut render ./chart-bundle/opencut.bundle.video.ts -o chart-relocated.mp4
+opencut package verify ./chart-bundle && opencut render ./chart-bundle/opencut.bundle.sequence.ts -o chart-relocated.mp4
 ```
 
-For example, keep `Chart.tsx` and replace `edit.video.ts` with this trimmed placement:
+For example, keep `Chart.tsx` and replace `edit.sequence.ts` with this trimmed placement:
 
 ```ts
 import { defineVideo } from '@opencut/sdk';
 
 export default defineVideo({
-  version: 2,
   canvas: { width: 720, height: 1280, frameRate: 30 },
   assets: {
     plot: {
@@ -647,15 +645,15 @@ export default defineVideo({
 });
 ```
 
-Replace the path generator, not the timeline. `useGraphicTiming()` already accounts for placement and trim. Divide `exactSourceTime.numerator` by its denominator for continuous seconds; `seconds` follows the integer source frame even at fractional speed. React remounts per request. Share only immutable inputs, never an advancing player. Keep a fixed design viewBox, use timing width/height for the surface and leave fit/crop to the clip. For 4K60 derive the definition with `create4K60Delivery`, as in `roll/delivery.video.ts`; changing encoder fps alone does not create new poses.
+Replace the path generator, not the timeline. `useGraphicTiming()` already accounts for placement and trim. Divide `exactSourceTime.numerator` by its denominator for continuous seconds; `seconds` follows the integer source frame even at fractional speed. React remounts per request. Share only immutable inputs, never an advancing player. Keep a fixed design viewBox, use timing width/height for the surface and leave fit/crop to the clip. For 4K60 derive the definition with `createDelivery`, as in `roll/delivery.sequence.ts`; changing encoder fps alone does not create new poses.
 
 Prefer JSX paths. For trusted self-contained SVG strings use the encoded `<img>` in `roll/Roll.tsx`: local gradients, masks and clips stay in one image document. Encoding is not sanitization. Never inject arbitrary XML into the DOM. Declare files in `resources`; don't depend on external URLs, scripts or fonts inside an image. The host waits for image decoding and document fonts; register additional promises with `useGraphicReadiness()`. For missing imports install from the consumer directory, not the workspace. For blank images check XML, fragment IDs and resource names. Edit files on disk, not in the read-only review UI.
 
 ### 逐帧 SVG 项目
 
-复制[图表](https://github.com/dante-teo/opencut/tree/main/examples/chart)或[翻滚示例](https://github.com/dante-teo/opencut/tree/main/examples/roll)，不要复制 `node_modules`。按上方命令在示例目录独立安装锁定依赖，按[浏览器说明](#install-the-optional-react-browser)安装 Chromium Headless Shell。使用 `edit.video.ts` 编排轨道，修改 TSX 或其导入的图形文件，在只读预览中检查。`preview clip` 的结束帧不包含在范围内。打包后只需将 `chart-bundle` 或 `roll-bundle` 复制到有相同运行环境的新位置，验证后渲染，无需原项目依赖。
+复制[图表](https://github.com/dante-teo/opencut/tree/main/examples/chart)或[翻滚示例](https://github.com/dante-teo/opencut/tree/main/examples/roll)，不要复制 `node_modules`。按上方命令在示例目录独立安装锁定依赖，按[浏览器说明](#install-the-optional-react-browser)安装 Chromium Headless Shell。使用 `edit.sequence.ts` 编排轨道，修改 TSX 或其导入的图形文件，在只读预览中检查。`preview clip` 的结束帧不包含在范围内。打包后只需将 `chart-bundle` 或 `roll-bundle` 复制到有相同运行环境的新位置，验证后渲染，无需原项目依赖。
 
-`useGraphicTiming()` 已处理位置、裁剪和变速。连续运动用 `exactSourceTime` 分子除以分母得到秒数；`seconds` 对应整数源帧。每次请求都会重新挂载，不要依靠上一帧。固定设计坐标 `viewBox`，按请求尺寸绘制；用 `create4K60Delivery` 派生交付版本。优先用 JSX；可信的完整 SVG 可编码为独立图片，保留内部渐变、蒙版和裁剪引用。编码不是清洗，切勿注入外部 XML。通过 `resources` 声明本地文件，不依赖网络。导入失败时检查示例目录的安装；空白图片请检查 XML、引用 ID 和资源名。
+`useGraphicTiming()` 已处理位置、裁剪和变速。连续运动用 `exactSourceTime` 分子除以分母得到秒数；`seconds` 对应整数源帧。每次请求都会重新挂载，不要依靠上一帧。固定设计坐标 `viewBox`，按请求尺寸绘制；用 `createDelivery` 派生交付版本。优先用 JSX；可信的完整 SVG 可编码为独立图片，保留内部渐变、蒙版和裁剪引用。编码不是清洗，切勿注入外部 XML。通过 `resources` 声明本地文件，不依赖网络。导入失败时检查示例目录的安装；空白图片请检查 XML、引用 ID 和资源名。
 
 ## External animation
 
@@ -668,13 +666,13 @@ use the provider interface below.
 
 ## TypeScript frame providers
 
-Copy [overlay.video.ts](../examples/provider/overlay.video.ts) and
+Copy [overlay.sequence.ts](../examples/provider/overlay.sequence.ts) and
 [stripe.ts](../examples/provider/stripe.ts) beside a two-second or longer
 `footage.mp4`. With the graphics runtime and pinned Chromium installed, run:
 
 ```sh
-opencut preview frame overlay.video.ts --frame 15 --output stripe.png
-opencut render overlay.video.ts --output overlay.mp4
+opencut preview frame overlay.sequence.ts --frame 15 --output stripe.png
+opencut render overlay.sequence.ts --output overlay.mp4
 ```
 
 The second video track paints a moving translucent stripe above the footage.
@@ -702,7 +700,7 @@ directory. All external graphics in that process use the same interpreter.
 
 ### Try a 0.6-second preview
 
-From a [built checkout](README.md), use the [sweep definition](../examples/provider/sweep.video.ts),
+From a [built checkout](README.md), use the [sweep definition](../examples/provider/sweep.sequence.ts),
 [Python 3 script](../examples/provider/sweep.py) and [palette](../examples/provider/palette.json).
 They need no footage, third-party Python packages or Chromium. Run from the
 repository root. The subshell keeps the interpreter setting local to this run.
@@ -711,7 +709,7 @@ repository root. The subshell keeps the interpreter setting local to this run.
 (
   set -e
   export OPENCUT_FRAME_RUNTIME="$(command -v python3)"
-  video=examples/provider/sweep.video.ts
+  video=examples/provider/sweep.sequence.ts
   out="$(mktemp -d)"
   echo "$out"
   node apps/cli/dist/index.js preview frame "$video" --frame 30 -o "$out/middle.png"
@@ -724,11 +722,11 @@ The light crosses the center at frame 30. The preview contains frames 12
 through 47, or 36 frames at 60 fps. The full export contains 60 frames at
 1080 × 1920. To iterate, change `props.speed` in the definition and rerun
 the short preview. For continuous review, use the same interpreter setting with
-`opencut preview edit.video.ts --watch --ui`.
+`opencut preview edit.sequence.ts --watch --ui`.
 
 ### Declare the inputs for a shot
 
-In a version 3 definition, put an entry like this under `assets`. Paths
+In a project target, put an entry like this under `assets`. Paths
 resolve relative to the definition. Use the project frame rate and omit
 `width` and `height` to inherit the canvas dimensions.
 
@@ -796,7 +794,7 @@ Watch mode tracks the configured interpreter path even if the file is
 missing. Installing or replacing the interpreter at that path triggers a
 retry. Restart the watcher to change `OPENCUT_FRAME_RUNTIME` itself.
 
-Before cleanup, run `opencut inspect dependencies edit.video.ts --json`.
+Before cleanup, run `opencut inspect dependencies edit.sequence.ts --json`.
 Keep the script, source clips, imported helpers, arrays and matrices.
 List every file the script reads in `resources` so OpenCut can track it.
 Record library versions separately. If a library update changes the pixels,

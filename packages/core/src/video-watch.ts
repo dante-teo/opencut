@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { errorMessage, type VideoMixEdit } from '@opencut/shared';
 import { openAudioMixCache } from './video-audio-mix.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -19,6 +20,8 @@ import {
 } from './video-input.js';
 import type { VideoInput } from './video-input.js';
 import type { VideoProcessingOptions } from './video-processing.js';
+import { holdRecipeCache } from './studio-storage.js';
+import { projectCache } from './studio.js';
 import { openPictureCache } from './video-picture-cache.js';
 import type { MusicSelection } from './music-comparison.js';
 
@@ -62,9 +65,10 @@ type Published = {
 export async function watchVideo(file: string, options: VideoWatchOptions) {
   const path = resolve(file);
   if (!isVideoDefinitionPath(path))
-    failDefinition('Expected a .video.ts file.');
+    failDefinition('Expected a .shot.ts or .sequence.ts project target.');
   options.signal?.throwIfAborted();
 
+  const runRevision = AsyncLocalStorage.bind(rebuild);
   const params = structuredClone(options.params);
   const directory = await mkdtemp(join(tmpdir(), 'opencut-video-'));
   const observed = videoInputIdentity(path);
@@ -88,7 +92,9 @@ export async function watchVideo(file: string, options: VideoWatchOptions) {
   let watcher: InstanceType<
     ReturnType<typeof nativeKernels>['SourceFileWatch']
   >;
+  let release: (() => void) | null = null;
   try {
+    release = await holdRecipeCache(projectCache(path), options.signal);
     watcher = new (nativeKernels().SourceFileWatch)(
       path,
       () => {
@@ -102,6 +108,7 @@ export async function watchVideo(file: string, options: VideoWatchOptions) {
       observed ?? undefined,
     );
   } catch (error) {
+    release?.();
     await rm(directory, { recursive: true, force: true });
     throw error;
   }
@@ -140,7 +147,7 @@ export async function watchVideo(file: string, options: VideoWatchOptions) {
         if (closing || next !== generation) return;
         active = new AbortController();
         try {
-          await rebuild(next, active.signal);
+          await runRevision(next, active.signal);
         } catch (error) {
           if (!closing && next === generation) emit('error', next, error);
         } finally {
@@ -410,6 +417,7 @@ export async function watchVideo(file: string, options: VideoWatchOptions) {
     active?.abort();
     closing = work.finally(async () => {
       await Promise.allSettled(renders.keys());
+      release?.();
       await rm(directory, { recursive: true, force: true });
     });
     return closing;

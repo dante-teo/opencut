@@ -155,7 +155,7 @@ test('public SDK and CLI download licensed online media without Electron', async
   assert.equal(artifact.provenance.license, 'CC BY 4.0');
   assert.deepEqual(await readFile(artifact.path), bytes);
 
-  const definition = join(root, 'online.video.ts');
+  const definition = join(root, 'online.sequence.ts');
   await writeFile(
     definition,
     `export default ${JSON.stringify({

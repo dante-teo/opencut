@@ -6,7 +6,6 @@ export function cut({ impact } = cues): VideoDefinition {
     sourceIn = 6,
     frameRate = 30;
   return {
-    version: 2,
     canvas: { width: 720, height: 1280, frameRate },
     assets: {
       plate: { kind: 'video', path: 'plate.mp4' },

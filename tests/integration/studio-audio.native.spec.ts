@@ -81,7 +81,7 @@ function definition(
 
 test('audio findings map a cropped timeline range back to the trimmed source', async (t) => {
   const dir = await testDirectory(t, 'analysis-');
-  const file = join(dir, 'take.video.ts');
+  const file = join(dir, 'take.sequence.ts');
   ffmpeg(...lavfi('sine=f=448:r=48000:d=2'), join(dir, 'tone.wav'));
   await writeVideo(file, {
     canvas: testCanvas(160, 90, 30, 60),
@@ -121,7 +121,7 @@ test('audio findings map a cropped timeline range back to the trimmed source', a
 
 test('CLI inspects octave levels, patches effects without changing the original, and respects order and bypass', async (t) => {
   const dir = await testDirectory(t, 'studio-');
-  const file = join(dir, 'mix.video.ts');
+  const file = join(dir, 'mix.sequence.ts');
   const wav = join(dir, 'take.wav');
   ffmpeg(...lavfi('sine=f=1000:r=48000:d=2'), wav);
   const original = await readFile(wav);
@@ -146,7 +146,7 @@ test('CLI inspects octave levels, patches effects without changing the original,
   assert.ok(Math.abs(dry.crestFactorDb! - 3) < 2);
   async function patch(name: string, effects: AudioEffect[]) {
     const edit = join(dir, name + '.json');
-    const output = join(dir, name + '.video.ts');
+    const output = join(dir, name + '.sequence.ts');
     await writeFile(
       edit,
       JSON.stringify({
@@ -175,7 +175,7 @@ test('CLI inspects octave levels, patches effects without changing the original,
 
 test('noise cleanup stays in sync, bus echoes and convolution survive a range preview after clip end', async (t) => {
   const dir = await testDirectory(t, 'tails-');
-  const file = join(dir, 'mix.video.ts');
+  const file = join(dir, 'mix.sequence.ts');
   ffmpeg(
     ...lavfi(
       'aevalsrc=if(between(t\\,0.70\\,0.79)\\,0.2*sin(2*PI*500*t)\\,0):s=48000:d=1',
@@ -223,7 +223,7 @@ test('noise cleanup stays in sync, bus echoes and convolution survive a range pr
 
 test('spectral cleanup lowers a seeded noise floor and silence reports null levels', async (t) => {
   const dir = await testDirectory(t, 'noise-');
-  const file = join(dir, 'noise.video.ts');
+  const file = join(dir, 'noise.sequence.ts');
   ffmpeg(
     ...lavfi('anoisesrc=r=48000:d=2:seed=3:amplitude=0.005'),
     join(dir, 'take.wav'),
@@ -249,7 +249,7 @@ test('spectral cleanup lowers a seeded noise floor and silence reports null leve
 
 test('zero feedback keeps only the first delay tap', async (t) => {
   const dir = await testDirectory(t, 'zero-feedback-');
-  const file = join(dir, 'delay.video.ts');
+  const file = join(dir, 'delay.sequence.ts');
   ffmpeg(...lavfi('sine=f=600:r=48000:d=0.2'), join(dir, 'take.wav'));
   await writeFile(
     file,
@@ -278,7 +278,7 @@ test('a bypassed EQ preserves the tempo and compressor across a split', async (t
   };
   const bypass = { type: 'eq', frequency: 3000, db: 12, enabled: false };
   async function render(name: string, extra: (typeof bypass)[]) {
-    const file = join(dir, name + '.video.ts');
+    const file = join(dir, name + '.sequence.ts');
     const output = join(dir, name + '.mp4');
     const speed = { numerator: 1, denominator: 2 };
     const clips = [

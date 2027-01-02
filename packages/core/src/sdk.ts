@@ -1,10 +1,15 @@
 export {
+  withDeliveryProfile,
+  type StudioProject,
+  type LibraryAsset,
+} from './studio.js';
+export { sequence } from './video-sequence.js';
+export {
   defineVideo,
   videoDefinitionFormats,
   videoId,
   videoParams,
 } from './video-definition.js';
-export { convertJsonVideoDefinition } from './convert-json-video.js';
 export type { VideoDefinition, VideoParameters } from './video-definition.js';
 export { inspectVideoLayout } from './video-layout.js';
 export {
@@ -185,3 +190,11 @@ export {
 export type { FrameProvider, FramePixels, FrameRequest } from '@opencut/shared';
 export { validateTimelinePatch } from './patch-input.js';
 export { inspectDeclaredPositions } from './video-files.js';
+export { initializeProject, importAsset } from './studio-storage.js';
+export { inspectProjectGraph } from './studio-graph.js';
+export {
+  housekeeping,
+  type HousekeepingPlan,
+  type AppliedAction,
+} from './studio-clean.js';
+export { restoreArchive } from './studio-archive.js';

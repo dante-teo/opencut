@@ -10,6 +10,7 @@ import {
   statfs,
   writeFile,
 } from 'node:fs/promises';
+import { projectRoot } from './studio.js';
 import { isBuiltin } from 'node:module';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -69,8 +70,8 @@ export async function packageVideo(
 ) {
   const source = resolve(file);
   if (!isVideoDefinitionPath(source) || basename(source) === packageEntryName)
-    failDefinition('Choose an authored .video.ts definition.');
-  const project = resolve(root ?? dirname(source));
+    failDefinition('Choose an authored .sequence.ts definition.');
+  const project = resolve(root ?? projectRoot(source));
   if (
     !(await lstat(project)).isDirectory() ||
     (await realpath(project)) !== project
@@ -124,6 +125,9 @@ export async function packageVideo(
     },
     (edge) => imports.push(edge),
   );
+  for (const [path, identity] of sources)
+    if (path.endsWith('.json') && path.startsWith(project + '/'))
+      await add(path, identity);
   const authored = await add(source, sources.get(source));
   const edges = new Map<string, VideoPackageManifest['imports'][number]>();
   const external = new Set<string>();
@@ -228,7 +232,9 @@ export async function packageVideo(
       font.path = await add(resolve(dirname(source), font.path));
 
   const entrySource = serializePackageEntry(definition);
+  const descriptorText = JSON.stringify({ name: basename(source) });
   const total =
+    Buffer.byteLength(descriptorText) +
     Buffer.byteLength(entrySource) +
     [...bundleFiles.values()].reduce(
       (sum, text) => sum + Buffer.byteLength(text),
@@ -284,6 +290,19 @@ export async function packageVideo(
         files.push({ path, bytes, sha256 });
       }
     }
+    await writeFile(join(stage, 'opencut.json'), descriptorText, {
+      flag: 'wx',
+      flush: true,
+    });
+    const descriptor = await fingerprintFile(
+      join(stage, 'opencut.json'),
+      signal,
+    );
+    files.push({
+      path: 'opencut.json',
+      bytes: descriptor.bytes,
+      sha256: descriptor.sha256,
+    });
     const entry = join(stage, packageEntryName);
     await writeFile(entry, entrySource, {
       flag: 'wx',
@@ -296,7 +315,7 @@ export async function packageVideo(
     const { recipes, native } = packageRecipes(definition);
     const manifest: VideoPackageManifest = {
       format: 'opencut-video-package',
-      version: definition.version === 3 ? 3 : graphics.size ? 2 : 1,
+      version: 4,
       ...(graphics.size && { graphics: graphicBundles }),
       opencut: getApplicationInfo().version,
       node: process.versions.node,

@@ -80,7 +80,7 @@ test(
       join(fixtureDirectory, 'professional-mix-'),
     );
     try {
-      const file = join(directory, 'session.video.ts');
+      const file = join(directory, 'session.sequence.ts');
       const dialogue = join(directory, 'session.flac');
       const music = join(directory, 'bed.wav');
       makeAudio(
@@ -263,7 +263,7 @@ test(
       );
       const frameRate = { numerator: 24000, denominator: 1001 };
       const at = 7900;
-      const file = join(directory, 'sync.video.ts');
+      const file = join(directory, 'sync.sequence.ts');
       const definition: VideoDefinition = {
         canvas: testCanvas(64, 36, frameRate, at + 96),
         assets: { take: { path: 'sync.wav', kind: 'audio' } },
@@ -350,7 +350,7 @@ test(
         'sine=frequency=720:d=2',
         'pcm_s16le',
       );
-      const file = join(directory, 'cut.video.ts');
+      const file = join(directory, 'cut.sequence.ts');
       const mix = {
         preset: 'natural-cinematic',
         highPassHz: 0,
@@ -445,7 +445,7 @@ test(
         },
       };
       const render = async (name: string) => {
-        const file = join(directory, name + '.video.ts');
+        const file = join(directory, name + '.sequence.ts');
         await writeVideo(file, definition);
         const result = await renderVideo(file, join(directory, name + '.mp4'));
         return ffmpeg([
@@ -519,7 +519,7 @@ test(
         'sine=frequency=400:sample_rate=48000:duration=0.5',
         'pcm_s16le',
       );
-      const file = join(directory, 'limited.video.ts');
+      const file = join(directory, 'limited.sequence.ts');
       const definition: VideoDefinition = {
         canvas: testCanvas(64, 36, 30, 15),
         assets: { voice: { path: 'voice.wav', kind: 'audio' } },

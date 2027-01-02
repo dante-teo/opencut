@@ -18,6 +18,10 @@ import { performance } from 'node:perf_hooks';
 import { buildSpeechEdit } from '@opencut/sdk';
 
 const dir = mkdtempSync(join(tmpdir(), 'opencut-eval-'));
+writeFileSync(
+  join(dir, 'opencut.json'),
+  JSON.stringify({ name: 'Evaluation' }),
+);
 const cli = resolve('apps/cli/dist/index.js');
 const run = (command, ...args) =>
   execFileSync(command, args, {
@@ -246,7 +250,7 @@ try {
   const render = (name, inPoint) => {
     const tick = performance.now();
     write(
-      name + '.video.ts',
+      name + '.sequence.ts',
       `import {buildSpeechEdit,defineVideo} from '@opencut/sdk';
 import good from './good.json' with {type:'json'};
 import proof from './proof.json' with {type:'json'};
@@ -267,7 +271,7 @@ export default defineVideo({
   subtitles: { style: { fontSize: 16 }, cues: cut.cues },
 });`,
     );
-    oc('render', name + '.video.ts', '--output', name + '.mp4');
+    oc('render', name + '.sequence.ts', '--output', name + '.mp4');
     stats[name + 'Ms'] = elapsed(tick);
     try {
       return window(
@@ -300,7 +304,7 @@ export default defineVideo({
   const srt = oc(
     'subtitles',
     'export',
-    'corrected.video.ts',
+    'corrected.sequence.ts',
     '--output',
     'final.srt',
   );

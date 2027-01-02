@@ -6,9 +6,9 @@ eligible timelines use the [Metal compositor](RENDERING.md) shared with
 Live Preview. Encoder selection is independent of picture composition.
 
 ```sh
-opencut render edit.video.ts --output final.mp4
-opencut render edit.video.ts --output portrait.mp4 --width 1080 --height 1920 --fps 30000/1001 --quality maximum
-opencut render edit.video.ts --output portrait-4k60.mp4 --width 2880 --height 3840 --fps 60 --codec hevc --encoder auto
+opencut render edit.sequence.ts --output final.mp4
+opencut render edit.sequence.ts --output portrait.mp4 --width 1080 --height 1920 --fps 30000/1001 --quality maximum
+opencut render edit.sequence.ts --output portrait-4k60.mp4 --width 2880 --height 3840 --fps 60 --codec hevc --encoder auto
 ```
 
 `opencut render --help` lists the quality, resolution, codec, encoder, bitrate, audio
@@ -51,7 +51,7 @@ target even if the edit includes larger photos. Set `--fps 60` only when
 you need 60 fps delivery. Omit it to keep the composition rate.
 
 ```sh
-opencut render plan edit.video.ts -o master.mp4 \
+opencut render plan edit.sequence.ts -o master.mp4 \
   --resolution source --video-bitrate source --fps 60 --json
 ```
 
@@ -82,15 +82,15 @@ mastering has a separate [10-minute limit](AUDIO_MIX.md#propose-and-apply-a-deli
 A lower preview rate lets you review the same edit with fewer rendered frames.
 
 ```sh
-opencut preview lesson.video.ts --watch --ui --fps 12
+opencut preview lesson.sequence.ts --watch --ui --fps 12
 ```
 
 For a 16:9 lesson, run the plan from the project directory. Use an unused
 output path and keep the same picture cache for the render and any retries.
 
 ```sh
-opencut render plan lesson.video.ts -o lesson.mp4 --width 3840 --height 2160 --fps 60 --picture-cache .picture --json
-opencut render lesson.video.ts -o lesson.mp4 --width 3840 --height 2160 --fps 60 --picture-cache .picture --json
+opencut render plan lesson.sequence.ts -o lesson.mp4 --width 3840 --height 2160 --fps 60 --picture-cache .picture --json
+opencut render lesson.sequence.ts -o lesson.mp4 --width 3840 --height 2160 --fps 60 --picture-cache .picture --json
 ```
 
 Read the plan before starting the second command.
@@ -143,7 +143,7 @@ exit status and diagnostic when available. A missing QuickTime chapter
 track is reported as a warning when the probe succeeds and returns usable
 stream metadata. The render still verifies decoded media before publication.
 
-Use `opencut subtitles export edit.video.ts --output captions.srt` for a
+Use `opencut subtitles export edit.sequence.ts --output captions.srt` for a
 sidecar. See the [definition format](VIDEO_DEFINITIONS.md) for supported
 effects. Use the same `--quality` profile when comparing preview and export
 for AI-processed media.
@@ -183,7 +183,7 @@ The first short export comparison (1,102 vs 1,121 ms) showed no benefit.
 Profiling showed substantial startup work before the media engine ran.
 The CLI now reuses V8 bytecode in a private user cache directory where
 available, respects Node cache settings and still isolates authored scripts.
-On the final build the 48-frame `examples/video/opening-card.video.ts`
+On the final build the 48-frame `examples/video/opening-card.sequence.ts`
 export rose from 48.73 to 49.79 fps including startup. All eleven paired
 exports were faster (975–994 vs 954–969 ms). Compositing, encoding and
 verification still run. This small gain does not imply faster long encodes.
@@ -272,7 +272,7 @@ parameter file named `delivery.json` and an unused output path. Omit
 `--params delivery.json` from both commands for a definition without parameters.
 
 ```sh
-opencut render plan edit.video.ts --params delivery.json -o final.mp4 --json > final.plan.json
+opencut render plan edit.sequence.ts --params delivery.json -o final.mp4 --json > final.plan.json
 ```
 
 Inspect [`videoResolution`](CLI.md#video-resolution-and-enlargement) even if
@@ -288,7 +288,7 @@ Inspect [`videoResolution`](CLI.md#video-resolution-and-enlargement) even if
 If the enlargement is intentional, continue with the same settings.
 
 ```sh
-opencut render edit.video.ts --params delivery.json -o final.mp4
+opencut render edit.sequence.ts --params delivery.json -o final.mp4
 ```
 
 Recheck estimates from pending recipes in `final.mp4.render.json`.
@@ -326,7 +326,7 @@ show the current stage and progress. Substituting `remainingSeconds` would
 give a stage estimate. Track `overall.percent` within one `attempt` and check
 the final process exit status before using the MP4.
 
-Run `opencut review audit final.mp4 --definition edit.video.ts --json`
+Run `opencut review audit final.mp4 --definition edit.sequence.ts --json`
 to check the delivered frames, joins and audio timing. Use the same
 parameters and music selection as the render. Inspect `coverage` and
 `evidence` before trusting a timing result. To watch flagged windows,

@@ -59,7 +59,7 @@ async function fixture() {
   onTestFinished(() => rm(root, { recursive: true, force: true }));
   const original = join(root, 'original');
   await mkdir(original);
-  const file = join(original, 'delivery.video.ts');
+  const file = join(original, 'delivery.sequence.ts');
   const output = join(original, 'master.mp4');
   const report = output + '.render.json';
   const script = (path: string) =>
@@ -67,7 +67,10 @@ async function fixture() {
   await writeFile(file, script('./duration.ts'));
   await writeFile(join(original, 'duration.ts'), 'export default 4');
   await writeFile(join(original, 'shared.mp4'), 'asset');
-  await writeFile(join(original, 'preview.video.ts'), script('./duration.ts'));
+  await writeFile(
+    join(original, 'preview.sequence.ts'),
+    script('./duration.ts'),
+  );
   await writeFile(output, 'master');
   const data = {
     path: output,
@@ -132,7 +135,7 @@ it('keeps strict inspection and cleanup separate from a moved project diagnostic
   expect(
     inventory.files.find((f) => f.relativePath === 'master.mp4')?.roles,
   ).toContain('export');
-  for (const definition of [file, join(original, 'preview.video.ts')]) {
+  for (const definition of [file, join(original, 'preview.sequence.ts')]) {
     const result = await inspectVideoDependencies(definition, {
       recipeCache: options.recipeCache,
     });
@@ -145,7 +148,7 @@ it('keeps strict inspection and cleanup separate from a moved project diagnostic
   ).toBe('same');
   const moved = join(root, 'moved');
   await rename(original, moved);
-  const current = join(moved, 'delivery.video.ts');
+  const current = join(moved, 'delivery.sequence.ts');
   const master = join(moved, 'master.mp4');
   const evidence = master + '.render.json';
   await expect(
@@ -197,11 +200,11 @@ it('keeps strict inspection and cleanup separate from a moved project diagnostic
   }
   expect(await readFile(evidence, 'utf8')).toBe(saved);
   expect((await readdir(moved)).sort()).toEqual([
-    'delivery.video.ts',
+    'delivery.sequence.ts',
     'duration.ts',
     'master.mp4',
     'master.mp4.render.json',
-    'preview.video.ts',
+    'preview.sequence.ts',
     'shared.mp4',
   ]);
 });
@@ -210,7 +213,7 @@ it('distinguishes adjusted imports, different compositions and unavailable input
   const { file, root, report, output, script, original } = await fixture();
   const nested = join(original, 'nested');
   await mkdir(nested);
-  const current = join(nested, 'delivery.video.ts');
+  const current = join(nested, 'delivery.sequence.ts');
   await rename(file, current);
   await writeFile(current, script('../duration.ts'));
   const inspect = () => inspectDeliveryRelocation(current, report, output);
@@ -229,7 +232,7 @@ it('distinguishes adjusted imports, different compositions and unavailable input
     definition: { source: 'unavailable' },
     delivery: { bytes: 'match' },
   });
-  const other = join(root, 'delivery.video.ts');
+  const other = join(root, 'delivery.sequence.ts');
   await writeFile(other, script('./duration.ts'));
   await writeFile(join(root, 'duration.ts'), 'export default 12');
   const otherMaster = join(root, 'master.mp4');
@@ -260,7 +263,7 @@ it('checks a moved pair without trusting names or incomplete evidence', async ()
   expect((await inspect()).delivery.bytes).toBe('missing-or-unreadable-output');
   await writeFile(
     evidence,
-    JSON.stringify({ ...data, definitionPath: 'different.video.ts' }),
+    JSON.stringify({ ...data, definitionPath: 'different.sequence.ts' }),
   );
   expect((await inspect()).definition.source).toBe(
     'conflicting-definition-paths',
@@ -295,7 +298,7 @@ it('checks the master after an atomic replacement during evaluation', async () =
 
 it('does not infer historical locations from a moved relative report', async () => {
   const { root, original, data, report } = await fixture();
-  data.definitionPath = data.build.definition.path = 'delivery.video.ts';
+  data.definitionPath = data.build.definition.path = 'delivery.sequence.ts';
   data.path = data.metadata.path = 'master.mp4';
   await writeFile(report, JSON.stringify(data));
   const moved = join(root, 'moved');

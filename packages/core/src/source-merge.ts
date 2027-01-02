@@ -15,8 +15,8 @@ function source(bytes: Buffer) {
   return bytes;
 }
 async function read(path: string) {
-  if (!path.endsWith('.video.ts'))
-    throw new Error('Choose a .video.ts source.');
+  if (!path.endsWith('.sequence.ts') && !path.endsWith('.shot.ts'))
+    throw new Error('Choose a shot or sequence source.');
   const file = await open(path, 'r');
   try {
     const info = await file.stat();
@@ -124,7 +124,7 @@ export async function mergeVideoSource(
       source(bytes);
       const ts = await import('typescript');
       const result = ts.transpileModule(text, {
-        fileName: 'project.video.ts',
+        fileName: 'project.sequence.ts',
         reportDiagnostics: true,
         compilerOptions: {
           target: ts.ScriptTarget.ESNext,

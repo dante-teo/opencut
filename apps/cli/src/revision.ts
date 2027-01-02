@@ -145,7 +145,7 @@ export async function runReview(file: string, values: CommandOptions) {
     const baselineIsDefinition = Video.isVideoDefinitionPath(against);
     if (!baselineIsDefinition && !/\.mp4$/i.test(against))
       failUsage(
-        '--against requires a .video.ts definition or a constant-frame-rate MP4.',
+        '--against requires a project shot or sequence or a constant-frame-rate MP4.',
       );
     if (!baselineIsDefinition && values['against-params'])
       failUsage('--against-params requires a TypeScript baseline.');
@@ -300,7 +300,7 @@ export async function runReview(file: string, values: CommandOptions) {
         candidates.push(await openVersion(version, selection));
       else {
         if (!/\.mp4$/i.test(path))
-          failUsage('--candidate requires a .video.ts definition or MP4.');
+          failUsage('--candidate requires a project shot or sequence or MP4.');
         if (musicLoudness === 'matched')
           failUsage('Matched music review requires TypeScript candidates.');
         const report = index === 0 ? candidateReport : undefined;

@@ -99,7 +99,8 @@ def definition(directory, name, input_file, width, height, fps, seconds, steps=(
         }
         tracks[0]["clips"].append({"asset": "twin", "at": frames, "sourceOut": frames})
         frames *= 2
-    path = directory / f"{name}.video.ts"
+    (directory / "opencut.json").write_text(json.dumps({"name":"Benchmark"}))
+    path = directory / f"{name}.sequence.ts"
     path.write_text("import { defineVideo } from '@opencut/sdk';\nexport default defineVideo(" +
                     json.dumps({
                         "name": name,

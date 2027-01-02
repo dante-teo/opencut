@@ -47,7 +47,7 @@ it(
         'libx264',
         join(dir, 'source.mp4'),
       ]);
-      const file = join(dir, 'ramp.video.ts');
+      const file = join(dir, 'ramp.sequence.ts');
       await writeFile(
         file,
         `import {speedRamp} from '@opencut/sdk';
@@ -90,7 +90,7 @@ it(
         'volume=4',
         join(dir, 'tone.wav'),
       ]);
-      const file = join(dir, 'mix.video.ts');
+      const file = join(dir, 'mix.sequence.ts');
       async function measure(mode: string) {
         const tracks = ['a', 'b'].map((id) => {
           const effects = [
@@ -169,15 +169,15 @@ it(
         );
       const base =
         "throw new Error('do not run');\nconst a=1;\nconst b=2;\nconst c=3;\nexport default {a,b,c};\n";
-      const file = join(dir, 'work.video.ts');
+      const file = join(dir, 'work.sequence.ts');
       const peer = join(dir, 'peer');
-      const incoming = join(peer, 'work.video.ts');
-      const original = join(dir, 'base.video.ts');
-      const output = join(dir, 'new.video.ts');
+      const incoming = join(peer, 'work.sequence.ts');
+      const original = join(dir, 'base.sequence.ts');
+      const output = join(dir, 'new.sequence.ts');
       git(dir, 'init', '-q', '-b', 'main');
       await writeFile(file, base);
       await writeFile(original, base);
-      git(dir, 'add', 'work.video.ts');
+      git(dir, 'add', 'work.sequence.ts');
       git(dir, 'commit', '-qm', 'base');
       git(dir, 'clone', '-q', dir, peer);
       await writeFile(incoming, base.replace('c=3', 'c=5'));
@@ -202,12 +202,12 @@ it(
         '--incoming',
         incoming,
         '--output',
-        join(dir, 'conflict.video.ts'),
+        join(dir, 'conflict.sequence.ts'),
       );
       expect(conflict.status).toBe(1);
       expect(JSON.parse(conflict.stdout).text).toContain('<<<<<<< local');
       await expect(
-        readFile(join(dir, 'conflict.video.ts')),
+        readFile(join(dir, 'conflict.sequence.ts')),
       ).rejects.toMatchObject({ code: 'ENOENT' });
       await writeFile(incoming, base + 'const invalid = ;');
       await expect(
@@ -234,7 +234,7 @@ it(
         join(dir, 'badge.svg'),
         '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="64"><rect width="96" height="64" fill="#0000ff"/></svg>',
       );
-      const file = join(dir, 'stills.video.ts');
+      const file = join(dir, 'stills.sequence.ts');
       await writeFile(
         file,
         `import {placeSequence} from '@opencut/sdk';
@@ -286,7 +286,7 @@ it(
         ...lavfi('sine=frequency=440:sample_rate=48000:duration=1'),
         join(dir, 'tone.wav'),
       ]);
-      const file = join(dir, 'revision.video.ts');
+      const file = join(dir, 'revision.sequence.ts');
       async function inspect(
         mix: number | undefined,
         volume = 1,

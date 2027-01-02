@@ -21,19 +21,20 @@ If you have an older OpenCut installation, run `type -a opencut` to see which
 copy your shell runs first. You can call the Homebrew copy directly with
 `"$(brew --prefix opencut)/bin/opencut"`.
 
-Run the CLI from any directory. A trusted `.video.ts` definition can import
+Run the CLI from any directory. A trusted `.shot.ts` or `.sequence.ts` target can import
 `@opencut/sdk` and use relative imports such as `./scenes.ts`. OpenCut
 resolves `@opencut/sdk` to its bundled copy when the project has no local SDK.
 Third-party imports resolve from the definition's project.
 
 The installed guides and examples are under `$(brew --prefix opencut)/libexec`.
-To try the bundled example, run
-these commands in your project directory.
+To create a [channel project](PROJECTS.md), choose a parent directory where
+`Channel` does not yet exist. The starter shot needs no media files.
 
 ```sh
-cp -n "$(brew --prefix opencut)/libexec/examples/video/opening-card.video.ts" .
-opencut preview frame opening-card.video.ts --frame 0 -o preview.png
-opencut render opening-card.video.ts -o final.mp4
+opencut project init Channel
+cd Channel
+opencut preview frame shots/title.shot.ts --frame 0 -o preview.png
+opencut render shots/title.shot.ts -o final.mp4
 ```
 
 ## Install the agent skill in a project
@@ -44,6 +45,7 @@ available guides and `--reference` to open one offline.
 ```sh
 opencut skills show
 opencut skills show --help
+opencut skills show --reference references/projects.md
 opencut skills show --reference references/editing.md
 ```
 
@@ -69,11 +71,11 @@ OpenCut Review, the Electron preview app, has been retired. To open an existing
 project in the browser and see updates as you edit, run:
 
 ```sh
-opencut preview edit.video.ts --watch --ui
+opencut preview edit.sequence.ts --watch --ui
 ```
 
 See [Live Preview controls and options](CLI.md#live-preview). Use
-`opencut preview edit.video.ts --watch` to print MP4 paths as the project
+`opencut preview edit.sequence.ts --watch` to print MP4 paths as the project
 changes. For a preview file you can keep or share, use
 [a clip preview](VIDEO_DEFINITIONS.md#inspect-preview-and-render).
 
@@ -91,12 +93,12 @@ ln -s "$(brew --prefix opencut)/libexec/node_modules/@opencut/sdk" node_modules/
 
 To check a definition in an ES module project (`"type": "module"` in
 `package.json`), run the bundled TypeScript compiler from the project directory.
-Replace `edit.video.ts` with your definition. This also checks the SDK declarations.
+Replace `edit.sequence.ts` with your definition. This also checks the SDK declarations.
 
 ```sh
 node "$(brew --prefix opencut)/libexec/node_modules/typescript/lib/tsc.js" \
   --ignoreConfig --noEmit --module NodeNext --strict --skipLibCheck false \
-  --allowImportingTsExtensions edit.video.ts
+  --allowImportingTsExtensions edit.sequence.ts
 ```
 
 For type checking `@opencut/graphics` imports, link the bundled graphics
@@ -373,8 +375,13 @@ command timings, sampled process RSS and workspace/cache usage in
 `evaluation.json`. The raw doctor and render results identify the host,
 worker versions, profiles and cache keys. Sampled process RSS measures
 the CLI and observed descendants. Check system memory pressure separately
-for allocations outside those processes. When both UHD outputs are present,
-compare the decoded AI and Lanczos results.
+for allocations outside those processes.
+
+When both UHD outputs are present, check `decodedMedia.uhd.textureFallback`
+in `evaluation.json`. For this single-shot fixture, `true` means the renderer
+reported a texture loss and used Lanczos for the whole shot. The check
+requires the sampled frames to match the Lanczos reference in that case.
+Otherwise each sample must differ from the reference.
 
 ## Update the Homebrew tap
 

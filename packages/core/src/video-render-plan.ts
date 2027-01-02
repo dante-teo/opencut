@@ -9,7 +9,7 @@ import { lstat, realpath, statfs } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import * as Media from '@opencut/media';
-import { compileVideoInput } from './video-files.js';
+import { compileVideoInput, targetProcessing } from './video-files.js';
 import { compiledExecutionPlan } from './video-compiler.js';
 import { findMediaEntry, mediaCacheMissReason } from './video-media-cache.js';
 import { deliveryWork, inspectPictureRanges } from './render-range-plan.js';
@@ -60,7 +60,7 @@ export async function planVideoRender(
   file: string,
   output: string,
   {
-    processing,
+    processing: requestedProcessing,
     params,
     audioMixEdit,
     musicSelection,
@@ -87,6 +87,7 @@ export async function planVideoRender(
   const recipeSteps: RecipePlanStep[] = [];
   const pendingSources = new Map<string, string>();
   const authoredPaths = controls.overwrite ? new Set<string>() : undefined;
+  const processing = targetProcessing(file, requestedProcessing);
   const video = await compileVideoInput(file, {
     params,
     processing,
@@ -258,7 +259,7 @@ export async function planVideoRender(
       ],
       signal,
     );
-  const recipeRoot = processingSettings(processing ?? {}).directory;
+  const recipeRoot = processingSettings(processing).directory;
   const outputDirectory = dirname(resolve(output));
   const scratchDirectory = await Media.outputScratchRoot(
     outputDirectory,

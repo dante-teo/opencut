@@ -25,7 +25,7 @@ speech-2 0-0 [0.1–0.3] "Um"
 speech-2 1-3 [0.8–2.1] "we ship Friday."
 ```
 
-To drop the filler, copy the second row's segment, word indices and exact quote into `edit.video.ts` beside both files. The key `camera` connects the transcript to the video asset.
+To drop the filler, copy the second row's segment, word indices and exact quote into `edit.sequence.ts` beside both files. The key `camera` connects the transcript to the video asset.
 
 ```ts
 import { buildSpeechEdit, defineVideo } from '@opencut/sdk';
@@ -54,9 +54,9 @@ export default defineVideo({
 With enough room on both sides, this clip uses source seconds 0.7 to 2.3. The caption runs from 0.1 to 1.4 seconds in the edit. Export captions from the definition to keep that shift. `transcript export` uses the original recording's clock.
 
 ```sh
-opencut validate edit.video.ts
-opencut subtitles export edit.video.ts --output edit.srt
-opencut render edit.video.ts --output draft.mp4
+opencut validate edit.sequence.ts
+opencut subtitles export edit.sequence.ts --output edit.srt
+opencut render edit.sequence.ts --output draft.mp4
 ```
 
 Picks play in array order at original speed. One pick keeps all intervening audio. Use separate picks to shorten a gap. Check `cut.review` for constrained padding and inspect those output times first. Widen the selection or use a manual continuous range if the ASR window divides a word or a gesture. Use `cut.cues` only when captions belong. Break long captions by meaning, avoid flashes, preserve names and punctuation, and check readability over the busiest shot. When only caption grouping changes, keep picture and sound continuous.

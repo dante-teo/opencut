@@ -2,7 +2,7 @@
 
 ## Versioned local audio operations
 
-Run `opencut audio capabilities --json` without a project. Run `opencut audio inspect lesson.video.ts --json` to inspect the compiled timeline. The SDK exposes the same operations through `await runAudioOperation('inspect', { definition: 'lesson.video.ts' })` from `@opencut/sdk`.
+Run `opencut audio capabilities --json` without a project. Run `opencut audio inspect lesson.sequence.ts --json` to inspect the compiled timeline. The SDK exposes the same operations through `await runAudioOperation('inspect', { definition: 'lesson.sequence.ts' })` from `@opencut/sdk`.
 
 The foundation supports `capabilities`, `inspect` and `revise`. Discovery reads executable versions, hashes local files, queries the FFmpeg filter list and reads installed Python package metadata. It does not install software, download checkpoints or load checkpoint code. It can take time proportional to the size of local binaries and checkpoints. A null license means the license has not been established. An available executable does not establish model quality or domain support.
 
@@ -17,7 +17,7 @@ The foundation supports `capabilities`, `inspect` and `revise`. Discovery reads 
 
 ### Trace an audio finding to the source
 
-Run `opencut audio analyze lesson.video.ts --request analyze.json --json`. For a clip named `note`, this request checks pitch from 0.25 to 1.25 seconds on the timeline.
+Run `opencut audio analyze lesson.sequence.ts --request analyze.json --json`. For a clip named `note`, this request checks pitch from 0.25 to 1.25 seconds on the timeline.
 
 ```json
 {
@@ -40,7 +40,7 @@ A finding can span several sources. Retimed clips can appear in `entities` witho
 
 ### Audio verification
 
-Run `opencut audio verify lesson.video.ts --request verify.json --json` or use the [SDK verification example](SDK.md#verify-audio-deliveries). Verification is read-only. Keep the definition, parameters, source files and requested timeline interval fixed. Live Preview remains a review surface.
+Run `opencut audio verify lesson.sequence.ts --request verify.json --json` or use the [SDK verification example](SDK.md#verify-audio-deliveries). Verification is read-only. Keep the definition, parameters, source files and requested timeline interval fixed. Live Preview remains a review surface.
 
 The authorized host supplies the current `factory-inputs/candidate.json` record separately from the audio request. For the CLI, pass its JSON text in `OPENCUT_FACTORY_CANDIDATE`. For the SDK, pass the parsed record as `factoryCandidate`. The record contains `tree` and `candidateSha256`. The latter is the host's SHA-256 digest of the recursive, NUL-delimited tree listing. The application validates their format and relies on the host to establish their correspondence to the current source export. Compare both fields with `audio capabilities --json` and the independent host receipt. Never reuse an identity from a previous build.
 
@@ -56,7 +56,7 @@ A passing report requires `status: "complete"`, `verified: true`, valid quality 
 
 ### Compare rendered revisions
 
-Run `opencut audio compare original.video.ts --request compare.json --json` or `runAudioOperation('compare', { definition, request })`. Start with the quality request below, replace `candidate` with `candidates` containing 1–16 renders with distinct IDs, and omit `truth` and `findingIds`. Keep one unchanged `baseline`, identical scope and context, and optional quality constraints. Budget for independent quality verification per candidate plus another decode and meter pass per eligible render. Pair count grows quadratically.
+Run `opencut audio compare original.sequence.ts --request compare.json --json` or `runAudioOperation('compare', { definition, request })`. Start with the quality request below, replace `candidate` with `candidates` containing 1–16 renders with distinct IDs, and omit `truth` and `findingIds`. Keep one unchanged `baseline`, identical scope and context, and optional quality constraints. Budget for independent quality verification per candidate plus another decode and meter pass per eligible render. Pair count grows quadratically.
 
 Inspect `evaluations` and `absolute` for authored PCM and decoded delivery results. `match` reports downward gains to the quietest measurable integrated LUFS. Float copies receive no limiting and must remeasure within 0.3 LU. `pairs` use ascending IDs and right minus left deltas. Check `comparable`, `reasons`, confidence and uncertainty before interpreting any difference. Silence, missing evidence and failed alignment cannot establish improvement. Gain alone cannot demonstrate better quality.
 
@@ -66,7 +66,7 @@ Optionally add `reference` with an explicitly authorized local 48 kHz stereo PCM
 
 ### Evaluate a rendered candidate
 
-Run `opencut audio quality original.video.ts --request quality.json --json` or call `runAudioOperation('quality', { definition, request })`. First save complete JSON reports from `audio render` for the unchanged definition and proposed revision over the same scope. Use their exact `revisionId` values and WAV output hashes. Hash each saved report separately with SHA-256. Supply the shared scope and limits plus `baseline` and `candidate`, each containing `id`, `definition`, `revisionId`, `pcm` and `renderReport`. Each asset is an object with `path` and lowercase hexadecimal `sha256`. Use absolute paths to avoid working-directory ambiguity. Supply `delivery` on both candidates to include decoded delivery checks. Optional `truth` is an aligned clean synthetic PCM asset. Optional `findingIds` select current baseline analysis intervals. Without truth or selected findings, improvement cannot be demonstrated.
+Run `opencut audio quality original.sequence.ts --request quality.json --json` or call `runAudioOperation('quality', { definition, request })`. First save complete JSON reports from `audio render` for the unchanged definition and proposed revision over the same scope. Use their exact `revisionId` values and WAV output hashes. Hash each saved report separately with SHA-256. Supply the shared scope and limits plus `baseline` and `candidate`, each containing `id`, `definition`, `revisionId`, `pcm` and `renderReport`. Each asset is an object with `path` and lowercase hexadecimal `sha256`. Use absolute paths to avoid working-directory ambiguity. Supply `delivery` on both candidates to include decoded delivery checks. Optional `truth` is an aligned clean synthetic PCM asset. Optional `findingIds` select current baseline analysis intervals. Without truth or selected findings, improvement cannot be demonstrated.
 
 For example, add `"constraints":[{"metric":"truePeakDbtp","operator":"lte","value":-1,"unit":"dBTP"},{"metric":"clippedSamples","operator":"eq","value":0,"unit":"count"}]` to the request. Operators are `lte`, `gte` and `eq`. Unknown required measurements fail compliance. Check `status`, `valid`, `failures`, `conflicts` and `improvement` separately. The operation makes no selection or revision.
 
@@ -79,7 +79,7 @@ Absolute LUFS, dBTP and clipping measurements retain authored level. Matched wav
 Measure a full mix without changing the definition or publishing audio.
 
 ```sh
-opencut audio master lesson.video.ts --request '{"version":1,"settings":{"integratedLufs":-16,"truePeakDbtp":-1}}' --json
+opencut audio master lesson.sequence.ts --request '{"version":1,"settings":{"integratedLufs":-16,"truePeakDbtp":-1}}' --json
 ```
 
 Use the same request with SDK operation `master`. Optional `audioRate` accepts 44100 or 48000 Hz (default 48000), `audioChannels` accepts 1 or 2 (default 2), and `audioBitrateKbps` accepts integers 32–320 (default 192). Match the export format when evaluating a proposal.
@@ -110,7 +110,7 @@ FFmpeg loudnorm input measurements provide BS.1770 integrated loudness and overs
 
 ### Mix vocals and accompaniment
 
-Add a `vocal-mix` stage to `audioProcessing.stages` in a `.video.ts` definition or include it in the complete `stages` list for `opencut audio revise` with `version: 1` and the `expectedRevisionId` from `audio inspect`. Keep any existing separation, restoration and pitch stages in the list. For example, with a clip named `solo` and a track named `band`, use the following stage.
+Add a `vocal-mix` stage to `audioProcessing.stages` in a `.sequence.ts` definition or include it in the complete `stages` list for `opencut audio revise` with `version: 1` and the `expectedRevisionId` from `audio inspect`. Keep any existing separation, restoration and pitch stages in the list. For example, with a clip named `solo` and a track named `band`, use the following stage.
 
 ```ts
 {
@@ -146,7 +146,7 @@ Add this entry to `audioProcessing.stages` or the full replacement list in `audi
 
 For a separated voice, use `scope: { kind: 'stem', id: voiceId }` after the provider and before clip processing. Select the voice ID from the manifest. Only mono sources with identical channels after timeline mapping are supported. Stereo inference remains unqualified. Strength is the fraction of aligned wet signal from 0 to 1. The default is 0.35 with the built-in model. Zero or `enabled: false` leaves the stage dry without inference. Avoid combining this with professional dialogue AI enhancement. Approved master reuse cannot verify external model identity.
 
-Run `opencut audio inspect lesson.video.ts --json` to see planned settings and identities. Run `opencut audio render lesson.video.ts --request '{"version":1}' --output clean.wav --json` and repeat with `{"version":1,"bypassStageIds":["speech-clean"]}` and a different WAV name. SDK callers use `runAudioOperation('render', { definition, request, output })`. Inspect `denoise` for application state, model and executable digests, channel count and sample counts. Inspection reports planned lengths and zero compensation before inference. Rendering processes the full clip before range cropping. Each pass uses CPU inference, a padded mono 48 kHz signed 16-bit WAV, a bounded wet WAV and an aligned stereo float intermediate. Allow roughly 12 bytes of scratch per sample plus headers, padding and the final output. The maximum is 600 seconds subject to memory, disk and time limits. DeepFilterNet `-D` compensates delay before blending. The report records the number of frames removed from the padded input and zero additional timeline delay.
+Run `opencut audio inspect lesson.sequence.ts --json` to see planned settings and identities. Run `opencut audio render lesson.sequence.ts --request '{"version":1}' --output clean.wav --json` and repeat with `{"version":1,"bypassStageIds":["speech-clean"]}` and a different WAV name. SDK callers use `runAudioOperation('render', { definition, request, output })`. Inspect `denoise` for application state, model and executable digests, channel count and sample counts. Inspection reports planned lengths and zero compensation before inference. Rendering processes the full clip before range cropping. Each pass uses CPU inference, a padded mono 48 kHz signed 16-bit WAV, a bounded wet WAV and an aligned stereo float intermediate. Allow roughly 12 bytes of scratch per sample plus headers, padding and the final output. The maximum is 600 seconds subject to memory, disk and time limits. DeepFilterNet `-D` compensates delay before blending. The report records the number of frames removed from the padded input and zero additional timeline delay.
 
 `MODEL_MISSING`, `MODEL_INVALID` and `MODEL_INCOMPATIBLE` identify model problems. Check the configured path, model format and digest. `UNSUPPORTED_LAYOUT` requires a mono input. `UNAVAILABLE` indicates missing runtime support. `INFERENCE_FAILED` includes invalid or incomplete inference output. Strong suppression may soften consonants or introduce musical noise. Compare pauses, attacks and fricatives against the dry take before deciding on strength. Read-only room analysis cannot allocate neural render scratch. Use a separate render for that combination.
 
@@ -169,7 +169,7 @@ Each time contains exactly one nonnegative safe integer `sample` or finite nonne
 
 Use `midi` for absolute fractional notes from 0 through 127 or `cents` for offsets from −600 through 600 relative to tracked pitch. `hold` uses the preceding enabled point and `linear` interpolates in the selected unit. The nearest enabled endpoint extends to the interval boundary. One enabled point gives a constant target. No enabled points leaves the interval dry. `rampMs` accepts 0 through 250, defaults to 10 and is capped at half the authored duration. A positive ramp brings the correction to zero at the first and last samples. Zero disables the interval fade and can expose a discontinuity. Curve ramps control local transitions independently of note-mode smoothing. Strength, shift limits, voicing confidence and formant protection still apply. Processing uses the pitch tracker's full input and overlap-add synthesis, so short edits can cost as much as processing the full clip.
 
-Inspect the current revision with `opencut audio inspect lesson.video.ts --json`. Supply its digest to `audio revise` with a new output path and a request such as the following, replacing `REVISION_ID` with the digest.
+Inspect the current revision with `opencut audio inspect lesson.sequence.ts --json`. Supply its digest to `audio revise` with a new output path and a request such as the following, replacing `REVISION_ID` with the digest.
 
 ```json
 {
@@ -197,7 +197,7 @@ Omit `pointId` to edit a whole curve. `add` and `replace` require complete value
 
 ### Separate a recording and remix its stems
 
-Use `opencut audio separate lesson.video.ts --request '{"version":1,"scope":{"kind":"clip","id":"voice-take"},"domain":"speech","backend":"bandit-v2","authorizeDerived":true,"limits":{"maxMemoryBytes":8589934592}}' --output take-stems --json`. The SDK equivalent is `runAudioOperation('separate', { definition: 'lesson.video.ts', request, output: 'take-stems' })`. Include `expectedRevisionId` from inspection to pin a revision. Choose an unused directory name under an existing parent. Separation reads the entire original audio stream, including material outside the edit. The limit is 600 seconds of mono or stereo. CPU inference and checkpoint verification can be expensive. The example allows 8 GiB. Check the reported limits and local resources first.
+Use `opencut audio separate lesson.sequence.ts --request '{"version":1,"scope":{"kind":"clip","id":"voice-take"},"domain":"speech","backend":"bandit-v2","authorizeDerived":true,"limits":{"maxMemoryBytes":8589934592}}' --output take-stems --json`. The SDK equivalent is `runAudioOperation('separate', { definition: 'lesson.sequence.ts', request, output: 'take-stems' })`. Include `expectedRevisionId` from inspection to pin a revision. Choose an unused directory name under an existing parent. Separation reads the entire original audio stream, including material outside the edit. The limit is 600 seconds of mono or stereo. CPU inference and checkpoint verification can be expensive. The example allows 8 GiB. Check the reported limits and local resources first.
 
 Use `speech` with `bandit-v2` for dialogue and `singing` with `htdemucs` for musical vocals. These are intended domains. Checkpoint availability alone cannot establish isolation quality. A mismatched pair returns `UNSUPPORTED_DOMAIN`. A missing or incompatible model stops processing. No download or fallback is attempted. The existing `separate-dialogue` command remains independent.
 
@@ -217,7 +217,7 @@ For synthetic qualification, retain clean voice and backing tracks separately. C
 
 ### Detect and repair clipped peaks
 
-Run `opencut audio clipping lesson.video.ts --request '{"version":1,"scope":{"kind":"clip","id":"voice-take"},"settings":{"sensitivity":0.5,"maxRepairMs":2}}' --json` for read-only detection. SDK callers use `runAudioOperation('clipping', { definition: 'lesson.video.ts', request })`. Clip inspection reads the original audio before effects. To inspect a separated part, use `kind: 'stem'` with its verified manifest stem ID.
+Run `opencut audio clipping lesson.sequence.ts --request '{"version":1,"scope":{"kind":"clip","id":"voice-take"},"settings":{"sensitivity":0.5,"maxRepairMs":2}}' --json` for read-only detection. SDK callers use `runAudioOperation('clipping', { definition: 'lesson.sequence.ts', request })`. Clip inspection reads the original audio before effects. To inspect a separated part, use `kind: 'stem'` with its verified manifest stem ID.
 
 Add this stage to `audioProcessing.stages` or the full list for `audio revise`.
 
@@ -226,7 +226,7 @@ Add this stage to `audioProcessing.stages` or the full list for `audio revise`.
   settings: { sensitivity: 0.5, maxRepairMs: 2 } }
 ```
 
-Place a stem repair after its provider and before clip processing. Both stem roles are supported. Render with `opencut audio render lesson.video.ts --request '{"version":1}' --output repaired.wav --json`. Compare with a fresh output path and `{"version":1,"bypassStageIds":["repair-peaks"]}`. Set `enabled: false` to keep the stage disabled in the definition. Render measurements describe the signal entering the stage, which can differ from dry inspection after upstream processing.
+Place a stem repair after its provider and before clip processing. Both stem roles are supported. Render with `opencut audio render lesson.sequence.ts --request '{"version":1}' --output repaired.wav --json`. Compare with a fresh output path and `{"version":1,"bypassStageIds":["repair-peaks"]}`. Set `enabled: false` to keep the stage disabled in the definition. Render measurements describe the signal entering the stage, which can differ from dry inspection after upstream processing.
 
 Sensitivity ranges from 0 to 1 and defaults to 0.5. Higher values admit more suspected damage. `maxRepairMs` ranges from 0.1 to 10 milliseconds and defaults to 2. Omit `thresholdDbfs` for automatic positive and negative peak estimation per channel or supply a magnitude in dBFS from −24 to 0. Invalid controls return `INVALID_REQUEST`. Channel indices start at zero. Timeline and source intervals include the first sample and exclude the end, on a 48000 Hz clock. Counts sum across channels. Confidence describes waveform evidence, with no guarantee of recovering the original peak.
 
@@ -236,7 +236,7 @@ For synthetic qualification, retain a clean float waveform and independently cla
 
 ### Room restoration
 
-Run `opencut audio room lesson.video.ts --request '{"version":1,"scope":{"kind":"clip","id":"voice-take"},"echo":{"minDelayMs":30,"maxDelayMs":500},"dereverb":{"strength":0.3}}' --json` to measure the current audio without writing a file. The SDK accepts the same request through `runAudioOperation('room', { definition, request })`.
+Run `opencut audio room lesson.sequence.ts --request '{"version":1,"scope":{"kind":"clip","id":"voice-take"},"echo":{"minDelayMs":30,"maxDelayMs":500},"dereverb":{"strength":0.3}}' --json` to measure the current audio without writing a file. The SDK accepts the same request through `runAudioOperation('room', { definition, request })`.
 
 Add either or both entries to `audioProcessing.stages` in the intended order.
 
@@ -249,7 +249,7 @@ Strength ranges from 0 to 1. The defaults are 0.4 for echo and 0.3 for diffuse d
 
 Echo analysis searches for one dominant delayed copy using channel-linked, pre-emphasized autocorrelation over at most six windows. A finite inverse applies four bounded cancellation taps. Strong competing peaks, periodic sounds and insufficient evidence can prevent cancellation. Diffuse analysis looks for decaying energy after isolated attacks, protects the first 50 milliseconds after each detected peak and applies smoothly varying linked gains to complementary frequency bands. The symmetric filter compensates its one-sample delay. Sustained notes and overlapping attacks can conceal room decay. Confidence is an estimate from the signal, with 0.45 as the intervention threshold. Low confidence leaves the signal unchanged and returns `LOW_CONFIDENCE`. Repeated material can produce `AMBIGUOUS_REPEAT`.
 
-Use `opencut audio render lesson.video.ts --request '{"version":1}' --output restored.wav --json` for a new 48 kHz stereo float WAV. Use a different output path with `"audition":"dry"` or `"bypassStageIds":["reflection"]` for comparison. The SDK operation is `render`. Clip processing uses full clip context before cropping the requested timeline range. Reports describe the analyzed interval in samples, estimated delays in milliseconds, normalized delayed correlation, late-to-early energy in dB, confidence, application state, reason and limitations. Read-only analysis leaves output measurements null. Render measurements use the actual stage output. Missing estimates remain null.
+Use `opencut audio render lesson.sequence.ts --request '{"version":1}' --output restored.wav --json` for a new 48 kHz stereo float WAV. Use a different output path with `"audition":"dry"` or `"bypassStageIds":["reflection"]` for comparison. The SDK operation is `render`. Clip processing uses full clip context before cropping the requested timeline range. Reports describe the analyzed interval in samples, estimated delays in milliseconds, normalized delayed correlation, late-to-early energy in dB, confidence, application state, reason and limitations. Read-only analysis leaves output measurements null. Render measurements use the actual stage output. Missing estimates remain null.
 
 Room PCM operations accept mono and stereo sources, with the existing stereo timeline mapping. Other layouts return `UNSUPPORTED_LAYOUT`. A registered stem provider is required for stem scopes. Standalone room PCM operations reject active professional mastering and automatic music matching. The ordinary timeline renderer retains its existing mastering path. Processing is bounded to 600 seconds, available PCM memory and a 120000-byte filter graph. Each active stage needs an input decode and render reporting requires an additional decode for applied stages. Analysis uses no persistent PCM cache. Outputs require a new path and are linked only after source revalidation.
 
@@ -257,7 +257,7 @@ Qualification should measure delayed correlation, late-to-early energy, aligned 
 
 ### Inspect and tune an isolated vocal
 
-Run `opencut audio pitch lesson.video.ts --request '{"version":1,"scope":{"kind":"clip","id":"voice-take"},"tuningHz":440,"hopMs":10}' --json` or call `runAudioOperation('pitch', { definition: 'lesson.video.ts', request })`. Select a normal-speed mono or stereo clip or a verified voice stem. Analysis decodes the full item before effects, up to 600 seconds within the memory budget. Shorter hops cost more. Frames use half-open timeline sample ranges at 48 kHz. `hopMs` accepts integers 5–50 and defaults to 10. `tuningHz` sets MIDI 69 to 400–480 Hz and defaults to 440. Read `voiced`, `confidence`, `f0Hz`, `midi` and `deviationCents` together. Unvoiced pitch fields are null. Deviation uses the nearest integer MIDI note, with ties going down.
+Run `opencut audio pitch lesson.sequence.ts --request '{"version":1,"scope":{"kind":"clip","id":"voice-take"},"tuningHz":440,"hopMs":10}' --json` or call `runAudioOperation('pitch', { definition: 'lesson.sequence.ts', request })`. Select a normal-speed mono or stereo clip or a verified voice stem. Analysis decodes the full item before effects, up to 600 seconds within the memory budget. Shorter hops cost more. Frames use half-open timeline sample ranges at 48 kHz. `hopMs` accepts integers 5–50 and defaults to 10. `tuningHz` sets MIDI 69 to 400–480 Hz and defaults to 440. Read `voiced`, `confidence`, `f0Hz`, `midi` and `deviationCents` together. Unvoiced pitch fields are null. Deviation uses the nearest integer MIDI note, with ties going down.
 
 Add this stage to the `audioProcessing` stage list in a definition or include it with the retained stages in `audio revise` using the inspected revision ID and a fresh output path.
 
@@ -273,18 +273,18 @@ Render the revision with `audio render` and inspect `pitchReports` for confidenc
 
 ### Propose and audition conservative enhancement
 
-Run `opencut audio enhance lesson.video.ts --request '{"version":1,"scope":{"kind":"clip","id":"voice-take"},"strength":0.35}' --json`. The SDK uses `runAudioOperation('enhance', { definition: 'lesson.video.ts', request })`. Select one explicitly named clip or a verified stem. Analysis reads the original clip or isolated stem before effects. Optional timeline bounds select evidence within that item. Proposed stages apply to the whole item, so split first for a local edit. Review the rest of the item before applying a proposal based on an excerpt.
+Run `opencut audio enhance lesson.sequence.ts --request '{"version":1,"scope":{"kind":"clip","id":"voice-take"},"strength":0.35}' --json`. The SDK uses `runAudioOperation('enhance', { definition: 'lesson.sequence.ts', request })`. Select one explicitly named clip or a verified stem. Analysis reads the original clip or isolated stem before effects. Optional timeline bounds select evidence within that item. Proposed stages apply to the whole item, so split first for a local edit. Review the rest of the item before applying a proposal based on an excerpt.
 
 Strength runs from 0 to 1 and defaults to 0.35. Zero requests no additions. Restrict suggestions with `allowedStages`, a list drawn from `declip`, `echo-reduction`, `dereverb`, `denoise`, `stems`, `tone` and `level`. Omit `isolation` unless separation is intended. For example, `"isolation":{"domain":"speech","backend":"bandit-v2"}` asks about dialogue separation. Use `singing` with `htdemucs` for vocals. Enhancement never creates these files. Review `requiredAssets` before separately authorizing `audio separate` with `authorizeDerived:true` and a new directory. Bind its verified manifest as described above and analyze the resulting voice stem again.
 
-Review `decision`, `steps`, `skipped` and warnings. For `propose`, copy both fields of `proposal` into a request with `version:1` and `dryRun:true`. The stages are the entire replacement list. Validate with `opencut audio revise lesson.video.ts --request change.json --json`. Remove `dryRun` and add `--output lesson-v2.video.ts` to save a new revision. Keep the original for `unchanged` or `abstain`.
+Review `decision`, `steps`, `skipped` and warnings. For `propose`, copy both fields of `proposal` into a request with `version:1` and `dryRun:true`. The stages are the entire replacement list. Validate with `opencut audio revise lesson.sequence.ts --request change.json --json`. Remove `dryRun` and add `--output lesson-v2.sequence.ts` to save a new revision. Keep the original for `unchanged` or `abstain`.
 
 Render both passes from the same revision with identical scope and timeline
 bounds. Use a new file for each pass.
 
 ```sh
-opencut audio render lesson-v2.video.ts --request '{"version":1,"audition":"dry"}' --output dry.wav --json
-opencut audio render lesson-v2.video.ts --request '{"version":1,"audition":"processed"}' --output wet.wav --json
+opencut audio render lesson-v2.sequence.ts --request '{"version":1,"audition":"dry"}' --output dry.wav --json
+opencut audio render lesson-v2.sequence.ts --request '{"version":1,"audition":"processed"}' --output wet.wav --json
 ```
 
 Dry bypasses the added processing list and keeps original clip effects.
@@ -335,22 +335,22 @@ audioProcessing: {
 
 Stage IDs must be unique. `enabled` defaults to true. Set it to false to bypass the stage. Existing effects also accept an optional ID. The combined active additions and authored chain must fit the existing 12-effect limit. Effect controls and ranges follow the effect-chain reference below. This foundation supports whole-clip stages only. The compiled clip passes through the existing preview and export graph.
 
-Read `revisionId` from inspection. Save a request containing `version: 1`, `expectedRevisionId` set to that digest, and `stages` containing the complete replacement list. Set `dryRun: true` to validate without writing. Run `opencut audio revise lesson.video.ts --request change.json --json`. To save, omit `dryRun` and add `--output lesson-v2.video.ts`. The output must be a new sibling file. The saved definition contains the evaluated composition. Keep the original script for parameterized authoring. An empty list removes the added stages. Existing clip effects remain intact. Revision of recipe-backed definitions is currently unsupported.
+Read `revisionId` from inspection. Save a request containing `version: 1`, `expectedRevisionId` set to that digest, and `stages` containing the complete replacement list. Set `dryRun: true` to validate without writing. Run `opencut audio revise lesson.sequence.ts --request change.json --json`. To save, omit `dryRun` and add `--output lesson-v2.sequence.ts`. The output must be a new sibling file. The saved definition contains the evaluated composition. Keep the original script for parameterized authoring. An empty list removes the added stages. Existing clip effects remain intact. Revision of recipe-backed definitions is currently unsupported.
 
-The equivalent timeline edit file contains `{"operations":[{"operation":"audio-processing","expectedRevisionId":"REPLACE_WITH_INSPECTED_SHA256","stages":[]}]}`. Use `opencut timeline patch lesson.video.ts --edit edit.json --dry-run --json` or replace `--dry-run` with `--output lesson-v2.video.ts`.
+The equivalent timeline edit file contains `{"operations":[{"operation":"audio-processing","expectedRevisionId":"REPLACE_WITH_INSPECTED_SHA256","stages":[]}]}`. Use `opencut timeline patch lesson.sequence.ts --edit edit.json --dry-run --json` or replace `--dry-run` with `--output lesson-v2.sequence.ts`.
 
 Results include the operation, status, revision, scope, sources, stages, backends, measurements, warnings, diagnostics, outputs and usage. A noncomplete result exits nonzero. Check diagnostic paths for invalid requests, unsupported operations, missing assets, stale input, collisions, resource exhaustion, cancellation and processing failures. Reinspect a saved revision before reuse. Automated inspection does not establish decoded preview/export equivalence or release approval.
 
 For manual control, start with [effect chains](#effect-chains) or
 [measure and compare mixes](#measure-and-revise). Both work without a preset.
 For automatic speech cleanup, music ducking and delivery normalization,
-enable the mixer by adding `professionalMix` to a `.video.ts` definition. Assign `audioRole: 'dialogue'` to spoken tracks and `audioRole: 'music'` to music tracks. Audio and video tracks both support roles. Unassigned tracks and tracks marked `other` retain their original mix routing. Authored mute, gain, fades, effects and playback speed still apply.
+enable the mixer by adding `professionalMix` to a `.sequence.ts` definition. Assign `audioRole: 'dialogue'` to spoken tracks and `audioRole: 'music'` to music tracks. Audio and video tracks both support roles. Unassigned tracks and tracks marked `other` retain their original mix routing. Authored mute, gain, fades, effects and playback speed still apply.
 
 **Natural Cinematic Dialogue** uses lighter cleanup and dynamics processing suitable for interviews and narrative work. **Clear Professional Voiceover** uses stronger cleanup, presence, consistency and music ducking.
 
 ## Definition
 
-Save this example as `lesson.video.ts` beside `voice.wav` (at least 7 seconds)
+Save this example as `lesson.sequence.ts` beside `voice.wav` (at least 7 seconds)
 and `music.flac` (at least 10 seconds). The commands below use these names.
 
 ```ts
@@ -432,11 +432,11 @@ settings file.
 OpenCut measures integrated loudness, loudness range and true peak, applies gain or second-pass dynamic normalization as needed, then checks true peak on decoded AAC. The render report contains the measured input and output, targets, normalization mode and any loudness deviations. Very short or silent mixes may lack a measurable integrated value. The peak ceiling takes precedence when the configured goals compete. Composition and delivery use the same full timeline in preview and export. A range preview trims the normalized audio to the requested interval. AAC output supports mono or stereo, 44.1 or 48 kHz, using FFmpeg’s normal channel conversion for other input layouts.
 
 ```sh
-opencut mix analyze lesson.video.ts --json
-opencut render lesson.video.ts --output lesson.mp4 --json
-opencut render lesson.video.ts --output comparison.mp4 --mix-comparison before
-opencut preview clip lesson.video.ts --from 30 --to 150 --output preview.mp4
-opencut render lesson.video.ts --output revision.mp4 --mix-settings mix.json
+opencut mix analyze lesson.sequence.ts --json
+opencut render lesson.sequence.ts --output lesson.mp4 --json
+opencut render lesson.sequence.ts --output comparison.mp4 --mix-comparison before
+opencut preview clip lesson.sequence.ts --from 30 --to 150 --output preview.mp4
+opencut render lesson.sequence.ts --output revision.mp4 --mix-settings mix.json
 ```
 
 `mix analyze` measures audio and generates automation without composing or encoding picture. A mix-enabled `render --json` includes the audio report under `audioMix`. `--mix-settings` accepts `{ "mix": { "preset": "natural-cinematic" }, "roles": { "speech": "dialogue" } }`. Set `mix` to `null` to render through the standard audio path. The settings file does not change the source definition. With Professional Dialogue Mix enabled, `--mix-comparison before` bypasses automatic dialogue processing and ducking while keeping authored clip and bus effects. OpenCut tries to match the processed loudness within the delivery peak ceiling. The same controls apply to `preview --watch` and `preview clip`.
@@ -448,7 +448,7 @@ import {
   renderCompiledVideo,
 } from '@opencut/sdk';
 
-const video = await compileVideo('lesson.video.ts');
+const video = await compileVideo('lesson.sequence.ts');
 const report = await analyzeVideoMix(video);
 const rendered = await renderCompiledVideo(video, 'lesson.mp4');
 console.log(report.automation, rendered.audioMix?.output);
@@ -652,17 +652,17 @@ Range preview processes earlier audio before trimming, preserving filter history
 
 ### Measure and revise
 
-Save the [patch below](#chainjson) beside `lesson.video.ts`. Run these
+Save the [patch below](#chainjson) beside `lesson.sequence.ts`. Run these
 commands in that directory. The dry run checks the edit before you save
 a new definition. Both previews cover the same four seconds.
 
 ```sh
-opencut mix inspect lesson.video.ts --json
-opencut timeline patch lesson.video.ts --edit chain.json --dry-run --json
-opencut timeline patch lesson.video.ts --edit chain.json --output revised.video.ts --json
-opencut mix inspect revised.video.ts --json
-opencut preview clip lesson.video.ts --from 30 --to 150 --output original.mp4
-opencut preview clip revised.video.ts --from 30 --to 150 --output revised.mp4
+opencut mix inspect lesson.sequence.ts --json
+opencut timeline patch lesson.sequence.ts --edit chain.json --dry-run --json
+opencut timeline patch lesson.sequence.ts --edit chain.json --output revised.sequence.ts --json
+opencut mix inspect revised.sequence.ts --json
+opencut preview clip lesson.sequence.ts --from 30 --to 150 --output original.mp4
+opencut preview clip revised.sequence.ts --from 30 --to 150 --output revised.mp4
 ```
 
 #### chain.json

@@ -50,13 +50,49 @@ type InspectionCommand =
   | 'preview frame'
   | 'preview clip';
 
+export async function reportInspectionFailure(
+  error: unknown,
+  file: string,
+  values: CommandOptions,
+  cache: string,
+  workspaceCache?: string,
+) {
+  if (!(error instanceof Error)) throw error;
+  const location =
+    workspaceCache && error.message.includes(workspaceCache)
+      ? workspaceCache
+      : cache;
+  if (
+    !/SQLITE_READONLY|unable to open database file/i.test(error.message) &&
+    !(
+      /EACCES|EPERM|EROFS/.test(error.message) &&
+      error.message.includes(location)
+    )
+  )
+    throw error;
+  await withCommandCancellation(async (signal) => {
+    const recipes = await withDefinitionConsole(async () =>
+      Video.inspectVideoRecipes(file, {
+        params: await readParams(values.params, signal),
+        signal,
+        quality: parseRenderQuality(values.quality, 'quality'),
+      }),
+    ).catch(() => undefined);
+    const ids = recipes?.recipes.map(({ assetId }) => assetId).join(', ');
+    throw new Video.VideoDefinitionError(
+      `Resolved inspection needs a writable cache at ${location}${ids ? ` for recipes ${ids}` : ''}. Use --metadata-only for read-only inspection. ${error.message}`,
+      { cause: error },
+    );
+  });
+}
+
 export async function runInspectionCommand(
   command: InspectionCommand,
   file: string,
   values: CommandOptions,
 ) {
   if (!Video.isVideoDefinitionPath(file))
-    failUsage('Choose a .video.ts definition.');
+    failUsage('Choose a project shot or sequence.');
   const quality = parseRenderQuality(
     values.quality,
     command === 'timeline inspect' ? 'quality' : 'fast',
@@ -278,26 +314,6 @@ export async function runInspectionCommand(
       quality,
       processing,
       params,
-    }).catch(async (error: unknown) => {
-      const cache = Video.videoRecipeCacheDirectory(processing.cacheDirectory);
-      if (
-        command !== 'timeline inspect' ||
-        !(error instanceof Error) ||
-        (!/SQLITE_READONLY|unable to open database file/i.test(error.message) &&
-          !(
-            /EACCES|EPERM|EROFS/.test(error.message) &&
-            error.message.includes(cache)
-          ))
-      )
-        throw error;
-      const recipes = await withDefinitionConsole(() =>
-        Video.inspectVideoRecipes(file, { params, signal, quality }),
-      ).catch(() => undefined);
-      const ids = recipes?.recipes.map(({ assetId }) => assetId).join(', ');
-      throw new Video.VideoDefinitionError(
-        `Resolved inspection needs a writable cache at ${cache}${ids ? ` for recipes ${ids}` : ''}. Choose --recipe-cache <writable-directory> or use --metadata-only. ${error.message}`,
-        { cause: error },
-      );
     });
     const tools = Video.previewVideo(video);
     if (command === 'timeline inspect') {

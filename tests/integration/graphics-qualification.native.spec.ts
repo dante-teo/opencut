@@ -1,4 +1,4 @@
-import { writeVideo } from './write-fixture.js';
+import { writeJson, writeVideo } from './write-fixture.js';
 import { cliEntry as cli, previewFrame } from './cli-entry.js';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -35,6 +35,7 @@ const cardVideo = {
 
 async function fixture(t: { after(cleanup: () => Promise<void>): void }) {
   const d = await testDirectory(t, 'graphics-release-check-');
+  await writeJson(join(d, 'opencut.json'), { name: 'Graphics qualification' });
   return (name: string) => join(d, name);
 }
 function run(args: string[], env = process.env) {
@@ -43,7 +44,7 @@ function run(args: string[], env = process.env) {
 
 test('static SVG text and declared fonts export and relocate without Chromium', async (t) => {
   const at = await fixture(t);
-  const source = at('test.video.ts');
+  const source = at('test.sequence.ts');
   await writeFile(
     at('Label.svg'),
     `
@@ -85,7 +86,12 @@ test('static SVG text and declared fonts export and relocate without Chromium', 
   await rename(at('bundle'), at('relocated'));
   await rm(at('emoji.ttf'));
   await run(
-    ['render', at('relocated/opencut.bundle.video.ts'), '-o', at('final.mp4')],
+    [
+      'render',
+      at('relocated/opencut.bundle.sequence.ts'),
+      '-o',
+      at('final.mp4'),
+    ],
     env,
   );
   const preview = decodeFrames(at('preview.png'), [0], 160, 90).get(0)!;
@@ -104,7 +110,7 @@ test('static SVG text and declared fonts export and relocate without Chromium', 
 
 test('render failures map back to imported TS source in authored and portable graphics', async (t) => {
   const at = await fixture(t);
-  const source = at('test.video.ts');
+  const source = at('test.sequence.ts');
   await writeFile(
     at('Card.tsx'),
     "import { fail } from './helper';\nexport default function Card() { return <div>{fail()}</div>; }\n",
@@ -121,7 +127,10 @@ test('render failures map back to imported TS source in authored and portable gr
     await readFile(at('portable/graphics/notices.txt'), 'utf8'),
     /react@/,
   );
-  for (const definition of [source, at('portable/opencut.bundle.video.ts')]) {
+  for (const definition of [
+    source,
+    at('portable/opencut.bundle.sequence.ts'),
+  ]) {
     await assert.rejects(
       run([...previewFrame(definition, '2'), '-o', at('failed.png')]),
       (error: Error) =>
@@ -135,7 +144,7 @@ test('render failures map back to imported TS source in authored and portable gr
 
 test('React packages preserve reserved and case-distinct asset IDs', async (t) => {
   const at = await fixture(t);
-  const source = at('test.video.ts');
+  const source = at('test.sequence.ts');
   await writeFile(at('Card.tsx'), 'export default () => <b>ready</b>;');
   await writeVideo(source, {
     canvas,
@@ -172,7 +181,7 @@ test('Chromium readiness agrees with launch in a shell-only cache', async (t) =>
   const env = { ...process.env, PLAYWRIGHT_BROWSERS_PATH: shellCache };
   assert.equal((await doctor(env)).status, 'available');
 
-  const source = at('test.video.ts');
+  const source = at('test.sequence.ts');
   await writeFile(at('Card.tsx'), 'export default () => <b>ready</b>;');
   await writeVideo(source, cardVideo);
   await run([...previewFrame(source, '0'), '-o', at('shell.png')], env);
@@ -203,7 +212,7 @@ test('Chromium readiness agrees with launch in a shell-only cache', async (t) =>
 
 test('direct templates validate asset defaults and placement overrides without a browser', async (t) => {
   const at = await fixture(t);
-  const source = at('test.video.ts');
+  const source = at('test.sequence.ts');
   const write = (props: object, override?: object) =>
     writeVideo(source, {
       canvas,
@@ -251,7 +260,7 @@ test('direct templates validate asset defaults and placement overrides without a
 
 test('single-frame preview skips other frames and a renderer deadline removes staging', async (t) => {
   const at = await fixture(t);
-  const source = at('test.video.ts');
+  const source = at('test.sequence.ts');
   await writeFile(
     at('Card.tsx'),
     `import { useGraphicFrame } from '@opencut/graphics/react';

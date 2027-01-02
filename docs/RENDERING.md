@@ -32,8 +32,8 @@ or `--encoder videotoolbox` to require it.
 To compare paths on a synthetic project, use separate output names.
 
 ```sh
-OPENCUT_PICTURE_PROFILE=1 opencut render edit.video.ts -o automatic.mp4 --encoder auto
-OPENCUT_PICTURE_BACKEND=rust opencut render edit.video.ts -o reference.mp4 --encoder auto
+OPENCUT_PICTURE_PROFILE=1 opencut render edit.sequence.ts -o automatic.mp4 --encoder auto
+OPENCUT_PICTURE_BACKEND=rust opencut render edit.sequence.ts -o reference.mp4 --encoder auto
 ```
 
 The profile writes Metal frame count, summed GPU command duration and

@@ -1,6 +1,8 @@
 # Video as code
 
-Author a complete video in one `.video.ts` file. OpenCut
+Start with the [channel project guide](PROJECTS.md). Target paths below refer to files inside a project with an `opencut.json` manifest.
+
+Author reusable `.shot.ts` targets and complete `.sequence.ts` edits inside a channel project. OpenCut
 compiles the definition to an in-memory project and uses the shared timeline
 evaluator, compositor, and audio mixer.
 
@@ -10,15 +12,15 @@ Keep the factory identity outside the definition. Inspect the compiled revision 
 
 ## Run the example
 
-With the installed CLI, start with the [opening card](../examples/video/opening-card.video.ts)
+With the installed CLI, start with the [opening card](../examples/video/opening-card.sequence.ts)
 and see [how to inspect, preview and render it](#inspect-preview-and-render).
 The opening card needs no input media.
 
-For dialogue-driven edits, see [semantic timing](SDK.md#semantic-timing) and the [revisable coffee demo](../examples/video/coffee.video.ts).
+For dialogue-driven edits, see [semantic timing](SDK.md#semantic-timing) and the [revisable coffee demo](../examples/video/coffee.sequence.ts).
 
 ### Checkout examples
 
-The [showcase](../examples/video/showcase.video.ts) renders a 20-second
+The [showcase](../examples/video/showcase.sequence.ts) renders a 20-second
 video using the repository's synthetic media fixtures. Run the
 commands from the checkout root with Node 24.12+ within 24.x, pnpm 11.20.0, and
 FFmpeg and ffprobe on PATH. Run `pnpm fixtures:generate` once if the fixture
@@ -28,10 +30,10 @@ directory is absent.
 pnpm build:packages
 pnpm --filter @opencut/cli build
 out="$(mktemp -d tests/fixtures/generated/showcase-XXXXXX)"
-node apps/cli/dist/index.js validate examples/video/showcase.video.ts
-node apps/cli/dist/index.js inspect examples/video/showcase.video.ts --json
-node apps/cli/dist/index.js preview frame examples/video/showcase.video.ts --frame 96 --output "$out/preview.png"
-node apps/cli/dist/index.js render examples/video/showcase.video.ts --output "$out/showcase.mp4"
+node apps/cli/dist/index.js validate examples/video/showcase.sequence.ts
+node apps/cli/dist/index.js inspect examples/video/showcase.sequence.ts --json
+node apps/cli/dist/index.js preview frame examples/video/showcase.sequence.ts --frame 96 --output "$out/preview.png"
+node apps/cli/dist/index.js render examples/video/showcase.sequence.ts --output "$out/showcase.mp4"
 ffprobe -v error -show_streams -show_format "$out/showcase.mp4"
 ```
 
@@ -82,10 +84,7 @@ export default defineVideo({
 });
 ```
 
-OpenCut infers `version: 1` for media-only definitions, `2` when the only
-graphics are React or SVG, and `3` when any other graphics renderer is present.
-If you set the version explicitly, use `3` for frame providers. The optional
-top-level `name` defaults to `Untitled video`.
+The optional top-level `name` defaults to `Untitled video`.
 
 - `canvas` requires width, height and an integer or rational frame rate. Set
   `durationFrames` to include an exact trailing gap. Omit it to derive the
@@ -217,7 +216,7 @@ is measured on the source pixel grid. `contain` fits the whole window,
 `cover` fills the fitting box by trimming around the center, and
 `stretch` fills the box independently along both axes.
 
-`opencut timeline inspect edit.video.ts --frame 60 --json` includes a
+`opencut timeline inspect edit.sequence.ts --frame 60 --json` includes a
 `framing` object for active media with known source dimensions. It reports
 the resolved `sourceWindow`, the axis-aligned `destinationBounds` in
 project pixels after the clip transform and before canvas clipping, and
@@ -290,7 +289,7 @@ inputs on different builds.
 
 An asset can declare a `recipe` of 1–32 ordered steps. Set `kind` to the
 final media kind. Multiple declarations can use the same source with different
-recipes. The [example](../examples/video/recipes.video.ts) shares a trim between a
+recipes. The [example](../examples/video/recipes.sequence.ts) shares a trim between a
 cropped video and a normalized soundtrack.
 
 | `type`              | Parameters and behavior                                                                                                                                                                             |
@@ -503,7 +502,7 @@ enlargement to the requested dimensions, up to 4× per side.
 Check the plan before running the model.
 
 ```sh
-opencut recipes inspect edit.video.ts --quality quality --json
+opencut recipes inspect edit.sequence.ts --quality quality --json
 ```
 
 Find the `superResolution` step in `recipes[].steps[]`. Its
@@ -632,16 +631,16 @@ Set `required: false` to collect an advisory result. See the
 
 ## Inspect, preview and render
 
-With the checkout fixtures generated, open [the review example](../examples/video/review.video.ts) to try a two-second
+With the checkout fixtures generated, open [the review example](../examples/video/review.sequence.ts) to try a two-second
 composition with video, an image overlay, subtitles, a dissolve and an audio
 track. Edit its imported `review-title.ts` to update the title and project name.
 
 ```sh
-opencut preview examples/video/review.video.ts --watch
-opencut timeline inspect examples/video/review.video.ts --timestamp 1
-opencut preview frame examples/video/review.video.ts --timestamp 1 --output frame.png
-opencut preview contact-sheet examples/video/review.video.ts --from 12 --to 36 --count 4 --output review.png
-opencut preview clip examples/video/review.video.ts --from 6 --to 42 --quality maximum --output review.mp4
+opencut preview examples/video/review.sequence.ts --watch
+opencut timeline inspect examples/video/review.sequence.ts --timestamp 1
+opencut preview frame examples/video/review.sequence.ts --timestamp 1 --output frame.png
+opencut preview contact-sheet examples/video/review.sequence.ts --from 12 --to 36 --count 4 --output review.png
+opencut preview clip examples/video/review.sequence.ts --from 6 --to 42 --quality maximum --output review.mp4
 ```
 
 A timestamp can be decimal
@@ -738,7 +737,7 @@ Keep resolved values JSON-compatible. The composition function can be
 asynchronous and runs once per compile. Batch compiles each variant in its
 own worker with fresh module state.
 
-The [three-second example](../examples/video/short-batch.video.ts) imports
+The [three-second example](../examples/video/short-batch.sequence.ts) imports
 [sequence, title, subtitle, and soundtrack helpers](../examples/video/batch-sequences.ts).
 It places the same two-clip sequence with a dissolve in the intro and outro
 using separate scopes. Its [manifest](../examples/video/short-batch.variants.json)
@@ -746,9 +745,9 @@ selects landscape, portrait, and square canvases with different titles and
 captions. The square variant selects alternate footage and audio.
 
 ```sh
-opencut validate examples/video/short-batch.video.ts --params examples/video/short-batch.params.json
-opencut preview frame examples/video/short-batch.video.ts --params examples/video/short-batch.params.json --frame 12 -o review.png
-opencut batch examples/video/short-batch.video.ts --variants examples/video/short-batch.variants.json --output-dir ./outputs --concurrency 2
+opencut validate examples/video/short-batch.sequence.ts --params examples/video/short-batch.params.json
+opencut preview frame examples/video/short-batch.sequence.ts --params examples/video/short-batch.params.json --frame 12 -o review.png
+opencut batch examples/video/short-batch.sequence.ts --variants examples/video/short-batch.variants.json --output-dir ./outputs --concurrency 2
 ```
 
 One-shot inspection, frame and clip previews, contact sheets, and subtitle
@@ -756,7 +755,7 @@ export accept the same `--params` file as `render`. For a quick comparison,
 generate a contact sheet for each parameter file you want to review.
 
 ```sh
-opencut preview contact-sheet examples/video/short-batch.video.ts \
+opencut preview contact-sheet examples/video/short-batch.sequence.ts \
   --params examples/video/short-batch.params.json --count 4 -o contact.png
 ```
 
@@ -768,7 +767,7 @@ composition with `previewVideo(compiled)`.
 Package one resolved parameter selection with
 [`opencut package`](CLI.md#portable-projects). Keep the package together
 when moving it. The editable files retain their original relative layout
-under `project/`. Render the generated `opencut.bundle.video.ts` at the
+under `project/`. Render the generated `opencut.bundle.sequence.ts` at the
 package root. Projects with external frame renderers require a local
 interpreter and cannot be packaged.
 A named font file travels with the bundle. The receiving machine supplies
@@ -782,15 +781,6 @@ Set `channelMode: 'mono-center'` on an audio or video track to
 [center its dialogue in a stereo mix](AUDIO_MIX.md#centered-mono-dialogue).
 Use `musicComparison` to choose among
 [independently edited music tracks](AUDIO_MIX.md#compare-music-candidates).
-
-## Convert a legacy definition
-
-Run `opencut convert name.video.json` to create a `.video.ts` file beside the
-resolved JSON source. The converter handles plain compositions and version 1
-parameterized documents. It carries over defaults, constraints, and bindings
-into TypeScript. Use the resulting file with normal commands and pass variant
-values through `--params params.json`. See the
-[conversion command](CLI.md#convert-a-legacy-definition).
 
 ## Visual track groups
 

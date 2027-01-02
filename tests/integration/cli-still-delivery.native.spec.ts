@@ -87,7 +87,7 @@ test('plans a Display P3 still and reviews the original and the selected deliver
   });
   assert.equal(metadata.video.colorSpace, 'bt470bg');
   assert.equal(cli(['probe', path('second.jpg')]).imageIcc.status, 'absent');
-  const edit = path('edit.video.ts');
+  const edit = path('edit.sequence.ts');
   const output = path('delivery.mp4');
   const window = {
     x: 20 * factor,
@@ -207,7 +207,7 @@ test('discovers a moved baseline by fingerprint and keeps revision reuse checks'
   const path = (name: string) => join(directory, name);
   await mkdir(path('moved'));
   await mkdir(path('archive'));
-  const edit = path('edit.video.ts');
+  const edit = path('edit.sequence.ts');
   const baseline = path('baseline.mp4');
   const report = baseline + '.render.json';
   const moved = path('moved/renamed.mp4');

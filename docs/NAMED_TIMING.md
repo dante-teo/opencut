@@ -19,8 +19,8 @@ remain scheduled only.
 
 ## Authoring contract
 
-The [vertical definition](../examples/video/vertical.video.ts) places clips and
+The [vertical definition](../examples/video/vertical.sequence.ts) places clips and
 markers with two frame clocks. Inspect the base revision with
-`opencut timeline inspect examples/video/vertical.video.ts --metadata-only --frame 88 --json`.
+`opencut timeline inspect examples/video/vertical.sequence.ts --metadata-only --frame 88 --json`.
 The [resolver](https://github.com/dante-teo/opencut/blob/main/packages/core/src/named-timing.ts) defines the constraints.
 [Revision tests](https://github.com/dante-teo/opencut/blob/main/tests/integration/semantic-authoring.test.ts) exercise them.

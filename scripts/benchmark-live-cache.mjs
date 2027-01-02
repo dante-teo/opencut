@@ -11,7 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 const speech = process.env.OPENCUT_LIVE_SPEECH === '1';
 const dir = await mkdtemp('tests/live-cache-');
-const file = join(dir, 'test.video.ts');
+const file = join(dir, 'test.sequence.ts');
 const sequence = (n, f) => Array.from({ length: n }, (_, i) => f(i));
 async function save(caption = 'First', opacity = 1, extra = 0, volume = 0.1) {
   const durationFrames = 10800 + extra;

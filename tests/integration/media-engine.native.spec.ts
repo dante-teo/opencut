@@ -23,7 +23,7 @@ const engine = fileURLToPath(
   new URL('../../packages/media/dist/opencut-media-engine', import.meta.url),
 );
 const sample = fileURLToPath(
-  new URL('../distribution/smoke.video.ts', import.meta.url),
+  new URL('../distribution/smoke.sequence.ts', import.meta.url),
 );
 
 test('native embedded windows preserve the VFR sample oracle and reuse codec starts', async (t) => {

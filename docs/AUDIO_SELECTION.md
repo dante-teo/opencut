@@ -18,7 +18,7 @@ The [ranking implementation](../packages/core/src/audio-ranking.ts) defines each
 
 ## CLI and SDK replay
 
-Run `opencut audio select project.video.ts --request selection.json --json` or call `runAudioOperation('select', { definition, request })` with the same request. Set `version` to 1, `comparison` to the complete JSON result from `audio compare`, and `priorities` to an array such as `[{"metric":"clippedSamples","weight":3},{"metric":"waveformResidual","weight":1}]`. Use the same scope, definition parameters and baseline revision. Optional `constraints` add to the original comparison bounds. The combined limit is 64 distinct constraints. Set `minimumImprovement` to change the default threshold.
+Run `opencut audio select project.sequence.ts --request selection.json --json` or call `runAudioOperation('select', { definition, request })` with the same request. Set `version` to 1, `comparison` to the complete JSON result from `audio compare`, and `priorities` to an array such as `[{"metric":"clippedSamples","weight":3},{"metric":"waveformResidual","weight":1}]`. Use the same scope, definition parameters and baseline revision. Optional `constraints` add to the original comparison bounds. The combined limit is 64 distinct constraints. Set `minimumImprovement` to change the default threshold.
 
 Selection repeats comparison, including independent renders and asset checks, within the original comparison limits. Allow at least those limits in the selection request. Keep all authorized inputs available. A changed identity or evidence report produces `STALE_INPUT`. Selection writes no revision or media output. Use `selectedRevision` to identify the exact existing definition and ordered settings for review.
 

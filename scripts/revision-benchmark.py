@@ -120,7 +120,8 @@ export default function Graphic({ card }) {
              "end": {"numerator": 3, "denominator": 2}},
         ]},
     }
-    baseline = directory / "baseline.video.ts"
+    (directory / "opencut.json").write_text(json.dumps({"name":"Revisions"}))
+    baseline = directory / "baseline.sequence.ts"
     baseline.write_text("export default " + json.dumps(definition) + ";\n", encoding="utf-8")
     revisions = {}
     for name in ("insertDialogue", "shortenProp", "replaceOutro"):
@@ -142,9 +143,9 @@ export default function Graphic({ card }) {
         else:
             revised["assets"]["outro"] = {"kind": "video", "path": "replacement.mp4"}
             overlays["clips"][1] = clip("end-card", "outro", 96, 48, muted=True)
-        revisions[name] = directory / f"{name}.video.ts"
+        revisions[name] = directory / f"{name}.sequence.ts"
         revisions[name].write_text("export default " + json.dumps(revised) + ";\n", encoding="utf-8")
-    replacement = directory / "replacement.video.ts"
+    replacement = directory / "replacement.sequence.ts"
     definition["assets"]["plate"]["path"] = "replacement.mp4"
     replacement.write_text("export default " + json.dumps(definition) + ";\n", encoding="utf-8")
     paths = []
@@ -153,7 +154,7 @@ export default function Graphic({ card }) {
         ("glitter", {"operation": "graphic", "id": "glitter-cue", "at": 34}),
     ]:
         patch = directory / f"{name}.json"
-        output = directory / f"{name}.video.ts"
+        output = directory / f"{name}.sequence.ts"
         write_json(patch, {"operations": [operation]})
         execute([*CLI, "timeline", "patch", baseline, "--edit", patch, "--output", output, "--json"])
         paths.append(output)
@@ -308,7 +309,7 @@ def graphics_benchmark(directory, args):
         cache = folder / "cache"
         scratch = folder / "scratch"
         scratch.mkdir()
-        definition = folder / "transition.video.ts"
+        definition = folder / "transition.sequence.ts"
         transition = folder / "Transition.tsx"
         if portrait:
             asset = {"kind": "graphic", "renderer": "template", "template": "LowerThird",

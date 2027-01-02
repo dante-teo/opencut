@@ -20,7 +20,7 @@ it.each([
   (args, retain, revision) => {
     const { values, positionals } = parseCommandLine([
       ...args.split(' '),
-      'test.video.ts',
+      'test.sequence.ts',
     ]);
     const { command, retainCache } = resolveCommand(positionals, values);
     expect(retainCache).toBe(retain);

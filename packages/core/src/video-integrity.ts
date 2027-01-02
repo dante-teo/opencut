@@ -93,12 +93,31 @@ function isDatabaseBusy(error: unknown) {
   );
 }
 
+function loadSqlite() {
+  const emitWarning = process.emitWarning;
+  process.emitWarning = (warning: string | Error, ...args: unknown[]) => {
+    if (
+      args[0] === 'ExperimentalWarning' &&
+      warning ===
+        'SQLite is an experimental feature and might change at any time'
+    )
+      return;
+    Reflect.apply(emitWarning, process, [warning, ...args]);
+  };
+  try {
+    process.getBuiltinModule('node:sqlite');
+  } finally {
+    process.emitWarning = emitWarning;
+  }
+}
+
 export async function fileLease(
   path: string,
   signal?: AbortSignal,
   wait = true,
   mode: LeaseMode = 'write',
 ) {
+  loadSqlite();
   const { DatabaseSync } = await import('node:sqlite');
   const database = new DatabaseSync(path);
   try {

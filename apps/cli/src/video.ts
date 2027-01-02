@@ -47,7 +47,7 @@ export function runVideoCommand(
   values: CommandOptions,
 ) {
   if (!Video.isVideoDefinitionPath(file))
-    throw new UsageError('Choose a .video.ts definition.');
+    throw new UsageError('Choose a project shot or sequence.');
   const { output } = values;
   const isRender = command === 'render' || command === 'render plan';
   if (isRender && !output?.toLowerCase().endsWith('.mp4'))

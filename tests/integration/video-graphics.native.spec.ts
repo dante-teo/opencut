@@ -97,7 +97,7 @@ test(
     const directory = await makeFixtureDirectory('provider-');
     const at = (name: string) => join(directory, name);
     try {
-      const source = at('overlay.video.ts');
+      const source = at('overlay.sequence.ts');
       const output = at('overlay.mp4');
       const report = output + '.render.json';
       await copyFile(
@@ -108,7 +108,6 @@ test(
       await writeFile(
         source,
         code({
-          version: 3,
           canvas: { ...canvas, durationFrames: 12 },
           assets: {
             plate: { kind: 'video', path: 'plate.mp4' },
@@ -168,16 +167,16 @@ test(
     const directory = await makeFixtureDirectory('graphics-10s-');
     try {
       const at = (name: string) => join(directory, name);
-      const source = at('graphics.video.ts');
+      await writeJson(at('opencut.json'), { name: 'Graphics export' });
+      const source = at('graphics.sequence.ts');
       const output = at('graphics-10s.mp4');
-      const plain = at('plain.video.ts');
+      const plain = at('plain.sequence.ts');
       const background = { kind: 'video', path: 'background.mp4' } as const;
       const baseTrack = {
         type: 'video',
         clips: [{ asset: 'background', at: 0, sourceOut: 240 }],
       } as const;
       const definition: VideoDefinition = {
-        version: 2,
         canvas,
         assets: {
           background,
@@ -388,7 +387,7 @@ test(
       );
       const portable = await run('package', source, '--output', at('portable'));
       const verified = await run('package', 'verify', portable.directory);
-      assert.equal(verified.manifest.version, 2);
+      assert.equal(verified.manifest.version, 4);
       for (const dependency of [
         'Card.tsx',
         'palette.ts',
@@ -456,7 +455,7 @@ test(
   async () => {
     const directory = await makeFixtureDirectory('graphics-cancel-');
     try {
-      const file = join(directory, 'cancel.video.ts');
+      const file = join(directory, 'cancel.sequence.ts');
       const output = join(directory, 'cancel.mp4');
       await writeFile(
         join(directory, 'Stall.tsx'),

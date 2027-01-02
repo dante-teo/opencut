@@ -34,6 +34,7 @@ import type { PreviewPosition } from './video-preview.js';
 import { identifyVideoInput, videoInputIdentity } from './video-input.js';
 import type { VideoInput } from './video-input.js';
 import { fingerprintFile, hashJson } from './video-integrity.js';
+import { projectCache } from './studio.js';
 import { processingSettings } from './video-processing.js';
 import type { VideoProcessingProgress } from './video-processing.js';
 import { readIsolatedDefinitionScript } from './video-script.js';
@@ -95,9 +96,9 @@ export function compileVideo(
 
 export async function compileVideoInput(
   file: string,
-  options: InputOptions,
+  controls: InputOptions,
 ): Promise<CompiledVideo> {
-  const input = await readBuildInput(file, options);
+  const { input, options } = await readBuildInput(file, controls);
   if (options.authoredPaths) {
     for (const { path } of input.sources.values())
       options.authoredPaths.add(path);
@@ -105,15 +106,8 @@ export async function compileVideoInput(
       if ('path' in font)
         options.authoredPaths.add(resolve(dirname(input.path), font.path));
   }
-  if (options.resolveMusicSelection)
-    options = {
-      ...options,
-      musicSelection: options.resolveMusicSelection(
-        input.definition.musicComparison,
-      ),
-    };
-  const compile = (controls: InputOptions) =>
-    compileResolvedVideo(input, controls);
+  const compile = (settings: InputOptions) =>
+    compileResolvedVideo(input, settings);
   if (!options.checkpoint && !options.batch) return compile(options);
   const build = await prepareVideoBuild(input, options);
   return checkpointCompilation(build, options.signal, (record) =>
@@ -121,11 +115,32 @@ export async function compileVideoInput(
   );
 }
 
+export function targetProcessing(
+  file: string,
+  processing: VideoCompileOptions['processing'],
+) {
+  return processing?.cacheDirectory
+    ? processing
+    : { ...processing, cacheDirectory: projectCache(file) };
+}
+
 async function readBuildInput(file: string, options: InputOptions) {
-  return prepareEvaluatedVideo(
+  const input = await prepareEvaluatedVideo(
     await evaluateVideoInput(file, options),
     options,
   );
+  options = {
+    ...options,
+    processing: targetProcessing(input.path, options.processing),
+  };
+  if (options.resolveMusicSelection)
+    options = {
+      ...options,
+      musicSelection: options.resolveMusicSelection(
+        input.definition.musicComparison,
+      ),
+    };
+  return { input, options };
 }
 
 export async function evaluateVideoInput(file: string, options: InputOptions) {
@@ -185,7 +200,7 @@ export async function prepareEvaluatedVideo(
 }
 
 export async function compileResolvedVideo(
-  input: Awaited<ReturnType<typeof readBuildInput>>,
+  input: Awaited<ReturnType<typeof prepareEvaluatedVideo>>,
   options: InputOptions,
 ) {
   const { path, definition, params, sources, graphics } = input;
@@ -309,9 +324,9 @@ export type VideoBuildInspection = Awaited<
 
 export async function inspectVideoBuild(
   file: string,
-  options: VideoCompileOptions = {},
+  controls: VideoCompileOptions = {},
 ) {
-  const input = await readBuildInput(file, options);
+  const { input, options } = await readBuildInput(file, controls);
   const build = await prepareVideoBuild(input, options);
   return inspectBuildCheckpoint(build, options.signal);
 }
@@ -404,7 +419,7 @@ export async function readVideoInput(
   trace?: (edge: ScriptImport) => void,
 ) {
   if (!isVideoDefinitionPath(file))
-    failDefinition('Expected a .video.ts file.');
+    failDefinition('Expected a .shot.ts or .sequence.ts project target.');
   options.signal?.throwIfAborted();
   const resolved = resolve(file);
   record?.(identifyVideoInput(resolved, 'source'));
@@ -416,7 +431,7 @@ export async function readVideoInput(
   });
   const path = isPackageEntry ? join(physical, packageEntryName) : physical;
   if (!isVideoDefinitionPath(path))
-    failDefinition('Expected a .video.ts file.');
+    failDefinition('Expected a .shot.ts or .sequence.ts project target.');
   if (path !== resolved) record?.(identifyVideoInput(path, 'source'));
   const params =
     options.params === undefined

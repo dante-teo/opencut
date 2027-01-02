@@ -12,7 +12,7 @@ import { ffmpeg, verifyVideoTimestamps } from './media-comparison.js';
 test('music candidates match their authored excerpts, retain dialogue, and reuse the encoded picture', async (t) => {
   const directory = await testDirectory(t, 'music-comparison-');
   const rate = { numerator: 30, denominator: 1 };
-  const file = join(directory, 'scene.video.ts');
+  const file = join(directory, 'scene.sequence.ts');
   for (const [name, gain, hz] of [
     ['voice', 0.12, 400],
     ['bright', 0.2, 700],

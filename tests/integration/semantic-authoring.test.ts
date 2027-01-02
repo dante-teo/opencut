@@ -1,15 +1,15 @@
 import { testTrack } from '../fixture-values.js';
-import { create4K60Delivery } from '../../packages/core/src/video-delivery.js';
+import { createDelivery } from '../../packages/core/src/video-delivery.js';
 import { resolveTiming } from '../../packages/core/src/named-timing.js';
 import { validateProject } from '../../packages/core/src/project.js';
 import { expect, it } from 'vitest';
-import { coffee } from '../../examples/video/coffee.video.js';
+import { coffee } from '../../examples/video/coffee.sequence.js';
 import { compileDeclaredTimeline } from '../../packages/core/src/video-compiler.js';
 import { parseVideoDefinition } from '../../packages/core/src/video-definition.js';
 import { resolveTransition } from '../../packages/core/src/transitions.js';
 import { frameTime } from '../../packages/core/src/time.js';
 import { videoExample } from '../fixture-paths.js';
-import { vertical } from '../../examples/video/vertical.video.js';
+import { vertical } from '../../examples/video/vertical.sequence.js';
 import { inspectTimeline } from '../../packages/core/src/inspection.js';
 
 it('recompiles a revised take without moving the wrong word or changing the B-roll in point', async () => {
@@ -19,7 +19,7 @@ it('recompiles a revised take without moving the wrong word or changing the B-ro
   ] as const) {
     const definition = parseVideoDefinition(coffee(revised, 'Pour'));
     const project = await compileDeclaredTimeline(
-      { path: videoExample('coffee.video.ts'), definition },
+      { path: videoExample('coffee.sequence.ts'), definition },
       {},
     );
     const rate = project.settings.frameRate;
@@ -52,7 +52,7 @@ it('inspects synthetic vertical revisions', async () => {
     'outro',
     'music',
   ] as const) {
-    const path = videoExample('vertical.video.ts');
+    const path = videoExample('vertical.sequence.ts');
     const project = await compileDeclaredTimeline(
       { path, definition: parseVideoDefinition(vertical(revision)) },
       {},
@@ -98,7 +98,7 @@ it('rejects stale lowered placements before rendering', async () => {
   definition.tracks[0]!.clips[1]!.at = 61;
   await expect(
     compileDeclaredTimeline(
-      { path: videoExample('vertical.video.ts'), definition },
+      { path: videoExample('vertical.sequence.ts'), definition },
       {},
     ),
   ).rejects.toThrow("Incompatible timing for 'scene'");
@@ -143,13 +143,13 @@ it('preserves approved marker and cut times at 60 fps and rejects stale snapshot
       testTrack('text', { ...clip('scene'), text: { content: 'Scene' } }),
     ],
   });
-  const path = videoExample('vertical.video.ts');
+  const path = videoExample('vertical.sequence.ts');
   const original = await compileDeclaredTimeline(
     { path, definition: approved },
     {},
   );
   const project = await compileDeclaredTimeline(
-    { path, definition: parseVideoDefinition(create4K60Delivery(approved)) },
+    { path, definition: parseVideoDefinition(createDelivery(approved)) },
     {},
   );
   expect(project.markers?.map((m) => m.frame)).toEqual([58, 58]);
@@ -216,7 +216,7 @@ it('validates the full logical React placement across prop spans', async () => {
     ],
   });
   const project = await compileDeclaredTimeline(
-    { path: videoExample('vertical.video.ts'), definition },
+    { path: videoExample('vertical.sequence.ts'), definition },
     {},
   );
   expect(project.clips).toHaveLength(2);
@@ -265,11 +265,10 @@ it('keeps a named provider placement and its anchored marker through delivery co
       }),
     ],
   });
-  expect(definition.version).toBe(3);
-  const path = videoExample('vertical.video.ts');
+  const path = videoExample('vertical.sequence.ts');
   for (const [input, start, end] of [
     [definition, 10, 30],
-    [parseVideoDefinition(create4K60Delivery(definition)), 20, 60],
+    [parseVideoDefinition(createDelivery(definition)), 20, 60],
   ] as const) {
     const project = await compileDeclaredTimeline(
       { path, definition: input },
@@ -306,7 +305,7 @@ it('rejects an actual boundary cycle during compilation', async () => {
   ];
   await expect(
     compileDeclaredTimeline(
-      { path: videoExample('vertical.video.ts'), definition },
+      { path: videoExample('vertical.sequence.ts'), definition },
       {},
     ),
   ).rejects.toThrow('landing.marker -> scene.end -> landing.marker');

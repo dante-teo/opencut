@@ -1,7 +1,7 @@
 # Review the actual cut
 
-1. Predict what should happen at specific output times from the brief. Check the opening promise, joins with little breathing room, handoffs, B-roll returns, caption and overlay collisions, quiet sections, payoff and last frame. Check the cut length against the brief. Use `opencut render plan edit.video.ts -o planned.mp4 --json` for unexpected trim or cadence. Check [source resolution and peak enlargement](CLI.md#video-resolution-and-enlargement) before approving a master made from review footage.
-2. Check decoded output. Use `opencut preview contact-sheet draft.mp4 --definition edit.video.ts --around cuts,captions --output joins.png` for exact adjacent frames. Limit large sheets with `--from` and `--to` in frames. Open them. Inspect tiny text at delivery size. For a suspicious join use `opencut media window draft.mp4 --start 4 --end 6 --output join.png --json`. Compare the source only when needed.
+1. Predict what should happen at specific output times from the brief. Check the opening promise, joins with little breathing room, handoffs, B-roll returns, caption and overlay collisions, quiet sections, payoff and last frame. Check the cut length against the brief. Use `opencut render plan edit.sequence.ts -o planned.mp4 --json` for unexpected trim or cadence. Check [source resolution and peak enlargement](CLI.md#video-resolution-and-enlargement) before approving a master made from review footage.
+2. Check decoded output. Use `opencut preview contact-sheet draft.mp4 --definition edit.sequence.ts --around cuts,captions --output joins.png` for exact adjacent frames. Limit large sheets with `--from` and `--to` in frames. Open them. Inspect tiny text at delivery size. For a suspicious join use `opencut media window draft.mp4 --start 4 --end 6 --output join.png --json`. Compare the source only when needed.
 3. Assert only what the shot requires. For example, if every sampled bin must carry sound, run `opencut media window draft.mp4 --start 4 --end 6 --min-rms-dbfs=-45 --compact --json`. A failing bin gives exit 1, `review-required`, time and value. Choose thresholds from comparable material. Intentional darkness, quiet and letterboxing can trigger checks. An unchecked window says `sampled`. Sparse samples can miss a one-frame flash.
 4. Play problem ranges with picture and sound. Check words against the recording, pacing, continuity, pops, masking and end tails. A waveform cannot confirm pronunciation or musical fit. Watch the whole result when required or when the story depends on it. Distinguish observed, measured and unreviewed aspects.
 5. Rank defects by viewer impact. Keep a short record of output time, expected result, evidence, smallest change and retest. Repair the definition, render a new version, recheck the failed range and both neighbors. Recalculate later marks after duration changes. Reuse approved picture for audio-only revisions when eligible. Stop when the checks pass or a repeated failure needs new evidence. Report unresolved issues with timecodes.
@@ -10,7 +10,7 @@
 ## Audit a delivery and retest a finding
 
 ```sh
-opencut review audit final.mp4 --definition edit.video.ts --output audit --json
+opencut review audit final.mp4 --definition edit.sequence.ts --output audit --json
 jq '.findings[] | select(.status != "pass") | {id,reason,reviewWindow}' audit/index.json
 opencut review export final.mp4 --marks audit/marks.json --output watch
 opencut preview contact-sheet final.mp4 --frames 599,600,601 --output join.png
@@ -43,7 +43,7 @@ For feedback while editing, start Live Preview in the project directory
 and keep the process running.
 
 ```sh
-opencut preview edit.video.ts --watch --ui --no-open --json
+opencut preview edit.sequence.ts --watch --ui --no-open --json
 ```
 
 Open the private `url` on the same machine. The viewer can start watching
@@ -180,7 +180,7 @@ A defect shared by both files can still appear here.
 ```sh
 opencut verify export final.mp4 --against approved.mp4 \
   --frames 5,6,20,21 --scan-picture 5:22 --output join-01 --json
-opencut render plan edit.video.ts -o planned.mp4 --fps 30 \
+opencut render plan edit.sequence.ts -o planned.mp4 --fps 30 \
   --source-samples --frames 5,6,20,21 --skip-encoder-probe --json
 ```
 

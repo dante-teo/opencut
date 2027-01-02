@@ -1,6 +1,6 @@
 # OpenCut quick start
 
-OpenCut compiles a TypeScript definition into a video. See [Install OpenCut](INSTALL.md)
+OpenCut organizes TypeScript shots and sequences in [channel projects](PROJECTS.md). See [Install OpenCut](INSTALL.md)
 for packaged installations. For source work, install Node.js 24.12+ within
 the 24.x series, pnpm 11.20.0, Rust and Cargo 1.85+. To check the code,
 run `pnpm install` and `pnpm test`. See [Running tests](INSTALL.md#running-tests)
@@ -22,8 +22,8 @@ Generate the synthetic media with `pnpm fixtures:generate` to run the
 [showcase](VIDEO_DEFINITIONS.md#run-the-example). From the repository root:
 
 ```sh
-node apps/cli/dist/index.js validate examples/video/showcase.video.ts
-node apps/cli/dist/index.js render examples/video/showcase.video.ts --output showcase.mp4
+node apps/cli/dist/index.js validate examples/video/showcase.sequence.ts
+node apps/cli/dist/index.js render examples/video/showcase.sequence.ts --output showcase.mp4
 ```
 
 Use the [parameterized short-video example](VIDEO_DEFINITIONS.md#reusable-functions-and-parameters)
@@ -31,11 +31,11 @@ to render landscape, portrait, and square variants from the same TypeScript
 definition. The example uses the synthetic media from the previous step.
 
 ```sh
-node apps/cli/dist/index.js batch examples/video/short-batch.video.ts \
+node apps/cli/dist/index.js batch examples/video/short-batch.sequence.ts \
   --variants examples/video/short-batch.variants.json --output-dir ./outputs --json
 ```
 
-Run `node apps/cli/dist/index.js preview examples/video/showcase.video.ts --watch --ui`
+Run `node apps/cli/dist/index.js preview examples/video/showcase.sequence.ts --watch --ui`
 to open the [browser player and timeline](CLI.md#live-preview) as you edit.
 Playback can start with the opening section. OpenCut continues preparing
 the full timeline while paused and reuses unchanged sections after edits.

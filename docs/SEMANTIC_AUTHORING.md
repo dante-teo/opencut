@@ -75,6 +75,6 @@ source windows and transcript rows. Capture observed choices such as a
 two-frame lead, label styling and fade length in a typed function. Supply
 content through `defineVideo` parameters and reuse local IDs with
 `placeSequence`. Keep source observations separate from stylistic choices.
-The [coffee example](../examples/video/coffee.video.ts) demonstrates a
+The [coffee example](../examples/video/coffee.sequence.ts) demonstrates a
 single composition under two timings. The [revision test](../tests/integration/semantic-authoring.test.ts)
 checks the compiled result for both.

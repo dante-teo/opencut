@@ -46,7 +46,6 @@ const asset = {
   resources: { colors: 'colors.json' },
 } as const;
 const definition = parseVideoDefinition({
-  version: 3,
   canvas,
   assets: { stripe: asset },
   tracks: [
@@ -69,7 +68,7 @@ it.each([
 
 it('pins inputs, serializes exact preview/export seeks, separates raster caches and fails before publication', async () => {
   const root = await mkdtemp(join(process.cwd(), '.provider-'));
-  const path = join(root, 'edit.video.ts');
+  const path = join(root, 'edit.sequence.ts');
   const project = createProject({ name: 'provider' });
   try {
     await writeFile(join(root, 'stripe.ts'), 'export default () => 1');

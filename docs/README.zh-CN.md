@@ -10,7 +10,7 @@
 
 </div>
 
-OpenCut 是一款在本地运行的开源视频剪辑和渲染工具。剪素材、混音、加字幕、做动态图形，都可以写在一个 `.video.ts` 文件里，用 Git 审阅每次改动。你可以自己动手，也可以和编程助手协作，在浏览器里预览时间线，再从终端导出 MP4。
+OpenCut 是一款在本地运行的开源视频剪辑和渲染工具。剪素材、混音、加字幕、做动态图形，都可以在同一个[频道工程](PROJECTS.md)中完成，用 Git 审阅每次改动。你可以自己动手，也可以和编程助手协作，在浏览器里预览时间线，再从终端导出 MP4。
 
 ![OpenCut 实时预览中，彩色片段沿弧线依次落入《程序猿进化史》的时间线。](media/programmer-evolution.webp)
 
@@ -47,27 +47,30 @@ _《程序猿进化史》从 60 个片段的粗剪开始，逐步扩展到 16 �
 
 ```sh
 brew install dante-teo/tap/opencut
-cp -n "$(brew --prefix opencut)/libexec/examples/video/opening-card.video.ts" .
-opencut preview opening-card.video.ts --watch --ui
+opencut project init Channel
+cd Channel
+opencut preview shots/title.shot.ts --watch --ui
 ```
 
-修改 `opening-card.video.ts` 里的标题并保存，浏览器中的播放器和时间线就会更新。按 Ctrl+C 停止预览。也可以让预览继续运行，另开一个终端，在同一目录中导出。
+修改 `shots/title.shot.ts` 里的标题并保存，浏览器中的播放器和时间线就会更新。按 Ctrl+C 停止预览。也可以让预览继续运行，另开一个终端，在同一目录中导出。
 
 开头准备好后就可以播放。即使暂停，OpenCut 也会在后台继续渲染整条时间线。时间尺上的绿色区段可以直接回放。保存修改后，OpenCut 会复用未受影响的区段，重新渲染有变化的部分。整片准备好后，就可以在同一个播放器里拖动进度条、回放和循环播放。
 
 如果希望等整片准备好再开放播放，可以在预览命令后加上 [`--review`](CLI.md#playback-quality-and-buffering)。默认模式会把渲染好的区段保存在本机，重启预览后仍可复用。如需禁用[磁盘缓存](CLI.md#preview-cache-storage)，请在启动前设置 `OPENCUT_LIVE_DISK_BYTES=0`。
 
 ```sh
-opencut validate opening-card.video.ts
-opencut preview frame opening-card.video.ts --frame 24 --output review.png
-opencut render opening-card.video.ts --output final.mp4
+opencut validate shots/title.shot.ts
+opencut preview frame shots/title.shot.ts --frame 24 --output review.png
+opencut render shots/title.shot.ts --output final.mp4
 ```
 
 内置 SDK、React 图形所需的可选浏览器，以及本地模型的配置方法，见[安装指南](INSTALL.md)。如果原片分辨率较低，可以在[素材处理步骤](VIDEO_DEFINITIONS.md#ai-enhancement)中指定目标尺寸。支持的 Apple 芯片 Mac 可在本地运行 [SwiftVR](INSTALL.md#swiftvr)，由 OpenCut 自动选择处理分辨率。
 
+制作下一期视频时，在 `sequences/` 下新建文件，导入需要复用的镜头。[频道示例](../examples/channel)中的正片和预告片共用同一个片尾。修改共享素材前，可以运行 `opencut project graph . --json` 查看哪些视频会受影响。磁盘清理默认关闭，详见[项目指南](PROJECTS.md)。
+
 ## 剪辑代码长什么样
 
-把下面的代码保存为 `hello.video.ts`。在 24 fps 下，48 帧就是两秒。
+在频道项目目录中，把下面的代码保存为 `hello.sequence.ts`。在 24 fps 下，48 帧就是两秒。
 
 ```ts
 import { defineVideo } from '@opencut/sdk';
@@ -94,7 +97,7 @@ export default defineVideo({
 });
 ```
 
-运行 `opencut preview hello.video.ts --watch --ui` 就能看到这张标题卡。同一个定义文件里还可以安排视频片段、音频淡入淡出、字幕、转场和关键帧。CLI 和 SDK 共用同一套时间线求值和渲染逻辑。
+运行 `opencut preview hello.sequence.ts --watch --ui` 就能看到这张标题卡。同一个定义文件里还可以安排视频片段、音频淡入淡出、字幕、转场和关键帧。CLI 和 SDK 共用同一套时间线求值和渲染逻辑。
 [视频即代码参考](VIDEO_DEFINITIONS.md) · [TypeScript SDK](SDK.md)
 
 ## 可以拿它做什么
@@ -105,7 +108,7 @@ export default defineVideo({
   [图形指南](GRAPHICS.md#animejs-motion-graphics) · [逐帧 SVG 项目](GRAPHICS.md#逐帧-svg-项目)
 - **用 Python 逐帧生成画面。** 自己写追踪和像素特效，先预览要打磨的几帧，再直接导出成片，省去中间视频的编码步骤。
   [外部帧渲染器与扫光示例](GRAPHICS.md#external-frame-renderers)
-- **保留原始录音，随时调整混音。** 给单个片段或一组音轨调整效果顺序，用 `opencut mix inspect edit.video.ts --json` 检查响度、峰值和频谱。
+- **保留原始录音，随时调整混音。** 给单个片段或一组音轨调整效果顺序，用 `opencut mix inspect edit.sequence.ts --json` 检查响度、峰值和频谱。
   [音频效果](AUDIO_MIX.md#effect-chains) · [对比混音版本](AUDIO_MIX.md#measure-and-revise)
 - **一次剪辑，批量交付。** 给视频定义加上参数，从同一份源码批量渲染横版、竖版和方形视频。
   [批量渲染](CLI.md#batch-rendering)
@@ -124,17 +127,17 @@ export default defineVideo({
 
 [实时预览](CLI.md#live-preview)是只读的，会跟随系统切换浅色或深色主题。拖动时间标尺上的橙色手柄就能定位画面。对于有固定 ID 的片段，即使点击播放头竖线与片段重叠的位置，也能选中该片段。点击时间线后，按 **←** 或 **→** 逐帧查看。
 
-点击 **Copy context**，把复制的内容粘贴给助手，再告诉它“让这个标题多停留半秒”。助手修改并保存 `.video.ts` 文件后，预览会自动更新。
+点击 **Copy context**，把复制的内容粘贴给助手，再告诉它“让这个标题多停留半秒”。助手修改并保存 `.sequence.ts` 文件后，预览会自动更新。
 
 [编程助手技能安装指南](INSTALL.md#install-the-agent-skill-in-a-project)
 
 ## 示例
 
 - [用 Agent 剪一条竖屏短片](https://dante-teo.github.io/opencut/agent-edit/) 提供合成原片、TypeScript 时间线、字幕和可下载的 MP4 成品。
-- [片头卡片](../examples/video/opening-card.video.ts)将动画标题与中文字幕叠在一起，无需准备素材。
-- [综合示例](../examples/video/showcase.video.ts)使用仓库生成的测试素材，把画面、音频和字幕剪到一起。参见[示例准备步骤](VIDEO_DEFINITIONS.md#run-the-example)。
-- [咖啡演示](../examples/video/coffee.video.ts)模拟重录后语速变慢的情况。说到“pour”时，字幕、特写、标签、音效和淡入效果会一起跟着移动。[对比两个版本](SDK.md#semantic-timing) · [设计思路与源码对比](SEMANTIC_AUTHORING.md)
-- [批量短视频](../examples/video/short-batch.video.ts)根据[版本清单](../examples/video/short-batch.variants.json)，从同一份剪辑生成多种宽高比的视频。
+- [片头卡片](../examples/video/shots/title.shot.ts)将动画标题与中文字幕叠在一起，无需准备素材。
+- [综合示例](../examples/video/showcase.sequence.ts)使用仓库生成的测试素材，把画面、音频和字幕剪到一起。参见[示例准备步骤](VIDEO_DEFINITIONS.md#run-the-example)。
+- [咖啡演示](../examples/video/coffee.sequence.ts)模拟重录后语速变慢的情况。说到“pour”时，字幕、特写、标签、音效和淡入效果会一起跟着移动。[对比两个版本](SDK.md#semantic-timing) · [设计思路与源码对比](SEMANTIC_AUTHORING.md)
+- [批量短视频](../examples/video/short-batch.sequence.ts)根据[版本清单](../examples/video/short-batch.variants.json)，从同一份剪辑生成多种宽高比的视频。
 - [图片序列超分](CLI.md#upscale-an-image-sequence)可在支持的 Mac 上将连续编号的 JPEG 或 PNG 画面放大到两倍宽高，再合成人物和字幕。中断后重复运行原命令即可复用已校验的帧。
 - [外部动画分镜示例](../examples/external-animation/README.md)用同一份镜头表切换审片源和正式源，只重做中间一镜，再逐帧核对画面和声音。交付前可用 [render plan 检查画面放大倍率](CLI.md#video-resolution-and-enlargement)。
 - [动态图形示例集](../examples/motion/README.md)包含可参数化的作品，以及使用 Lottie 的示例。

@@ -58,7 +58,7 @@ const picture = (path: string) =>
 
 test('CLI saves verified picture packets and stream copies them into an audio-only revision', async (t) => {
   const directory = await testDirectory(t, 'audio-revision-');
-  const file = join(directory, 'edit.video.ts');
+  const file = join(directory, 'edit.sequence.ts');
   const cache = join(directory, 'cache');
   const writeEdit = (volume: number, scale: number) =>
     writeVideo(
@@ -173,7 +173,7 @@ test('CLI saves verified picture packets and stream copies them into an audio-on
 
 test('an audio source change after composition preserves verified cached picture ranges', async (t) => {
   const directory = await testDirectory(t, 'changed-render-source-');
-  const file = join(directory, 'edit.video.ts');
+  const file = join(directory, 'edit.sequence.ts');
   const wav = join(directory, 'music.wav');
   const output = join(directory, 'render.mp4');
   const cache = join(directory, 'cache');
@@ -294,7 +294,7 @@ test('MP4 frame inspection identifies metadata-only and content changes', async 
 
 test('CLI picture cache reuses shifted 60 fps picture and preserves caption and narration timing', async () => {
   const directory = await mkdtemp(join(fixtureDirectory, 'picture-cache-'));
-  const file = join(directory, 'edit.video.ts');
+  const file = join(directory, 'edit.sequence.ts');
   const cache = join(directory, "picture's cache");
   const recipeCache = join(directory, 'recipes');
   const render = (name: string, options: string[]) => {
@@ -577,7 +577,7 @@ test('CLI picture cache reuses shifted 60 fps picture and preserves caption and 
 
 test('picture cache preserves cross-dissolves when shifted on a fractional project clock', async () => {
   const directory = await mkdtemp(join(fixtureDirectory, 'picture-dissolve-'));
-  const file = join(directory, 'edit.video.ts');
+  const file = join(directory, 'edit.sequence.ts');
   const pictureCacheDirectory = join(directory, 'cache');
   const frameRate = fraction(30000, 1001);
   const writeEdit = (shift: number) =>
@@ -824,7 +824,7 @@ test('ordinary footage uses the same frames in cached and sequential renders acr
 
 test('upscaled delivery resumes lossless project pixels and preserves the 24 to 60 fps clock', async (t) => {
   const directory = await testDirectory(t, 'upscale-cache-');
-  const file = join(directory, 'edit.video.ts');
+  const file = join(directory, 'edit.sequence.ts');
   const output = join(directory, 'cached.mp4');
   ffmpeg([
     ...lavfi('testsrc2=s=1280x720:r=24:d=1'),
@@ -916,7 +916,7 @@ test('upscaled delivery resumes lossless project pixels and preserves the 24 to 
 
 test('long lesson plans 4K60 within 89 GiB and delivers the full clock at fixture size', async (t) => {
   const directory = await testDirectory(t, 'lesson-');
-  const file = join(directory, 'lesson.video.ts');
+  const file = join(directory, 'lesson.sequence.ts');
   const output = join(directory, 'lesson.mp4');
   const outroStart = 21818;
   const outroFrames = 144;

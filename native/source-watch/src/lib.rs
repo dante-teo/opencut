@@ -407,7 +407,7 @@ mod tests {
     #[test]
     fn atomic_saves_and_missing_imports_recover_with_bounded_subscriptions() {
         let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("edit.video.ts");
+        let path = root.path().join("edit.sequence.ts");
         let pending = root.path().join("replacement");
         let parent = root.path().join("new");
         let missing = parent.join("import.ts");

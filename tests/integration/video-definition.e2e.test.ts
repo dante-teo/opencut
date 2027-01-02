@@ -1,4 +1,4 @@
-import { writeJson, writeVideo } from './write-fixture.js';
+import { writeVideo } from './write-fixture.js';
 import { fraction, testTrack } from '../fixture-values.js';
 import { cliEntry as entry, invokeCli } from './cli-entry.js';
 import { spawn, spawnSync } from 'node:child_process';
@@ -9,7 +9,6 @@ import {
   readdir,
   realpath,
   rm,
-  symlink,
   writeFile,
 } from 'node:fs/promises';
 import { observeChild } from './lifecycle.js';
@@ -17,23 +16,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { evaluateTimelineFrame } from '@opencut/core';
-import {
-  batchRenderVideo,
-  compileVideo,
-  defineVideo,
-  packageVideo,
-  previewVideo,
-  verifyVideoPackage,
-  videoDefinitionFormats,
-  watchVideo,
-} from '@opencut/sdk';
+import { compileVideo, defineVideo, previewVideo } from '@opencut/sdk';
 import type { VideoDefinition } from '@opencut/sdk';
-import { makeFixtureDirectory } from '../fixture-paths.js';
 
 let directory: string;
 
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), 'opencut-video-definition-'));
+  await writeFile(
+    join(directory, 'opencut.json'),
+    JSON.stringify({ name: 'Test' }),
+  );
 });
 afterEach(async () => {
   await rm(directory, { recursive: true, force: true });
@@ -77,7 +70,7 @@ const definition = () =>
     ],
   });
 
-async function writeDefinition(value: unknown, file = 'title.video.ts') {
+async function writeDefinition(value: unknown, file = 'title.sequence.ts') {
   const path = join(directory, file);
   await writeVideo(path, value, ';\n');
   return path;
@@ -109,7 +102,7 @@ describe('whole-video definitions', () => {
   it.each(['metadata', 'content'] as const)(
     'reports a %s change and only retries a stable metadata-only update',
     async (kind) => {
-      const source = join(directory, 'changing.video.ts');
+      const source = join(directory, 'changing.sequence.ts');
       const flag = join(directory, 'touched');
       await writeFile(
         source,
@@ -195,11 +188,15 @@ export default ${JSON.stringify(definition())};`,
     expect(reordered.project.clips.map(({ id }) => id)).toEqual(
       first.project.clips.map(({ id }) => id).reverse(),
     );
-    expect(await readdir(directory)).toEqual(['title.video.ts']);
+    expect(
+      (await readdir(directory)).filter(
+        (name) => name !== 'opencut.json' && name !== '.opencut',
+      ),
+    ).toEqual(['title.sequence.ts']);
   });
 
   it('loads trusted TypeScript once per compilation and retains an immutable snapshot across edits', async () => {
-    const path = join(directory, 'title.video.ts');
+    const path = join(directory, 'title.sequence.ts');
     const input = definition();
     const loads = join(directory, 'loads.txt');
     const script = (value: VideoDefinition) =>
@@ -224,7 +221,7 @@ export default ${JSON.stringify(definition())};`,
   });
 
   it('refreshes transitive local ESM imports for each SDK build', async () => {
-    const path = join(directory, 'title.video.ts');
+    const path = join(directory, 'title.sequence.ts');
     const parts = join(directory, 'parts.ts');
     await writeFile(
       path,
@@ -268,7 +265,7 @@ export default ${JSON.stringify(definition())};`,
   });
 
   it('uses the bundled SDK only when the definition has no local SDK', async () => {
-    const path = join(directory, 'title.video.ts');
+    const path = join(directory, 'title.sequence.ts');
     await writeFile(
       path,
       `import { defineVideo } from '@opencut/sdk';\nexport default defineVideo(${JSON.stringify(definition())});\n`,
@@ -303,7 +300,7 @@ export default ${JSON.stringify(definition())};`,
     await mkdir(folder);
     const path = await writeDefinition(
       definition(),
-      'definitions/title.video.ts',
+      'definitions/title.sequence.ts',
     );
     const validate = run('validate', path);
     expect(validate.status, validate.stderr).toBe(0);
@@ -317,7 +314,7 @@ export default ${JSON.stringify(definition())};`,
       settings: { durationFrames: 600 },
       duration: fraction(1001, 50),
     });
-    expect(await readdir(folder)).toEqual(['title.video.ts']);
+    expect(await readdir(folder)).toEqual(['title.sequence.ts']);
   });
 
   it.each([
@@ -338,7 +335,11 @@ export default ${JSON.stringify(definition())};`,
       expect(
         JSON.parse(result.stderr.trimEnd().split('\n').at(-1)!).error.message,
       ).toMatch(diagnostic);
-      expect(await readdir(directory)).toEqual(['title.video.ts']);
+      expect(
+        (await readdir(directory)).filter(
+          (name) => name !== 'opencut.json' && name !== '.opencut',
+        ),
+      ).toEqual(['title.sequence.ts']);
     },
   );
 
@@ -388,7 +389,7 @@ export default ${JSON.stringify(definition())};`,
   it.skipIf(process.platform === 'win32')(
     'cancels a frame preview while its TypeScript definition loads',
     async () => {
-      const path = join(directory, 'cancel.video.ts');
+      const path = join(directory, 'cancel.sequence.ts');
       await writeFile(
         path,
         `setInterval(() => {}, 1000);
@@ -408,14 +409,18 @@ export default ${JSON.stringify(definition())};`,
       expect(result.status, result.stderr).toBe(143);
       expect(result.signal).toBeNull();
       expect(result.stdout).toBe('');
-      expect(await readdir(directory)).toEqual(['cancel.video.ts']);
+      expect((await readdir(directory)).sort()).toEqual([
+        '.opencut',
+        'cancel.sequence.ts',
+        'opencut.json',
+      ]);
     },
   );
 
   it.skipIf(process.platform === 'win32')(
     'cancels a stalled TypeScript definition and lets the CLI exit on the first signal',
     async () => {
-      const path = join(directory, 'stalled.video.ts');
+      const path = join(directory, 'stalled.sequence.ts');
       const waitForSignal = 'definition is ready';
       await writeFile(
         path,
@@ -438,7 +443,7 @@ export default ${JSON.stringify(definition())};`,
   );
 
   it('writes TypeScript console messages to stderr and reserves stdout for JSON', async () => {
-    const path = join(directory, 'title.video.ts');
+    const path = join(directory, 'title.sequence.ts');
     await writeFile(
       path,
       `console.log('definition executed');\nexport default ${JSON.stringify(definition())};\n`,
@@ -584,212 +589,9 @@ describe('definition validation', () => {
     expect(invalid.stderr).toMatch(/up to 512 visible subtitle cues/);
   });
 
-  it('accepts legacy JSON only through conversion', async () => {
-    const input = definition();
-    const path = join(await realpath(directory), 'title.video.json');
-    const original = JSON.stringify(input);
-    await writeFile(path, original);
-
-    expect(videoDefinitionFormats).toEqual({
-      typescript: { suffix: '.video.ts', authoringCode: true },
-    });
-    for (const args of [
-      ['validate', path],
-      ['preview', path, '--watch'],
-      ['render', path, '-o', 'output.mp4'],
-      ['package', path, '-o', 'bundle'],
-    ]) {
-      const result = run(...args);
-      expect(result.status).not.toBe(0);
-      expect(JSON.parse(result.stderr).error.message).toContain('.video.ts');
-    }
-
-    await expect(compileVideo(path)).rejects.toThrow(
-      'Expected a .video.ts file',
-    );
-    await expect(
-      watchVideo(path, { onStatus: () => undefined }),
-    ).rejects.toThrow('Expected a .video.ts file');
-    await expect(
-      batchRenderVideo(path, [], { outputDirectory: directory }),
-    ).rejects.toThrow('Expected a .video.ts file');
-    await expect(packageVideo(path, join(directory, 'bundle'))).rejects.toThrow(
-      'Choose an authored .video.ts definition',
-    );
-    const alias = join(directory, 'alias.video.ts');
-    await symlink(path, alias);
-    await expect(compileVideo(alias)).rejects.toThrow(
-      'Expected a .video.ts file',
-    );
-
-    const conversion = run('convert', path);
-    expect(conversion.status, conversion.stderr).toBe(0);
-    const ts = join(await realpath(directory), 'title.video.ts');
-    expect(JSON.parse(conversion.stdout)).toEqual({ path: ts });
-    expect(await readFile(path, 'utf8')).toBe(original);
-    const converted = await compileVideo(ts);
-    const direct = await compileVideo(
-      await writeDefinition(input, 'direct.video.ts'),
-    );
-    expect((await converted.resolveRender()).visualClips).toEqual(
-      (await direct.resolveRender()).visualClips,
-    );
-    const output = await readFile(ts, 'utf8');
-    expect(run('convert', path).status).toBe(1);
-    expect(await readFile(ts, 'utf8')).toBe(output);
-  });
-
-  it('converts a JSON symlink beside its target and retains relative graphics', async ({
-    onTestFinished,
-  }) => {
-    const targetDirectory = await makeFixtureDirectory('convert-');
-    onTestFinished(() => rm(targetDirectory, { recursive: true, force: true }));
-    const target = join(targetDirectory, 'title.video.json');
-    const alias = join(directory, 'linked.video.json');
-    await writeFile(
-      join(targetDirectory, 'badge.svg'),
-      '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#336699"/></svg>',
-    );
-    await writeJson(target, {
-      ...definition(),
-      assets: {
-        badge: { kind: 'graphic', renderer: 'svg', path: 'badge.svg' },
-      },
-      tracks: [
-        { type: 'video', clips: [{ asset: 'badge', at: 0, duration: 60 }] },
-      ],
-    });
-    await symlink(target, alias);
-
-    const converted = run('convert', alias);
-    expect(converted.status, converted.stderr).toBe(0);
-    const path = join(targetDirectory, 'title.video.ts');
-    expect(JSON.parse(converted.stdout)).toEqual({ path });
-    expect(await readdir(directory)).toEqual(['linked.video.json']);
-
-    const validated = run('validate', path);
-    expect(validated.status, validated.stderr).toBe(0);
-    expect(JSON.parse(validated.stdout)).toMatchObject({ frameCount: 600 });
-  });
-
-  it('converts a legacy package basename into a standalone definition', async () => {
-    const folder = await realpath(directory);
-    const source = join(folder, 'opencut.bundle.video.json');
-    const reserved = join(folder, 'opencut.bundle.video.ts');
-    const existing = '// existing package entry\n';
-    await writeJson(source, definition());
-    await writeFile(reserved, existing);
-
-    const converted = run('convert', source);
-    expect(converted.status, converted.stderr).toBe(0);
-    const path = join(folder, 'opencut.bundle.converted.video.ts');
-    expect(JSON.parse(converted.stdout)).toEqual({ path });
-    expect(await readFile(reserved, 'utf8')).toBe(existing);
-
-    const validated = run('validate', path);
-    expect(validated.status, validated.stderr).toBe(0);
-    expect(JSON.parse(validated.stdout)).toMatchObject({ frameCount: 600 });
-  });
-
-  it(
-    'converts parameter defaults, constraints and bindings into TypeScript',
-    { timeout: 30_000 },
-    async () => {
-      const path = join(await realpath(directory), 'variant.video.json');
-      const ts = join(await realpath(directory), 'variant.video.ts');
-      const document = {
-        format: 'opencut-video-json',
-        version: 1,
-        parameters: {
-          seconds: {
-            type: 'integer',
-            minimum: 100,
-            maximum: 600,
-            default: 300,
-          },
-          caption: {
-            type: 'string',
-            choices: ['English', '中文'],
-            default: '中文',
-          },
-        },
-        composition: definition(),
-        bindings: [
-          { parameter: 'seconds', path: ['canvas', 'durationFrames'] },
-          {
-            parameter: 'caption',
-            path: ['tracks', 0, 'clips', 0, 'text', 'content'],
-          },
-        ],
-      };
-      await writeJson(path, document);
-      const convert = run('convert', path);
-      expect(convert.status, convert.stderr).toBe(0);
-      const defaults = run('validate', ts);
-      expect(defaults.status, defaults.stderr).toBe(0);
-      expect(JSON.parse(defaults.stdout)).toMatchObject({ frameCount: 300 });
-
-      const params = join(directory, 'variant.params.json');
-      await writeJson(params, { seconds: 250, caption: 'English' });
-      const variant = run('inspect', ts, '--params', params);
-      expect(variant.status, variant.stderr).toBe(0);
-      expect(JSON.parse(variant.stdout)).toMatchObject({
-        settings: { durationFrames: 250 },
-        clips: [
-          expect.objectContaining({
-            text: expect.objectContaining({ content: 'English' }),
-          }),
-          expect.anything(),
-        ],
-      });
-      for (const [overrides, diagnostic] of [
-        [{ seconds: 100.5 }, 'params.seconds'],
-        [{ misspelling: 1 }, 'misspelling'],
-        [{ seconds: 99 }, 'params.seconds'],
-        [{ caption: 'Missing' }, 'params.caption'],
-      ] as const) {
-        await writeJson(params, overrides);
-        const result = run('validate', ts, '--params', params);
-        expect(result.status).toBe(1);
-        expect(result.stderr).toContain(diagnostic);
-      }
-      const packed = run('package', ts, '-o', 'portable');
-      expect(packed.status, packed.stderr).toBe(0);
-      const verified = JSON.parse(run('package', 'verify', 'portable').stdout);
-      expect(verified.manifest).toMatchObject({
-        version: 1,
-        source: 'project/variant.video.ts',
-        params: { seconds: 300, caption: '中文' },
-        imports: [],
-      });
-      expect((await compileVideo(verified.entry)).frameCount).toBe(300);
-      const legacySource = 'project/variant.video.json';
-      await writeJson(join(directory, 'portable', 'opencut-package.json'), {
-        ...verified.manifest,
-        source: legacySource,
-        files: verified.manifest.files.map((item: { path: string }) =>
-          item.path === verified.manifest.source
-            ? { ...item, path: legacySource }
-            : item,
-        ),
-      });
-      await expect(
-        verifyVideoPackage(join(directory, 'portable')),
-      ).rejects.toThrow('Package source must be a .video.ts definition');
-
-      document.bindings.push({ parameter: 'seconds', path: ['canvas'] });
-      const invalid = join(directory, 'invalid.video.json');
-      await writeJson(invalid, document);
-      const failed = run('convert', invalid);
-      expect(failed.status).toBe(1);
-      expect(failed.stderr).toContain('Binding targets overlap');
-      expect(await readdir(directory)).not.toContain('invalid.video.ts');
-    },
-  );
-
   it('rejects a saved snapshot even when named like a definition', async () => {
     const compiled = await compileVideo(await writeDefinition(definition()));
-    const path = join(directory, 'snapshot.video.ts');
+    const path = join(directory, 'snapshot.sequence.ts');
     await writeVideo(path, compiled.project, ';\n');
     const result = run('validate', path);
     expect(result.status).toBe(1);

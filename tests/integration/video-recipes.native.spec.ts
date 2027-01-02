@@ -27,11 +27,11 @@ import {
   type VideoProcessingProgress,
   type VideoWatchRevision,
 } from '@opencut/sdk';
-import recipes from '../../examples/video/recipes.video.ts';
+import recipes from '../../examples/video/recipes.sequence.ts';
 import { assertSimilarExports } from './conformance-support.js';
 import { fixtureDirectory, videoExample } from '../fixture-paths.js';
 
-const example = videoExample('recipes.video.ts');
+const example = videoExample('recipes.sequence.ts');
 const exec = promisify(execFile);
 const cli = (...args: string[]) =>
   exec(process.execPath, [entry, ...args], { timeout: 30_000 });
@@ -129,7 +129,7 @@ test('T48 concurrent foreground renders share seven cache entries and preserve t
 test('T48 invalidation follows dependencies, skips unused work and repairs damaged entries', async () => {
   const directory = await scratch();
   const cacheDirectory = join(directory, 'cache');
-  const file = join(directory, 'edit.video.ts');
+  const file = join(directory, 'edit.sequence.ts');
   const source = join(directory, 'source.mp4');
   try {
     await copyFile(join(fixtureDirectory, 'video-medium.mp4'), source);
@@ -221,7 +221,7 @@ test('T48 invalidation follows dependencies, skips unused work and repairs damag
 test('T48 CLI cancellation and worker budget failures clean staging and preserve valid cache entries', async () => {
   const directory = await scratch();
   const cacheDirectory = join(directory, 'cache');
-  const file = join(directory, 'edit.video.ts');
+  const file = join(directory, 'edit.sequence.ts');
   try {
     const definition = structuredClone(recipes);
     setPaths(definition, directory, join(fixtureDirectory, 'video-medium.mp4'));
@@ -326,7 +326,7 @@ test('T48 extraction preserves delayed audio relative to the trimmed picture', a
   const directory = await scratch();
   const cacheDirectory = join(directory, 'cache');
   const source = join(directory, 'delay.mov');
-  const definition = join(directory, 'delay.video.ts');
+  const definition = join(directory, 'delay.sequence.ts');
   try {
     await exec('ffmpeg', [
       '-v',
@@ -395,7 +395,7 @@ test('T48 extraction preserves delayed audio relative to the trimmed picture', a
 
 test('T48 trims delayed picture and shorter audio on the container clock', async () => {
   const directory = await scratch();
-  const file = join(directory, 'edit.video.ts');
+  const file = join(directory, 'edit.sequence.ts');
   const source = join(directory, 'delayed.mov');
   try {
     await exec('ffmpeg', [
@@ -477,7 +477,7 @@ function killRecipeWorker(pid: number) {
 test('T48 a retry gets a fresh staging path after a CLI is killed mid-step', async () => {
   const directory = await scratch();
   const cacheDirectory = join(directory, 'cache');
-  const file = join(directory, 'edit.video.ts');
+  const file = join(directory, 'edit.sequence.ts');
   const signal = AbortSignal.timeout(15_000);
   const originalPath = process.env.PATH ?? '';
   let observer: ReturnType<typeof observeChild> | undefined;
@@ -582,7 +582,7 @@ test('T48 recipe inspection and rendering accept BMP and TIFF inputs', async () 
   try {
     for (const format of ['bmp', 'tiff']) {
       const source = join(directory, `image.${format}`);
-      const file = join(directory, `${format}.video.ts`);
+      const file = join(directory, `${format}.sequence.ts`);
       const output = join(directory, `${format}.mp4`);
       await exec('ffmpeg', [
         ...quietInput(join(fixtureDirectory, 'still.png')),

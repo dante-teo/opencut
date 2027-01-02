@@ -39,7 +39,7 @@ import {
   videoExample,
 } from '../fixture-paths.js';
 
-const example = videoExample('showcase.video.ts');
+const example = videoExample('showcase.sequence.ts');
 
 test('source preparation reports the first invalid asset in stable order', async (t) => {
   const directory = await testDirectory(t, 'probe-order-');
@@ -48,7 +48,7 @@ test('source preparation reports the first invalid asset in stable order', async
     join(directory, 'other.mp4'),
     'another invalid video fixture',
   );
-  const project = join(directory, 'edit.video.ts');
+  const project = join(directory, 'edit.sequence.ts');
   await writeFile(
     project,
     `export default {
@@ -87,7 +87,7 @@ test('T44 public CLI renders and previews a 20-second TypeScript definition', as
   };
   try {
     const inspected = cli('inspect', example);
-    const alias = join(directory, 'alias.video.ts');
+    const alias = join(directory, 'alias.sequence.ts');
     await symlink(example, alias, 'file');
     assert.deepEqual(cli('inspect', alias), inspected);
     await rm(alias);
@@ -144,8 +144,8 @@ test('T44 public CLI renders and previews a 20-second TypeScript definition', as
     const clip = footage.clips[1];
     assert.ok(clip && 'sourceOut' in clip);
     clip.sourceOut = 132;
-    await writeVideo(join(directory, 'invalid.video.ts'), tooLong, ';\n');
-    const invalid = run(...renderTo('invalid.video.ts', 'invalid.mp4'));
+    await writeVideo(join(directory, 'invalid.sequence.ts'), tooLong, ';\n');
+    const invalid = run(...renderTo('invalid.sequence.ts', 'invalid.mp4'));
     assert.equal(invalid.status, 1, invalid.stderr);
     assert.match(invalid.stderr, /Out point exceeds the duration/);
     assert.ok(!(await readdir(directory)).includes('invalid.mp4'));
@@ -185,7 +185,7 @@ test('TypeScript definitions render mixed tracks, subtitles, grading, effects an
   requireTool('ffprobe');
   const directory = await mkdtemp(join(fixtureDirectory, 't45-'));
   const definitions = join(directory, 'definitions');
-  const ts = join(definitions, 'mixed.video.ts');
+  const ts = join(definitions, 'mixed.sequence.ts');
   const titleFont = fileURLToPath(
     new URL('../../packages/media/fonts/NotoEmoji.ttf', import.meta.url),
   );
@@ -427,7 +427,7 @@ test('T54 indexed seeks and sequential decoding agree on fractional project tick
     ]);
     await copyFile(indexed, join(directory, 'sequential.mkv'));
     const preview = async (name: string, graded = false) => {
-      const file = join(directory, name + '.video.ts');
+      const file = join(directory, name + '.sequence.ts');
       const body: VideoDefinition = {
         canvas: {
           width: 160,
@@ -595,7 +595,7 @@ test('T45 source-backed freezes match the corresponding extracted image and supp
       new URL('../../packages/media/fonts/NotoEmoji.ttf', import.meta.url),
     );
     await copyFile(fontPath, join(directory, 'font.ttf'));
-    const path = join(directory, 'held.video.ts');
+    const path = join(directory, 'held.sequence.ts');
     const definition = defineVideo({
       canvas: { width: 320, height: 180, frameRate: 24, durationFrames: 12 },
       assets: {
@@ -682,7 +682,7 @@ test('T45 source-backed freezes match the corresponding extracted image and supp
       assert.equal(await hash(output), await hash(reference));
     }
     async function writeStillDefinition() {
-      const path = join(directory, 'still.video.ts');
+      const path = join(directory, 'still.sequence.ts');
       await writeVideo(
         path,
         {
@@ -716,7 +716,7 @@ test('T45 single-frame previews support definitions above the full-render subtit
         })),
       },
     });
-    const input = 'captions.video.ts';
+    const input = 'captions.sequence.ts';
     await writeVideo(join(directory, input), definition, ';\n');
     const result = invokeCli(
       [...previewFrame(input, '256'), '--output', 'captions.png', '--json'],

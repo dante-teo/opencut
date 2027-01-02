@@ -32,6 +32,10 @@ vi.mock('../../packages/core/src/video-script.js', async (original) => ({
 }));
 async function fixture() {
   const dir = await mkdtemp(join(process.cwd(), '.revision-'));
+  await writeFile(
+    join(dir, 'opencut.json'),
+    JSON.stringify({ name: 'Revision' }),
+  );
   onTestFinished(() => rm(dir, { recursive: true, force: true }));
   let n = 0;
   async function save({
@@ -56,7 +60,7 @@ async function fixture() {
   } = {}) {
     const cut = start || rate;
     const endingLength = length || rate;
-    const path = join(dir, `${++n}.video.ts`);
+    const path = join(dir, `${++n}.sequence.ts`);
     const definition = {
       canvas: { width: 2160, height: 3840, frameRate: rate },
       ...(blend && {
@@ -180,7 +184,7 @@ async function fixture() {
     await writeFile(path, `export default ${JSON.stringify(definition)};`);
     return readRevisionSnapshot(path);
   }
-  return { save, output: join(dir, 'restored.video.ts') };
+  return { save, output: join(dir, 'restored.sequence.ts') };
 }
 it('isolates the final asset and restores only that placement against current target evidence', async () => {
   const { save, output } = await fixture();

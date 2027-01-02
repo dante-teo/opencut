@@ -1,6 +1,8 @@
 # TypeScript SDK
 
-A `.video.ts` definition can import `@opencut/sdk` directly when run by
+Start with the [channel project guide](PROJECTS.md). Target paths below refer to files inside a project with an `opencut.json` manifest.
+
+A `.shot.ts` or `.sequence.ts` target can import `@opencut/sdk` directly when run by
 OpenCut. For editor type checking or to run the examples below directly with
 Node, [link the Homebrew SDK into your project](INSTALL.md#use-the-bundled-sdk-from-a-node-project).
 Use Node 24.12 or later within the 24.x series. Media execution uses the
@@ -11,7 +13,7 @@ environment.
 ```ts
 import { compileVideo, previewVideo, renderCompiledVideo } from '@opencut/sdk';
 
-const video = await compileVideo('edit.video.ts');
+const video = await compileVideo('edit.sequence.ts');
 const preview = previewVideo(video);
 await preview.frame(30, 'review.png');
 await renderCompiledVideo(video, 'delivery.mp4', {
@@ -84,7 +86,7 @@ async function verifyAudio(
     throw new Error('Hold for the current factory identity.');
   }
   const report = await runAudioOperation('verify', {
-    definition: 'edit.video.ts',
+    definition: 'edit.sequence.ts',
     factoryCandidate,
     request,
     signal,
@@ -262,9 +264,50 @@ The SDK also exposes `probeMedia`, `extractFrame`, `OnlineMediaLibrary`,
 cancellation signals. Frame extraction requires a destination that supports
 hard links to publish the completed PNG atomically.
 
-`renderVideo` uses the [shared recipe cache limit](CLI.md#media-recipes) when
-it renders with the default cache. Set `OPENCUT_SCRATCH_DIR` when the output
-requires a different scratch filesystem.
+`planVideoRender` and `renderVideo` use the project’s `.opencut/cache` for
+recipes and build receipts by default. If you set `processing.cacheDirectory`,
+use the same value in both calls so storage estimates and reuse refer to
+the same files. Set `OPENCUT_SCRATCH_DIR` to change the scratch filesystem.
+
+## Work with a channel
+
+Run project management code in an agent script outside the authored shots.
+This example reads a channel graph, plans a profiled delivery and lists
+eligible housekeeping actions. Run it from a newly initialized channel.
+
+```ts
+import {
+  housekeeping,
+  inspectProjectGraph,
+  planVideoRender,
+  withDeliveryProfile,
+} from '@opencut/sdk';
+
+const target = 'sequences/episode.sequence.ts';
+const graph = await inspectProjectGraph('.');
+console.log(graph.nodes.find((node) => node.file === target)?.inputs);
+
+const plan = await withDeliveryProfile('youtube', () =>
+  planVideoRender(target, 'deliveries/episode.mp4'),
+);
+console.log(plan.storage.filesystems);
+
+const review = await housekeeping('.');
+console.log(review.blockers, review.actions, review.estimatedBytes);
+```
+
+| SDK call                                            | Effect                                                                                   |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `initializeProject(directory)`                      | Creates a new project synchronously and returns its `root` and starter `target`.         |
+| `await importAsset(root, 'intro', 'video', source)` | Verifies a managed copy and creates `assets/intro.json`.                                 |
+| `sequence(title, intro)`                            | Combines authored shots in order. See [shot composition](PROJECTS.md#author-once).       |
+| `await housekeeping(root, actionId)`                | Revalidates one approved action and returns `savedBytes` and, for archival, `archiveId`. |
+| `await restoreArchive(root, archiveId)`             | Checks the catalog and rebuild inputs before restoring the source.                       |
+
+Graph inspection and planning run trusted project code. Show the dry run
+to the user and obtain approval for the specific action before passing its
+ID to `housekeeping`. Recompute the plan after every change. See
+[retention and recovery](PROJECTS.md#retention-and-recovery).
 
 ## Merge two source revisions
 
@@ -274,9 +317,9 @@ Git must be installed. The local file includes uncommitted changes.
 ```ts
 import { mergeVideoSource } from '@opencut/sdk';
 
-const result = await mergeVideoSource('cut.video.ts', {
-  base: 'base.video.ts',
-  incoming: 'peer.video.ts',
+const result = await mergeVideoSource('cut.sequence.ts', {
+  base: 'base.sequence.ts',
+  incoming: 'peer.sequence.ts',
 });
 if (result.conflicts) process.exitCode = 1;
 process.stdout.write(result.text);
@@ -316,10 +359,10 @@ graphic sources. `packageVideo` rejects external renderers. See the
 ```ts
 import { inspectVideoRecipes, renderVideo } from '@opencut/sdk';
 
-const { recipes } = await inspectVideoRecipes('edit.video.ts');
+const { recipes } = await inspectVideoRecipes('edit.sequence.ts');
 console.log(recipes);
 
-await renderVideo('edit.video.ts', 'delivery.mp4', {
+await renderVideo('edit.sequence.ts', 'delivery.mp4', {
   signal: AbortSignal.timeout(60_000),
   processing: {
     cacheDirectory: './recipe-cache',
@@ -372,20 +415,18 @@ for the required analysis and track IDs.
 
 ## 4K60 delivery variants
 
-Create a delivery definition from an approved 16:9 or 9:16 edit. Save the
-variant alongside the approved definition so it uses the same relative
-media and graphics paths. Use timeline clip IDs in `interpolateShots` and
-asset IDs in `nativeSources`.
+Store delivery settings once in `profiles/youtube.json` and use `--profile youtube` with preview or render. Use timeline clip IDs in `interpolateShots` and asset IDs in `nativeSources`.
 
-```ts
-import { create4K60Delivery } from '@opencut/sdk';
-import approved from './approved.video.ts';
-
-export default create4K60Delivery(approved, {
-  interpolateShots: ['intro', 'reveal'],
-  nativeSources: ['camera-60fps'],
-});
+```json
+{
+  "longEdge": 3840,
+  "frameRate": 60,
+  "interpolateShots": ["intro", "reveal"],
+  "nativeSources": ["camera-60fps"]
+}
 ```
+
+The SDK applies the same profile through `withDeliveryProfile('youtube', () => compileVideo('approved.sequence.ts'))`. Internally, `createDelivery` transforms the resolved composition.
 
 The helper builds a 3840 × 2160 or 2160 × 3840 composition at 60 fps from a
 canvas rate that divides 60. It preserves timeline positions, subtitle cues,
@@ -397,12 +438,12 @@ of the cut. Unselected footage uses the existing media and holds lower-rate fram
 needed. Use the [interpolation prerequisites](VIDEO_DEFINITIONS.md#ai-interpolation)
 for freshly selected shots.
 
-With the variant saved as `delivery.video.ts`, inspect its composition,
+Inspect its composition,
 delivery specs, per-shot cadence and source handles before rendering it.
 
 ```sh
-opencut render plan delivery.video.ts --output master.mp4 --source-samples --json
-opencut render delivery.video.ts --output master.mp4
+opencut render plan approved.sequence.ts --profile youtube --output master.mp4 --source-samples --json
+opencut render approved.sequence.ts --profile youtube --output master.mp4
 ```
 
 Inspect `recipes[].pictureTrim` in the plan for the retained frame window.
@@ -479,7 +520,7 @@ oriented size, a known stream bitrate and a new output path.
 ```ts
 import { planVideoRender, renderVideo } from '@opencut/sdk';
 
-const file = 'edit.video.ts';
+const file = 'edit.sequence.ts';
 const output = 'master.mp4';
 const options = {
   sourceMatch: { resolution: true, bitrate: true },
@@ -516,7 +557,7 @@ path and pass the same parameters and render settings as the intended export.
 ```ts
 import { planVideoRender } from '@opencut/sdk';
 
-const plan = await planVideoRender('edit.video.ts', 'planned.mp4');
+const plan = await planVideoRender('edit.sequence.ts', 'planned.mp4');
 for (const shot of plan.videoResolution) {
   const { assetId, clipId, status } = shot;
   if (status !== 'resolved') console.log(assetId, clipId, status);
@@ -552,10 +593,10 @@ import {
 } from '@opencut/sdk';
 
 const processing = { cacheDirectory: './recipe-cache' };
-const status = await inspectVideoBuild('src/edit.video.ts', { processing });
+const status = await inspectVideoBuild('src/edit.sequence.ts', { processing });
 console.log(status.state, status.steps, status.renders);
 
-await packageVideo('src/edit.video.ts', './bundle', {
+await packageVideo('src/edit.sequence.ts', './bundle', {
   root: '.',
   resources: ['src/captions.txt'],
 });
@@ -591,7 +632,7 @@ compiled project and its build record are deeply frozen. See the
 import { batchRenderVideo, renderVideo } from '@opencut/sdk';
 import type { VideoVariant } from '@opencut/sdk';
 
-const file = 'examples/video/short-batch.video.ts';
+const file = 'examples/video/short-batch.sequence.ts';
 const variants = [
   {
     id: 'wide',
@@ -663,7 +704,7 @@ enabled.
 ## Declarative graphics
 
 `compileVideo`, `renderVideo`, `watchVideo`, `batchRenderVideo` and
-`packageVideo` accept `.video.ts` definitions. Pass `params` to use a
+`packageVideo` accept `.sequence.ts` definitions. Pass `params` to use a
 declared variant. Use `videoDefinitionFormats` and
 `videoGraphicsCapabilities` for discovery. `inspectGraphicFrames(video, frame)`
 returns source time and backend information for the graphic samples chosen
@@ -673,18 +714,9 @@ Use `defineGraphicScene` for a typed node tree or `createPresetScene` for
 a sized preset.
 See [scene contracts, motion and optional adapters](GRAPHICS.md).
 
-## Convert a legacy definition
-
-Import `convertJsonVideoDefinition` from `@opencut/sdk` and pass the JSON text.
-It returns TypeScript source with any parameter schemas and bindings. When
-writing the result yourself, choose a `.video.ts` filename beside the resolved
-JSON source to preserve relative asset paths. OpenCut reserves
-`opencut.bundle.video.ts` for portable packages. See the
-[CLI conversion command](CLI.md#convert-a-legacy-definition) for file-based migration.
-
 ## Place a reusable sequence
 
-The [placed cards definition](../examples/video/placed-cards.video.ts) uses one
+The [placed cards definition](../examples/video/placed-cards.sequence.ts) uses one
 title and logo twice. Each placement has its own scope. To address the second
 title, use `videoId('outro', 'title')`.
 
@@ -702,7 +734,7 @@ Pass the host assets so placement can distinguish a still’s display span from
 a footage trim. The logo’s source range, `[12, 60)`, gives it 48 local frames
 of display time. At double speed that lasts one second. In the intro the logo
 follows the title and occupies host frames 30 through 59. Inspect the join with
-`opencut timeline inspect examples/video/placed-cards.video.ts --metadata-only --frame 30 --json`.
+`opencut timeline inspect examples/video/placed-cards.sequence.ts --metadata-only --frame 30 --json`.
 
 ## Source time maps and ramps
 
@@ -788,14 +820,14 @@ helpers read no media. Verify the fingerprint against the asset before reuse.
 ## Semantic timing
 
 Select speech once, then use its output timing anywhere a definition expects
-a position. The [coffee demo](../examples/video/coffee.video.ts) uses synthetic
+a position. The [coffee demo](../examples/video/coffee.sequence.ts) uses synthetic
 alignment and generated test media. The sound is a test signal. Follow the
 [checkout setup](VIDEO_DEFINITIONS.md#checkout-examples), then compare the
 default take with the [revised take](../examples/video/coffee.params.json).
 
 ```sh
-node apps/cli/dist/index.js inspect examples/video/coffee.video.ts --json
-node apps/cli/dist/index.js inspect examples/video/coffee.video.ts --params examples/video/coffee.params.json --json
+node apps/cli/dist/index.js inspect examples/video/coffee.sequence.ts --json
+node apps/cli/dist/index.js inspect examples/video/coffee.sequence.ts --params examples/video/coffee.params.json --json
 ```
 
 The revised take adds “Now” before the selection and slows the delivery.
@@ -961,7 +993,7 @@ runs at a time per renderer. Honor `signal` and release temporary state in
 `finally`; failures abort delivery.
 
 `logicalWidth` and `logicalHeight` describe the authored surface. Use `width`
-and `height` for the backing pixels. For the full-canvas [example](../examples/provider/overlay.video.ts),
+and `height` for the backing pixels. For the full-canvas [example](../examples/provider/overlay.sequence.ts),
 `await previewVideo(video).frame(15, 'preview.png', {maxDimension: 1280})`
 requests 720×1280; `await renderCompiledVideo(video, 'delivery.mp4')` requests
 2160×3840 at the same half-second timestamp. A preview explicitly reusing
@@ -973,7 +1005,7 @@ proportionally within graphics surface limits.
 ```ts
 import { inspectDeclaredPositions, validateTimelinePatch } from '@opencut/sdk';
 
-const reports = await inspectDeclaredPositions('edit.video.ts', [
+const reports = await inspectDeclaredPositions('edit.sequence.ts', [
   59,
   { numerator: 2, denominator: 1 },
   61,

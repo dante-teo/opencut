@@ -16,6 +16,7 @@ import { promisify } from 'node:util';
 import { consumer } from './svg-consumer.js';
 import {
   compileVideo,
+  withDeliveryProfile,
   previewVideo,
   renderCompiledVideo,
   watchVideo,
@@ -280,7 +281,7 @@ for (const name of ['chart', 'roll'] as const)
       await isolated('package', 'verify', at('portable'));
       await isolated(
         'render',
-        at('portable/opencut.bundle.video.ts'),
+        at('portable/opencut.bundle.sequence.ts'),
         '--quality',
         'quality',
         '-o',
@@ -367,10 +368,8 @@ test(
       ),
     );
     const low = rgb(await frame(source, 42, 'design'));
-    const delivery = await frame(
-      join(src, 'delivery.video.ts'),
-      84,
-      'delivery',
+    const delivery = await withDeliveryProfile('delivery', () =>
+      frame(source, 84, 'delivery'),
     );
     const scaled = ffmpeg([
       '-i',

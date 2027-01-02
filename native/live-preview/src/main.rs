@@ -59,7 +59,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
     let [node, script, settings] = args.as_slice() else {
         return Err(
-            "Start the service with opencut preview <definition.video.ts> --watch --ui.".into(),
+            "Start the service with opencut preview <definition.sequence.ts> --watch --ui.".into(),
         );
     };
     let settings = settings

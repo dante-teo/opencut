@@ -41,11 +41,13 @@
         </p>
         <pre><code>opencut_demo_dir=$(mktemp -d)
 cd "$opencut_demo_dir"
+opencut project init Channel
+cd Channel
 curl -fLO https://dante-teo.github.io/opencut/agent-edit/source.mp4
-curl -fLO https://dante-teo.github.io/opencut/agent-edit/edit.video.ts</code></pre>
+curl -fLO https://dante-teo.github.io/opencut/agent-edit/edit.sequence.ts</code></pre>
         <p>
           <a href="source.mp4" download>Source MP4</a> ·
-          <a href="edit.video.ts" download>TypeScript timeline</a>
+          <a href="edit.sequence.ts" download>TypeScript timeline</a>
         </p>
 
         <h2>2. Ask your agent for a revision</h2>
@@ -55,7 +57,7 @@ curl -fLO https://dante-teo.github.io/opencut/agent-edit/edit.video.ts</code></p
         </p>
         <blockquote>
           Run <code>opencut skills show</code>. Read
-          <code>edit.video.ts</code> and explain which two source ranges it
+          <code>edit.sequence.ts</code> and explain which two source ranges it
           keeps. Shorten the first shot by half a second, move the second shot
           and its caption earlier so the two shots still touch. Set the canvas
           to end after the second shot, then validate the timeline and export
@@ -66,16 +68,16 @@ curl -fLO https://dante-teo.github.io/opencut/agent-edit/edit.video.ts</code></p
           crops to 9:16, keeps the speech, and burns in two timed captions. To
           see the edit update when your agent saves:
         </p>
-        <pre><code>opencut preview edit.video.ts --watch --ui</code></pre>
+        <pre><code>opencut preview edit.sequence.ts --watch --ui</code></pre>
 
         <h2>3. Export and check the result</h2>
         <p>
           To reproduce the sample on this page, run these commands with the
           original timeline. Use a new output path for a later revision.
         </p>
-        <pre><code>opencut validate edit.video.ts
-opencut render edit.video.ts --output short.mp4
-opencut subtitles export edit.video.ts --output captions.srt</code></pre>
+        <pre><code>opencut validate edit.sequence.ts
+opencut render edit.sequence.ts --output short.mp4
+opencut subtitles export edit.sequence.ts --output captions.srt</code></pre>
         <p>
           The original export is eight seconds, 540 × 960, at 24 fps, with AAC
           audio. The optional SRT gives you the same two captions as a separate

@@ -1,7 +1,7 @@
 import { fraction, testTrack } from '../../../tests/fixture-values.js';
 import { describe, expect, it } from 'vitest';
 import { compileDeclaredTimeline } from './video-compiler.js';
-import { create4K60Delivery } from './video-delivery.js';
+import { createDelivery } from './video-delivery.js';
 import { parseVideoDefinition } from './video-definition.js';
 import type { VideoDefinition } from './video-definition.js';
 import { planProjectRender } from './render-plan.js';
@@ -68,13 +68,13 @@ describe('4K60 delivery', () => {
   };
 
   it('preserves the 39.600s reveal, 54.100s duration, and approved layout and fades', async () => {
-    const delivery = create4K60Delivery(approved, {
+    const delivery = createDelivery(approved, {
       interpolateShots: shots.map(({ id }) => id),
       nativeSources: ['native'],
     });
     const project = await compileDeclaredTimeline(
       {
-        path: '/delivery.video.ts',
+        path: '/delivery.sequence.ts',
         definition: parseVideoDefinition(delivery),
       },
       {},
@@ -114,7 +114,7 @@ describe('4K60 delivery', () => {
         (asset) => asset.recipe ?? [],
       ),
     ).toHaveLength(18);
-    expect(delivery.assets?.['camera-4k60']).toMatchObject({
+    expect(delivery.assets?.['camera-3840p60']).toMatchObject({
       recipe: [
         { type: 'trim', clock: 'picture', start: 1, end: 6 },
         { type: 'interpolateFrames', numerator: 60 },
@@ -125,7 +125,7 @@ describe('4K60 delivery', () => {
   });
 
   it('keeps source frames on both sides of a cut for selected shots in a dissolve', () => {
-    const delivery = create4K60Delivery(
+    const delivery = createDelivery(
       {
         ...approved,
         transitions: [
@@ -141,13 +141,13 @@ describe('4K60 delivery', () => {
       { interpolateShots: ['shot-1', 'shot-2'] },
     );
     expect(delivery.transitions?.[0]?.frames).toBe(12);
-    expect(delivery.assets?.['camera-4k60']?.recipe?.[0]).toEqual({
+    expect(delivery.assets?.['camera-3840p60']?.recipe?.[0]).toEqual({
       type: 'trim',
       clock: 'picture',
       start: 1,
       end: 6.1,
     });
-    expect(delivery.assets?.['camera-4k60-2']?.recipe?.[0]).toEqual({
+    expect(delivery.assets?.['camera-3840p60-2']?.recipe?.[0]).toEqual({
       type: 'trim',
       clock: 'picture',
       start: 0.9,
@@ -160,7 +160,7 @@ describe('4K60 delivery', () => {
   });
 
   it('includes a duration-authored still when the other side of a dissolve is interpolated', () => {
-    const delivery = create4K60Delivery(
+    const delivery = createDelivery(
       {
         canvas: approved.canvas,
         assets: {
@@ -194,7 +194,7 @@ describe('4K60 delivery', () => {
     );
     expect(delivery.transitions?.[0]?.frames).toBe(12);
     expect(delivery.tracks[0]?.clips[0]).toMatchObject({ duration: 60 });
-    expect(delivery.assets?.['camera-4k60']?.recipe?.[0]).toEqual({
+    expect(delivery.assets?.['camera-3840p60']?.recipe?.[0]).toEqual({
       type: 'trim',
       clock: 'picture',
       start: 0.1,
@@ -208,7 +208,7 @@ describe('4K60 delivery', () => {
 
   it('rejects interpolating a shot from a declared native source', () => {
     expect(() =>
-      create4K60Delivery(approved, {
+      createDelivery(approved, {
         interpolateShots: ['native-shot'],
         nativeSources: ['native'],
       }),
@@ -229,7 +229,7 @@ describe('4K60 delivery', () => {
       ),
       visualGroups: [group],
     };
-    expect(create4K60Delivery(definition).visualGroups).toEqual([
+    expect(createDelivery(definition).visualGroups).toEqual([
       { ...group, blur: 80, backdropBlur: 50 },
     ]);
     expect(group.blur).toBe(40);
@@ -237,7 +237,7 @@ describe('4K60 delivery', () => {
 
   it('names the group, effect, requested blur and available adjustment at the backend limit', () => {
     const delivery = (backdropBlur: number) =>
-      create4K60Delivery({
+      createDelivery({
         ...approved,
         visualGroups: [{ id: 'background', tracks: ['picture'], backdropBlur }],
       });

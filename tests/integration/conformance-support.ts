@@ -38,7 +38,7 @@ export async function conformanceWorkspace(t: TestContext, name: string) {
   return {
     path: (filename: string) => join(directory, filename),
     async definition(value: VideoDefinition, stem = 'edit') {
-      const path = join(directory, stem + '.video.ts');
+      const path = join(directory, stem + '.sequence.ts');
       await writeFile(
         path,
         `export default ${JSON.stringify(value, null, 2)};\n`,

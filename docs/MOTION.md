@@ -36,7 +36,7 @@ For sampled poses and editable examples run `opencut skills show --reference ref
 
 ## Review the motion
 
-Preview the setup, maximum overlap, landing and last visible frame with `opencut preview frame edit.video.ts --frame 18 -o crossing.png`. Render a short test and watch at delivery speed across the cut, with sound if present. Stills miss awkward pauses. If you only sampled frames, report that limit.
+Preview the setup, maximum overlap, landing and last visible frame with `opencut preview frame edit.sequence.ts --frame 18 -o crossing.png`. Render a short test and watch at delivery speed across the cut, with sound if present. Stills miss awkward pauses. If you only sampled frames, report that limit.
 
 - Show the goal before the reward. A locked badge makes three arriving stars meaningful. Reserve space for the outcome so a counter need not move just as the viewer starts reading it.
 - If everything arrives together, start with the subject and delay one supporting action. If the response steals focus, reduce its travel or contrast before adding effects.

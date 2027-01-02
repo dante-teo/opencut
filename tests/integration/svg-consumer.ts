@@ -17,6 +17,7 @@ export async function consumer(t: TestContext, name: 'chart' | 'roll') {
     recursive: true,
     filter: (path) =>
       basename(path) === name ||
+      basename(path) === 'profiles' ||
       /(?:\.tsx?|\.json|^pnpm-lock\.yaml)$/.test(basename(path)),
   });
   await exec(
@@ -52,5 +53,5 @@ export async function consumer(t: TestContext, name: 'chart' | 'roll') {
       timeout: 180000,
       signal: t.signal,
     });
-  return { root, src, cli, source: join(src, 'edit.video.ts') };
+  return { root, src, cli, source: join(src, 'edit.sequence.ts') };
 }

@@ -15,7 +15,7 @@ import type {
 import { fixtureDirectory, videoExample } from '../fixture-paths.js';
 
 const exec = promisify(execFile);
-const example = videoExample('short-batch.video.ts');
+const example = videoExample('short-batch.sequence.ts');
 const variants = videoExample('short-batch.variants.json');
 const inputs = async () =>
   JSON.parse(await readFile(variants, 'utf8')) as VideoVariant[];

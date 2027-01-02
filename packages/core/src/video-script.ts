@@ -1,3 +1,4 @@
+import { bindTarget, currentProfile, projectRoot } from './studio.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { SourceChangedError } from '@opencut/media/source-integrity';
 import { findPackageJSON, isBuiltin, registerHooks } from 'node:module';
@@ -57,7 +58,9 @@ export async function readDefinitionScript(
   record?: RecordVideoInput,
   params?: VideoParameters,
   trace?: (edge: ScriptImport) => void,
+  profile?: string,
 ): Promise<ResolvedVideoDefinition> {
+  projectRoot(path);
   const build = randomUUID();
   const parameter = 'opencut-build';
   const url = pathToFileURL(path);
@@ -117,7 +120,13 @@ export async function readDefinitionScript(
         (local ||
           (specifier.startsWith('#') &&
             localPackageTarget(parentURL, resolvedPath)));
-      if (trace && !isBuiltin(specifier))
+      if (
+        trace &&
+        (!isBuiltin(specifier) ||
+          /^(node:)?(fs|child_process|worker_threads|vm|module)(\/|$)/.test(
+            specifier,
+          ))
+      )
         trace({
           parent: fileURLToPath(parentURL),
           specifier,
@@ -164,6 +173,12 @@ export async function readDefinitionScript(
   try {
     const value: unknown = await (await import(url.href)).default;
     const result = await resolveVideoDefinition(value, params);
+    result.value = bindTarget(
+      path,
+      structuredClone(result.value),
+      record,
+      profile,
+    );
     for (const input of loadedSources.values()) checkSource(input);
     return result;
   } catch (cause) {
@@ -189,7 +204,12 @@ export async function readIsolatedDefinitionScript(
   const worker = new Worker(
     new URL('./video-script-worker.js', import.meta.url),
     {
-      workerData: { path, params, traceImports: trace !== undefined },
+      workerData: {
+        path,
+        params,
+        profile: currentProfile(),
+        traceImports: trace !== undefined,
+      },
       execArgv: [],
       ...(authoringHeapMb !== undefined && {
         resourceLimits: { maxOldGenerationSizeMb: authoringHeapMb },

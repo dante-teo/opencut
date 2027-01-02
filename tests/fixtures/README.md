@@ -49,7 +49,7 @@ by Taco Fleur. The source excerpt is muted and encoded as 54 frames at 24 fps.
 The full-body excerpt and derived comparisons are licensed under
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 
-Use [the full-body definition](beauty-full-body.video.ts) with the source's
+Use [the full-body definition](beauty-full-body.sequence.ts) with the source's
 `analysisRef`. It requests head reduction, arm lengthening, and leg lengthening
 over all 54 frames. Acceptance requires all three effects at their requested
 strengths on every frame and an independent visual pass under the existing

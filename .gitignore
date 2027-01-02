@@ -10,3 +10,4 @@ tests/fixtures/generated/
 conformance-results/
 
 /target/
+.opencut/

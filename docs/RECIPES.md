@@ -2,7 +2,7 @@
 
 ![Simple treatment on the left and recipe treatment on the right](../examples/motion/studies/pair.gif)
 
-[Editable shots](../examples/motion/studies/studies.tsx) · [Artwork](../examples/motion/studies/Art.tsx) · [Definition](../examples/motion/studies/studies.video.ts)
+[Editable shots](../examples/motion/studies/studies.tsx) · [Artwork](../examples/motion/studies/Art.tsx) · [Definition](../examples/motion/studies/studies.sequence.ts)
 
 [Render the examples](../examples/motion/README.md#render-the-readme-animations) or use the component below in a [React graphic](GRAPHICS.md#author-a-component). Set the asset path to the component file and give it at least 33 frames to reach frame 32. This example uses `useGraphicRandom()`, so add `animation: { version: 1, seed: 8042 }` to the asset. The seed and emitter ID keep the sparks in the same places when you seek back.
 
@@ -52,7 +52,7 @@ export default function Impact() {
 
 ![Bloom from button press to flower](../examples/motion/studies/bloom.gif)
 
-[Definition](../examples/motion/studies/garden.video.ts) · [Source](../examples/motion/studies/Garden.tsx)
+[Definition](../examples/motion/studies/garden.sequence.ts) · [Source](../examples/motion/studies/Garden.tsx)
 
 `spring(t, 13, 47)` gives a playful overshoot and lands exactly at 1. Pass `'snappy'` as the fourth argument for a tighter response. Apply it to displacement or scale. Use clamped progress for alpha and measured values.
 

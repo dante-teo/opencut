@@ -29,7 +29,7 @@ it('requests only missing samples, reuses a process and invalidates changed exte
         resources: { data: 'data.txt' },
         durationFrames: 60,
       },
-      join(root, 'edit.video.ts'),
+      join(root, 'edit.sequence.ts'),
       canvas,
     );
   try {
@@ -136,7 +136,7 @@ it('records the runtime for watch and revision checks before and after installat
           path: 'draw.py',
           durationFrames: 1,
         },
-        join(root, 'edit.video.ts'),
+        join(root, 'edit.sequence.ts'),
         canvas,
         (input) => watched.push(input),
       );
@@ -191,7 +191,7 @@ it.each(['cancel', 'timeout'])(
           path: 'draw.cjs',
           durationFrames: 1,
         },
-        join(root, 'edit.video.ts'),
+        join(root, 'edit.sequence.ts'),
         canvas,
       );
       const controller = new AbortController();

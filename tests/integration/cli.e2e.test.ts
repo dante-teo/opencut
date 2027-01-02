@@ -32,11 +32,8 @@ describe('standalone built CLI', () => {
       expect(result.status).toBe(0);
       expect(result.stderr).toBe('');
       expect(result.stdout).toContain('Usage: opencut');
-      expect(result.stdout).toContain('render <definition.video.ts>');
-      expect(result.stdout.match(/^.*\.video\.json.*$/gm)).toEqual([
-        '  opencut convert <definition.video.json> [--json]',
-      ]);
-      expect(result.stdout).not.toContain('project render');
+      expect(result.stdout).toContain('render <target>');
+      expect(result.stdout).toContain('project graph');
     },
   );
 
@@ -69,7 +66,7 @@ describe('standalone built CLI', () => {
       'migrate',
       'old.opencut.json',
       '--output',
-      'new.video.ts',
+      'new.sequence.ts',
       '--json',
     );
     expect(result.status).toBe(2);
@@ -245,6 +242,7 @@ describe('bundled agent skill', () => {
     ['cli', 'CLI'],
     ['sdk', 'SDK'],
     ['workflow', 'README'],
+    ['projects', 'PROJECTS'],
     ['video-definitions', 'VIDEO_DEFINITIONS'],
     ['beauty', 'BEAUTY'],
     ['motion', 'MOTION'],

@@ -51,7 +51,7 @@ test('audit actual deliveries, reference timing, revision evidence and progress'
     ],
   });
   async function render(name: string, project: object, ...args: string[]) {
-    const file = name + '.video.ts';
+    const file = name + '.sequence.ts';
     await writeVideo(path(file), project);
     const r = run([
       'render',
@@ -91,7 +91,7 @@ test('audit actual deliveries, reference timing, revision evidence and progress'
     JSON.parse(run(['review', 'audit', file, ...args], status).stdout);
   const cue = (a: ReturnType<typeof JSON.parse>) =>
     a.findings.find((f: { clipId: string }) => f.clipId === 'impact');
-  const edit = ['--definition', 'mix.video.ts'];
+  const edit = ['--definition', 'mix.sequence.ts'];
   assert.equal((await render('mix', definition(45))).reusedRanges, 0);
   const clean = audit('mix.mp4', 0, ...edit, '--strict');
   assert.equal(clean.status, 'pass');
@@ -121,7 +121,7 @@ test('audit actual deliveries, reference timing, revision evidence and progress'
     project.assets.voice.path = source;
     project.tracks = project.tracks.slice(1, 2);
     project.tracks[0]!.clips[0]!.sourceOut = 60;
-    await writeVideo(path(source + '.video.ts'), project);
+    await writeVideo(path(source + '.sequence.ts'), project);
     ff(
       '-i',
       'shot.mp4',
@@ -141,7 +141,7 @@ test('audit actual deliveries, reference timing, revision evidence and progress'
       source + '.mp4',
       expected === 'fail' ? 1 : 0,
       '--definition',
-      source + '.video.ts',
+      source + '.sequence.ts',
     );
     const speech = report.findings.find(
       (f: { clipId: string }) => f.clipId === 'speech',
@@ -158,7 +158,7 @@ test('audit actual deliveries, reference timing, revision evidence and progress'
       candidates: [{ trackId: 'chosen' }, { trackId: 'alternative' }],
     },
   });
-  await writeVideo(path('excerpt.video.ts'), excerpt);
+  await writeVideo(path('excerpt.sequence.ts'), excerpt);
   ff('-i', 'shot.mp4', '-t', '1', '-an', '-c:v', 'copy', 'silent.mp4');
   await writeJson(path('intent.json'), {
     layout: {},
@@ -191,7 +191,7 @@ test('audit actual deliveries, reference timing, revision evidence and progress'
       'silent.mp4',
       exit,
       '--definition',
-      'excerpt.video.ts',
+      'excerpt.sequence.ts',
       '--source-mapping',
       'mapping.json',
     );
@@ -208,7 +208,9 @@ test('audit actual deliveries, reference timing, revision evidence and progress'
     audioBus: { id: 'pair', effects: [{ type: 'limiter', ceiling: -12 }] },
   });
   await render('bus', bus);
-  const unsupported = cue(audit('bus.mp4', 0, '--definition', 'bus.video.ts'));
+  const unsupported = cue(
+    audit('bus.mp4', 0, '--definition', 'bus.sequence.ts'),
+  );
   assert.equal(unsupported.status, 'skipped');
   assert.equal(unsupported.reason, 'shared-processing');
   const cut = definition(45);
@@ -225,7 +227,7 @@ test('audit actual deliveries, reference timing, revision evidence and progress'
     'cut.mp4',
     0,
     '--definition',
-    'cut.video.ts',
+    'cut.sequence.ts',
     '--audit-options',
     'marker.json',
   );
@@ -277,24 +279,24 @@ test('audit actual deliveries, reference timing, revision evidence and progress'
   ];
   await render('repeat', repeated);
   assert.equal(
-    cue(audit('repeat.mp4', 0, '--definition', 'repeat.video.ts')).reason,
+    cue(audit('repeat.mp4', 0, '--definition', 'repeat.sequence.ts')).reason,
     'repeated-reference',
   );
   const music = definition(45);
   Object.assign(music.tracks[1]!, { audioRole: 'music' });
   Object.assign(music.tracks[2]!.clips[0]!, { sourceOut: 15 });
   await render('music', music);
-  const transient = audit('music.mp4', 0, '--definition', 'music.video.ts');
+  const transient = audit('music.mp4', 0, '--definition', 'music.sequence.ts');
   assert.equal(cue(transient).status, 'pass');
   assert.equal(transient.coverage.musicCues, 1);
   const quiet = definition(45);
   Object.assign(quiet.tracks[2]!.clips[0]!, { volume: 0.001 });
   await render('quiet', quiet);
   assert.equal(
-    cue(audit('quiet.mp4', 0, '--definition', 'quiet.video.ts')).status,
+    cue(audit('quiet.mp4', 0, '--definition', 'quiet.sequence.ts')).status,
     'inconclusive',
   );
-  const retry = path('retry.video.ts');
+  const retry = path('retry.sequence.ts');
   await writeFile(
     retry,
     `import {utimesSync,existsSync,writeFileSync} from 'node:fs';
@@ -303,14 +305,14 @@ test('audit actual deliveries, reference timing, revision evidence and progress'
   );
   const retried = run([
     'render',
-    'retry.video.ts',
+    'retry.sequence.ts',
     '-o',
     'retry.mp4',
     '--retry-source-change',
   ]);
   assert.match(retried.stderr, /"source-change-retry"/);
   assert.match(retried.stderr, /"stage":"ready".*"attempt":2/);
-  const failure = run(['render', 'retry.video.ts', '-o', 'retry.mp4'], 1);
+  const failure = run(['render', 'retry.sequence.ts', '-o', 'retry.mp4'], 1);
   assert.doesNotMatch(failure.stderr, /"stage":"ready"/);
   const missing = definition(45);
   missing.tracks.pop();
@@ -332,7 +334,8 @@ test('audit actual deliveries, reference timing, revision evidence and progress'
   });
   await render('speed', fractional);
   assert.equal(
-    cue(audit('speed.mp4', 0, '--definition', 'speed.video.ts')).offsetSamples,
+    cue(audit('speed.mp4', 0, '--definition', 'speed.sequence.ts'))
+      .offsetSamples,
     0,
   );
   await copyFile(path('mix.mp4'), path('external.mp4'));
@@ -413,7 +416,7 @@ test('audit actual deliveries, reference timing, revision evidence and progress'
     '',
   );
   await writeFile(
-    path('missing.video.ts'),
+    path('missing.sequence.ts'),
     'export default ' +
       JSON.stringify(definition(45)).replace('fx.wav', 'gone.wav'),
   );
@@ -421,7 +424,7 @@ test('audit actual deliveries, reference timing, revision evidence and progress'
     'external.mp4',
     0,
     '--definition',
-    'missing.video.ts',
+    'missing.sequence.ts',
   );
   assert.equal(unavailable.evidence.definition, 'unavailable');
   assert.equal(unavailable.summary.inconclusive, 1);

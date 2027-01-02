@@ -43,7 +43,7 @@ it('accepts local checkpoint flags only for install and reports the verified mod
     'does not apply',
   );
   expect(() =>
-    parse('audio', 'render', 'project.video.ts', '--progress'),
+    parse('audio', 'render', 'project.sequence.ts', '--progress'),
   ).toThrow('does not apply');
   await expect(runSeparatorCommand(command, file, {})).rejects.toThrow(
     '--checkpoint',
@@ -109,7 +109,7 @@ it('streams progress separately from the response and respects cancellation and 
     process.exitCode = exitCode;
     await rm(root, { recursive: true, force: true });
   });
-  const definition = join(root, 'example.video.ts'),
+  const definition = join(root, 'example.sequence.ts'),
     path = join(root, 'audio.wav'),
     output = join(root, 'derived');
   await writeFile(definition, 'synthetic');

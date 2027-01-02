@@ -2,7 +2,7 @@
 
 Review date 2026-12-12. The OpenCut baseline is [1.6.1, cf32537](https://github.com/dante-teo/opencut/tree/cf32537). Local links below include this change. External source links pin the inspected revisions. This is a static comparison of Diffusion Studio and a measured test of OpenCut. No cross-product speed or visual fidelity ranking was measured.
 
-**Product direction.** Diffusion Studio gives the editor and agent a shared interactive document. OpenCut gives the agent a CLI and a declarative `.video.ts` project. The person directing the agent reviews playback and shares exact frame context. The comparison focuses on reusable edits, playback latency and the precision of that feedback.
+**Product direction.** Diffusion Studio gives the editor and agent a shared interactive document. OpenCut gives the agent a CLI and a declarative `.sequence.ts` project. The person directing the agent reviews playback and shares exact frame context. The comparison focuses on reusable edits, playback latency and the precision of that feedback.
 
 ## Which engine?
 

@@ -32,7 +32,7 @@ it('publishes only the corrected generation when an obsolete render ignores canc
     })
     .mockResolvedValue({ path: 'latest' });
   const events: VideoWatchStatus[] = [];
-  const watcher = await watchVideo('examples/roll/edit.video.ts', {
+  const watcher = await watchVideo('examples/roll/edit.sequence.ts', {
     onStatus(event) {
       events.push(event);
       if (event.status === 'error') invalid.resolve();

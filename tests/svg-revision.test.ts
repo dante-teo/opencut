@@ -51,7 +51,6 @@ it('pins editable and runtime inputs separately and reuses only unchanged graphi
     for (const name of files) await writeFile(at(name), 'initial');
     const asset = { kind: 'graphic', renderer: 'react', durationFrames: 30 };
     const definition = parseVideoDefinition({
-      version: 2,
       canvas: { width: 720, height: 1280, frameRate: 30 },
       assets: {
         actor: {
@@ -66,7 +65,7 @@ it('pins editable and runtime inputs separately and reuses only unchanged graphi
     const frameRate = { numerator: 30, denominator: 1 };
     const sample = async () => {
       const graphics = await compileVideoGraphics(
-        at('edit.video.ts'),
+        at('edit.sequence.ts'),
         definition,
       );
       const cache = graphicsFrameCache(dir);

@@ -68,7 +68,7 @@ async function fixture(root: string, extra: unknown[] = []) {
     'manifest.json',
   ])
     await writeFile(join(root, name), name);
-  const path = join(root, 'example.video.ts');
+  const path = join(root, 'example.sequence.ts');
   const manifestId = 'a'.repeat(64);
   const definition = parseVideoDefinition({
     canvas: { width: 160, height: 90, frameRate: 30, durationFrames: 30 },

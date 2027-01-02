@@ -62,7 +62,7 @@ test('source comparison preserves the cut through a trimmed source at fractional
     return;
   }
   const directory = await testDirectory(t, 'source-review-clock-');
-  const edit = join(directory, 'edit.video.ts');
+  const edit = join(directory, 'edit.sequence.ts');
   const delivery = join(directory, 'delivery.mp4');
   const review = join(directory, 'review');
   const report = join(directory, 'report.json');
@@ -169,7 +169,7 @@ test('source comparison preserves the cut through a trimmed source at fractional
 test('React prop spans reuse later coded picture and keep audio in sync', async (t) => {
   const directory = await testDirectory(t, 'react-title-splice-');
   const path = (file: string) => join(directory, file);
-  const edit = path('edit.video.ts');
+  const edit = path('edit.sequence.ts');
   const baseline = path('baseline.mp4');
   const output = path('revision.mp4');
   const component = (color: string) =>
@@ -326,7 +326,7 @@ test('HEVC revision moves a closed packet range past a 1.8 second insert', async
     }
     return JSON.parse(result.stdout);
   };
-  const edit = path('edit.video.ts');
+  const edit = path('edit.sequence.ts');
   const baseline = path('baseline.mp4');
   const output = path('revision.mp4');
   const write = (inserted: number) =>
@@ -420,7 +420,7 @@ test('a changed picture revision stage cannot be published after verification', 
     else process.env.OPENCUT_SCRATCH_DIR = configuredScratch;
     await rm(scratchRoot, { recursive: true, force: true });
   });
-  const edit = join(directory, 'edit.video.ts');
+  const edit = join(directory, 'edit.sequence.ts');
   const baseline = join(directory, 'approved.mp4');
   const output = join(directory, 'revision.mp4');
   const write = (content: string) =>
@@ -496,7 +496,7 @@ test('local revision reports timestamp failures and produces a reusable fallback
   const report = path('approved.render.json');
   const output = path('revised.mp4');
   const source = path('source.mp4');
-  const draft = path('edit.video.ts');
+  const draft = path('edit.sequence.ts');
   const runRender = (args: string[], status = 0, env = process.env) => {
     const result = invokeCli(['render', ...args], { env, timeout: 60_000 });
     assert.equal(result.status, status, result.error?.message || result.stderr);
@@ -953,11 +953,11 @@ test(
           ],
         },
       };
-      const baseline = path('baseline.video.ts');
-      const revised = path('revised.video.ts');
+      const baseline = path('baseline.sequence.ts');
+      const revised = path('revised.sequence.ts');
       const mp4 = path('baseline.mp4');
       const report = path('baseline.render.json');
-      await draft('baseline.video.ts', definition);
+      await draft('baseline.sequence.ts', definition);
       const inspect = [
         'timeline',
         'inspect',
@@ -976,7 +976,7 @@ test(
         await readdir(directory),
         [
           'Spark.tsx',
-          'baseline.video.ts',
+          'baseline.sequence.ts',
           'music.wav',
           'plate.mp4',
           'sharp-audio.mp4',
@@ -1259,7 +1259,7 @@ test(
       assert.ok(next.every((hash, i) => hash !== previous[i]));
       assert.deepEqual(decoded(delivery, [551, 636]), decoded(mp4, [551, 636]));
 
-      const caption = path('caption.video.ts');
+      const caption = path('caption.sequence.ts');
       const captionEdit = path('caption-patch.json');
       await writeJson(captionEdit, {
         operations: [
@@ -1314,9 +1314,9 @@ test(
           ({ id }) => id === 'soundtrack',
         )!;
         Object.assign(audio.clips[0]!, { volume: 0.5 });
-        await draft('audio.video.ts', mixDefinition);
+        await draft('audio.sequence.ts', mixDefinition);
         const changedMix = opencut(
-          revise(path('audio.video.ts'), path('audio.mp4')),
+          revise(path('audio.sequence.ts'), path('audio.mp4')),
         );
         assert.equal(changedMix.preflight.audio, 'render');
         assert.equal(changedMix.preflight.framesToEncode, 0);

@@ -991,7 +991,10 @@ const qualityAsset = z.strictObject({
 });
 const qualityCandidate = z.strictObject({
   id: z.string().trim().min(1),
-  definition: z.string().min(1).endsWith('.video.ts'),
+  definition: z
+    .string()
+    .min(1)
+    .regex(/\.(shot|sequence)\.ts$/),
   revisionId: z.string().min(1),
   pcm: qualityAsset,
   delivery: qualityAsset.optional(),
@@ -2231,7 +2234,7 @@ async function runEngineer(
         const current = prepared();
         const definition = join(
           current.directory,
-          `${proposal.candidateId}.video.ts`,
+          `${proposal.candidateId}.sequence.ts`,
         );
         let captured: ReturnType<typeof parseVideoDefinition> | undefined;
         const revised = await engineeringStep(
@@ -3010,7 +3013,10 @@ export async function runAudioOperation(
         }
         const file = options.definition;
         if (!file?.trim())
-          return invalidRequest('definition', 'Choose a .video.ts definition.');
+          return invalidRequest(
+            'definition',
+            'Choose a project shot or sequence.',
+          );
         if (
           'stages' in request &&
           Boolean(options.output) === Boolean(request.dryRun)

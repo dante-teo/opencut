@@ -65,7 +65,7 @@ const runCli = (args: string[], environment: NodeJS.ProcessEnv = {}) =>
       XDG_CACHE_HOME: join(
         dirname(
           args.find(
-            (value) => value.endsWith('.video.ts') || value.endsWith('.mp4'),
+            (value) => value.endsWith('.sequence.ts') || value.endsWith('.mp4'),
           )!,
         ),
         'test-cache',
@@ -161,7 +161,7 @@ function worst(a: Buffer, b: Buffer) {
 test('layout assertions check subtitle ink and panel placement and stop a failing render', async (t) => {
   const directory = await testDirectory(t, 'layout-assertions-');
   patches(directory, 24, 12);
-  const definition = join(directory, 'layout.video.ts');
+  const definition = join(directory, 'layout.sequence.ts');
   const output = join(directory, 'layout.mp4');
   const write = (x: number, rotation = 0) =>
     writeVideo(definition, {
@@ -266,7 +266,7 @@ test('layout assertions check subtitle ink and panel placement and stop a failin
 
 test('layout checks count the frames after a static reference disappears', async (t) => {
   const directory = await testDirectory(t, 'relative-layout-');
-  const definition = join(directory, 'relative.video.ts');
+  const definition = join(directory, 'relative.sequence.ts');
   const track = (id: string, duration: number) =>
     testTrack('text', { id, at: 0, duration, text: { content: 'Title' } });
   await writeVideo(definition, {
@@ -291,7 +291,7 @@ test('layout checks count the frames after a static reference disappears', async
 
 test('layout assertions measure visible title frames across an opacity fade', async (t) => {
   const directory = await testDirectory(t, 'title-fade-layout-');
-  const definition = join(directory, 'title.video.ts');
+  const definition = join(directory, 'title.sequence.ts');
   const sidecar = join(directory, 'captions.srt');
   const caption = 'Québec · 今夜再见 Taipei';
   const time = (frame: number) => ({ numerator: frame, denominator: 24 });
@@ -376,7 +376,7 @@ test('layout assertions measure visible title frames across an opacity fade', as
 test('coverage assertions report an animated shot off-canvas during a fade', async (t) => {
   const directory = await testDirectory(t, 'fade-coverage-');
   patches(directory, 24, 3);
-  const definition = join(directory, 'coverage.video.ts');
+  const definition = join(directory, 'coverage.sequence.ts');
   await writeVideo(definition, {
     canvas: testCanvas(192, 256, 24, 3),
     assets: { source: { path: 'patches.mov', kind: 'video' } },
@@ -420,7 +420,7 @@ test('coverage assertions report an animated shot off-canvas during a fade', asy
 
 test('video resolution flags only the sustained low-resolution scene on the 60 fps grid', async (t) => {
   const directory = await testDirectory(t, 'resolution-4k-');
-  const definition = join(directory, 'edit.video.ts');
+  const definition = join(directory, 'edit.sequence.ts');
   for (const size of ['1080x1920', '2160x3840']) {
     ffmpeg([
       ...lavfi('color=s=' + size + ':r=1/10'),
@@ -476,7 +476,7 @@ test('video resolution flags only the sustained low-resolution scene on the 60 f
 
 test('video resolution uses visible framing, delivery size and sustained animation in plan and report', async (t) => {
   const directory = await testDirectory(t, 'resolution-geometry-');
-  const definition = join(directory, 'cut.video.ts');
+  const definition = join(directory, 'cut.sequence.ts');
   const output = join(directory, 'delivery.mp4');
   patches(directory, 24, 72);
   const args = [definition, '-o', output, ...fastSoftware];
@@ -571,7 +571,7 @@ test('video resolution uses visible framing, delivery size and sustained animati
 
 test('video resolution follows group scale, rotation, translation, clipping and opacity', async (t) => {
   const directory = await testDirectory(t, 'group-resolution-');
-  const definition = join(directory, 'group.video.ts');
+  const definition = join(directory, 'group.sequence.ts');
   const output = join(directory, 'group.mp4');
   patches(directory, 24, 24);
   const plan = async (group: object, scale = 1) => {
@@ -636,7 +636,7 @@ test('video resolution follows group scale, rotation, translation, clipping and 
 
 test('video resolution counts ordinary recipe enlargement before and after caching', async (t) => {
   const directory = await testDirectory(t, 'recipe-resolution-');
-  const definition = join(directory, 'resize.video.ts');
+  const definition = join(directory, 'resize.sequence.ts');
   const args = [
     definition,
     ...cachedDelivery(
@@ -687,7 +687,12 @@ test('video resolution counts ordinary recipe enlargement before and after cachi
 
 test('external animation verifier rejects retimed picture and delayed sound', async (t) => {
   const directory = await testDirectory(t, 'animation-clock-');
-  for (const file of ['shots.ts', 'cut.video.ts', 'generate.ts', 'verify.ts'])
+  for (const file of [
+    'shots.ts',
+    'cut.sequence.ts',
+    'generate.ts',
+    'verify.ts',
+  ])
     await copyFile(
       new URL('../../examples/external-animation/' + file, import.meta.url),
       join(directory, file),
@@ -699,7 +704,13 @@ test('external animation verifier rejects retimed picture and delayed sound', as
   const generated = runScript('generate.ts');
   assert.equal(generated.status, 0, generated.stderr);
   const base = join(directory, 'base.mp4');
-  json('render', join(directory, 'cut.video.ts'), '-o', base, ...fastSoftware);
+  json(
+    'render',
+    join(directory, 'cut.sequence.ts'),
+    '-o',
+    base,
+    ...fastSoftware,
+  );
   const good = runScript('verify.ts', base);
   assert.equal(good.status, 0, good.stderr);
   const slow = join(directory, 'slow.mp4');
@@ -760,7 +771,7 @@ test('external animation verifier rejects retimed picture and delayed sound', as
 test('render plan leaves cold caches untouched and predicts exact warm recipe and picture reuse', async (t) => {
   const directory = await testDirectory(t, 'render-plan-qa-');
   patches(directory, 24, 12);
-  const definition = join(directory, 'cache.video.ts');
+  const definition = join(directory, 'cache.sequence.ts');
   const output = join(directory, 'planned.mp4');
   await writeVideo(definition, {
     canvas: testCanvas(192, 256, 24, 18),
@@ -898,7 +909,7 @@ test('render plan rejects overwriting an original used exclusively by a recipe',
   ffmpeg(['-i', patches(directory, 24, 6), '-c', 'copy', original]);
   await link(original, alias);
   const before = await readFile(original);
-  const definition = join(directory, 'protected.video.ts');
+  const definition = join(directory, 'protected.sequence.ts');
   await writeVideo(definition, {
     canvas: testCanvas(192, 256, 24, 6),
     assets: {
@@ -947,7 +958,7 @@ test('full render copies approved AAC across picture settings and blocks an inco
       ...lavfi('sine=frequency=' + frequency + ':sample_rate=48000:duration=1'),
       path(name + '.wav'),
     ]);
-  const definition = path('edit.video.ts');
+  const definition = path('edit.sequence.ts');
   const write = (frameRate: number, frames: number, volume = 0.3) =>
     writeVideo(definition, {
       canvas: testCanvas(1080, 1920, frameRate, frames),
@@ -1101,7 +1112,7 @@ test('approved audio can be reused with an uncached picture recipe on muted foot
     path('voice.wav'),
   ]);
 
-  const definition = path('edit.video.ts');
+  const definition = path('edit.sequence.ts');
   const write = (recipe: boolean, muted: boolean) =>
     writeVideo(definition, {
       canvas: testCanvas(96, 128, 30, 15),
@@ -1198,7 +1209,7 @@ exec "$OPENCUT_TEST_REAL_FFMPEG" "$@"
 `,
     { mode: 0o755 },
   );
-  const definition = join(directory, 'encoders.video.ts');
+  const definition = join(directory, 'encoders.sequence.ts');
   const write = (rotation: number, animated = false) =>
     writeVideo(definition, {
       canvas: testCanvas(96, 128, 24, 3),
@@ -1716,7 +1727,7 @@ test('30-to-60 interpolation exposes actual presentation times and cut and capti
     ]);
   }
   async function render(rate: 30 | 60, size: number, name: string) {
-    const definition = file(name + '.video.ts');
+    const definition = file(name + '.sequence.ts');
     const output = file(name + '.mp4');
     await writeVideo(definition, {
       canvas: testCanvas(width * size, height * size, rate, rate),
@@ -1883,7 +1894,7 @@ test('30-to-60 interpolation exposes actual presentation times and cut and capti
     '--render-report',
     legacyReport,
     '--definition',
-    file('master.video.ts'),
+    file('master.sequence.ts'),
     '--recipe-cache',
     cache,
     '--output',
@@ -1906,7 +1917,7 @@ test('30-to-60 interpolation exposes actual presentation times and cut and capti
 
   if (!nativeInterpolation) return;
   const inspectArgs = [
-    ...recipeDependencies(file('master.video.ts'), cache),
+    ...recipeDependencies(file('master.sequence.ts'), cache),
     '--cleanup-plan',
   ];
   const closeout = json(
@@ -1927,7 +1938,7 @@ test('30-to-60 interpolation exposes actual presentation times and cut and capti
 
   await rename(delivered.path, file('retired.mp4'));
   await rename(delivered.renderReport, file('retired.render.json'));
-  await copyFile(file('preview.video.ts'), file('master.video.ts'));
+  await copyFile(file('preview.sequence.ts'), file('master.sequence.ts'));
   const unused = json(...inspectArgs).data.cleanupPlan;
   assert.equal(unused.eligible.length, 1, JSON.stringify(unused));
   assert.equal(unused.eligible[0].path, protectedEntry.path);
@@ -2179,7 +2190,7 @@ test('export verification flags intermediate motion for review at a correctly ti
     `drawbox=x=${x}:y=2:w=8:h=8:color=white:t=fill:enable='${enable}'`;
   async function render(rate: 30 | 60, motion: string[]) {
     const picture = `motion-${rate}.mp4`;
-    const definition = join(directory, `caption-${rate}.video.ts`);
+    const definition = join(directory, `caption-${rate}.sequence.ts`);
     const output = join(directory, `caption-${rate}.mp4`);
     ffmpeg([
       ...lavfi(`color=black:s=96x128:r=${rate}:d=1`),
@@ -2358,7 +2369,7 @@ test('export verification reports a decode failure independently of review', asy
 
 test('export verification accepts the renderer’s rounded delivery duration', async (t) => {
   const directory = await testDirectory(t, 'rounded-export-verification-');
-  const definition = join(directory, 'rounded.video.ts');
+  const definition = join(directory, 'rounded.sequence.ts');
   await writeVideo(definition, {
     canvas: testCanvas(96, 128, 24, 37),
     tracks: [
@@ -2481,7 +2492,7 @@ test('picture-clock trim keeps the covering frame and picture duration when audi
       (original.audio?.startTimeSeconds ?? NaN) >
       0.15,
   );
-  const definition = join(directory, 'trim.video.ts');
+  const definition = join(directory, 'trim.sequence.ts');
   const cache = join(directory, 'cache');
   await writeVideo(definition, {
     canvas: testCanvas(96, 128, 30, 29),
@@ -2562,10 +2573,10 @@ test('4K60 preflight and trim retain MP4 edit-list preroll and the exclusive out
   assert.ok(Number(packets[0].dts_time) < 0);
   assert.ok(packets[0].flags.includes('D'));
 
-  const definition = join(directory, 'delivery.video.ts');
-  const portable = join(directory, 'portable.video.ts');
-  const preset = `import { create4K60Delivery } from '@opencut/sdk';
-const delivery = create4K60Delivery(${JSON.stringify({
+  const definition = join(directory, 'delivery.sequence.ts');
+  const portable = join(directory, 'portable.sequence.ts');
+  const preset = `import { createDelivery } from '@opencut/sdk';
+const delivery = createDelivery(${JSON.stringify({
     canvas: testCanvas(72, 128, 30, 9),
     assets: { camera: { path: 'edited.mp4', kind: 'video' } },
     tracks: [
@@ -2589,7 +2600,7 @@ const delivery = create4K60Delivery(${JSON.stringify({
       `
 delivery.canvas.width = 72;
 delivery.canvas.height = 128;
-delivery.assets['camera-4k60'].recipe.pop();
+delivery.assets['camera-3840p60'].recipe.pop();
 export default delivery;\n`,
   );
   const output = join(directory, 'master.mp4');
@@ -2699,7 +2710,7 @@ exec "$OPENCUT_TEST_FFPROBE" "$@"
     assert.equal(error.code, 'PICTURE_TRIM_UNCOVERED');
     assert.match(error.message, /preroll-shot.*Requested \[0, 0\.2\)/);
     assert.deepEqual(error.pictureTrim.clipIds, ['preroll-shot']);
-    assert.equal(error.pictureTrim.assetId, 'camera-4k60');
+    assert.equal(error.pictureTrim.assetId, 'camera-3840p60');
     assert.equal(error.pictureTrim.source, source);
     assert.deepEqual(error.pictureTrim.requestedRange, {
       startSeconds: 0,
@@ -2722,11 +2733,11 @@ test('4K60 delivery renders a scaled backdrop blur above 48 pixels', async (t) =
     join(directory, 'glass.svg'),
     '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="400"><rect width="200" height="400" fill="white" fill-opacity="0.35"/></svg>',
   );
-  const variant = join(directory, 'delivery.video.ts');
+  const variant = join(directory, 'delivery.sequence.ts');
   await writeFile(
     variant,
-    `import { create4K60Delivery } from '@opencut/sdk';
-export default create4K60Delivery(${JSON.stringify({
+    `import { createDelivery } from '@opencut/sdk';
+export default createDelivery(${JSON.stringify({
       canvas: testCanvas(1080, 1920, 30, 2),
       assets: {
         picture: { path: 'patches.mov', kind: 'video' },
@@ -2789,8 +2800,8 @@ test('4K60 delivery plan distinguishes shot interpolation, native frames, and re
     sourceIn: 3,
     sourceOut: 9,
   }));
-  const approved = join(directory, 'approved.video.ts');
-  const variant = join(directory, 'delivery.video.ts');
+  const approved = join(directory, 'approved.sequence.ts');
+  const variant = join(directory, 'delivery.sequence.ts');
   await writeVideo(approved, {
     canvas: testCanvas(1080, 1920, 30, 1623),
     assets: {
@@ -2810,9 +2821,9 @@ test('4K60 delivery plan distinguishes shot interpolation, native frames, and re
   });
   await writeFile(
     variant,
-    `import approved from './approved.video.ts';
-import { create4K60Delivery } from '@opencut/sdk';
-export default create4K60Delivery(approved, ${JSON.stringify({
+    `import approved from './approved.sequence.ts';
+import { createDelivery } from '@opencut/sdk';
+export default createDelivery(approved, ${JSON.stringify({
       interpolateShots: shots.map(({ id }) => id),
       nativeSources: ['native'],
     })});\n`,
@@ -2868,7 +2879,7 @@ test('full picture coverage reports an omitted source tail before encoding', asy
     'aac',
     source,
   ]);
-  const definition = join(directory, 'edit.video.ts');
+  const definition = join(directory, 'edit.sequence.ts');
   const output = join(directory, 'delivery.mp4');
   await writeVideo(definition, {
     canvas: { width: 48, height: 64, frameRate: 30 },
@@ -2909,7 +2920,7 @@ test('full picture coverage reports an omitted source tail before encoding', asy
 test('full picture coverage finds gaps between retained endpoints', async (t) => {
   const directory = await testDirectory(t, 'source-coverage-gap-');
   patches(directory, 30, 12);
-  const definition = join(directory, 'edit.video.ts');
+  const definition = join(directory, 'edit.sequence.ts');
   await writeVideo(definition, {
     canvas: { width: 192, height: 256, frameRate: 30 },
     assets: {
@@ -2956,7 +2967,7 @@ test('full picture coverage finds gaps between retained endpoints', async (t) =>
 test('split full source stays complete when delivered with repeated frames', async (t) => {
   const directory = await testDirectory(t, 'source-coverage-complete-');
   patches(directory, 30, 12);
-  const definition = join(directory, 'edit.video.ts');
+  const definition = join(directory, 'edit.sequence.ts');
   const output = join(directory, 'delivery.mp4');
   await writeVideo(definition, {
     canvas: { width: 192, height: 256, frameRate: 30 },
@@ -3037,7 +3048,7 @@ test('split full source stays complete when delivered with repeated frames', asy
 test('full picture coverage reports unverified recipe frame mapping', async (t) => {
   const directory = await testDirectory(t, 'source-coverage-recipe-');
   patches(directory, 30, 12);
-  const definition = join(directory, 'edit.video.ts');
+  const definition = join(directory, 'edit.sequence.ts');
   const output = join(directory, 'delivery.mp4');
   await writeVideo(definition, {
     canvas: { width: 192, height: 256, frameRate: 30 },
@@ -3082,7 +3093,7 @@ test('full picture coverage reports unverified recipe frame mapping', async (t) 
 test('structural render planning skips an unavailable hardware encoder', async (t) => {
   const directory = await testDirectory(t, 'encoder-probe-');
   patches(directory, 30, 12);
-  const definition = join(directory, 'edit.video.ts');
+  const definition = join(directory, 'edit.sequence.ts');
   await writeVideo(definition, {
     canvas: { width: 192, height: 256, frameRate: 30 },
     assets: { original: { path: 'patches.mov', kind: 'video' } },
@@ -3171,7 +3182,7 @@ exec "$OPENCUT_TEST_REAL_FFMPEG" "$@"
 test('limited BT.709 picture stays continuous across cache and bounded picture seams', async (t) => {
   const directory = await testDirectory(t, 'cli-weak-seams-');
   patches(directory);
-  const definition = join(directory, 'seams.video.ts');
+  const definition = join(directory, 'seams.sequence.ts');
   const recipe = join(directory, 'recipes');
   const cache = join(directory, 'pictures');
   const base = {
@@ -3334,7 +3345,7 @@ test('hardware delivery exercises limited BT.709 at 2160×3840, 60 fps and separ
   if (probe.status !== 0) return t.skip('HEVC hardware session unavailable');
   const directory = await testDirectory(t, 'hardware-4k60-');
   patches(directory, 60, 8);
-  const definition = join(directory, 'hardware.video.ts');
+  const definition = join(directory, 'hardware.sequence.ts');
   await writeVideo(definition, {
     canvas: testCanvas(192, 256, 60, 8),
     assets: { shot: { path: 'patches.mov', kind: 'video' } },
@@ -3426,7 +3437,7 @@ test('source framing resolves left-anchored pixels in preview and export and kee
     ...singleFrame,
     source,
   ]);
-  const definition = join(directory, 'framing.video.ts');
+  const definition = join(directory, 'framing.sequence.ts');
   const frame = join(directory, 'preview.png');
   const output = join(directory, 'export.mp4');
   const window = { x: 0, y: 0, width: 90, height: 160 };
@@ -3495,7 +3506,7 @@ test('source framing resolves left-anchored pixels in preview and export and kee
 
 test('contact sheets sample both sides of cuts and read the finished MP4 independently of source files', async (t) => {
   const directory = await testDirectory(t, 'frame-qa-');
-  const definition = join(directory, 'qa.video.ts');
+  const definition = join(directory, 'qa.sequence.ts');
   const image = join(directory, 'shot.png');
   ffmpeg([...lavfi('color=red:s=128x128'), ...singleFrame, image]);
   await writeVideo(definition, {
@@ -3693,7 +3704,7 @@ test('dependency inspection reads nested graphic resources and known artifacts w
   const directory = await testDirectory(t, 'dependencies-');
   const cache = join(directory, 'cache');
   patches(directory, 60, 8);
-  const definition = join(directory, 'deps.video.ts');
+  const definition = join(directory, 'deps.sequence.ts');
   await writeFile(
     join(directory, 'badge.svg'),
     '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="red"/></svg>',
@@ -3886,7 +3897,7 @@ test('dependency inspection reads nested graphic resources and known artifacts w
     },
   );
 
-  const unresolved = join(directory, 'unresolved.video.ts');
+  const unresolved = join(directory, 'unresolved.sequence.ts');
   await writeFile(
     unresolved,
     "import './missing-module.ts'; export default {};",
@@ -3911,7 +3922,7 @@ test('dependency inspection reads nested graphic resources and known artifacts w
 
 test('MP4 boundary QA samples rendered cuts and captions on a different delivery frame rate', async (t) => {
   const directory = await testDirectory(t, 'resampled-frame-qa-');
-  const definition = join(directory, 'edit.video.ts');
+  const definition = join(directory, 'edit.sequence.ts');
   const exportPath = join(directory, 'edit.mp4');
   const reportPath = join(directory, 'render.json');
   const cut = fraction(1, 20);
@@ -4012,8 +4023,8 @@ test('MP4 boundary QA samples rendered cuts and captions on a different delivery
 
 test('report fingerprints follow unchanged copies and reject an overwritten export of the same length', async (t) => {
   const directory = await testDirectory(t, 'export-identity-');
-  const first = join(directory, 'first.video.ts');
-  const second = join(directory, 'second.video.ts');
+  const first = join(directory, 'first.sequence.ts');
+  const second = join(directory, 'second.sequence.ts');
   const cache = join(directory, 'recipes');
   const exportDirectory = join(directory, 'exports');
   const exportPath = join(exportDirectory, 'delivery.mp4');
@@ -4161,8 +4172,8 @@ test('cleanup applies a reviewed plan and preserves shared cache, active deliver
   patches(directory, 60, 4);
   const take = join(directory, 'selected-take.wav');
   ffmpeg([...lavfi('sine=frequency=440:duration=0.1'), take]);
-  const first = join(directory, 'first.video.ts');
-  const second = join(directory, 'second.video.ts');
+  const first = join(directory, 'first.sequence.ts');
+  const second = join(directory, 'second.sequence.ts');
   const output = join(directory, 'delivery.mp4');
   const obsoleteOutput = join(directory, 'obsolete.mp4');
   const resize = (width: number) => ({
@@ -4461,101 +4472,6 @@ if (isMainThread) {
   assert.equal(dryCloseout.wouldMove[0].path, ownedPath);
   assert.equal(dryCloseout.movedBytes, 0);
   assert.equal(dryCloseout.permanentlyReclaimedBytes, 0);
-  const legacyDirectory = join(cache, '.builds-v1', '1'.repeat(64));
-  await mkdir(legacyDirectory);
-  const legacyPath = join(legacyDirectory, 'compile.json');
-  const emptyLegacy = {
-    version: 1,
-    state: 'compiled',
-    frameCount: 1,
-    inputs: [],
-    steps: [],
-  };
-  await writeJson(legacyPath, emptyLegacy);
-  const withLegacy = json(...closeoutArgs, '--cleanup-plan').data.cleanupPlan;
-  assert.deepEqual(withLegacy.eligible, closeout.eligible);
-  assert.deepEqual(withLegacy.incompleteReceipts, []);
-  assert.deepEqual(withLegacy.receiptDiagnostics, [
-    {
-      path: legacyPath,
-      shape: 'legacy',
-      state: 'compiled',
-      status: 'clear',
-      reason: 'legacy-terminal-without-cache-references',
-    },
-  ]);
-  await writeJson(legacyPath, {
-    ...emptyLegacy,
-    inputs: [{ path: join(ownedPath, 'result.json') }],
-  });
-  const protectedLegacy = json(...closeoutArgs, '--cleanup-plan').data
-    .cleanupPlan;
-  assert.deepEqual(protectedLegacy.eligible, []);
-  assert.deepEqual(protectedLegacy.incompleteReceipts, []);
-  assert.equal(
-    protectedLegacy.receiptDiagnostics[0].status,
-    'protects-entries',
-  );
-  assert.deepEqual(protectedLegacy.receiptDiagnostics[0].recipeKeys, [
-    owned.key,
-  ]);
-  assert.ok(
-    protectedLegacy.keep.some(
-      ({ path, reason }: { path: string; reason: string }) =>
-        path === ownedPath && reason === 'referenced-by-legacy-build',
-    ),
-  );
-  const missingLegacyInput = join(directory, 'gone', 'scratch', 'input.wav');
-  const notDirectoryInput = join(take, 'input.wav');
-  await writeJson(legacyPath, {
-    ...emptyLegacy,
-    state: 'failed',
-    inputs: [missingLegacyInput, notDirectoryInput].map((path) => ({
-      path,
-      sha256: '0'.repeat(64),
-    })),
-  });
-  const staleLegacy = json(...closeoutArgs, '--cleanup-plan').data.cleanupPlan;
-  assert.deepEqual(staleLegacy.eligible, closeout.eligible);
-  assert.deepEqual(staleLegacy.incompleteReceipts, []);
-  assert.deepEqual(staleLegacy.receiptDiagnostics[0].missingExternalInputs, [
-    missingLegacyInput,
-    notDirectoryInput,
-  ]);
-  const staleLegacyDryRun = json(
-    ...closeoutArgs,
-    '--apply-cleanup',
-    staleLegacy.planId,
-    '--dry-run',
-  ).data;
-  assert.deepEqual(staleLegacyDryRun.wouldMove, closeout.eligible);
-  assert.deepEqual(
-    staleLegacyDryRun.receiptDiagnostics,
-    staleLegacy.receiptDiagnostics,
-  );
-
-  const cacheAlias = join(directory, 'cache-input-alias');
-  await symlink(ownedPath, cacheAlias);
-  await writeJson(legacyPath, {
-    ...emptyLegacy,
-    inputs: [{ path: join(cacheAlias, 'missing.wav') }],
-  });
-  const missingCacheInput = json(...closeoutArgs, '--cleanup-plan').data
-    .cleanupPlan;
-  assert.deepEqual(missingCacheInput.eligible, []);
-  assert.deepEqual(missingCacheInput.incompleteReceipts, []);
-  assert.deepEqual(missingCacheInput.receiptDiagnostics[0].recipeKeys, [
-    owned.key,
-  ]);
-
-  const brokenAlias = join(directory, 'broken-input-alias');
-  await symlink(join(directory, 'gone'), brokenAlias);
-  const unresolvedLegacyInput = join(brokenAlias, 'input.wav');
-  await writeJson(legacyPath, {
-    ...emptyLegacy,
-    state: 'failed',
-    inputs: [{ path: unresolvedLegacyInput, sha256: '0'.repeat(64) }],
-  });
   const unreadableDirectory = join(cache, '.builds-v1', '2'.repeat(64));
   await mkdir(unreadableDirectory);
   const unreadablePath = join(unreadableDirectory, 'compile.json');
@@ -4563,19 +4479,8 @@ if (isMainThread) {
   const blockedReceipts = json(...closeoutArgs, '--cleanup-plan').data
     .cleanupPlan;
   assert.deepEqual(blockedReceipts.eligible, []);
-  assert.deepEqual(blockedReceipts.incompleteReceipts, [
-    legacyPath,
-    unreadablePath,
-  ]);
+  assert.deepEqual(blockedReceipts.incompleteReceipts, [unreadablePath]);
   assert.deepEqual(blockedReceipts.receiptDiagnostics, [
-    {
-      path: legacyPath,
-      shape: 'legacy',
-      state: 'failed',
-      status: 'blocking',
-      reason: 'unresolved-legacy-input-references',
-      inputs: [unresolvedLegacyInput],
-    },
     {
       path: unreadablePath,
       shape: 'unverified',
@@ -4596,20 +4501,17 @@ if (isMainThread) {
     '--dry-run',
   );
   assert.equal(blockedDryRun.status, 1, blockedDryRun.stderr);
-  const legacyDryRun = JSON.parse(blockedDryRun.stdout);
-  assert.equal(legacyDryRun.status, 'closeout-blocked');
-  assert.equal(legacyDryRun.reason, 'incomplete-dependency-or-build-records');
-  assert.deepEqual(legacyDryRun.moved, []);
+  const blockedResult = JSON.parse(blockedDryRun.stdout);
+  assert.equal(blockedResult.status, 'closeout-blocked');
+  assert.equal(blockedResult.reason, 'incomplete-dependency-or-build-records');
+  assert.deepEqual(blockedResult.moved, []);
   assert.deepEqual(
-    legacyDryRun.receiptDiagnostics,
+    blockedResult.receiptDiagnostics,
     blockedReceipts.receiptDiagnostics,
   );
-  assert.deepEqual(legacyDryRun.uncertain, blockedReceipts.uncertain);
-  await access(legacyPath);
+  assert.deepEqual(blockedResult.uncertain, blockedReceipts.uncertain);
   await access(ownedPath);
-  await rm(legacyPath);
   await rm(unreadablePath);
-  await rm(legacyDirectory, { recursive: true });
   await rm(unreadableDirectory, { recursive: true });
   await rename(take, take + '.missing');
   try {
@@ -4748,7 +4650,7 @@ test(
   { timeout: 30_000 },
   async (t) => {
     const directory = await testDirectory(t, 'progress-failure-');
-    const definition = join(directory, 'edit.video.ts');
+    const definition = join(directory, 'edit.sequence.ts');
     const output = join(directory, 'delivery.mp4');
     await writeFile(
       definition,
@@ -4829,7 +4731,7 @@ test(
   { timeout: 30_000 },
   async (t) => {
     const directory = await testDirectory(t, 'picture-color-');
-    const file = join(directory, 'edit.video.ts');
+    const file = join(directory, 'edit.sequence.ts');
     const output = join(directory, 'delivery.mp4');
     const cache = join(directory, 'cache');
     const compose = async (source: string) =>
@@ -4926,7 +4828,7 @@ test('BT.470BG and SMPTE 170M sources agree across direct and transformed SDR re
       path(`${matrix}.mkv`),
     ]);
     for (const rotation of [0, 9]) {
-      const file = path(`${matrix}-${rotation}.video.ts`);
+      const file = path(`${matrix}-${rotation}.sequence.ts`);
       const output = `${matrix}-${rotation}.mp4`;
       await writeVideo(file, {
         canvas: testCanvas(160, 96, 24, 6),
@@ -4966,7 +4868,7 @@ test(
     );
     t.after(() => rm(directory, { recursive: true, force: true }));
     t.after(() => rm(scratch, { recursive: true, force: true }));
-    const definition = join(directory, 'edit.video.ts');
+    const definition = join(directory, 'edit.sequence.ts');
     const output = join(directory, 'delivery.mp4');
     const cache = join(directory, 'recipes');
     await writeFile(
@@ -5053,7 +4955,7 @@ test('dependency inspection traces nested project modules resolved through packa
   const directory = await testDirectory(t, 'alias-dependencies-');
   const definitions = join(directory, 'definitions');
   await mkdir(definitions);
-  const definition = join(definitions, 'edit.video.ts');
+  const definition = join(definitions, 'edit.sequence.ts');
   await Promise.all([
     writeJson(join(directory, 'package.json'), {
       type: 'module',
@@ -5084,7 +4986,7 @@ test('dependency inspection traces nested project modules resolved through packa
       (file: { relativePath: string }) => file.relativePath === relativePath,
     ).references;
   assert.deepEqual(refs('../timings.ts'), [
-    { role: 'definition-module', owner: 'edit.video.ts', direct: true },
+    { role: 'definition-module', owner: 'edit.sequence.ts', direct: true },
   ]);
   assert.deepEqual(refs('../cadence.ts'), [
     { role: 'definition-module', owner: '../timings.ts', direct: false },
@@ -5417,7 +5319,7 @@ test('source delivery matches moving video and traces translation on repeated fr
     ...h264Yuv420,
     path('camera.mp4'),
   ]);
-  const definition = path('edit.video.ts');
+  const definition = path('edit.sequence.ts');
   const write = (mixed = false) =>
     writeVideo(definition, {
       canvas: testCanvas(640, 480, 60, 60),
@@ -5512,7 +5414,7 @@ test('source delivery matches moving video and traces translation on repeated fr
 test('replacement audio restores the delivery clock and recorded mix selections', async (t) => {
   const directory = await testDirectory(t, 'replacement-clock-');
   const path = (name: string) => join(directory, name);
-  const file = path('edit.video.ts');
+  const file = path('edit.sequence.ts');
   const approved = path('review.mp4');
   const retained = path('retained.m4a');
   const mix = path('mix.json');
@@ -5588,7 +5490,7 @@ test('replacement audio restores the delivery clock and recorded mix selections'
 test('audio copy reports external AAC and blocks graphics driven by the timeline mix', async (t) => {
   const directory = await testDirectory(t, 'approved-external-');
   const path = (name: string) => join(directory, name);
-  const file = path('edit.video.ts');
+  const file = path('edit.sequence.ts');
   const approved = path('approved.mp4');
   const output = path('master.mp4');
   ffmpeg([

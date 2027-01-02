@@ -98,7 +98,7 @@ test(
       '1',
       join(directory, 'input.ts'),
     ]);
-    const file = join(directory, 'edit.video.ts');
+    const file = join(directory, 'edit.sequence.ts');
     await writeVideo(file, {
       canvas: { width: 128, height: 72, frameRate: 24, durationFrames: 12 },
       assets: {
@@ -146,7 +146,7 @@ test(
       'libx264',
       join(directory, 'input.mp4'),
     ]);
-    const file = join(directory, 'edit.video.ts');
+    const file = join(directory, 'edit.sequence.ts');
     await writeFile(
       file,
       `export default {
@@ -237,7 +237,7 @@ test(
     ]);
     await link(path('plate.mp4'), path('alias.mp4'));
     await copyFile(path('plate.mp4'), path('other.mp4'));
-    const file = path('edit.video.ts');
+    const file = path('edit.sequence.ts');
     await writeFile(
       file,
       `export default {
@@ -286,7 +286,7 @@ test(
       ...singleFrame,
       join(directory, 'input.png'),
     ]);
-    const file = join(directory, 'edit.video.ts');
+    const file = join(directory, 'edit.sequence.ts');
     await writeFile(
       file,
       `export default {
@@ -435,7 +435,7 @@ test(
     ]);
     const renderBudget = 4 * 1024 * 1024;
     await truncate(source, renderBudget * 2);
-    const file = join(directory, 'edit.video.ts');
+    const file = join(directory, 'edit.sequence.ts');
     const definition = {
       canvas: { width: 96, height: 64, frameRate: 12, durationFrames: 24 },
       assets: { input: { kind: 'video', path: 'source.mp4' } },
@@ -494,7 +494,7 @@ test(
       'libx264',
       join(directory, 'source.mp4'),
     ]);
-    const file = join(directory, 'edit.video.ts');
+    const file = join(directory, 'edit.sequence.ts');
     await writeFile(
       file,
       `export default {

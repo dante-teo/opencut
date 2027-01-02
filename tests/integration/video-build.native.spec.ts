@@ -19,7 +19,7 @@ import {
   utimes,
   writeFile,
 } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -78,7 +78,7 @@ test('exports share a private copy for hard-linked media and recheck each alias 
   assert.ok(size > 1_000_000);
   const cacheDirectory = join(root, 'cache');
   const prepare = async (name: string, second: string) => {
-    const file = join(root, name + '.video.ts');
+    const file = join(root, name + '.sequence.ts');
     const definition: VideoDefinition = {
       canvas: { width: 256, height: 144, frameRate: 24, durationFrames: 12 },
       assets: {
@@ -214,7 +214,7 @@ test('T53 reuses verified stages, rejects corruption, and rerenders an interrupt
   const root = await scratch(t);
   const cache = join(root, 'cache');
   const processing = { cacheDirectory: cache };
-  const file = join(root, 'edit.video.ts');
+  const file = join(root, 'edit.sequence.ts');
   const output = join(root, 'out.mp4');
   const tools = join(root, 'tools');
   await mkdir(tools);
@@ -377,7 +377,7 @@ PATH="$T53_PATH" exec ffmpeg "$@"
 
 test('T53 keeps the last published render receipt through failed retries', async (t) => {
   const root = await scratch(t);
-  const file = join(root, 'edit.video.ts');
+  const file = join(root, 'edit.sequence.ts');
   const output = join(root, 'out.mp4');
   const processing = { cacheDirectory: join(root, 'cache') };
   await writeVideo(
@@ -443,7 +443,7 @@ test('T53 keeps the last published render receipt through failed retries', async
 
 test('T53 aborts packaging during asynchronous TypeScript composition', async (t) => {
   const root = await scratch(t);
-  const file = join(root, 'edit.video.ts');
+  const file = join(root, 'edit.sequence.ts');
   const output = join(root, 'bundle');
   const started = join(root, 'started');
   const release = join(root, 'release');
@@ -489,6 +489,7 @@ async function sample(t: TestContext, ai = false) {
   const source = join(project, 'src');
   const assets = join(project, 'media');
   await mkdir(source, { recursive: true });
+  await writeJson(join(project, 'opencut.json'), { name: 'Portable project' });
   await mkdir(assets);
   if (ai) {
     await exec('ffmpeg', [
@@ -525,7 +526,7 @@ import type { Caption } from './types.ts';
 export const caption: Caption = prefix + ': ' + readFileSync(new URL('./subtitle.txt', import.meta.url), 'utf8');
 `,
   );
-  const definition = join(source, 'edit.video.ts');
+  const definition = join(source, 'edit.sequence.ts');
   const recipe = ai
     ? [
         { type: 'interpolateFrames', numerator: 48, quality: 'fast' },
@@ -585,7 +586,7 @@ test('T53 packages TypeScript imports, media, fonts and resources, and renders f
     '--json',
   ]);
   const verified = await verifyVideoPackage(bundle);
-  assert.equal(basename(verified.entry), 'opencut.bundle.video.ts');
+  assert.equal(basename(verified.entry), 'opencut.bundle.sequence.ts');
   assert.match(await readFile(verified.entry, 'utf8'), /^export default \{/);
   assert.deepEqual(verified.manifest.params, chosen);
   assert.deepEqual(verified.manifest.requirements.authoringPackages, [
@@ -596,7 +597,10 @@ test('T53 packages TypeScript imports, media, fonts and resources, and renders f
     'project/src/types.ts',
     'project/src/words.ts',
   ]);
-  assert.equal(verified.manifest.files.length, 9);
+  assert.equal(verified.manifest.files.length, 11);
+  assert.ok(
+    verified.manifest.files.some((f) => f.path === 'project/opencut.json'),
+  );
   assert.ok(!JSON.stringify(verified.manifest).includes(root));
   assert.ok(verified.manifest.bytes > 250_000);
   t.diagnostic(
@@ -637,7 +641,7 @@ test('T53 rejects escaped or unresolved dependencies, collisions, and malicious 
   const { root, project, definition } = await sample(t);
   const bundle = join(root, 'bundle');
   await assert.rejects(
-    packageVideo(definition, bundle),
+    packageVideo(definition, bundle, { root: dirname(definition) }),
     /outside the project root/,
   );
   await absent(bundle);
@@ -736,21 +740,21 @@ test('T53 rejects escaped or unresolved dependencies, collisions, and malicious 
 
 test('T53 rejects a symlink at the reserved package entry', async (t) => {
   const root = await scratch(t);
-  const definition = join(root, 'edit.video.ts');
+  const definition = join(root, 'edit.sequence.ts');
   await writeFile(
     definition,
     'export default { canvas: { width: 64, height: 64, frameRate: 24, durationFrames: 4 }, tracks: [] };\n',
   );
   const bundle = join(root, 'bundle');
   const { entry } = await packageVideo(definition, bundle);
-  const alias = join(root, 'alias.video.ts');
+  const alias = join(root, 'alias.sequence.ts');
   await symlink(entry, alias);
   await inspectVideoBuild(alias);
   const directoryAlias = join(root, 'bundle-link');
   await symlink(bundle, directoryAlias, 'dir');
   await inspectVideoBuild(join(directoryAlias, basename(entry)));
 
-  const renamed = join(bundle, 'renamed.video.ts');
+  const renamed = join(bundle, 'renamed.sequence.ts');
   await rename(entry, renamed);
   await symlink(basename(renamed), entry);
   await assert.rejects(

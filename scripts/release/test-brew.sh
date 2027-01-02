@@ -48,7 +48,7 @@ if brew list --formula --versions opencut >/dev/null 2>&1 || brew tap | grep -x 
 fi
 
 mkdir -p "$work/tap/Formula" "$work/project"
-cp "$root"/tests/distribution/{smoke.video,title}.ts "$work/project/"
+cp "$root"/tests/distribution/{smoke.sequence,title}.ts "$work/project/"
 printf '{"type":"module","private":true}\n' > "$work/project/package.json"
 cd "$work/project"
 export XDG_CACHE_HOME="$work/cache" HOMEBREW_CACHE="${HOMEBREW_CACHE:-$work/brew-cache}"
@@ -92,7 +92,8 @@ fi
 brew test "$formula_name"
 prefix="$(brew --prefix "$formula_name")"
 test "$(realpath "$bin")" = "$(realpath "$prefix/bin/opencut")"
-"$bin" render smoke.video.ts -o final.mp4
+cp "$root/tests/opencut.json" .
+"$bin" render smoke.sequence.ts -o final.mp4
 test "$(ffprobe -v error -select_streams v:0 -show_entries stream=nb_frames -of csv=p=0 final.mp4)" = 12
 
 if [[ "$smoke" == 1 ]]; then exit 0; fi
@@ -100,11 +101,11 @@ if [[ "$smoke" == 1 ]]; then exit 0; fi
 node_bin="$(brew --prefix node@24)/bin/node"
 mkdir -p "$work/sdk/node_modules/@opencut"
 ln -s "$prefix/libexec/node_modules/@opencut/sdk" "$work/sdk/node_modules/@opencut/sdk"
-cp smoke.video.ts title.ts package.json "$work/sdk/"
+cp smoke.sequence.ts title.ts package.json "$work/sdk/"
 (
   cd "$work/sdk"
   "$node_bin" "$prefix/libexec/node_modules/typescript/lib/tsc.js" --noEmit \
-    --module NodeNext --skipLibCheck false --allowImportingTsExtensions --strict smoke.video.ts
+    --module NodeNext --skipLibCheck false --allowImportingTsExtensions --strict smoke.sequence.ts
   "$node_bin" --input-type=module -e 'import { defineVideo } from "@opencut/sdk"; if (typeof defineVideo !== "function") process.exit(1)'
 )
 

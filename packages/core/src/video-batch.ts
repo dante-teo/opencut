@@ -218,7 +218,7 @@ export async function batchRenderVideo(
   options: VideoBatchOptions,
 ): Promise<VideoBatchResult> {
   if (!isVideoDefinitionPath(file))
-    failDefinition('Expected a .video.ts file.');
+    failDefinition('Expected a .shot.ts or .sequence.ts project target.');
   if (process.platform !== 'darwin' && process.platform !== 'linux')
     throw new MediaError('Bounded batch rendering requires macOS or Linux.');
   const plan = planVariants(variants, options.only);

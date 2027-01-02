@@ -25,7 +25,6 @@ import { runEditing } from '../../apps/cli/src/editing.js';
 import { inspectMediaWindow } from '../../packages/media/src/index.js';
 
 const definition = {
-  version: 3,
   canvas: { width: 320, height: 180, frameRate: 30, durationFrames: 120 },
   assets: { take: { kind: 'video', path: 'take.mov' } },
   tracks: [
@@ -99,7 +98,8 @@ vi.mock('@opencut/media', async (importOriginal) => ({
 async function fixture() {
   const dir = await mkdtemp(join(await realpath(tmpdir()), 'edit-'));
   onTestFinished(() => rm(dir, { recursive: true, force: true }));
-  const file = join(dir, 'edit.video.ts');
+  await writeFile(join(dir, 'opencut.json'), JSON.stringify({ name: 'Edit' }));
+  const file = join(dir, 'edit.sequence.ts');
   await writeFile(
     file,
     'export default ' + JSON.stringify({ ...definition, transitions: [] }),
@@ -156,7 +156,7 @@ it('locates a failed operation before writing and accepts a corrected input', as
       },
     ],
   });
-  const output = join(dir, 'out.video.ts');
+  const output = join(dir, 'out.sequence.ts');
   const edit = JSON.stringify(bad);
   for (const options of [{ edit }, { edit, output, 'dry-run': true }])
     await expect(
@@ -168,7 +168,9 @@ it('locates a failed operation before writing and accepts a corrected input', as
   await expect(
     runTimelineEdit('timeline patch', file, { edit: '{', output }),
   ).rejects.toMatchObject({ issues: [{ code: 'invalid_json' }] });
-  expect(await readdir(dir)).toEqual(['edit.video.ts']);
+  expect((await readdir(dir)).filter((f) => f.endsWith('.ts'))).toEqual([
+    'edit.sequence.ts',
+  ]);
   const read = capture();
   await writeFile(join(dir, 'take.mov'), 'synthetic');
   await writeFile(
@@ -197,7 +199,7 @@ it('locates a failed operation before writing and accepts a corrected input', as
     'dry-run': true,
   });
   expect(read()).toMatchObject({ ok: true, dryRun: true });
-  expect(await readdir(dir)).not.toContain('out.video.ts');
+  expect(await readdir(dir)).not.toContain('out.sequence.ts');
   await runTimelineEdit('timeline patch', file, { edit: corrected, output });
   expect(read()).toMatchObject({ ok: true, dryRun: false });
   expect(await readFile(file, 'utf8')).toContain('Old');
@@ -347,14 +349,14 @@ it('routes the audio help example to a revision dry run', async () => {
   const read = capture();
   printHelp(['timeline', 'patch'], true);
   const edit = JSON.stringify(read().details.edit[1].example);
-  await runTimelineEdit('timeline patch', 'edit.video.ts', {
+  await runTimelineEdit('timeline patch', 'edit.sequence.ts', {
     edit,
     'dry-run': true,
   });
   expect(runAudioOperation).toHaveBeenCalledWith(
     'revise',
     expect.objectContaining({
-      definition: 'edit.video.ts',
+      definition: 'edit.sequence.ts',
       output: undefined,
       request: {
         version: 1,

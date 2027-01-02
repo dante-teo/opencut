@@ -11,7 +11,8 @@ export {
 } from './video-integrity.js';
 export { inspectProject, inspectTimeline } from './inspection.js';
 export { compileCachedVideo, inspectDeclaredTimeline } from './video-files.js';
-export { withDefaultVideoCacheRetention } from './video-cache-retention.js';
+export { withProjectCacheUse } from './studio-storage.js';
+export { projectCache } from './studio.js';
 export { evenlySpacedFrames, VideoPreviewRangeError } from './video-preview.js';
 export {
   inspectDeliveryRelocation,

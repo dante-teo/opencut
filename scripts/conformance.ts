@@ -71,10 +71,10 @@ try {
   await mkdir(examples);
   const fixtureReference = relative(examples, fixtures);
   for (const name of [
-    'showcase.video.ts',
-    'review.video.ts',
+    'showcase.sequence.ts',
+    'review.sequence.ts',
     'review-title.ts',
-    'recipes.video.ts',
+    'recipes.sequence.ts',
   ]) {
     const original = await readFile(join('examples/video', name), 'utf8');
     await writeFile(

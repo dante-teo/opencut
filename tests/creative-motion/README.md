@@ -21,7 +21,7 @@ Pass a **new run directory** to `compare.py`. The script creates missing parent 
 
 ```sh
 python3 tests/creative-motion/compare.py conformance-results/motion-run
-node apps/cli/dist/index.js render examples/motion/studies/garden.video.ts --encoder software -o conformance-results/motion-run/bloom.mp4
+node apps/cli/dist/index.js render examples/motion/studies/garden.sequence.ts --encoder software -o conformance-results/motion-run/bloom.mp4
 pnpm exec vitest run packages/graphics/src/recipes.test.ts
 pnpm exec vitest run --mode e2e tests/integration/cli.e2e.test.ts
 node --import tsx --test tests/integration/anime-graphics.native.spec.ts
@@ -48,7 +48,7 @@ At matched design the new component uses 32.6% fewer bytes and 35.8% fewer nonsp
 
 ## Blind first drafts
 
-Two fresh agents using the same inherited model and no parent context worked from the same film.video.ts. Each got one write of up to 3,600 UTF-8 bytes, four shell calls, up to 8,500 additional guide bytes and no render feedback. The supplied hook was useGraphicFrame from @opencut/graphics/react. Both received this brief.
+Two fresh agents using the same inherited model and no parent context worked from the same film.sequence.ts. Each got one write of up to 3,600 UTF-8 bytes, four shell calls, up to 8,500 additional guide bytes and no render feedback. The supplied hook was useGraphicFrame from @opencut/graphics/react. Both received this brief.
 
 > Create a striking original ident for a night train called NIGHT LINE. Make the journey become the name, with a small amber signal as the visual anchor. Keep the full name readable for the last second. No other text or external assets, use navy #10152c, cream #fff3ce and amber #ffab32.
 
@@ -63,7 +63,7 @@ The train leaving letters in its wake beat the windows transforming into letters
 
 ### Second trial with the digital-toy direction
 
-Two new agents used the same model, the same hook hint and badge.video.ts. Each could make four shell calls, read 10,500 additional guide bytes and write a single 4,600-byte file. Neither saw the other entry or a render. The prompt was identical apart from the working directory.
+Two new agents used the same model, the same hook hint and badge.sequence.ts. Each could make four shell calls, read 10,500 additional guide bytes and write a single 4,600-byte file. Neither saw the other entry or a render. The prompt was identical apart from the working directory.
 
 > A joyful reward moment in a language app. Three collected stars unlock a badge. Show “3/3” and “Unlocked” comfortably for at least the last 24 frames. Make this feel distinctive and beautifully made.
 

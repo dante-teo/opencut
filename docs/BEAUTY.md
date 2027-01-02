@@ -361,14 +361,14 @@ the outside-influence limit, and independent motion review still apply.
 ## Validate, preview, evaluate, and deliver
 
 ```sh
-opencut beauty validate edit.video.ts --recipe-cache ./cache --json
-opencut render plan edit.video.ts --recipe-cache ./cache --output final.mp4 --json
-opencut preview clip edit.video.ts --from 0 --to 48 --quality quality \
+opencut beauty validate edit.sequence.ts --recipe-cache ./cache --json
+opencut render plan edit.sequence.ts --recipe-cache ./cache --output final.mp4 --json
+opencut preview clip edit.sequence.ts --from 0 --to 48 --quality quality \
   --recipe-cache ./cache --output preview.mp4 --json > preview.json
 recipe_key=$(jq -r '.beauty[0].recipeKey' preview.json)
 opencut beauty evaluate source.mp4 --result "$recipe_key" --from 0 --to 48 \
   --recipe-cache ./cache --output ./evidence --json > evidence.json
-opencut render edit.video.ts --quality quality --recipe-cache ./cache \
+opencut render edit.sequence.ts --quality quality --recipe-cache ./cache \
   --output final.mp4 --json > final.json
 ```
 
@@ -419,7 +419,7 @@ missing.
 
 ## Preview the glow preset
 
-The [parameterized definition](../examples/video/beauty.video.ts) supports the
+The [parameterized definition](../examples/video/beauty.sequence.ts) supports the
 `glow`, `skin`, `subtle`, `portrait`, `body`, `full` and `neutral` looks. Give it a relative
 `source` path, `analysisRef`, project `frameRate` and `frames`, and a
 `people` array of `{ shotId, trackId, start, end, look, fadeIn }`. Add
@@ -453,8 +453,8 @@ jq '{
     look: "glow", skin: {skinSmooth: 25, skinGlow: 10}
   }]
 }' analysis.json > glow.json
-opencut beauty validate beauty.video.ts --params glow.json --recipe-cache ./cache --json
-opencut preview clip beauty.video.ts --params glow.json --from 0 --to 24 \
+opencut beauty validate beauty.sequence.ts --params glow.json --recipe-cache ./cache --json
+opencut preview clip beauty.sequence.ts --params glow.json --from 0 --to 24 \
   --quality quality --recipe-cache ./cache --output glow.mp4 --json > glow-preview.json
 jq '.beauty[].intervals[] | {parameter, status, effective, reason}' glow-preview.json
 ```

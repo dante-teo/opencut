@@ -138,7 +138,7 @@ async function writeDefinition(
       { type: 'video', clips: [{ asset: 'picture', at: 0, sourceOut: 4 }] },
     ],
   };
-  const path = join(directory, stem + '.video.ts');
+  const path = join(directory, stem + '.sequence.ts');
   await writeFile(path, `export default ${JSON.stringify(definition)};\n`);
   return path;
 }

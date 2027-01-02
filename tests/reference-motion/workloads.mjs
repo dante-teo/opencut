@@ -147,7 +147,6 @@ if (!existsSync(noise))
   ]);
 const cacheLimit = {
   ...base({ seconds: 3.2 }),
-  version: 3,
   assets: {
     noise: {
       kind: 'graphic',
@@ -201,7 +200,7 @@ const jobs = {
 };
 for (const [name, video] of Object.entries(jobs))
   await writeFile(
-    new URL(name + '.video.ts', root),
+    new URL(name + '.sequence.ts', root),
     'export default ' + JSON.stringify(video, null, 2) + ';\n',
   );
 console.log(fileURLToPath(root));

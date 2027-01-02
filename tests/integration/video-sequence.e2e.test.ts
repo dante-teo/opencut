@@ -4,12 +4,12 @@ import { join } from 'node:path';
 import { compileVideo, previewVideo, videoId } from '@opencut/sdk';
 import { expect, it } from 'vitest';
 import { generatedFixtures } from '../fixture-paths.js';
-it('compiles two placements from .video.ts and renders the same frame as a flat definition', async () => {
+it('compiles two placements from .sequence.ts and renders the same frame as a flat definition', async () => {
   await mkdir(generatedFixtures, { recursive: true });
   const dir = await mkdtemp(join(generatedFixtures, 'sequence-'));
   try {
-    const file = join(dir, 'placed.video.ts');
-    const flat = join(dir, 'flat.video.ts');
+    const file = join(dir, 'placed.sequence.ts');
+    const flat = join(dir, 'flat.sequence.ts');
     const canvas = {
       width: 160,
       height: 90,
@@ -64,7 +64,7 @@ it('renders the local clock and sequence gain through the normal audio pipeline'
   await mkdir(generatedFixtures, { recursive: true });
   const dir = await mkdtemp(join(generatedFixtures, 'sequence-audio-'));
   try {
-    const file = join(dir, 'mix.video.ts');
+    const file = join(dir, 'mix.sequence.ts');
     const { execFileSync } = await import('node:child_process');
     const { renderCompiledVideo } = await import('@opencut/sdk');
     execFileSync('ffmpeg', [

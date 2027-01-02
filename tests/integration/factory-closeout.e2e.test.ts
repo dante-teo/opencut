@@ -21,9 +21,10 @@ import { invokeCli, recipeDependencies } from './cli-entry.js';
 import { ffmpeg } from './media-comparison.js';
 
 async function projects(root: string) {
+  await writeFile(join(root, 'opencut.json'), JSON.stringify({ name: 'Test' }));
   const cache = join(root, 'recipes');
-  const first = join(root, 'first.video.ts');
-  const second = join(root, 'second.video.ts');
+  const first = join(root, 'first.sequence.ts');
+  const second = join(root, 'second.sequence.ts');
   const source = join(root, 'source.mov');
   ffmpeg([
     ...lavfi('testsrc2=size=128x128:rate=60'),

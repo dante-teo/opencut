@@ -39,7 +39,7 @@ test('a TypeScript definition renders without loading Electron, sessions or the 
     });
   `;
   try {
-    const source = videoExample('showcase.video.ts');
+    const source = videoExample('showcase.sequence.ts');
     const output = join(directory, 'showcase.mp4');
     const result = spawnSync(
       process.execPath,
@@ -69,7 +69,7 @@ test(
       join(fixtureDirectory, 'definition-output-'),
     );
     const entry = resolve('apps/cli/dist/index.js');
-    const source = videoExample('showcase.video.ts');
+    const source = videoExample('showcase.sequence.ts');
     const output = join(directory, 'export.mp4');
     const run = (...args: string[]) =>
       spawnSync(process.execPath, [entry, ...args, '--json'], {
@@ -78,7 +78,7 @@ test(
       });
     try {
       const sidecar = join(directory, 'captions.vtt');
-      const captionSource = join(directory, 'captioned.video.ts');
+      const captionSource = join(directory, 'captioned.sequence.ts');
       await writeVideo(
         captionSource,
         {
@@ -137,7 +137,7 @@ test(
       );
       assert.deepEqual(await readFile(output), sentinel);
       assert.deepEqual((await readdir(directory)).sort(), [
-        'captioned.video.ts',
+        'captioned.sequence.ts',
         'captions.vtt',
         'export.mp4',
       ]);
@@ -178,7 +178,7 @@ test('explicit overwrite refuses a declared but unused media input', async () =>
   requireTool('ffprobe');
   const directory = await mkdtemp(join(fixtureDirectory, 'definition-input-'));
   const asset = join(directory, 'unused.mp4');
-  const source = join(directory, 'guard.video.ts');
+  const source = join(directory, 'guard.sequence.ts');
   try {
     await copyFile(join(fixtureDirectory, 'video-short.mp4'), asset);
     const before = await readFile(asset);

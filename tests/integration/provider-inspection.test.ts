@@ -34,14 +34,14 @@ vi.mock('../../apps/cli/src/doctor.js', () => ({
 
 it('reports executable providers and follows their local imports during inspection', async () => {
   const root = await mkdtemp(join(process.cwd(), '.provider-inspection-'));
-  const path = join(root, 'edit.video.ts');
+  const path = join(root, 'edit.sequence.ts');
   const helper = join(root, 'helper.ts');
   const entry = join(root, 'stripe.ts');
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   try {
     await writeFile(
       path,
-      `export default ${JSON.stringify({ version: 3, canvas: { width: 320, height: 180, frameRate: 30 }, assets: { stripe: { kind: 'graphic', renderer: 'provider', path: 'stripe.ts', durationFrames: 30 } }, tracks: [{ type: 'video', clips: [{ asset: 'stripe', at: 0, sourceOut: 30 }] }] })}`,
+      `export default ${JSON.stringify({ canvas: { width: 320, height: 180, frameRate: 30 }, assets: { stripe: { kind: 'graphic', renderer: 'provider', path: 'stripe.ts', durationFrames: 30 } }, tracks: [{ type: 'video', clips: [{ asset: 'stripe', at: 0, sourceOut: 30 }] }] })}`,
     );
     await writeFile(
       entry,
