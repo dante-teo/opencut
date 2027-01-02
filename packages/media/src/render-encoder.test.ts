@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { RenderEncoderProbe, selectRenderEncoder } from './render-encoder.js';
+import { RenderEncoderProbe } from './render-encoder.js';
 import { MediaError, runMediaTool } from './process.js';
 
 vi.mock('./process.js', async (original) => ({
@@ -16,11 +16,11 @@ const target = {
 } as const;
 
 describe('render encoder selection', () => {
-  it('preserves the default and checks the exact hardware configuration only when requested', async () => {
+  it('probes the exact hardware configuration by default', async () => {
     vi.mocked(runMediaTool).mockReset().mockResolvedValue(Buffer.alloc(0));
-    expect((await selectRenderEncoder(undefined, target)).name).toBe('libx265');
-    expect(runMediaTool).not.toHaveBeenCalled();
-    expect(await selectRenderEncoder('auto', target)).toMatchObject({
+    expect(
+      await new RenderEncoderProbe().select(undefined, target),
+    ).toMatchObject({
       requested: 'auto',
       selected: 'videotoolbox',
       name: 'hevc_videotoolbox',
@@ -43,29 +43,48 @@ describe('render encoder selection', () => {
           throw new MediaError('hardware unavailable');
         return Buffer.alloc(0);
       });
-    expect(await selectRenderEncoder('auto', target)).toMatchObject({
+    expect(
+      await new RenderEncoderProbe().select(undefined, target),
+    ).toMatchObject({
       requested: 'auto',
       selected: 'software',
       name: 'libx265',
       fallbackReason: expect.stringContaining('hardware unavailable'),
     });
-    await expect(selectRenderEncoder('videotoolbox', target)).rejects.toThrow(
-      /Use --encoder software/,
-    );
+    await expect(
+      new RenderEncoderProbe().select('videotoolbox', target),
+    ).rejects.toThrow(/Use --encoder software/);
     expect(runMediaTool).toHaveBeenCalledTimes(3);
+  });
+
+  it('checks only software when explicitly requested', async () => {
+    vi.mocked(runMediaTool).mockReset().mockResolvedValue(Buffer.alloc(0));
+    expect(
+      await new RenderEncoderProbe().select('software', target),
+    ).toMatchObject({
+      requested: 'software',
+      selected: 'software',
+      name: 'libx265',
+    });
+    expect(runMediaTool).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(runMediaTool).mock.calls[0]![1]).toContain('libx265');
   });
 
   it('reuses a verified exact target and keeps structural planning and mutable results detached', async () => {
     vi.mocked(runMediaTool).mockReset().mockResolvedValue(Buffer.alloc(0));
     const probe = new RenderEncoderProbe();
-    await probe.select('software', target, undefined, true);
+    expect(
+      await probe.select(undefined, target, undefined, true),
+    ).toMatchObject({ requested: 'auto', selected: 'videotoolbox' });
     expect(runMediaTool).not.toHaveBeenCalled();
-    const inspected = await probe.select('software', target);
+    const inspected = await probe.select(undefined, target);
     inspected.settings.threads = 99;
-    expect((await probe.select('software', target)).settings.threads).toBe(2);
+    expect(
+      (await probe.select('auto', target)).settings.threads,
+    ).toBeUndefined();
     expect(runMediaTool).toHaveBeenCalledTimes(1);
 
-    await probe.select('software', {
+    await probe.select(undefined, {
       ...target,
       rate: { numerator: 60_000, denominator: 1_001 },
     });

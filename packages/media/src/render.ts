@@ -99,8 +99,7 @@ import type { RenderProgress } from './render-progress.js';
 import {
   EncoderProbeError,
   encoderArguments,
-  selectRenderEncoder,
-  type RenderEncoderProbe,
+  RenderEncoderProbe,
   type RenderEncoderReport,
 } from './render-encoder.js';
 import {
@@ -243,7 +242,7 @@ export interface VideoTimelineOptions extends RenderControls {
       ) => Promise<void>)
     | undefined;
   buildMetadata?: string;
-  encoderProbe?: RenderEncoderProbe | undefined;
+  encoderProbe?: Pick<RenderEncoderProbe, 'select'> | undefined;
   pictureCache?: PictureCache | undefined;
   previewPcm?: string | undefined;
   previewReview?: boolean | undefined;
@@ -674,12 +673,17 @@ async function prepareTimeline(
       `Delivery scales the ${width}×${height} composed picture to ${outputWidth}×${outputHeight} with FFmpeg. AI super-resolution only applies to sources with an explicit recipe.`,
     );
   const stagedInputs: StagedInput[] = [];
-  const selectEncoder =
-    options.encoderProbe?.select.bind(options.encoderProbe) ??
-    selectRenderEncoder;
+  const sections =
+    mode === 'mp4' &&
+    options.indexedPictureSeek &&
+    options.previewPictures?.length
+      ? options.previewPictures
+      : undefined;
+  const external = mode === 'mp4' && options.pictureFrom;
+  const copyVideo = Boolean(external || sections);
   const encoder =
     mode === 'mp4'
-      ? await selectEncoder(
+      ? await (options.encoderProbe ?? new RenderEncoderProbe()).select(
           options.encoder,
           {
             codec,
@@ -691,17 +695,9 @@ async function prepareTimeline(
             keyframeInterval,
           },
           options.signal,
-          inspect?.skipEncoderProbe,
+          copyVideo || inspect?.skipEncoderProbe,
         )
       : undefined;
-  const sections =
-    mode === 'mp4' &&
-    options.indexedPictureSeek &&
-    options.previewPictures?.length
-      ? options.previewPictures
-      : undefined;
-  const external = mode === 'mp4' && options.pictureFrom;
-  const copyVideo = external || sections;
   const encoders = new Set(
     encoder
       ? [

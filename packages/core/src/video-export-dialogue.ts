@@ -25,6 +25,7 @@ import { deliveryReportPath } from './video-render-report.js';
 import {
   inspectVideoRevision,
   revisionEvidenceSchema,
+  sameRevisionPicture,
 } from './video-revision.js';
 
 const frame = z.int().nonnegative();
@@ -133,9 +134,8 @@ export async function prepareExportDialogue(
     }));
   const verifiedPicture = Boolean(
     candidate &&
-    candidate.timeline.pictureKey === evidence?.timeline.pictureKey &&
-    candidate.timeline.pictureSettingsKey ===
-      evidence.timeline.pictureSettingsKey,
+    evidence &&
+    sameRevisionPicture(candidate.timeline, evidence.timeline),
   );
   const verifiedDialogue = Boolean(
     candidate &&

@@ -300,7 +300,14 @@ test('CLI picture cache reuses shifted 60 fps picture and preserves caption and 
   const render = (name: string, options: string[]) => {
     const output = join(directory, name + '.mp4');
     const result = invokeCli(
-      ['render', file, ...cachedDelivery(output, recipeCache), ...options],
+      [
+        'render',
+        file,
+        '--encoder',
+        'software',
+        ...cachedDelivery(output, recipeCache),
+        ...options,
+      ],
       { cwd: directory, timeout: 60_000 },
     );
     assert.equal(result.status, 0, result.error?.message ?? result.stderr);
@@ -720,6 +727,7 @@ test('ordinary footage uses the same frames in cached and sequential renders acr
       path,
     ]);
     const options: VideoTimelineOptions = {
+      encoder: 'software',
       width: 160,
       height: 90,
       frameRate,

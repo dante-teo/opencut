@@ -1,3 +1,4 @@
+import { softwareEncoderEnv } from './software-encoder.js';
 import { writeVideo } from './write-fixture.js';
 import { fraction, testCanvas, testTrack } from '../fixture-values.js';
 import {
@@ -136,17 +137,13 @@ async function openPreview(
   file: string,
   directory: string | undefined,
   flags: string[] = [],
+  env = process.env,
 ) {
-  const child = spawn(process.execPath, [
-    cli,
-    'preview',
-    file,
-    '--watch',
-    '--ui',
-    '--no-open',
-    ...flags,
-    '--json',
-  ]);
+  const child = spawn(
+    process.execPath,
+    [cli, 'preview', file, '--watch', '--ui', '--no-open', ...flags, '--json'],
+    { env },
+  );
   const { readEvent, diagnostics } = previewEvents(t, child, directory);
   const { url, statusUrl }: { url: string; statusUrl: string } =
     await readEvent();
@@ -1218,10 +1215,11 @@ test(
 );
 
 test(
-  'review reuses a caption edit and audio independently on an odd project clock',
+  'review reuses a caption edit and audio independently on an odd project clock with software fallback',
   { timeout: 60000 },
   async (t) => {
     const directory = await testDirectory(t, 'review-refresh-');
+    const softwareEnv = await softwareEncoderEnv(directory);
     await run('ffmpeg', [
       '-v',
       'error',
@@ -1280,6 +1278,7 @@ test(
         path,
         undefined,
         ['--review', '--size', '320', '--fps', '30'],
+        softwareEnv,
       );
       const poll = statusPoller(statusUrl, diagnostics);
       const snapshot = async () =>

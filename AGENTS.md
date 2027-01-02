@@ -3,6 +3,8 @@
 Ask before installing optional media tools or modifying user media. Use synthetic fixture inputs.
 Preserve originals, approved outputs, licenses, attribution and reproduction inputs.
 
+MP4 exports try VideoToolbox hardware encoding by default. Check `encoder.selected` and report any `encoder.fallbackReason`. Use `--encoder videotoolbox` when hardware is required. Metal composition is automatic for eligible timelines.
+
 ## Development
 
 - Use the Node version in `.node-version`, pnpm pinned in `package.json`, stable Rust and Python 3.10+. Install with `pnpm install --frozen-lockfile` and `cargo fetch --locked`. Keep both lockfiles current.

@@ -7,7 +7,7 @@
 3. [Media](../packages/media/src) probes inputs, executes render plans and coordinates FFmpeg, CPU kernels and optional workers. [Native crates](../native) implement the media engine, clock, kernel bindings, source watching, process memory, skill installation and local preview.
 4. [Preview web](../apps/preview-web) displays the current revision served by [Live Preview](../native/live-preview). Keep the viewer read-only. Cancel superseded work and verify identities before sharing cached frames across revisions.
 
-See [timing decisions](adrs/0001-semantic-timing.md) and [picture fallback](adrs/0002-picture-backends.md). The CLI exposes selected second-level sections of the canonical guides through [the reference map](../apps/cli/src/skill-references.json). Keep section titles unique and update the map when renaming them.
+See [timing decisions](adrs/0001-semantic-timing.md), [picture fallback](adrs/0002-picture-backends.md) and [delivery encoder selection](adrs/0003-delivery-encoder.md). The CLI exposes selected second-level sections of the canonical guides through [the reference map](../apps/cli/src/skill-references.json). Keep section titles unique and update the map when renaming them.
 
 [TypeScript SDK](#typescript-sdk) · [Picture rendering on Apple Silicon](#picture-rendering-on-apple-silicon) · [Export local separation checkpoints](#export-local-separation-checkpoints) · [Running tests](#running-tests) · [Synthetic test media](#synthetic-test-media) · [Editing acceptance](#editing-acceptance) · [Performance benchmarks](#performance-benchmarks) · [Release builds](#release-builds)
 
@@ -72,7 +72,7 @@ See [source change recovery](PRODUCT.md#source-changes-during-a-command).
 
 Set `encoder` to `'auto'`, `'software'` or `'videotoolbox'`. The render
 result reports the selected encoder and its effective settings. OpenCut
-defaults to software and includes `encoder.fallbackReason` when `auto`
+defaults to `auto` and includes `encoder.fallbackReason` when `auto`
 selects software after a hardware probe failure. Checkpointed renders
 include `outputFingerprint` with the published MP4's byte count and SHA-256.
 See [encoder selection](PRODUCT.md#encoder-selection-and-render-progress).
@@ -309,13 +309,16 @@ const review = await housekeeping('.');
 console.log(review.blockers, review.actions, review.estimatedBytes);
 ```
 
-| SDK call                                            | Effect                                                                                   |
-| --------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `initializeProject(directory)`                      | Creates a new project synchronously and returns its `root` and starter `target`.         |
-| `await importAsset(root, 'intro', 'video', source)` | Verifies a managed copy and creates `assets/intro.json`.                                 |
-| `sequence(title, intro)`                            | Combines authored shots in order. See [shot composition](PRODUCT.md#author-once).        |
-| `await housekeeping(root, actionId)`                | Revalidates one approved action and returns `savedBytes` and, for archival, `archiveId`. |
-| `await restoreArchive(root, archiveId)`             | Checks the catalog and rebuild inputs before restoring the source.                       |
+| SDK call                                            | Effect                                                                                                              |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `initializeProject(directory)`                      | Creates a new project synchronously and returns its `root` and starter `target`.                                    |
+| `await importAsset(root, 'intro', 'video', source)` | Verifies a managed copy and creates `assets/intro.json`.                                                            |
+| `sequence(title, intro)`                            | Combines authored shots in order. See [shot composition](PRODUCT.md#author-once).                                   |
+| `await housekeeping(root, actionId)`                | Revalidates one approved action and returns `savedBytes` and, for archival, `archiveId`.                            |
+| `await housekeepingCacheBatch(root, actionIds)`     | Revalidates reviewed cache and artifact actions under one project lock and reports applied entries and any failure. |
+| `await restoreArchive(root, archiveId)`             | Checks the catalog and rebuild inputs before restoring the source.                                                  |
+
+The project graph compiles supported graphics to collect local files and runtime fingerprints. Runtime-dependent targets hold their managed sources because archive receipts do not preserve external runtimes. Untraceable renderers or unresolved inputs block cleanup.
 
 Graph inspection and planning run trusted project code. Show the dry run
 to the user and obtain approval for the specific action before passing its
@@ -1121,9 +1124,12 @@ load media, check revision identity or write changes.
 
 Export, single-frame preview and Live Preview send the same timeline samples
 to the compositor. The CLI chooses a picture path independently of the
-[delivery encoder](PRODUCT.md#export). The default encoder is still software.
-Use `--encoder auto` to allow the existing VideoToolbox encoder selection,
-or `--encoder videotoolbox` to require it.
+[delivery encoder](PRODUCT.md#export). The CLI and SDK share `RenderEncoderProbe`.
+An omitted encoder and explicit `auto` use the same probe and cache key.
+A plan with `--skip-encoder-probe` returns provisional settings without
+populating the cache. When assembling indexed preview sections or copying
+an approved `pictureFrom` stream, the muxer copies the video packets and
+skips the video test encode. Audio encoding can still be required.
 
 ### Which path runs
 
@@ -1343,6 +1349,14 @@ Live Preview uses Playwright's Chromium by default. Set
 `OPENCUT_LIVE_BROWSER_PATH` to use an existing browser executable.
 
 ### Testing conventions
+
+Use the default encoder when testing automatic selection. For assertions
+that depend on repeatable decoded pixels, file hashes or closed groups of
+pictures, select `software` explicitly for both renders. Preview tests
+without an encoder option can use [softwareEncoderEnv](../tests/integration/software-encoder.ts)
+to simulate an unavailable H.264 hardware encoder. Keep the override local
+to the test. For hardware-specific checks, require `videotoolbox` and
+verify `encoder.selected`.
 
 Use synthetic inputs. [Fixture values](../tests/fixture-values.ts) provides
 `fraction`, `testCanvas` and `testTrack` for building definitions. Keep invalid
@@ -1836,7 +1850,7 @@ python3 -B scripts/competitive-benchmark.py --cutscene "$cut" --runs 3 --hd
 node --import tsx --test tests/integration/cli-render-qa.native.spec.ts
 ```
 
-The [driver](../scripts/competitive-benchmark.py) alternates order and copies identical synthetic BT.709 H.264/AAC inputs to new directories. Six one-second shots run in reverse shot order with forward motion and sound in each, at 30 fps. Default is 640×360. HD is 1920×1080. Both use software final delivery. Built-in mastering, encoder presets, receipts and verification work differ. No draft or separate task scoring. This measures CLI delivery cost for the same edit. It does not isolate codec speed.
+The [driver](../scripts/competitive-benchmark.py) alternates order and copies identical synthetic BT.709 H.264/AAC inputs to new directories. Six one-second shots run in reverse shot order with forward motion and sound in each, at 30 fps. Default is 640×360. HD is 1920×1080. The driver leaves OpenCut on `auto`, so hardware availability can affect timing. Record the selected encoder when comparing runs. Built-in mastering, encoder presets, receipts and verification work differ. No draft or separate task scoring. This measures CLI delivery cost for the same edit. It does not isolate codec speed.
 
 An independent decode checks shape, rate, codecs, 180 frames, audio duration and nonzero PCM in each second. Each 32×18 grayscale tile must have mean absolute error ≤10 against the expected source tile. The original HD fixture let the unedited source pass with an error of 7.62. Each second now lights a different section of a black strip across the top. Before timing either editor, the driver aborts if the unedited source passes the same picture check. Its worst-frame error was 27.628 in HD and 28.160 at 640×360. This coarse check cannot identify all substitutions, and the continuous tone cannot distinguish audio shot order. The QA tests separately inject shifted passages, missing frames, wrong captions, clipping risk, frozen and black spans, stale reports and truncated output.
 

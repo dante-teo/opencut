@@ -9,6 +9,7 @@ import {
   existsSync,
   symlinkSync,
   mkdirSync,
+  utimesSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,6 +17,7 @@ import { expect, it, onTestFinished } from 'vitest';
 import {
   compileVideo,
   housekeeping,
+  housekeepingCacheBatch,
   importAsset,
   initializeProject,
   inspectProjectGraph,
@@ -237,6 +239,9 @@ it('checks every retained video frame and PCM sample on a synthetic camera clip'
     const plan = await housekeeping(root);
     expect(plan.blockers).toEqual([]);
     expect(plan.actions).toEqual([]);
+    expect(plan.skipped).toContain(
+      'take: graphic runtime is not preserved by source cleanup',
+    );
     expect((await inspectProjectGraph(root)).assets[0]?.consumers).toEqual([
       edit,
     ]);
@@ -496,3 +501,149 @@ it('reports shared assets once and separates budget pressure from eligible savin
     'abcdefgh',
   );
 });
+
+it('tracks graphic inputs and runtime while protecting rebuild sources', async () => {
+  const { root, path, put, audio, policy } = fixture();
+  await importAsset(root, 'voice', 'audio', audio);
+  put('sequences/colour.ts', "export const colour = 'red';\n");
+  put(
+    'sequences/card.tsx',
+    "import { colour } from './colour.ts'; export default function Card() { return <div>{colour}</div>; }\n",
+  );
+  const writeCard = (graphic: object) =>
+    put(
+      edit,
+      'export default ' +
+        JSON.stringify({
+          canvas: {
+            width: 320,
+            height: 180,
+            frameRate: 30,
+            durationFrames: 30,
+          },
+          assets: {
+            card: { kind: 'graphic', durationFrames: 30, ...graphic },
+          },
+          tracks: [
+            {
+              type: 'video',
+              clips: [{ id: 'card-clip', asset: 'card', at: 0, sourceOut: 30 }],
+            },
+            {
+              type: 'audio',
+              clips: [
+                { id: 'voice-clip', asset: 'voice', at: 0, sourceOut: 30 },
+              ],
+            },
+          ],
+        }),
+    );
+  policy([edit], 'archive');
+  for (const extra of [{}, { resources: {} }]) {
+    writeCard({ renderer: 'template', template: 'LowerThird', ...extra });
+    const plan = await housekeeping(root);
+    expect(plan.blockers).toEqual([]);
+    expect(plan.actions).toEqual([]);
+    expect(plan.skipped).toContain(
+      'voice: graphic runtime is not preserved by source cleanup',
+    );
+  }
+  writeCard({ renderer: 'react', path: './card.tsx' });
+  const graph = await inspectProjectGraph(root);
+  expect(graph.blockers).toEqual([]);
+  expect(graph.nodes[0]?.inputs).toEqual(
+    expect.arrayContaining(['sequences/card.tsx', 'sequences/colour.ts']),
+  );
+  expect((await housekeeping(root)).actions).toEqual([]);
+  expect((await housekeeping(root)).skipped).toContain(
+    'voice: graphic runtime is not preserved by source cleanup',
+  );
+  put('sequences/colour.ts', "export const colour = 'blue';\n");
+  expect((await inspectProjectGraph(root)).revision).not.toBe(graph.revision);
+  rmSync(path('sequences/colour.ts'));
+  expect(
+    (await inspectProjectGraph(root)).blockers.some((b) =>
+      b.includes('cannot trace graphic'),
+    ),
+  ).toBe(true);
+}, 30000);
+
+it('blocks missing, outside, and untraceable graphics instead of offering cleanup', async () => {
+  const { root, dir, put, policy } = fixture();
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect width="1" height="1"/></svg>';
+  writeFileSync(join(dir, 'outside.svg'), svg);
+  put('sequences/inside.svg', svg);
+  policy([], 'cache');
+  const target = (asset: object) =>
+    put(
+      edit,
+      'export default ' +
+        JSON.stringify({
+          canvas: {
+            width: 320,
+            height: 180,
+            frameRate: 30,
+            durationFrames: 30,
+          },
+          assets: { card: asset },
+          tracks: [
+            {
+              type: 'video',
+              clips: [{ id: 'card-clip', asset: 'card', at: 0, sourceOut: 30 }],
+            },
+          ],
+        }),
+    );
+  target({ kind: 'graphic', renderer: 'svg', path: './inside.svg' });
+  let graph = await inspectProjectGraph(root);
+  expect(graph.blockers).toEqual([]);
+  expect(graph.nodes[0]?.inputs).toContain('sequences/inside.svg');
+  target({ kind: 'graphic', renderer: 'svg', path: '../../outside.svg' });
+  graph = await inspectProjectGraph(root);
+  expect(graph.blockers.some((b) => b.includes('unresolved input'))).toBe(true);
+  expect((await housekeeping(root)).actions).toEqual([]);
+  target({ kind: 'graphic', renderer: 'svg', path: './missing.svg' });
+  expect(
+    (await inspectProjectGraph(root)).blockers.some((b) =>
+      b.includes('cannot trace graphic'),
+    ),
+  ).toBe(true);
+  target({
+    kind: 'graphic',
+    renderer: 'external',
+    path: './render.py',
+    durationFrames: 30,
+  });
+  expect(
+    (await inspectProjectGraph(root)).blockers.some((b) =>
+      b.includes('untraceable graphic renderer'),
+    ),
+  ).toBe(true);
+}, 30000);
+
+it('applies only reviewed verified cache entries in one batch', async () => {
+  const { root, path, policy, put } = fixture();
+  const { liveDisk } = await import('../../apps/cli/src/live-disk.js');
+  const cache = path('.opencut/cache/live-v1');
+  put('preview', 'synthetic');
+  for (const key of ['b'.repeat(64), 'c'.repeat(64)]) {
+    await liveDisk(cache, 512).store(key, path('preview'), {
+      width: 320,
+      height: 180,
+    });
+    utimesSync(join(cache, key + '.section'), 1, 1);
+  }
+  policy([], 'cache');
+  const plan = await housekeeping(root);
+  expect(plan.actions).toHaveLength(2);
+  const ids = plan.actions.map((action) => action.actionId);
+  await expect(
+    housekeepingCacheBatch(root, [ids[0]!, 'stale']),
+  ).rejects.toThrow(/Stale/);
+  expect((await housekeeping(root)).actions).toHaveLength(2);
+  const result = await housekeepingCacheBatch(root, ids);
+  expect(result.failed).toBeNull();
+  expect(result.applied).toHaveLength(2);
+  expect((await housekeeping(root)).actions).toEqual([]);
+}, 30000);

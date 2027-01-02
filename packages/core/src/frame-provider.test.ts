@@ -1,3 +1,4 @@
+import { offlineEncoderProbe } from '../../../tests/fixture-encoder.js';
 import { fraction } from '../../../tests/fixture-values.js';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -167,6 +168,7 @@ it('pins inputs, serializes exact preview/export seeks, separates raster caches 
       }),
     ).rejects.toThrow('captured provider raster');
     const delivery = {
+      encoderProbe: offlineEncoderProbe,
       ...options,
       output: join(root, 'export.mp4'),
       outputFrameRate: fraction(60),

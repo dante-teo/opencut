@@ -65,13 +65,13 @@ export class RenderEncoderProbe {
   #verified?: { key: string; report: RenderEncoderReport };
 
   async select(
-    requested: RenderEncoder | undefined,
+    requested: RenderEncoder = 'auto',
     target: EncoderTarget,
     signal?: AbortSignal,
     skipProbe = false,
   ) {
     checkRenderSignal(signal);
-    if (skipProbe || requested === undefined)
+    if (skipProbe)
       return selectRenderEncoder(requested, target, signal, skipProbe);
     const { codec, quality, width, height, rate, bitrate, keyframeInterval } =
       target;
@@ -106,11 +106,9 @@ export function encoderArguments(report: RenderEncoderReport): string[] {
     ...(rateControl.mode === 'crf'
       ? ['-crf', String(rateControl.crf)]
       : ['-b:v', `${rateControl.bitrateKbps}k`]),
-    ...((settings.keyframeInterval && [
-      '-g',
-      String(settings.keyframeInterval),
-    ]) ||
-      []),
+    ...(settings.keyframeInterval
+      ? ['-g', String(settings.keyframeInterval)]
+      : []),
     ...(settings.closedGop && name === 'libx264'
       ? ['-sc_threshold', '0', '-flags', '+cgop']
       : []),
@@ -123,8 +121,8 @@ export function encoderArguments(report: RenderEncoderReport): string[] {
   ];
 }
 
-export async function selectRenderEncoder(
-  requested: RenderEncoder | undefined,
+async function selectRenderEncoder(
+  requested: RenderEncoder,
   target: EncoderTarget,
   signal?: AbortSignal,
   skipProbe = false,
@@ -133,7 +131,7 @@ export async function selectRenderEncoder(
     target;
   const { encoding } = renderQualityProfiles[quality];
   const software: RenderEncoderReport = {
-    requested: requested ?? 'software',
+    requested,
     selected: 'software',
     name: codec === 'h264' ? 'libx264' : 'libx265',
     settings: {
@@ -152,7 +150,6 @@ export async function selectRenderEncoder(
       }),
     },
   };
-  if (requested === undefined) return software;
   if (!renderEncoders.includes(requested))
     throw new MediaError(
       'Unknown render encoder. Choose auto, software or videotoolbox.',
@@ -181,6 +178,7 @@ export async function selectRenderEncoder(
     },
   };
   const check = async (report: RenderEncoderReport) => {
+    const videoToolboxEncoder = report.selected === 'videotoolbox';
     try {
       await runMediaTool(
         'ffmpeg',
@@ -203,7 +201,7 @@ export async function selectRenderEncoder(
         30_000,
         {
           signal,
-          videoToolboxEncoder: report.selected === 'videotoolbox',
+          videoToolboxEncoder,
           stage: `checking ${report.name} support`,
         },
       );
@@ -212,7 +210,7 @@ export async function selectRenderEncoder(
       const reason = errorMessage(cause);
       throw new EncoderProbeError(
         `Encoder probe for ${report.name} failed for ${codec} at ${width}×${height}, ${rate.numerator}/${rate.denominator} fps. ` +
-          (report.selected === 'videotoolbox'
+          (videoToolboxEncoder
             ? 'Use --encoder software or choose other delivery settings. '
             : 'Check FFmpeg encoder support or choose other delivery settings. ') +
           reason,
@@ -228,14 +226,11 @@ export async function selectRenderEncoder(
       );
     }
   };
-  if (skipProbe) return requested === 'software' ? software : hardware;
-  if (requested === 'software') {
-    await check(software);
-    return software;
-  }
+  const preferred = requested === 'software' ? software : hardware;
+  if (skipProbe) return preferred;
   try {
-    await check(hardware);
-    return hardware;
+    await check(preferred);
+    return preferred;
   } catch (error) {
     if (requested !== 'auto' || !(error instanceof EncoderProbeError))
       throw error;

@@ -264,6 +264,12 @@ async function plan(graph: Graph, scope: 'all' | 'cache') {
       const source = await verifyFile(root, path, managed.sha256);
       const bytes = lstatSync(source).size;
       const users = consumers.map((file) => targets.get(file)!);
+      if (users.some((node) => node.graphicRuntimes.length)) {
+        skipped.push(
+          id + ': graphic runtime is not preserved by source cleanup',
+        );
+        continue;
+      }
       const edited = Math.max(managed.edited, ...users.map((n) => n.edited));
       const duplicate = seen.get(managed.sha256);
       if (!duplicate) seen.set(managed.sha256, asset);
@@ -526,6 +532,47 @@ export async function housekeeping(
       ...action,
       ...(typeof result === 'number' ? { savedBytes: result } : result),
     };
+  });
+}
+
+export async function housekeepingCacheBatch(directory: string, ids: string[]) {
+  if (!ids.length || new Set(ids).size !== ids.length)
+    throw new Error('Provide distinct authorized cache action IDs.');
+  return withProjectWrite(directory, async (root) => {
+    const { actions } = await plan(await projectGraph(root), 'cache');
+    const byId = new Map(
+      actions.map((entry) => [entry.action.actionId, entry]),
+    );
+    const selected = ids.map((id) => byId.get(id));
+    if (
+      selected.some(
+        (entry) =>
+          !entry || !['cache', 'artifacts'].includes(entry.action.stage),
+      )
+    )
+      throw new Error('Stale, blocked or unauthorized cache action.');
+    const applied: AppliedAction[] = [];
+    for (const entry of selected) {
+      const { action, run } = entry!;
+      try {
+        const result = await run();
+        applied.push({
+          dryRun: false,
+          ...action,
+          ...(typeof result === 'number' ? { savedBytes: result } : result),
+        });
+      } catch (error) {
+        return {
+          dryRun: false as const,
+          applied,
+          failed: {
+            actionId: action.actionId,
+            message: error instanceof Error ? error.message : String(error),
+          },
+        };
+      }
+    }
+    return { dryRun: false as const, applied, failed: null };
   });
 }
 

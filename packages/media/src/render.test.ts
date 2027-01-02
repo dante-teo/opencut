@@ -1,3 +1,4 @@
+import { offlineEncoderProbe } from '../../../tests/fixture-encoder.js';
 import { fraction } from '../../../tests/fixture-values.js';
 import {
   link,
@@ -82,6 +83,7 @@ beforeEach(async () => {
   vi.resetAllMocks();
   directory = await mkdtemp(join(tmpdir(), 'opencut-render-test-'));
   options = {
+    encoderProbe: offlineEncoderProbe,
     width: 320,
     height: 180,
     frameRate: fraction(30000, 1001),
@@ -666,12 +668,13 @@ describe('video timeline executor safety', () => {
     ['quality', 'project', 320, 180, 'veryfast', '17'],
     ['maximum', '1080p', 1920, 1080, 'medium', '16'],
   ] as const)(
-    'uses %s quality and %s resolution',
+    'uses software presets for %s quality and %s resolution',
     async (quality, resolution, width, height, preset, crf) => {
       verified.video!.width = width;
       verified.video!.height = height;
       const result = await renderVideoTimeline({
         ...options,
+        encoder: 'software',
         quality,
         resolution,
       });
@@ -894,10 +897,34 @@ describe('indexed decoding', () => {
 });
 
 describe('export preflight', () => {
+  it.each([
+    {
+      pictureFrom: {
+        path: 'approved.mp4',
+        identity: 'source',
+        packetHash: 'packets',
+        timingHash: 'timing',
+      },
+    },
+    {
+      indexedPictureSeek: true,
+      previewPictures: [{ path: 'section.mp4', frames: 12 }],
+    },
+  ])('only checks audio encoders when copying video from %o', async (reuse) => {
+    vi.mocked(runMediaTool).mockResolvedValue(Buffer.from(' A..... aac'));
+    await validateVideoTimeline({
+      ...options,
+      ...reuse,
+      encoderProbe: undefined,
+    });
+    expect(runMediaTool).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(runMediaTool).mock.calls[0]![1]).toContain('-encoders');
+  });
+
   it('checks the exact media plan and encoders without rendering or creating output files', async () => {
     vi.mocked(runMediaTool).mockResolvedValue(
       Buffer.from(
-        ' V..... libx264 H.264\n V..... libx265 HEVC\n A..... aac AAC',
+        ' V..... h264_videotoolbox H.264\n V..... hevc_videotoolbox HEVC\n A..... aac AAC',
       ),
     );
     const summary = await validateVideoTimeline({
@@ -922,13 +949,13 @@ describe('export preflight', () => {
       materialize: vi.fn(),
     };
     vi.mocked(runMediaTool).mockResolvedValue(
-      Buffer.from(' V..... libx264\n A..... aac'),
+      Buffer.from(' V..... h264_videotoolbox\n A..... aac'),
     );
     await expect(
       validateVideoTimeline({ ...options, pictureCache }),
     ).rejects.toThrow("encoder 'ffv1' is unavailable");
     vi.mocked(runMediaTool).mockResolvedValue(
-      Buffer.from(' V..... libx264\n A..... aac\n V..... ffv1'),
+      Buffer.from(' V..... h264_videotoolbox\n A..... aac\n V..... ffv1'),
     );
     await expect(
       validateVideoTimeline({ ...options, pictureCache }),
@@ -942,7 +969,9 @@ describe('export preflight', () => {
   });
 
   it('rejects unavailable encoders and tools before output creation', async () => {
-    vi.mocked(runMediaTool).mockResolvedValue(Buffer.from(' V..... libx264'));
+    vi.mocked(runMediaTool).mockResolvedValue(
+      Buffer.from(' V..... h264_videotoolbox'),
+    );
     await expect(validateVideoTimeline(options)).rejects.toThrow(
       "encoder 'aac' is unavailable",
     );
@@ -986,7 +1015,7 @@ it('rejects HEVC dimensions that libx265 cannot encode during preflight', async 
 
 it('preflights exact preview range length and downscales the finished canvas', async () => {
   vi.mocked(runMediaTool).mockResolvedValue(
-    Buffer.from(' V..... libx264 H.264\n A..... aac AAC'),
+    Buffer.from(' V..... h264_videotoolbox H.264\n A..... aac AAC'),
   );
   const summary = await validateVideoTimeline({
     ...options,
@@ -1004,7 +1033,7 @@ it.each([
   'preflights %i composition frames using exact cross-clock rounding',
   async (frameCount, inputN, inputD, outputN, outputD) => {
     vi.mocked(runMediaTool).mockResolvedValue(
-      Buffer.from(' V..... libx264 H.264\n A..... aac AAC'),
+      Buffer.from(' V..... h264_videotoolbox H.264\n A..... aac AAC'),
     );
     const ticks = BigInt(frameCount) * BigInt(inputD) * BigInt(outputN);
     const divisor = BigInt(inputN) * BigInt(outputD);

@@ -1874,7 +1874,9 @@ does not require the optional upscaling step.
 
 Start with an unused `generated/` directory. The small delivery size keeps this
 fixture quick. Replace the drawing loop with your own renderer and stream large
-shots to the encoder to bound memory.
+shots to the encoder to bound memory. This example pins `--encoder software`
+because the final check compares decoded stream hashes across independent
+renders. For ordinary delivery, omit the flag to try hardware first.
 
 ```sh
 pnpm exec node generate.ts

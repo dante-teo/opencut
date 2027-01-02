@@ -148,7 +148,7 @@ Keep the render report with the MP4. When using `verify export` with `--definiti
 
 Run `opencut project graph . --json` from the project root. Find a catalog entry in `assets` and read its `consumers`. For a shared TypeScript module, look for its project-relative path in each node’s `inputs`. In the [channel example](../examples/channel), editing `shots/signoff.shot.ts` affects both `episode.sequence.ts` and `trailer.sequence.ts`. Editing `shots/title.shot.ts` affects only the episode.
 
-Keep other projects and portable packages outside the channel tree. The graph rejects nested manifests and symlinks. Unenumerated parameters and external graphic inputs can block housekeeping across the project.
+Keep other projects and portable packages outside the channel tree. The graph rejects nested manifests and symlinks. It traces supported graphics and their declared and bundled local inputs, and includes graphics runtime fingerprints in the graph revision. Missing or outside inputs, unenumerated parameters and untraceable external or provider renderers block housekeeping. Source cleanup skips managed sources used by targets with graphics runtime dependencies because archive receipts cannot preserve those runtimes. This includes scenes and templates with no path or declared resources. Verified cache cleanup remains available.
 
 Preview watches transitive inputs, including the selected profile. Rendering keeps native recipe and picture reuse. Use `--picture-cache .opencut/cache` for reusable lossless picture ranges. `inspect dependencies` and `render plan` expose target-level details.
 
@@ -201,6 +201,8 @@ opencut project clean . --json
 opencut project clean . --apply <reviewed-action-id> --json
 opencut project restore . --archive-id <receipt-stem>
 ```
+
+For a reviewed set of cache or artifact actions, the SDK also offers `housekeepingCacheBatch(root, actionIds)`. It revalidates the complete list under the project lock, checks each entry before deletion, and stops and reports any failure. Source operations are not accepted.
 
 Read `blockers` first. Any blocker suppresses the entire plan. The `skipped` list explains individual exclusions. Each proposed action has a `stage`, `subject`, `consumers`, `estimatedBytes` and `actionId`. A trim also includes its frame range. Use the selected `actionId` for `--apply`. Save the returned `archiveId` for restoration. The two IDs serve different purposes.
 
@@ -596,7 +598,9 @@ options. See [verification results](#verification-results).
 Render a definition to MP4 with the CLI or SDK. The default uses the
 definition's canvas and rate, H.264 video and stereo AAC. On Apple Silicon,
 eligible timelines use the [Metal compositor](ARCHITECTURE.md#picture-rendering-on-apple-silicon) shared with
-Live Preview. Encoder selection is independent of picture composition.
+Live Preview. MP4 exports default to VideoToolbox hardware encoding
+with software fallback if the hardware probe fails.
+Check `encoder.selected` and `encoder.fallbackReason` in the render result.
 
 ```sh
 opencut render edit.sequence.ts --output final.mp4
@@ -1162,26 +1166,32 @@ agent discovery, repeat installs, and JSON output.
 ### Encoder selection and render progress
 
 ```sh
-opencut render edit.sequence.ts --output portrait.mp4 --width 2160 --height 3840 --fps 60 --codec hevc --encoder auto
+opencut render edit.sequence.ts --output portrait.mp4 --width 2160 --height 3840 --fps 60 --codec hevc
 opencut render edit.sequence.ts --output hardware.mp4 --codec hevc --encoder videotoolbox
+opencut render edit.sequence.ts --output reference.mp4 --codec hevc --encoder software
 ```
 
-Omit `--encoder` to keep the default software encoder. With `auto`,
-OpenCut probes a VideoToolbox session for the requested codec, dimensions
-and frame rate and probes software if the hardware check fails.
-`videotoolbox` requires a successful hardware session. An explicit
-`software` request also checks the exact configuration. A failure during
-the full encode is reported as a render failure. Hardware uses bitrate
-control, either the supplied `--video-bitrate` or a target derived from
+Omitting `--encoder` selects `auto`. OpenCut tests VideoToolbox with the
+requested codec, dimensions and frame rate. If that probe fails, it tests
+the software encoder and reports the hardware failure. An explicit
+`videotoolbox` or `software` request tests only that backend. Once encoding
+starts, a failure stops the render. OpenCut never restarts a failed full
+encode with a different backend.
+
+VideoToolbox uses `--video-bitrate` or a target calculated from the codec,
 quality, delivery dimensions and frame rate. Software uses the profile's
-preset and CRF unless a bitrate is supplied.
+preset and CRF unless a bitrate is supplied. To reproduce a delivery made
+with the previous software default, pass `--encoder software` to both
+`render plan` and `render`.
 
 In the render result, `encoder.requested` is the selection policy,
 `encoder.selected` is the backend and `encoder.name` is the FFmpeg encoder.
 `encoder.settings` reports the effective pixel format, rate control and
 backend options. `encoder.fallbackReason` is present when automatic
 selection uses software after a hardware probe failure. The encoder name
-and effective settings participate in encoded picture identity.
+and effective settings participate in encoded picture identity. When
+reusing a saved picture version on another machine, match the encoder and
+settings in the original report. Two machines can resolve `auto` differently.
 
 For timeline renders, the JSON result and delivery report include
 `performance.timelineSeconds` from timeline preparation through verification.
@@ -2304,6 +2314,11 @@ See [verification results](#verification-results) for exit codes and follow-up a
 opencut verify export rebuilt.mp4 --rebuild-against delivered.mp4 --compact --json
 ```
 
+For an exact comparison of a cached render and a clean render, use
+`--encoder software` for both with the same tool versions and settings.
+Separate VideoToolbox encodes can produce different decoded pixels from
+identical inputs. Keep the approved MP4 if you need its exact bytes.
+
 This opt-in check decodes both MP4s in full. It can run by itself with
 an optional `--output <new-directory>` for the complete report. Combine
 it with `--against approved-preview.mp4 --output <new-directory>` to
@@ -2994,6 +3009,12 @@ version and source position burned in, plus `index.json` for automation. Each
 selection is limited to 30 seconds. The check list records what OpenCut
 verified, and listening and viewing start as pending.
 
+In `index.json`, `candidates[].samePicture` is true only when both the
+picture inputs and picture render settings match. Changing quality can
+make it false even when both presets resolve to the same bitrate. The
+value is `null` when either timeline is unavailable. To compare the actual
+decoded frames, use [exact rebuild verification](#compare-an-exact-rebuild).
+
 Review marks use a name and an inclusive start and exclusive end in seconds.
 Use decimal seconds, a clock time, or a fraction. Review renders round the
 start down and the end up to show the whole selection.
@@ -3349,12 +3370,15 @@ runtime or an unverified checkpoint. If the checkpoint is missing, use
 `doctor` nor `models inspect` installs tools or downloads models.
 
 Run `opencut doctor --json` for full diagnostics and graphics schemas.
-`media.ready` checks FFmpeg, ffprobe, the default H.264 and AAC encoders,
+`media.ready` checks FFmpeg, ffprobe, the `libx264` and `aac` encoders,
 and the bundled Rust media engine. On macOS it also checks that the RSS
 helper matches the installed version and can sample memory. The
 `media.engine` field reports the executable version and protocol. If
 `media.ready` is false, read `media.hint`. Reinstall OpenCut or rebuild a
 source checkout if a bundled executable is missing or incompatible.
+
+To check VideoToolbox for a specific delivery, run [render plan](#read-only-render-plan)
+with `--encoder videotoolbox` and the intended output settings.
 
 Check optional AI separately under `ai`. `opencut system inspect --json`
 reports VideoToolbox configurations and model status for sample input sizes.
@@ -3886,13 +3910,13 @@ another recipe profile.
 The table assumes automatic processor selection. An explicit
 `superResolution.backend` in the recipe takes precedence.
 
-| Profile   | AI interpolation                                                        | AI super-resolution                                        | MP4 encoder preset and CRF |
-| --------- | ----------------------------------------------------------------------- | ---------------------------------------------------------- | -------------------------- |
-| `fast`    | VideoToolbox low-latency midpoint                                       | VideoToolbox low-latency 1.5× or 2×                        | ultrafast, 28              |
-| `quality` | VideoToolbox offline frame-rate conversion revision 1, quality priority | SwiftVR when available, otherwise VideoToolbox temporal 4× | veryfast, 17               |
-| `maximum` | Same as `quality`                                                       | Same as `quality`                                          | medium, 16                 |
+| Profile   | AI interpolation                                                        | AI super-resolution                                        | Software preset and CRF |
+| --------- | ----------------------------------------------------------------------- | ---------------------------------------------------------- | ----------------------- |
+| `fast`    | VideoToolbox low-latency midpoint                                       | VideoToolbox low-latency 1.5× or 2×                        | ultrafast, 28           |
+| `quality` | VideoToolbox offline frame-rate conversion revision 1, quality priority | SwiftVR when available, otherwise VideoToolbox temporal 4× | veryfast, 17            |
+| `maximum` | Same as `quality`                                                       | Same as `quality`                                          | medium, 16              |
 
-CRF applies when the video bitrate is unspecified. H.264 and HEVC use
+CRF applies to software encoding when the video bitrate is unspecified. Software H.264 and HEVC use
 libx264 and libx265 respectively. PNG previews use lossless encoding.
 An unsupported AI step reports how to check its requirements. Select a
 different profile or adjust the recipe explicitly. `system inspect --json`

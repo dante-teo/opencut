@@ -354,6 +354,16 @@ export async function inspectVideoRevision(
   );
 }
 
+export function sameRevisionPicture(
+  before: RevisionTimeline,
+  after: RevisionTimeline,
+) {
+  return (
+    before.pictureKey === after.pictureKey &&
+    before.pictureSettingsKey === after.pictureSettingsKey
+  );
+}
+
 export function compareRevisionTimelines(
   before: RevisionTimeline,
   after: RevisionTimeline,
@@ -426,11 +436,7 @@ export async function preflightPictureReuse(
     'picture output settings',
   ];
   const { inspected } = candidate;
-  if (
-    evidence.timeline.pictureKey !== candidate.timeline.pictureKey ||
-    evidence.timeline.pictureSettingsKey !==
-      candidate.timeline.pictureSettingsKey
-  )
+  if (!sameRevisionPicture(evidence.timeline, candidate.timeline))
     reasons.push(
       'The candidate picture or video export settings differ from the baseline.',
     );

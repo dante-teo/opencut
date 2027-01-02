@@ -1003,6 +1003,8 @@ test(
         cache,
         '--codec',
         'hevc',
+        '--encoder',
+        'software',
         '--quality',
         'fast',
         '--keyframe-interval',

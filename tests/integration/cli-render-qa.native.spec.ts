@@ -1269,7 +1269,7 @@ exec "$OPENCUT_TEST_REAL_FFMPEG" "$@"
     });
   };
   await write(0);
-  missing('libx264');
+  missing('libx264', '--encoder', 'software');
   missing('aac');
   const direct = plan('ffv1');
   assert.equal(direct.status, 0, direct.stderr);
@@ -3224,6 +3224,8 @@ test('limited BT.709 picture stays continuous across cache and bounded picture s
       ...cachedDelivery(join(directory, name + '.mp4'), recipe),
       '--codec',
       'hevc',
+      '--encoder',
+      'software',
       ...extra,
     );
   await write(0);
@@ -3410,15 +3412,16 @@ test('hardware delivery exercises limited BT.709 at 2160×3840, 60 fps and separ
   assert.ok(worst(decoded.subarray(0, stride), decoded.subarray(stride)) <= 8);
   const reused = json(
     ...renderTo(definition, join(directory, 'reused.mp4')),
-    '--encoder',
-    'auto',
     '--picture-version',
     rendered.pictureVersion.id,
     ...shared,
   ).data;
+  assert.equal(reused.encoder.selected, 'videotoolbox');
   assert.equal(reused.pictureVersion.status, 'reused');
   const mismatch = run(
     ...renderTo(definition, join(directory, 'mismatch.mp4')),
+    '--encoder',
+    'software',
     '--picture-version',
     rendered.pictureVersion.id,
     ...shared,
@@ -4214,6 +4217,8 @@ test('cleanup applies a reviewed plan and preserves shared cache, active deliver
   const active = json(
     'render',
     first,
+    '--encoder',
+    'software',
     '--recipe-cache',
     cache,
     '--output',
@@ -4429,6 +4434,8 @@ if (isMainThread) {
   const rerendered = json(
     'render',
     first,
+    '--encoder',
+    'software',
     '--recipe-cache',
     cache,
     '--output',

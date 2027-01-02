@@ -22,10 +22,11 @@ import {
   testDirectory,
   makeFixtureDirectory,
   fixtureDirectory,
+  generatedFixtures,
 } from '../fixture-paths.js';
 import { requireTool, runTool } from '../../scripts/fixture-lib.js';
 
-const adapterFixtures = join(fixtureDirectory, 'reference-motion', 'assets');
+const adapterFixtures = join(generatedFixtures, 'reference-motion', 'assets');
 
 before(() => {
   runTool('python3', [
@@ -662,15 +663,23 @@ test('dense overlapping stacks preserve ordering and the group backdrop in previ
     await previewVideo(await compileVideo(sparse)).frame(frame, expected);
     assert.deepEqual(frameRgb(actual), frameRgb(expected));
   }
-  const actual = run('render', dense, '-o', join(directory, 'dense.mp4'));
-  const expected = run('render', sparse, '-o', join(directory, 'sparse.mp4'));
-  const cached = run(
-    'render',
+  const render = (file: string, name: string, ...args: string[]) =>
+    run(
+      'render',
+      file,
+      '--encoder',
+      'software',
+      '-o',
+      join(directory, name),
+      ...args,
+    );
+  const actual = render(dense, 'dense.mp4');
+  const expected = render(sparse, 'sparse.mp4');
+  const cached = render(
     dense,
+    'cached.mp4',
     '--picture-cache',
     join(directory, 'cache'),
-    '-o',
-    join(directory, 'cached.mp4'),
   );
   assert.equal(actual.frameCount, 4);
   function picture(file: string) {

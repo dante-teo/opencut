@@ -92,6 +92,7 @@ test(
       params: { ...input[0]?.params, title: 19 },
     };
     const options: VideoBatchOptions = {
+      render: { encoder: 'software' },
       outputDirectory,
       concurrency: 2,
       maxTemporaryBytes: 64 * 1024 ** 2,
@@ -199,6 +200,8 @@ test(
       entry,
       'batch',
       example,
+      '--encoder',
+      'software',
       '--variants',
       variants,
       '--output-dir',

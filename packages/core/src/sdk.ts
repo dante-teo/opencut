@@ -195,6 +195,7 @@ export { initializeProject, importAsset } from './studio-storage.js';
 export { inspectProjectGraph } from './studio-graph.js';
 export {
   housekeeping,
+  housekeepingCacheBatch,
   inspectProjectStorage,
   type HousekeepingPlan,
   type AppliedAction,

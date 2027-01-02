@@ -3,6 +3,8 @@ name: video-editor
 description: Select takes, edit raw footage, design motion graphics and animation, preview, render and review OpenCut channel projects.
 ---
 
+MP4 exports try VideoToolbox hardware encoding by default. Check `encoder.selected` and report any `encoder.fallbackReason`. Use `--encoder videotoolbox` when hardware is required. Metal composition is automatic for eligible timelines.
+
 Use one project per channel. Start with `opencut project init Channel` or locate `opencut.json`. Read `opencut skills show --reference references/projects.md`. Run `opencut project graph .` on trusted code before changing shared inputs. Import rendered media once, reference its ID, author independent shots and assemble sequences. Validate and preview the smallest affected target, then render the sequence with the requested profile. Protect deliveries and active edits.
 
 When checking a delivery with `--definition`, repeat the original profile, parameters and any custom recipe cache. Keep the render report alongside the master. On a read-only checkout use `timeline inspect --metadata-only` for authored timing. It cannot establish media coverage.

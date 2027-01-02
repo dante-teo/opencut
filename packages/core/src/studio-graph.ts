@@ -18,6 +18,8 @@ import {
 import { compileDeclaredTimeline } from './video-compiler.js';
 import { readVideoInput } from './video-files.js';
 import { videoInputIdentity } from './video-input.js';
+import { compileGraphic } from './video-graphics.js';
+import { authoredFrameRate } from './time.js';
 
 function targets(root: string, dir = root): string[] {
   return readdirSync(dir, { withFileTypes: true })
@@ -64,10 +66,21 @@ export async function projectGraph(directory: string) {
     async (file) => {
       const path = join(root, file);
       const inputs = new Map<string, string | null>();
+      const runtimeInputs = new Map<
+        string,
+        { identity: string | null; sha256: string | null }
+      >();
+      const recordInput = (name: string, identity: string | null) => {
+        if (inputs.has(name) && inputs.get(name) !== identity)
+          blockers.push(
+            file + ' input changed during graph inspection ' + name,
+          );
+        inputs.set(name, identity);
+      };
       const { value, params } = await readVideoInput(
         path,
         {},
-        (input) => inputs.set(input.path, input.identity),
+        (input) => recordInput(input.path, input.identity),
         (edge) => {
           if (!edge.path && edge.specifier !== '@opencut/sdk')
             blockers.push(file + ' imports ' + edge.specifier);
@@ -80,8 +93,51 @@ export async function projectGraph(directory: string) {
       const ids: string[] = [];
       for (const [id, item] of Object.entries(definition.assets ?? {})) {
         if (item.kind === 'graphic') {
-          if ('path' in item || 'resources' in item)
-            blockers.push(file + ' has external graphic inputs');
+          if (item.renderer === 'external' || item.renderer === 'provider') {
+            blockers.push(file + ' has untraceable graphic renderer ' + id);
+            continue;
+          }
+          try {
+            const { frameRate, ...canvas } = definition.canvas;
+            await compileGraphic(
+              id,
+              item,
+              path,
+              {
+                ...canvas,
+                frameRate: authoredFrameRate(frameRate),
+              },
+              (input) => {
+                if (input.kind === 'graphic-runtime') {
+                  const previous = runtimeInputs.get(input.path);
+                  if (previous && previous.identity !== input.identity)
+                    blockers.push(
+                      file +
+                        ' graphic runtime changed during graph inspection ' +
+                        input.path,
+                    );
+                  const name = relative(root, input.path);
+                  if (/^(sources|archives|\.opencut)\//.test(name))
+                    blockers.push(file + ' reads protected storage directly');
+                  runtimeInputs.set(input.path, {
+                    identity: input.identity,
+                    sha256:
+                      input.fingerprint?.sha256 ?? previous?.sha256 ?? null,
+                  });
+                } else {
+                  recordInput(input.path, input.identity);
+                }
+              },
+            );
+          } catch (error) {
+            blockers.push(
+              file +
+                ' cannot trace graphic ' +
+                id +
+                ': ' +
+                (error instanceof Error ? error.message : String(error)),
+            );
+          }
           continue;
         }
         const media = resolve(dirname(path), item.path);
@@ -94,13 +150,20 @@ export async function projectGraph(directory: string) {
           ids.push(id);
           if (entry.managed) continue;
         }
-        inputs.set(media, videoInputIdentity(media));
+        recordInput(media, videoInputIdentity(media));
       }
       for (const font of Object.values(definition.fonts ?? {}))
         if ('path' in font) {
           const media = resolve(dirname(path), font.path);
-          inputs.set(media, videoInputIdentity(media));
+          recordInput(media, videoInputIdentity(media));
         }
+      for (const [input, observed] of runtimeInputs)
+        if (
+          !observed.identity ||
+          !observed.sha256 ||
+          videoInputIdentity(input) !== observed.identity
+        )
+          blockers.push(file + ' unresolved graphic runtime ' + input);
       let edited = 0;
       const dependencies = [];
       for (const [input, identity] of inputs) {
@@ -124,6 +187,9 @@ export async function projectGraph(directory: string) {
         retired: config.retired.includes(file),
         edited,
         dependencies: dependencies.sort((a, b) => a.name.localeCompare(b.name)),
+        graphicRuntimes: [...runtimeInputs].sort(([a], [b]) =>
+          a.localeCompare(b),
+        ),
         ids,
         definition,
       };

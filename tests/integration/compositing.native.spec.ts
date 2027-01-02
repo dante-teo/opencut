@@ -226,9 +226,10 @@ test('photo and video cross-dissolves blend the same frames in preview and expor
         const projectFile = join(directory, 'project.json');
         const output = join(directory, `${label}.mp4`);
         const preview = join(directory, `${label}-preview.mp4`);
-        await renderFixture(project, projectFile, output, { quality: 'fast' });
+        const controls = { quality: 'fast', encoder: 'software' } as const;
+        await renderFixture(project, projectFile, output, controls);
         await renderFixture(project, projectFile, preview, {
-          quality: 'fast',
+          ...controls,
           range: { startFrame: 9, endFrame: 12 },
         });
         const exported = decode(output);

@@ -1,3 +1,4 @@
+import { softwareEncoderEnv } from './software-encoder.js';
 import { writeVideo } from './write-fixture.js';
 import { fraction, testTrack } from '../fixture-values.js';
 import {
@@ -477,12 +478,18 @@ test('T54 indexed seeks and sequential decoding agree on fractional project tick
     const range = { startFrame: 49, endFrame: 60 };
     const graded = await preview('indexed.mp4', true);
     const reference = await preview('sequential.mkv', true);
-    const actual = await graded.clip(range, join(directory, 'graded.mp4'));
-    const expected = await reference.clip(
-      range,
-      join(directory, 'reference.mp4'),
-    );
-    assert.equal(await hash(actual.path), await hash(expected.path));
+    const originalPath = process.env.PATH;
+    process.env.PATH = (await softwareEncoderEnv(directory)).PATH;
+    try {
+      const actual = await graded.clip(range, join(directory, 'graded.mp4'));
+      const expected = await reference.clip(
+        range,
+        join(directory, 'reference.mp4'),
+      );
+      assert.equal(await hash(actual.path), await hash(expected.path));
+    } finally {
+      process.env.PATH = originalPath;
+    }
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -516,6 +523,7 @@ test('transformed layers decode sequentially when an indexed seek skips over a V
     ]);
     await copyFile(indexed, sequential);
     const timeline = (path: string, output: string) => ({
+      encoder: 'software' as const,
       width: 160,
       height: 90,
       frameRate: fraction(24),

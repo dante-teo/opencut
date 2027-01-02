@@ -4,7 +4,10 @@ import { mkdir, mkdtemp, rename, rmdir, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import * as Media from '@opencut/media';
-import { compareRevisionTimelines } from './video-revision.js';
+import {
+  compareRevisionTimelines,
+  sameRevisionPicture,
+} from './video-revision.js';
 import type { RevisionTimeline } from './video-revision.js';
 import { previewVideo } from './video-preview.js';
 import type { CompiledVideo } from './video-compiler.js';
@@ -533,7 +536,7 @@ export async function reviewVideoRevisions(
             : null,
         samePicture:
           before.timeline && candidate.timeline
-            ? before.timeline.pictureKey === candidate.timeline.pictureKey
+            ? sameRevisionPicture(before.timeline, candidate.timeline)
             : null,
         technicalChecks: [
           ...(generated.length

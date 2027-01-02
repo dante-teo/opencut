@@ -182,7 +182,9 @@ test('native T10 saved timeline rendering', async (t) => {
   ) => {
     const snapshot = structuredClone(project);
     const output = join(directory, name);
-    const report = await renderFixture(project, location, output);
+    const report = await renderFixture(project, location, output, {
+      videoBitrateKbps: 1000,
+    });
     assert.deepEqual(project, snapshot);
     const probe = JSON.parse(runTool('ffprobe', [...countStreams, output]));
     assert.equal(probe.streams.length, 2);

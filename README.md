@@ -83,6 +83,11 @@ opencut preview frame shots/title.shot.ts --frame 24 --output review.png
 opencut render sequences/episode.sequence.ts --profile youtube --output deliveries/episode.mp4
 ```
 
+MP4 exports try VideoToolbox hardware encoding automatically. If the probe
+fails, OpenCut reports why and tries software. Use `--encoder videotoolbox`
+to require hardware. See [encoder selection](docs/PRODUCT.md#encoder-selection-and-render-progress)
+for how to check which encoder ran or reproduce a software export.
+
 For the next episode, add another file under `sequences/` and import the
 shots you want to reuse. The [channel example](examples/channel) shares a
 signoff between an episode and a trailer. See the [project guide](docs/PRODUCT.md#a-channel-in-one-opencut-project)

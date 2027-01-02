@@ -460,6 +460,7 @@ export function printHelp(positionals: string[], json: boolean | undefined) {
   if (!selected.length) failUsage(`Unknown command '${scope}'.`);
   const section = (visible: boolean, ...lines: string[]) =>
     visible ? lines : [];
+  const renderScope = ['render', 'render plan', 'batch'].includes(scope);
   const help = [
     'Usage: opencut <command> [options]',
     ...selected.map(({ usage }) => '  ' + usage),
@@ -478,9 +479,11 @@ export function printHelp(positionals: string[], json: boolean | undefined) {
       '  Use opencut doctor --json to discover graphic scenes, adapters and prerequisites.',
     ),
     ...section(
-      ['render', 'render plan', 'batch'].includes(scope),
-      renderOptionHelp(scope === 'batch'),
+      !scope || renderScope,
+      '  MP4 encoding defaults to --encoder auto (VideoToolbox hardware first, software if the probe fails).',
+      '  Use --encoder videotoolbox to require hardware encoding. Eligible compositions use Metal automatically.',
     ),
+    ...section(renderScope, renderOptionHelp(scope === 'batch')),
     ...section(
       ['render', 'render plan', 'batch', 'validate', 'inspect'].includes(
         scope,

@@ -72,6 +72,8 @@ async function runExample(directory: string, cache: string, output: string) {
     'render',
     example,
     ...cachedDelivery(join(directory, output), cache),
+    '--encoder',
+    'software',
     '--recipe-workers',
     '2',
   );

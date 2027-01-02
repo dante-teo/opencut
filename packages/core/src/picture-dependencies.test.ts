@@ -1,3 +1,4 @@
+import { offlineEncoderProbe } from '../../../tests/fixture-encoder.js';
 import { visiblePictureRegion } from '../../media/src/picture-decode.js';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -489,6 +490,7 @@ it('joins revision evidence to a bounded plan without changing saved picture ide
   const controls = {
     ...options,
     frameCount: 10,
+    encoderProbe: offlineEncoderProbe,
     visualClips: [layer],
   };
   const inspection = await inspectTimelineRender(controls, {
