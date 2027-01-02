@@ -50,6 +50,7 @@ export type {
 } from './video-preview.js';
 export { renderVideo, renderCompiledVideo } from './video-render.js';
 export * from './video-delivery.js';
+export { comparePicturePlans } from './render-range-plan.js';
 export { planVideoRender } from './video-render-plan.js';
 export type {
   CompiledVideoRenderOptions,
@@ -181,7 +182,7 @@ export {
   type PhrasePick,
 } from './speech-edit.js';
 export type { SpeechPhrase } from './speech-phrase.js';
-export { resolveTiming, type TimingGraph } from './named-timing.js';
+export { resolveTiming, timingRef, type TimingGraph } from './named-timing.js';
 export {
   createTiming,
   retargetSpeech,
@@ -194,6 +195,7 @@ export { initializeProject, importAsset } from './studio-storage.js';
 export { inspectProjectGraph } from './studio-graph.js';
 export {
   housekeeping,
+  inspectProjectStorage,
   type HousekeepingPlan,
   type AppliedAction,
 } from './studio-clean.js';

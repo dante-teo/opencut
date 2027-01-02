@@ -12,6 +12,13 @@ import {
 } from '@opencut/media';
 import type { RenderProgress } from '@opencut/media';
 import { z } from 'zod';
+import {
+  renderCodecs,
+  renderEncoders,
+  renderResolutions,
+} from '@opencut/media/render-options';
+import { assetId, withDeliveryProfile } from './studio.js';
+import { frameRateSchema } from './time.js';
 import type { VideoSourceProbes } from './video-assets.js';
 import { isVideoDefinitionPath, failDefinition } from './video-definition.js';
 import type { VideoParameters } from './video-definition.js';
@@ -39,16 +46,39 @@ const outputName = z
     /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,119}\.mp4$/i,
     'Use an MP4 basename with 1–120 letters, digits, hyphens or underscores, starting with a letter or digit.',
   );
+const deliverySchema = z
+  .strictObject({
+    profile: assetId.optional(),
+    codec: z.enum(renderCodecs).optional(),
+    encoder: z.enum(renderEncoders).optional(),
+    fps: z.union([z.int().positive(), frameRateSchema]).optional(),
+    resolution: z.enum(renderResolutions).optional(),
+    outputSize: z
+      .strictObject({
+        width: z.int().positive().multipleOf(2),
+        height: z.int().positive().multipleOf(2),
+      })
+      .optional(),
+    videoBitrateKbps: z.int().positive().optional(),
+    audioBitrateKbps: z.int().positive().optional(),
+  })
+  .refine(
+    (d) => !d.resolution || !d.outputSize,
+    'Choose either resolution or outputSize.',
+  );
+
 const variantSchema = z.strictObject({
   id: variantId,
   output: outputName.optional(),
   params: z.unknown().optional(),
+  delivery: deliverySchema.optional(),
 });
 
 export interface VideoVariant {
   readonly id: string;
   readonly output?: string;
   readonly params?: VideoParameters;
+  readonly delivery?: z.input<typeof deliverySchema>;
 }
 
 type Phase = 'compiling' | 'rendering';
@@ -114,7 +144,7 @@ function boundedInteger(
   return value;
 }
 
-function planVariants(variants: unknown, only: readonly string[] | undefined) {
+function planVariants(variants: unknown, { only, render }: VideoBatchOptions) {
   const parsed = z.array(variantSchema).min(1).safeParse(variants);
   if (!parsed.success)
     failDefinition(
@@ -125,24 +155,57 @@ function planVariants(variants: unknown, only: readonly string[] | undefined) {
         )
         .join('\n'),
     );
+  const { sourceMatch, ...defaults } = render ?? {};
   const ids = new Set<string>();
   const outputs = new Map<string, string>();
-  const plan = parsed.data.map(({ id, params, output = `${id}.mp4` }) => {
-    if (ids.has(id)) failDefinition(`Duplicate batch variant ID '${id}'.`);
-    ids.add(id);
-    const key = output.toLowerCase();
-    const other = outputs.get(key);
-    if (other !== undefined)
-      failDefinition(
-        `Variants '${other}' and '${id}' both target '${output}'. Choose distinct output filenames.`,
-      );
-    outputs.set(key, id);
-    try {
-      return { id, output, params: structuredClone(params) };
-    } catch {
-      return { id, output, invalidParams: true };
-    }
-  });
+  const plan = parsed.data.map(
+    ({ id, params, delivery, output = `${id}.mp4` }) => {
+      if (ids.has(id)) failDefinition(`Duplicate batch variant ID '${id}'.`);
+      ids.add(id);
+      const key = output.toLowerCase();
+      const other = outputs.get(key);
+      if (other !== undefined)
+        failDefinition(
+          `Variants '${other}' and '${id}' both target '${output}'. Choose distinct output filenames.`,
+        );
+      outputs.set(key, id);
+      let cloned;
+      try {
+        cloned = structuredClone(params);
+      } catch {
+        return { id, output, invalidParams: true };
+      }
+      const { profile, fps, ...overrides } = delivery ?? {};
+      const match = {
+        resolution:
+          !!sourceMatch?.resolution &&
+          !overrides.outputSize &&
+          !overrides.resolution,
+        bitrate:
+          !!sourceMatch?.bitrate && overrides.videoBitrateKbps === undefined,
+      };
+      return {
+        id,
+        output,
+        profile,
+        params: cloned,
+        render: {
+          ...defaults,
+          ...((match.resolution || match.bitrate) && { sourceMatch: match }),
+          ...(overrides.outputSize && { resolution: undefined }),
+          ...(overrides.resolution && { outputSize: undefined }),
+          ...overrides,
+          ...(fps !== undefined && {
+            outputFrameRate:
+              typeof fps === 'number'
+                ? { numerator: fps, denominator: 1 }
+                : fps,
+          }),
+          overwrite: false,
+        },
+      };
+    },
+  );
   if (only === undefined) return plan;
   if (!only.length) failDefinition('Choose at least one variant ID to render.');
   for (const id of only)
@@ -221,14 +284,14 @@ export async function batchRenderVideo(
     failDefinition('Expected a .shot.ts or .sequence.ts project target.');
   if (process.platform !== 'darwin' && process.platform !== 'linux')
     throw new MediaError('Bounded batch rendering requires macOS or Linux.');
-  const plan = planVariants(variants, options.only);
+  const plan = planVariants(variants, options);
   const host = hostRenderResources();
   const pressure = options.signal?.aborted
     ? 'unavailable'
     : await sampleMemoryPressure();
   const { concurrency, limits, processing, authoringHeapMb } =
     planBatchResources(plan.length, options, host, pressure);
-  const render = { ...options.render, overwrite: false };
+
   const probes: VideoSourceProbes = new Map();
   const controller = new AbortController();
   const { onProgress, failFast, signal: callerSignal } = options;
@@ -253,7 +316,12 @@ export async function batchRenderVideo(
     ? await realpath(outputDirectory).catch(() => resolve(outputDirectory))
     : await realpath(outputDirectory);
   const results = await concurrentMap(plan, concurrency, async (variant) => {
-    const result = await withRenderBudget(limits, () => runVariant(variant));
+    const { profile } = variant;
+    const result = await withRenderBudget(limits, () =>
+      profile
+        ? withDeliveryProfile(profile, () => runVariant(variant))
+        : runVariant(variant),
+    );
     emit({ id: result.id, output: result.output, status: 'finished', result });
     return result;
   });
@@ -284,6 +352,7 @@ export async function batchRenderVideo(
     try {
       if ('invalidParams' in variant)
         failDefinition('params: Expected a JSON object.');
+      const { render } = variant;
       await checkOutput(output);
       emit({ ...event, status: phase });
       const video = await compileVideoInput(file, {

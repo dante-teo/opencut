@@ -58,6 +58,21 @@ export const timingReportSchema = timingGraphSchema.extend({
   ),
 });
 
+export function timingRef(
+  anchor: string,
+  clock: 'author' | 'delivery' = 'author',
+) {
+  const link =
+    (boundary: 'start' | 'end' | 'marker') =>
+    (offset = 0) => ({
+      anchor,
+      boundary,
+      clock,
+      ...(offset !== 0 && { offset }),
+    });
+  return { start: link('start'), end: link('end'), marker: link('marker') };
+}
+
 export function resolveTiming(input: TimingGraph) {
   return evaluateTiming(input, false);
 }
@@ -204,12 +219,15 @@ function evaluateTiming(
       ? [{ id: item.id, name: item.name, frame: frame(visit(item.id).start) }]
       : [],
   );
-  function clip(id: string) {
+  function span(id: string) {
     const item = entries.get(id);
     if (!item || 'marker' in item)
       failDefinition(`Unknown timed clip '${id}'.`);
-    const { start, end } = visit(id);
+    return visit(id);
+  }
+  function clip(id: string) {
+    const { start, end } = span(id);
     return { id, at: start, duration: subtractTimes(end, start) };
   }
-  return { clip, markers, graph, timing: { ...graph, positions } };
+  return { clip, span, markers, graph, timing: { ...graph, positions } };
 }

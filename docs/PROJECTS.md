@@ -104,7 +104,30 @@ Run `opencut project graph . --json` from the project root. Find a catalog entry
 
 Keep other projects and portable packages outside the channel tree. The graph rejects nested manifests and symlinks. Unenumerated parameters and external graphic inputs can block housekeeping across the project.
 
-Preview watches transitive inputs, including the selected profile. Rendering keeps native recipe and picture reuse. Use `--picture-cache .opencut/cache` for reusable encoded picture sections. `inspect dependencies` and `render plan` expose target-level details.
+Preview watches transitive inputs, including the selected profile. Rendering keeps native recipe and picture reuse. Use `--picture-cache .opencut/cache` for reusable lossless picture ranges. `inspect dependencies` and `render plan` expose target-level details.
+
+## Project storage
+
+Run `opencut project storage . --json` or call `inspectProjectStorage(root)`
+to inspect a trusted project. This evaluates the same TypeScript targets as
+`project graph`. The report shows logical file bytes for catalog sources, `sources/`, `archives/`,
+`deliveries/`, `.opencut/cache/`, `.opencut/tmp/` and other project files.
+The report excludes Git metadata, node_modules and external storage.
+It lists catalog assets used by multiple targets. File sizes count each
+path once, so hard links and filesystem compression can affect disk savings.
+
+Optionally set `"cacheBudgetBytes": 10737418240` in `opencut.json` for a
+10 GiB advisory budget. Compare `overBudgetBytes` with
+`estimatedCacheSavingsBytes` for verified cache and recipe artifacts
+eligible under the current retention policy. Going over budget never
+deletes anything. With no budget, `overBudgetBytes` is `null`. A value
+of zero means the cache is within the configured budget.
+
+For example, a 12 GiB cache with a 10 GiB budget is 2 GiB over budget.
+If only 1 GiB is eligible, the current policy cannot bring it under budget.
+Check `blockers` and review the [cleanup plan](#retention-and-recovery)
+before applying any action. Run `project storage` again afterward to
+measure the change.
 
 ## Retention and recovery
 

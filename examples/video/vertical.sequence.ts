@@ -1,7 +1,10 @@
-import { resolveTiming, type VideoDefinition } from '@opencut/sdk';
+import { resolveTiming, timingRef, type VideoDefinition } from '@opencut/sdk';
 export function vertical(
   revision: 'base' | 'dialogue' | 'prop' | 'outro' | 'music' = 'base',
 ): VideoDefinition {
+  const dialogue = timingRef('dialogue');
+  const scene = timingRef('scene');
+  const landing = timingRef('landing', 'delivery');
   const {
     clip,
     markers,
@@ -20,38 +23,28 @@ export function vertical(
       },
       {
         id: 'scene',
-        start: { anchor: 'dialogue', boundary: 'end', clock: 'author' },
+        start: dialogue.end(),
         duration: { frames: 30, clock: 'author' },
       },
       {
         id: 'prop',
-        start: { anchor: 'scene', boundary: 'start', clock: 'author' },
-        end: { anchor: 'landing', boundary: 'marker', clock: 'delivery' },
+        start: scene.start(),
+        end: landing.marker(),
       },
       {
         id: 'landing',
         name: 'Landing',
-        marker: {
-          anchor: 'scene',
-          boundary: 'start',
-          offset: 15,
-          clock: 'author',
-        },
+        marker: scene.start(15),
       },
       { id: 'fixed', name: 'Fixed', marker: { fixed: 10, clock: 'delivery' } },
       {
         id: 'hit',
-        start: {
-          anchor: 'landing',
-          boundary: 'marker',
-          offset: -2,
-          clock: 'delivery',
-        },
+        start: landing.marker(-2),
         duration: { frames: 6, clock: 'delivery' },
       },
       {
         id: 'outro',
-        start: { anchor: 'scene', boundary: 'end', clock: 'delivery' },
+        start: timingRef('scene', 'delivery').end(),
         duration: { frames: 30, clock: 'author' },
       },
     ],

@@ -2,7 +2,7 @@ import { sampledAssetIds } from './video-definition.js';
 import { probeMedia } from '@opencut/media';
 import { compileVideoInput } from './video-files.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import { rmdir, unlink, readFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -13,7 +13,7 @@ import {
   verifyRebuildInput,
 } from './studio-archive.js';
 import { trimLosslessly, type TrimRange } from './studio-trim.js';
-import { projectGraph } from './studio-graph.js';
+import { projectGraph, projectStorage } from './studio-graph.js';
 import { inside, libraryAsset, readJson, type LibraryAsset } from './studio.js';
 import {
   fingerprintFile,
@@ -152,9 +152,9 @@ async function replaceSource(
     throw error;
   }
 }
-async function plan(root: string) {
-  const graph = await projectGraph(root);
+async function plan(graph: Graph, scope: 'all' | 'cache') {
   const {
+    root,
     assets,
     nodes,
     revision,
@@ -197,11 +197,17 @@ async function plan(root: string) {
     lifecycle.trim?.enabled ||
     lifecycle.archive?.enabled ||
     lifecycle.deduplicate?.enabled;
-  if (mediaStages || lifecycle.expire?.enabled) await planArchives();
-  if (mediaStages) await planSources();
+  if (scope === 'all') {
+    if (mediaStages || lifecycle.expire?.enabled) await planArchives();
+    if (mediaStages) await planSources();
+  }
   await planCaches();
   if (blockers.length) actions.length = 0;
-  return { actions, skipped, blockers, revision };
+  const estimatedBytes = actions.reduce(
+    (total, { action }) => total + action.estimatedBytes,
+    0,
+  );
+  return { actions, skipped, blockers, revision, estimatedBytes };
 
   async function planArchives() {
     if (!existsSync(join(root, 'archives'))) return;
@@ -498,19 +504,18 @@ export async function housekeeping(
   apply?: string,
 ): Promise<HousekeepingPlan | AppliedAction> {
   if (apply === undefined) {
-    const { actions, ...info } = await plan(realpathSync(directory));
+    const { actions, ...info } = await plan(
+      await projectGraph(directory),
+      'all',
+    );
     return {
       ...info,
       dryRun: true,
       actions: actions.map(({ action }) => action),
-      estimatedBytes: actions.reduce(
-        (total, { action }) => total + action.estimatedBytes,
-        0,
-      ),
     };
   }
   return withProjectWrite(directory, async (root): Promise<AppliedAction> => {
-    const { actions } = await plan(root);
+    const { actions } = await plan(await projectGraph(root), 'all');
     const selected = actions.find(({ action }) => action.actionId === apply);
     if (!selected)
       throw new Error('Stale, blocked or unauthorized housekeeping action.');
@@ -522,4 +527,14 @@ export async function housekeeping(
       ...(typeof result === 'number' ? { savedBytes: result } : result),
     };
   });
+}
+
+export async function inspectProjectStorage(directory: string) {
+  const graph = await projectGraph(directory);
+  const { estimatedBytes, blockers } = await plan(graph, 'cache');
+  return {
+    ...projectStorage(graph),
+    estimatedCacheSavingsBytes: estimatedBytes,
+    blockers,
+  };
 }

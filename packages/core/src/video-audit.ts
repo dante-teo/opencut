@@ -43,6 +43,15 @@ export const auditOptionsSchema = z
     freezeSeconds: z.number().positive().optional(),
     toleranceMs: z.number().min(0).max(150).default(2),
     maxSamplePeakDbfs: z.number().min(-120).max(0).default(0),
+    captionLinks: z
+      .array(
+        z.strictObject({
+          cueId: z.string().min(1),
+          clipId: z.string().min(1),
+          toleranceMs: z.number().nonnegative(),
+        }),
+      )
+      .optional(),
     visualEvents: z
       .array(
         z
@@ -162,6 +171,7 @@ async function resolveEvidence(
   const revision = report?.revisionEvidence;
   let plan: Awaited<ReturnType<typeof compiledExecutionPlan>> | undefined;
   let definitionError: string | undefined;
+  const captions = new Map<string, number>();
   const markers = new Map<string, number>();
   const tracks = new Map<string, string>();
   let recheck: (() => void) | undefined;
@@ -169,6 +179,8 @@ async function resolveEvidence(
     try {
       const compiled = await options.load(revision?.settings);
       plan = await compiledExecutionPlan(compiled);
+      for (const cue of compiled.project.subtitles?.cues ?? [])
+        captions.set(cue.id, seconds(cue.start));
       for (const marker of compiled.project.markers ?? [])
         markers.set(marker.id, marker.frame);
       for (const track of listValidatedTimeline(compiled.project).tracks)
@@ -205,6 +217,7 @@ async function resolveEvidence(
     definitionError,
     tracks,
     markers,
+    captions,
     recheck,
   };
 }
@@ -339,6 +352,38 @@ function seamReason(
   return 'continuous';
 }
 
+function duplicatePlacements(
+  cues: Awaited<ReturnType<typeof Media.auditAudio>>['cues'],
+  duration: number,
+) {
+  const groups = new Map<string, typeof cues>();
+  for (const cue of cues) {
+    if (
+      cue.muted ||
+      !cue.volume ||
+      cue.stemRoute ||
+      cue.vocalRoute ||
+      cue.expectedSeconds < 0 ||
+      cue.expectedSeconds >= duration
+    )
+      continue;
+    const { sourceStart, sourceEnd, timelineStart, timelineEnd } =
+      cue.sourceWindow;
+    const key = JSON.stringify([
+      cue.path,
+      sourceStart,
+      sourceEnd,
+      timelineStart,
+      timelineEnd,
+      cue.retiming,
+    ]);
+    const group = groups.get(key) ?? [];
+    group.push(cue);
+    groups.set(key, group);
+  }
+  return [...groups.values()].filter((group) => group.length > 1);
+}
+
 export async function auditDelivery(file: string, options: AuditOptions) {
   const { signal, progress, mapping } = options;
   const path = resolve(file);
@@ -346,6 +391,7 @@ export async function auditDelivery(file: string, options: AuditOptions) {
     toleranceMs,
     maxSamplePeakDbfs,
     visualEvents,
+    captionLinks,
     intentional,
     layout,
     audioReview,
@@ -382,6 +428,7 @@ export async function auditDelivery(file: string, options: AuditOptions) {
     definitionError,
     tracks,
     markers,
+    captions,
     recheck,
   } = await resolveEvidence(path, fingerprint, n, options);
   const revision = report?.revisionEvidence;
@@ -705,6 +752,7 @@ export async function auditDelivery(file: string, options: AuditOptions) {
     }
     seams = scan.seams;
   }
+  const matchedStarts = new Map<string, number>();
   let decodedSamples: number | undefined;
   let jumps: Map<number, number> | undefined;
   if (audio) {
@@ -791,6 +839,8 @@ export async function auditDelivery(file: string, options: AuditOptions) {
     for (const cue of cues) {
       const expectedFrame = nearest(cue.expectedSeconds);
       const observed = 'observedSeconds' in cue ? cue.observedSeconds : null;
+      if (captionLinks?.length && observed != null)
+        matchedStarts.set(cue.clipId, observed);
       add(
         'audio-cue-timing',
         cue.status as Status,
@@ -808,7 +858,63 @@ export async function auditDelivery(file: string, options: AuditOptions) {
         },
       );
     }
+    if (evidence.definition === 'verified') {
+      for (const group of duplicatePlacements(cues, duration)) {
+        const first = group[0]!;
+        const start = nearest(first.expectedSeconds);
+        add(
+          'duplicate-audio',
+          'warning',
+          'same-source-and-placement',
+          start,
+          nearest(first.expectedSeconds + first.frameCount / seconds(rate)),
+          {
+            clipId: first.clipId,
+            affectedClips: group.map((c) => c.clipId),
+            provenance: 'definition-schedule',
+          },
+        );
+      }
+    }
     jumps = result.jumps;
+  }
+  if (captionLinks?.length) {
+    for (const { cueId, clipId, toleranceMs } of captionLinks) {
+      const cue = captions.get(cueId);
+      const start = cue === undefined ? null : cue - offset;
+      const observed = matchedStarts.get(clipId);
+      const frame = nearest(start ?? 0);
+      const delta =
+        evidence.definition === 'verified' &&
+        revision?.settings.burnSubtitles !== false &&
+        start !== null &&
+        start >= 0 &&
+        start < duration &&
+        typeof observed === 'number'
+          ? (start - observed) * 1000
+          : null;
+      add(
+        'caption-audio-start',
+        delta === null
+          ? 'inconclusive'
+          : Math.abs(delta) > toleranceMs
+            ? 'warning'
+            : 'pass',
+        delta === null
+          ? 'unverified-caption-or-audio'
+          : 'caption-vs-matched-audio',
+        frame,
+        frame + 1,
+        {
+          clipId,
+          cueId,
+          offsetMilliseconds: delta,
+          toleranceMs,
+          provenance: 'declared-caption-and-processed-reference',
+          observedInImage: false,
+        },
+      );
+    }
   }
   for (const [i, m] of seams ?? []) {
     const jump = jumps?.get(i);

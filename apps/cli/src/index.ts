@@ -229,6 +229,7 @@ async function executeCommand(
       return (await import('./process-frames.js')).runProcessFrames(values);
     case 'project init':
     case 'project graph':
+    case 'project storage':
     case 'project import':
     case 'project clean':
     case 'project restore': {
@@ -238,6 +239,8 @@ async function executeCommand(
       switch (command) {
         case 'project init':
           return print(studio.initializeProject(file));
+        case 'project storage':
+          return print(await studio.inspectProjectStorage(file));
         case 'project graph':
           return print(await studio.inspectProjectGraph(file));
         case 'project import': {

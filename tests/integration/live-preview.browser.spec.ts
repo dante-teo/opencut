@@ -1690,6 +1690,133 @@ test(
 );
 
 test(
+  'live controls switch preview settings, compare pinned frames and show observed playback',
+  { timeout: 60000 },
+  async (t) => {
+    const directory = await makeFixtureDirectory('live-settings-');
+    const file = join(directory, 'edit.sequence.ts');
+    const settings = join(directory, 'settings.json');
+    await writePreviewTitle(file, 'First', 150);
+    await writeFile(settings, JSON.stringify({ size: 64, fps: 15 }));
+    const { url } = await openPreview(t, file, directory, [
+      '--preview-settings',
+      settings,
+    ]);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage();
+    await page.goto(url);
+    const frame = page.locator(liveFrame);
+    await frame.waitFor();
+    assert.equal(
+      await frame.evaluate((e: HTMLImageElement) => e.naturalWidth),
+      64,
+    );
+    await page.locator('#timeline').focus();
+    await page.keyboard.press('ArrowRight');
+    await page.locator(liveFrame + '[data-frame="1"]').waitFor();
+    await page.keyboard.press('p');
+    await writeFile(settings, JSON.stringify({ size: 128, fps: 'project' }));
+    await page.waitForFunction(
+      (selector) =>
+        document.querySelector<HTMLImageElement>(selector)?.naturalWidth ===
+        128,
+      liveFrame,
+    );
+    assert.equal(await frame.getAttribute('data-frame'), '1');
+    await page.keyboard.press('b');
+    assert.ok(await page.locator('#reference').isVisible());
+    assert.ok(await page.locator('#copy-context').isDisabled());
+    await page.keyboard.press('b');
+    assert.ok(await page.locator('#copy-context').isEnabled());
+    assert.ok(await page.locator('#reference').isHidden());
+    const generation = await frame.getAttribute('data-generation');
+    await writePreviewTitle(file, 'Second', 150);
+    await page
+      .locator(liveFrame + ':not([data-generation="' + generation + '"])')
+      .waitFor();
+    await page.keyboard.press('j');
+    await page.locator(liveFrame + '[data-frame="0"]').waitFor();
+    await page.keyboard.press('d');
+    await page.keyboard.press('Space');
+    await page
+      .locator('#statistics')
+      .filter({ hasText: /fps · \d+ dropped/ })
+      .waitFor();
+  },
+);
+
+test(
+  'marked range loops in project time and survives a save',
+  { timeout: 45000 },
+  async (t) => {
+    const directory = await makeFixtureDirectory('live-range-');
+    const file = join(directory, 'edit.sequence.ts');
+    await writePreviewTitle(file, 'First', 90);
+    const { url, waitForFull } = await startFpsPreview(
+      t,
+      directory,
+      file,
+      '15',
+    );
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage();
+
+    await waitForFull();
+    await page.goto(url);
+    await page.locator(liveFrame).waitFor();
+    await page.locator('#timeline').focus();
+    async function advance(count: number, frame: number) {
+      for (let i = 0; i < count; i++) await page.keyboard.press('ArrowRight');
+      await page.locator(liveFrame + '[data-frame="' + frame + '"]').waitFor();
+    }
+    await advance(6, 6);
+    await page.keyboard.press('i');
+    await advance(14, 20);
+    await page.keyboard.press('o');
+    await page.keyboard.press('l');
+    assert.equal(
+      await page.locator('#clear-range').innerText(),
+      'Loop F6–20 ×',
+    );
+    await page.keyboard.press('Space');
+    const video = page.locator(liveVideo + '[data-kind="full"]');
+    await video.evaluate(
+      (node: HTMLVideoElement) =>
+        new Promise<void>((resolve, reject) => {
+          const timeout = setTimeout(
+            () => reject(new Error('No range wrap')),
+            3500,
+          );
+          let wraps = 0;
+          node.addEventListener('seeking', () => {
+            if (Math.abs(node.currentTime - 0.2) < 0.04 && ++wraps === 2) {
+              clearTimeout(timeout);
+              resolve();
+            }
+          });
+        }),
+    );
+    const generation = await video.getAttribute('data-generation');
+    await writePreviewTitle(file, 'Second', 90);
+    await page
+      .locator(liveVideo + ':not([data-generation="' + generation + '"])')
+      .waitFor();
+    assert.equal(
+      await page.locator('#clear-range').innerText(),
+      'Loop F6–20 ×',
+    );
+    await page.keyboard.press('x');
+    assert.ok(await page.locator('#clear-range').isHidden());
+    await page.locator(liveVideo + '[loop]').waitFor();
+    await page.keyboard.press('l');
+    assert.equal(
+      await page.locator('#loop').getAttribute('aria-pressed'),
+      'false',
+    );
+  },
+);
+
+test(
   'cold playback honors the size and FPS settings and loops with either playback source',
   { timeout: 35_000 },
   async (t) => {

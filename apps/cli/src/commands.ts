@@ -117,6 +117,7 @@ const optionTypes = {
   ui: { type: 'boolean' },
   review: { type: 'boolean' },
   'no-open': { type: 'boolean' },
+  'preview-settings': { type: 'string' },
   'watch-file': { type: 'string', multiple: true },
   ...stringOptions(['browser-path']),
   ...stringOptions(['directory', 'result']),
@@ -164,6 +165,7 @@ const audioDirectory = command(`${audioRequest} --output <new-directory>`);
 
 const commands = {
   'project init': command('<directory>'),
+  'project storage': command('<directory>'),
   'project graph': command('<directory>'),
   'project import': command(
     '<directory> --asset-id <id> --media-kind <video|image|audio> --input-file <path>',
@@ -236,17 +238,17 @@ const commands = {
     deliveryOptions,
   ),
   'render plan': command(
-    `${definition} --output <delivery.mp4> [--audio-from <approved.mp4> [--audio-copy]] [--scratch-budget-bytes <bytes>] [--picture-cache <directory> [--picture-version <save|id>] [--picture-workers <1..4>]] [--source-samples] [--frames <n,n>] [--skip-encoder-probe] ${qualityOption} ${mixUsage} ${params}`,
+    `${definition} --output <delivery.mp4> [--against <previous-plan.json>] [--audio-from <approved.mp4> [--audio-copy]] [--scratch-budget-bytes <bytes>] [--picture-cache <directory> [--picture-version <save|id>] [--picture-workers <1..4>]] [--source-samples] [--frames <n,n>] [--skip-encoder-probe] ${qualityOption} ${mixUsage} ${params}`,
     deliveryOptions,
   ),
   batch: command(
-    `${definition} --variants <variants.json> --output-dir <directory> [--only <id,id>] [--concurrency <1..8>] [--fail-fast] [--temp-bytes <bytes>] [--memory-bytes <bytes>]`,
+    `${definition} --variants <variants.json> --output-dir <directory> [--picture-cache <directory>] [--only <id,id>] [--concurrency <1..8>] [--fail-fast] [--temp-bytes <bytes>] [--memory-bytes <bytes>]`,
     deliveryOptions.filter(
       (key) => key !== 'overwrite' && key !== 'recipe-workers',
     ),
   ),
   preview: command(
-    `${definition} --watch [--json] [--ui [--review] [--no-open] [--watch-file <path>]… [--fps <n|n/d|project>]] [--size <64..1920>] ${qualityOption} ${mixUsage} ${params}`,
+    `${definition} --watch [--json] [--ui [--review] [--no-open] [--watch-file <path>]… [--fps <n|n/d|project>] [--preview-settings <file.json>]] [--size <64..1920>] ${qualityOption} ${mixUsage} ${params}`,
     processingOptions,
   ),
   'preview record': command(
@@ -408,6 +410,11 @@ export function resolveCommand(positionals: string[], options: CommandOptions) {
     if (!allowed.has(key)) failUsage(`--${key} does not apply to ${command}.`);
 
   if (
+    options['picture-cache'] !== undefined &&
+    !options['picture-cache'].trim()
+  )
+    failUsage('--picture-cache requires a directory.');
+  if (
     options['audio-copy'] &&
     (!options['audio-from'] ||
       options['audio-bitrate'] ||
@@ -462,7 +469,7 @@ export function printHelp(positionals: string[], json: boolean | undefined) {
         scope === 'render' ||
         scope === 'preview',
       '  Start with opencut project init Channel. A target is a .shot.ts or .sequence.ts file under opencut.json.',
-      '  Use --profile youtube to select profiles/youtube.json. Project graph and cleanup execute trusted TypeScript.',
+      '  Use --profile youtube to select profiles/youtube.json. Project graph, storage and cleanup execute trusted TypeScript.',
       '  Project clean only reports candidates until --apply names one reviewed action ID.',
     ),
     ...section(

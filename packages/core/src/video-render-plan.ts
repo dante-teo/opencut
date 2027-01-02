@@ -228,13 +228,17 @@ export async function planVideoRender(
             };
     }
   }
-  const { pictureRanges, pictureFramesToBuild, observedBytes } =
-    await inspectPictureRanges(
-      timeline,
-      cache,
-      savedPicture?.status === 'reuse',
-      signal,
-    );
+  const {
+    pictureRanges,
+    pictureCacheSummary,
+    pictureFramesToBuild,
+    observedBytes,
+  } = await inspectPictureRanges(
+    timeline,
+    cache,
+    savedPicture?.status === 'reuse',
+    signal,
+  );
   observedPictureBytes += observedBytes;
   const deliveryBlocked =
     audioBlocked ||
@@ -242,7 +246,7 @@ export async function planVideoRender(
     sourceCoverage?.ok === false ||
     timeline.color.sources.some((source) => !!source.issue);
   const work = deliveryWork(
-    pictureRanges,
+    pictureCacheSummary,
     deliveryBlocked,
     savedPicture?.status === 'reuse',
     !!audioReuse,
@@ -620,6 +624,7 @@ export async function planVideoRender(
     pictureRanges,
     pictureInputs: pictureInputs(video, pictureRanges),
     deliveryWork: work,
+    pictureCacheSummary,
     pictureScheduling: {
       processTimeoutSeconds: 600,
       recommendedMaxRangeFrames: timeline.pictureRangeLimit,

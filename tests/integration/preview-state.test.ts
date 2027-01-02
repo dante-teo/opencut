@@ -9,6 +9,8 @@ import {
   revisionLabel,
   previewState,
   nextPlaybackFrame,
+  loopRange,
+  setLoopMark,
   type Version,
   type Snapshot,
 } from '../../apps/preview-web/src/protocol.js';
@@ -100,6 +102,61 @@ it('records only the requested generation', () => {
     ),
   ).toBe(shown);
 });
+it('maps inclusive loop marks across frame rates and shorter revisions', () => {
+  const rate = shown.timeline.frameRate;
+  const start = { frame: 12, rate };
+  const last = { frame: 29, rate };
+  const model = {
+    ...shown.timeline,
+    frameRate: { numerator: 60, denominator: 1 },
+  };
+  expect(loopRange({ start: null, last: null }, model)).toBeNull();
+  expect(loopRange({ start, last: null }, model)).toEqual({
+    start: 24,
+    end: 60,
+  });
+  expect(loopRange({ start, last }, { ...model, frameCount: 90 })).toEqual({
+    start: 24,
+    end: 60,
+  });
+  expect(loopRange({ start: null, last }, shown.timeline)).toEqual({
+    start: 0,
+    end: 30,
+  });
+  expect(loopRange({ start, last }, { ...model, frameCount: 40 })).toEqual({
+    start: 24,
+    end: 40,
+  });
+  expect(loopRange({ start, last }, { ...model, frameCount: 0 })).toBeNull();
+});
+
+it('replaces a crossed mark even when a shorter cut clamps both marks to its last frame', () => {
+  const rate = shown.timeline.frameRate;
+  const start = { frame: 48, rate };
+  const last = { frame: 59, rate };
+  const short = { ...shown.timeline, frameCount: 30 };
+  expect(loopRange({ start, last }, short)).toEqual({ start: 29, end: 30 });
+  const revised = setLoopMark({ start, last }, 'last', {
+    frame: 58,
+    rate: { numerator: 60, denominator: 1 },
+  });
+  expect(revised.start).toBeNull();
+  expect(loopRange(revised, shown.timeline)).toEqual({ start: 0, end: 30 });
+  expect(setLoopMark(revised, 'start', start)).toEqual({ start, last: null });
+});
+
+it('preloads only windows before the active range boundary', () => {
+  const range = { start: 8, end: 22 };
+  expect(nextPlaybackFrame({ end: 12 }, shown.timeline, true, range)).toBe(12);
+  expect(
+    nextPlaybackFrame({ end: 22 }, shown.timeline, true, range),
+  ).toBeNull();
+  expect(
+    nextPlaybackFrame({ end: 40 }, shown.timeline, true, range),
+  ).toBeNull();
+  expect(nextPlaybackFrame({ end: 40 }, shown.timeline, false, range)).toBe(40);
+});
+
 it('continues at the exclusive window end and wraps only when looping', () => {
   expect(nextPlaybackFrame({ end: 12 }, shown.timeline, false)).toBe(12);
   expect(nextPlaybackFrame({ end: 60 }, shown.timeline, false)).toBeNull();

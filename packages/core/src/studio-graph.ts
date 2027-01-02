@@ -165,3 +165,58 @@ export async function inspectProjectGraph(directory: string) {
     })),
   };
 }
+
+export function projectStorage(
+  graph: Awaited<ReturnType<typeof projectGraph>>,
+) {
+  const { root } = graph;
+  const catalog = new Set(
+    graph.assets.map((asset) => resolve(root, asset.path)),
+  );
+  const bytes = {
+    sources: 0,
+    archives: 0,
+    deliveries: 0,
+    cache: 0,
+    temporary: 0,
+    other: 0,
+  };
+  const skipped: string[] = [];
+  function walk(dir: string) {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === '.git' || entry.name === 'node_modules') continue;
+      const path = join(dir, entry.name);
+      const name = relative(root, path);
+      if (entry.isDirectory()) {
+        walk(path);
+        continue;
+      }
+      if (!entry.isFile()) {
+        skipped.push(name);
+        continue;
+      }
+      const size = lstatSync(path).size;
+      if (catalog.has(path) || name.startsWith('sources/'))
+        bytes.sources += size;
+      else if (name.startsWith('archives/')) bytes.archives += size;
+      else if (name.startsWith('deliveries/')) bytes.deliveries += size;
+      else if (name.startsWith('.opencut/cache/')) bytes.cache += size;
+      else if (name.startsWith('.opencut/tmp/')) bytes.temporary += size;
+      else bytes.other += size;
+    }
+  }
+  walk(root);
+  const budget = graph.config.cacheBudgetBytes;
+  return {
+    root,
+    bytes,
+    totalBytes: Object.values(bytes).reduce((a, b) => a + b, 0),
+    cacheBudgetBytes: budget ?? null,
+    overBudgetBytes:
+      budget === undefined ? null : Math.max(0, bytes.cache - budget),
+    sharedAssets: graph.assets
+      .filter((a) => a.consumers.length > 1)
+      .map(({ id, consumers }) => ({ id, consumers })),
+    skipped: skipped.sort(),
+  };
+}

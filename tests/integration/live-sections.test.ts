@@ -1,3 +1,4 @@
+import { previewSettings } from '../../apps/cli/src/live-preview.js';
 import { fraction } from '../fixture-values.js';
 import { it, expect } from 'vitest';
 import { readFile } from 'node:fs/promises';
@@ -330,4 +331,27 @@ it('invalidates track-reactive sections and transitions when a named clip moves 
     next.filter((s, i) => s.key !== first[i]!.key).map((s) => s.start),
   ).toEqual([600, 1200]);
   expect(plan(resolve('effects'))).toEqual(next);
+});
+
+it('resolves watched settings against launch defaults without retaining previous overrides', () => {
+  expect(previewSettings(settings, { fps: 'project' })).toEqual({
+    size: 640,
+    frameRateLimit: undefined,
+  });
+  expect(previewSettings(settings, { size: 1920 })).toEqual({
+    size: 1920,
+    frameRateLimit: fraction(30),
+  });
+  expect(
+    previewSettings(settings, { fps: '30000/1001' }).frameRateLimit,
+  ).toEqual(fraction(30000, 1001));
+  for (const bad of [
+    { fps: 0 },
+    { fps: 121 },
+    { size: 63 },
+    { size: 1921 },
+    { size: '720' },
+    { codec: 'hevc' },
+  ])
+    expect(() => previewSettings(settings, bad)).toThrow();
 });

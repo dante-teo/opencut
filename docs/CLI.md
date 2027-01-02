@@ -61,14 +61,15 @@ Pass the project directory to `project` commands and a target file to editing
 commands. Both `.shot.ts` and `.sequence.ts` support validation, preview and
 rendering. The nearest `opencut.json` identifies the project.
 
-| Command                                                                                  | Result                                                                                            |
-| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `opencut project init Channel`                                                           | Creates a new directory with a title shot, episode and YouTube profile.                           |
-| `opencut project graph . --json`                                                         | Lists targets, imported files, catalog consumers and blockers. Executes trusted TypeScript.       |
-| `opencut project import . --asset-id intro --media-kind video --input-file ../intro.mp4` | Copies and verifies media under a new ID. Kinds are `video`, `audio` and `image`.                 |
-| `opencut project clean . --json`                                                         | Computes a dry run from the lifecycle policy. All stages default to off.                          |
-| `opencut project clean . --apply <actionId> --json`                                      | Rechecks and applies one explicitly approved action. Request a fresh plan before the next action. |
-| `opencut project restore . --archive-id <archiveId>`                                     | Verifies the archive and its dependencies, then restores one managed source.                      |
+| Command                                                                                  | Result                                                                                             |
+| ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `opencut project init Channel`                                                           | Creates a new directory with a title shot, episode and YouTube profile.                            |
+| `opencut project graph . --json`                                                         | Lists targets, imported files, catalog consumers and blockers. Executes trusted TypeScript.        |
+| `opencut project import . --asset-id intro --media-kind video --input-file ../intro.mp4` | Copies and verifies media under a new ID. Kinds are `video`, `audio` and `image`.                  |
+| `opencut project storage . --json`                                                       | Reports [project storage](PROJECTS.md#project-storage), shared assets and estimated cache savings. |
+| `opencut project clean . --json`                                                         | Computes a dry run from the lifecycle policy. All stages default to off.                           |
+| `opencut project clean . --apply <actionId> --json`                                      | Rechecks and applies one explicitly approved action. Request a fresh plan before the next action.  |
+| `opencut project restore . --archive-id <archiveId>`                                     | Verifies the archive and its dependencies, then restores one managed source.                       |
 
 Select `profiles/youtube.json` with `--profile youtube`. Keep that selection
 when recompiling a delivered cut for review. For example, from the new
@@ -137,6 +138,31 @@ In the render result, `encoder.requested` is the selection policy,
 backend options. `encoder.fallbackReason` is present when automatic
 selection uses software after a hardware probe failure. The encoder name
 and effective settings participate in encoded picture identity.
+
+For timeline renders, the JSON result and delivery report include
+`performance.timelineSeconds` from timeline preparation through verification.
+The three wall-clock stages cover preparation and staging, the output pass,
+and verification. The output pass can combine composition, encoding and muxing.
+Compilation, upstream recipes and final publication fall outside this timer.
+
+`performance.detail` includes audio preparation, peak concurrent picture
+workers and the five slowest measured range builds and layer operations.
+Layer operations cover text rasterization and staging transformed inputs.
+A clip can occur more than once. Cached ranges need no picture workers.
+Worker times overlap, and layer work can run inside a range. Adding these
+details to the stage times would double-count work.
+
+To investigate a slow export, start with the largest stage and check which
+encoder ran. For example, with [jq](https://jqlang.org/) installed, run
+
+```sh
+jq '{encoder: (.encoder | {name, fallbackReason}), performance}' final.mp4.render.json
+```
+
+If preparation dominates, look at `detail.audioPreparationSeconds`,
+`detail.slowestPictureRanges` and `detail.slowestLayerStages` under
+`performance`. If the output pass dominates, compare runs with the same
+cut, delivery settings and cache state before changing encoders.
 
 The final `render --json` result goes to stdout. Stderr emits JSON lines
 with `event: "progress"`. Recipe events carry `stage: "recipe"` plus the
@@ -1043,6 +1069,22 @@ definition as relative to that candidate. For an excerpt, use the existing
 `deliveryStartFrame`. This anchors a single continuous time shift for all
 tracks. It does not verify an assembled revision.
 
+To check a caption against a particular audio clip, add
+`"captionLinks": [{"cueId":"line-1","clipId":"voice-1","toleranceMs":80}]`
+to the audit options. Use the matching definition and render report.
+`caption-audio-start` compares the declared caption start with the matched
+audio clip start. Positive offsets mean the caption is late. Choose a clip
+trimmed to the start of the line. This check cannot see rendered text or
+detect speech within a clip. Missing or uncertain matches are inconclusive.
+See [how to check a caption against dialogue](REVIEW.md#check-a-caption-against-dialogue)
+for an audit options file and a filter for the JSON findings.
+
+With verified definition evidence, `duplicate-audio` warns when multiple
+unmuted, positive-volume clips use the same source path, source samples,
+timeline sample boundaries and retiming. Different gains or fades still
+count as a duplicate placement. The check excludes stem and vocal routes.
+Review `affectedClips` before changing intentional layers.
+
 All frame intervals are zero-based and end-exclusive. Boundary numbers
 identify the first frame after a join. All fields in `checks.json` are
 optional. For example,
@@ -1476,7 +1518,31 @@ interpolation.
 
 To inspect a revision without populating the cache, run
 `opencut render plan edit.sequence.ts -o revised.mp4 --picture-cache ./render-cache --json`.
-Compare the JSON with a plan captured before editing:
+The `pictureCacheSummary` groups adjacent rebuild ranges by reason.
+`verifiedPercent` weights verified picture hits by project frames.
+`scheduledFrames` counts duplicates scheduled in this job separately.
+For a blocked plan, the summary still describes cache state. Check
+`deliveryWork` for what can actually run.
+
+Save the plan before editing. Compare it with the revised plan to see
+which dependencies changed for each range that needs rebuilding.
+
+```sh
+opencut render plan edit.sequence.ts -o revised.mp4 --picture-cache ./render-cache --json > before.json
+opencut render plan edit.sequence.ts -o revised.mp4 --picture-cache ./render-cache --against before.json --json
+```
+
+`pictureChanges` compares ordered layers for matching frame intervals.
+A changed clock or range boundary prevents direct comparison. An empty
+`changes` list means no tracked difference was found. The cache entry can
+still be missing or invalid. The previous plan is diagnostic input only
+and cannot authorize reuse. Pass the full plan JSON (up to 64 MiB).
+
+For example, a 100-frame plan with 60 verified frames, 10 scheduled
+duplicates and 30 frames to rebuild reports `verifiedPercent: 60`.
+If the plan can run, `deliveryWork.picture.reusedFrames` is 70. Even
+with 100% verified picture, check `deliveryWork.videoEncoding` and
+`deliveryWork.audio` for remaining work.
 
 - `pictureRanges` uses half-open project frames, not resampled delivery frames.
   `reason` distinguishes a verified hit, work already scheduled earlier, a
@@ -2293,7 +2359,13 @@ it handles its own keys.
 | To                                      | Action                                                    |
 | --------------------------------------- | --------------------------------------------------------- |
 | Play or pause                           | **Space**                                                 |
-| Repeat the entire cut                   | Toggle **Loop**                                           |
+| Mark the first and last frames to loop  | **I** and **O**                                           |
+| Repeat the range or the entire cut      | Toggle **Loop** or press **L**                            |
+| Clear both loop marks                   | **X** or click the range label                            |
+| Jump to the first changed item          | **J**                                                     |
+| Pin or clear a paused reference frame   | **P**                                                     |
+| Toggle pinned and current frames        | **B** or click the pin label                              |
+| Toggle playback statistics              | **D**                                                     |
 | Seek                                    | Click the timeline or drag the orange handle on the ruler |
 | Step one project frame                  | **Left** or **Right**                                     |
 | Jump to the first or last frame         | **Home** or **End**                                       |
@@ -2301,6 +2373,29 @@ it handles its own keys.
 | Select a clip with a stable ID          | Click the clip, even under the vertical playhead line     |
 | Cycle through active items              | **Up** or **Down**                                        |
 | Clear the selection                     | Click empty timeline space or press **Escape**            |
+
+Pause and pin a frame before saving an edit. The pin keeps one image
+in this tab until cleared or reloaded. Press **B** after the new revision
+appears to compare it. Playback or seeking returns to the live picture.
+**J** pauses at the earliest changed item in the displayed revision,
+using the old position for a removal. Settings-only changes have no jump.
+**D** shows the browser's displayed frame rate and dropped frames per
+sample interval (about one second) for the current playback file.
+
+To check a reaction, pause at its first frame, press **I**, step to the last
+frame and press **O**. Press **L** to enable looping, then **Space** to play.
+For example, F30–59 includes 30 project frames even at a lower preview rate.
+An unset mark uses the corresponding end of the cut. Setting a mark past
+the other clears the older mark. Turn Loop off to keep the marks for later.
+Clearing them while Loop is on repeats the whole cut.
+
+Marks stay in this tab across saves. Changing the project rate keeps the
+full marked interval. For example, F0–29 at 30 fps becomes F0–59 at 60 fps.
+When a boundary falls between frames, the start rounds down and the
+exclusive end rounds up. A shorter cut limits the displayed range.
+Extending the cut restores the original times unless you replaced or
+cleared the marks. Reloading clears them. Browser seeking can introduce
+a brief gap at the repeat point. Marks have no effect on exports.
 
 The pointer changes from an open hand to a closed hand as you drag the
 handle. Playback resumes from the paused audio time, even when several
@@ -2475,12 +2570,24 @@ sections stay out of the persistent playback cache.
 **Preview settings.** `--size` sets the longest side in pixels (64–1920, default 640).
 `--fps` caps playback at 30 fps by default. Choose a rate from 1 to 120 as an
 integer or a fraction such as `30000/1001`. Use `--fps project` to play at the
-authored rate. Both options are set when you launch the browser preview. For
+authored rate. These flags set the launch defaults. For
 a 16:9 edit, this gives you up to 1920×1080 at 30 fps.
 
 ```sh
 opencut preview edit.sequence.ts --watch --ui --size 1920 --fps 30
 ```
+
+To switch while reviewing, create `preview.json` with
+`{"size":1920,"fps":30}` and launch the session with
+
+```sh
+opencut preview edit.sequence.ts --watch --ui --preview-settings preview.json
+```
+
+For a timing check, change the file to `{"size":960,"fps":"project"}`.
+The server watches this file alongside the edit. All tabs follow the new
+preview revision. Omitted settings use the launch defaults. Use a JSON
+object of at most 4096 bytes with just these two optional fields.
 
 The frame-rate cap applies to short playback windows and the complete
 preview. OpenCut can use a slightly lower rate to fit whole frames into the
@@ -3146,8 +3253,39 @@ opencut batch examples/video/short-batch.sequence.ts --variants examples/video/s
 opencut batch examples/video/short-batch.sequence.ts --variants examples/video/short-batch.variants.json --output-dir ./outputs --only tall
 ```
 
-The variant file is a JSON array of entries with `id`, optional `params`,
-and optional `output`. Each output is a flat MP4 basename in the output
+For multiple deliveries of one cut, put the output settings in a reusable
+variants file. This example assumes a landscape 16:9 edit.
+
+```json
+[
+  {
+    "id": "master",
+    "delivery": {
+      "outputSize": { "width": 2560, "height": 1440 },
+      "fps": 60,
+      "codec": "hevc"
+    }
+  },
+  {
+    "id": "social",
+    "delivery": { "resolution": "1080p", "fps": 30, "codec": "h264" }
+  }
+]
+```
+
+```sh
+opencut batch edit.sequence.ts --variants deliveries.json --output-dir outputs --picture-cache .opencut/cache --json
+```
+
+MP4 delivery already uses fast start. The shared picture cache reuses
+compatible lossless ranges. Different output sizes may require separate
+compositions. No variant depends on decoding a previous MP4.
+
+The variant file is a JSON array of entries with `id` and optional `params`,
+`delivery` and `output`. Delivery fields override batch defaults. Choose a
+project `profile`, an `encoder`, `codec`, `videoBitrateKbps`, `audioBitrateKbps`,
+`fps` (integer or numerator/denominator object), and either `resolution`
+or an even `outputSize`. Each output is a flat MP4 basename in the output
 directory and defaults to `<id>.mp4`. Use letters, digits, hyphens, and
 underscores for IDs and basenames, starting with a letter or digit. The
 batch creates its output directory, rejects duplicate names

@@ -192,7 +192,7 @@ it('predicts actual range materialization across provider, shared and corrupt in
         });
       }
       const ranges = await plan([...clips, graphic('outro', 20)]);
-      const { pictureRanges, pictureFramesToBuild } =
+      const { pictureRanges, pictureCacheSummary, pictureFramesToBuild } =
         await inspectPictureRanges(
           { ranges, pictureRangeLimit: 30 },
           root,
@@ -240,7 +240,7 @@ it('predicts actual range materialization across provider, shared and corrupt in
       const count = actual.ranges
         .filter((r) => r.status === 'rendered')
         .reduce((n, r) => n + r.endFrame - r.startFrame, 0);
-      expect(deliveryWork(pictureRanges, false, false, false)).toEqual({
+      expect(deliveryWork(pictureCacheSummary, false, false, false)).toEqual({
         picture: { generatedFrames: count, reusedFrames: 30 - count },
         videoEncoding: 'encode',
         audio: 'mix-and-encode',
@@ -464,7 +464,7 @@ it('preserves shifted samples, distinguishes settings, and names pending generat
     reason: 'recipe-artifact-needed-for-key',
   });
   expect(report.pictureRanges[1]).not.toHaveProperty('recipeAssets');
-  expect(deliveryWork(report.pictureRanges, true, false, false)).toEqual({
+  expect(deliveryWork(report.pictureCacheSummary, true, false, false)).toEqual({
     picture: { generatedFrames: 0, reusedFrames: 0 },
     audio: 'blocked',
     videoEncoding: 'blocked',
@@ -476,7 +476,7 @@ it('preserves shifted samples, distinguishes settings, and names pending generat
     true,
     signal,
   );
-  expect(deliveryWork(saved.pictureRanges, false, true, true)).toEqual({
+  expect(deliveryWork(saved.pictureCacheSummary, false, true, true)).toEqual({
     picture: { generatedFrames: 0, reusedFrames: 30 },
     audio: 'copy',
     videoEncoding: 'copy',

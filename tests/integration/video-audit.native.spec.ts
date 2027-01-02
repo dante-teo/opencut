@@ -513,3 +513,78 @@ for (const [layout, levels, violation] of [
     assert.equal(warning, violation, detail);
   });
 }
+
+test('warns on verified duplicate placements and caption starts relative to matched audio', async (t) => {
+  const dir = await testDirectory(t, 'audit-links-');
+  for (const [name, seed] of [
+    ['voice', 13],
+    ['fx', 21],
+  ] as const) {
+    const generated = spawnSync('ffmpeg', [
+      '-v',
+      'error',
+      ...lavfi('anoisesrc=r=48000:d=3:a=0.15:seed=' + seed),
+      join(dir, name + '.wav'),
+    ]);
+    assert.equal(generated.status, 0);
+  }
+  await writeVideo(join(dir, 'cut.sequence.ts'), {
+    canvas: { width: 320, height: 180, frameRate: 30, durationFrames: 90 },
+    assets: {
+      voice: { kind: 'audio', path: 'voice.wav' },
+      fx: { kind: 'audio', path: 'fx.wav' },
+    },
+    tracks: [
+      {
+        type: 'audio',
+        clips: [{ id: 'line', asset: 'voice', at: 6, sourceOut: 30 }],
+      },
+      ...['one', 'two'].map((id) => ({
+        type: 'audio',
+        clips: [
+          {
+            id,
+            asset: 'fx',
+            at: 48,
+            sourceOut: 15,
+            ...(id === 'two' && { fadeOut: 3 }),
+          },
+        ],
+      })),
+    ],
+    subtitles: {
+      style: { fontSize: 14 },
+      cues: [
+        {
+          id: 'caption',
+          text: 'Line',
+          start: { numerator: 2, denominator: 5 },
+          end: { numerator: 1, denominator: 1 },
+        },
+      ],
+    },
+  });
+  await writeJson(join(dir, 'checks.json'), {
+    captionLinks: [{ cueId: 'caption', clipId: 'line', toleranceMs: 80 }],
+  });
+  function run(args: string[]) {
+    const r = invokeCli([...args, '--json'], { cwd: dir });
+    assert.equal(r.status, 0, r.stderr.slice(-600) + r.stdout.slice(0, 500));
+    return JSON.parse(r.stdout);
+  }
+  run(['render', 'cut.sequence.ts', '-o', 'cut.mp4', '--encoder', 'software']);
+  const { findings } = run([
+    'review',
+    'audit',
+    'cut.mp4',
+    '--definition',
+    'cut.sequence.ts',
+    '--audit-options',
+    'checks.json',
+  ]);
+  const find = (check: string) =>
+    findings.find((f: { check: string }) => f.check === check);
+  assert.deepEqual(find('duplicate-audio')?.affectedClips, ['one', 'two']);
+  assert.equal(find('caption-audio-start')?.status, 'warning');
+  assert.ok(Math.abs(find('caption-audio-start').offsetMilliseconds - 200) < 2);
+});

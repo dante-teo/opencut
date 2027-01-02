@@ -1,3 +1,4 @@
+import { RenderPerformance } from './render-performance.js';
 import { describe, expect, it, vi } from 'vitest';
 import { performance } from 'node:perf_hooks';
 import {
@@ -170,4 +171,46 @@ describe('structured FFmpeg progress', () => {
       expect(JSON.parse(JSON.stringify(event))).toEqual(event);
     }
   });
+});
+
+it('reports concurrent picture work separately from elapsed render time', () => {
+  let now = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  try {
+    const timing = new RenderPerformance();
+    const first = timing.beginRange(0, 10);
+    now = 1000;
+    const second = timing.beginRange(10, 20);
+    const layer = timing.beginLayer('label', 'text-raster');
+    now = 2000;
+    layer();
+    second();
+    now = 3000;
+    first();
+    timing.beginOutput();
+    now = 5000;
+    timing.beginVerification();
+    now = 6000;
+    expect(timing.report()).toMatchObject({
+      timelineSeconds: 6,
+      stages: {
+        prepareAndStageSeconds: 3,
+        outputPassSeconds: 2,
+        verificationSeconds: 1,
+      },
+      detail: {
+        peakPictureWorkers: 2,
+        pictureWorkerSeconds: 4,
+        slowestPictureRanges: [
+          { startFrame: 0, seconds: 3 },
+          { startFrame: 10, seconds: 1 },
+        ],
+        slowestLayerStages: [
+          { clipId: 'label', stage: 'text-raster', seconds: 1 },
+        ],
+      },
+    });
+  } finally {
+    clock.mockRestore();
+  }
 });

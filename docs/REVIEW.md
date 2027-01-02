@@ -28,6 +28,33 @@ offsets and evidence. A missing or skipped cue needs investigation even
 if the old warning disappeared. See [delivery audit](CLI.md#delivery-audit)
 for thresholds, external boundaries, marker declarations and strict mode.
 
+### Check a caption against dialogue
+
+For a line with a distinct audio clip, save the following as `checks.json`.
+Use the subtitle cue ID and the audio clip ID from the definition. Choose
+a tolerance for the edit. Here 80 ms is about two frames at 24 fps.
+
+```json
+{
+  "captionLinks": [{ "cueId": "caption", "clipId": "line", "toleranceMs": 80 }]
+}
+```
+
+```sh
+opencut review audit final.mp4 --definition edit.sequence.ts --audit-options checks.json --json > findings.json
+jq '.findings[] | select(.check == "caption-audio-start" or .check == "duplicate-audio") |
+  {check, status, cueId, clipId, affectedClips, offsetMilliseconds, reviewWindow}' findings.json
+```
+
+A positive `offsetMilliseconds` means the caption starts after the matched
+audio. For example, +200 ms is six frames at 30 fps. Listen for leading
+silence before moving the caption. If the result is `inconclusive`, check
+the definition, adjacent render report and audio match first.
+
+For `duplicate-audio`, compare the listed clips in the definition. A quieter
+copy with a fade can still double the same sound. Confirm whether the
+layering was intentional before removing a clip.
+
 ### Check a sample peak warning
 
 Measure the exported file with its original channels. On the same synthetic

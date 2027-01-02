@@ -1,3 +1,4 @@
+import { RenderPerformance } from './render-performance.js';
 import {
   MetalFailure,
   MetalPicture,
@@ -300,6 +301,7 @@ export interface VideoTimelineOptions extends RenderControls {
 }
 
 export interface VideoTimelineResult {
+  performance?: ReturnType<RenderPerformance['report']>;
   codec: RenderCodec;
   encoder: RenderEncoderReport;
   quality: RenderQuality;
@@ -465,6 +467,7 @@ interface TimelineInspection {
 }
 
 interface TimelinePreparation {
+  timings?: RenderPerformance | undefined;
   reviewSection?: boolean;
   storeRgb?: boolean;
   samplePicture?: ReturnType<typeof createPictureSampler>;
@@ -557,6 +560,7 @@ async function prepareTimeline(
     inspect,
     onCompositionRange,
     reviewSection = false,
+    timings,
   }: TimelinePreparation = {},
 ) {
   const png = mode === 'png';
@@ -1136,6 +1140,7 @@ async function prepareTimeline(
                   },
                 }
               : source;
+          const finishLayer = timings?.beginLayer(clip.clipId, 'transform');
           graphicProgress?.start();
           intermediateProgress?.start();
           await stageTransformLayer(
@@ -1160,6 +1165,7 @@ async function prepareTimeline(
             destination,
             stillPng,
           );
+          finishLayer?.();
           if (stillPng) intermediateProgress?.update(captureFrames);
           else await accountRenderFile(destination);
         },
@@ -1171,7 +1177,9 @@ async function prepareTimeline(
     };
     if (clip.text) {
       checkRenderSignal(options.signal);
+      const finishRaster = timings?.beginLayer(clip.clipId, 'text-raster');
       const { x, y, png, warning } = await rasterize(clip, transformed);
+      finishRaster?.();
       checkRenderSignal(options.signal);
       if (warning) warnings.push(`Clip '${clip.clipId}': ${warning}`);
       if (!png) return;
@@ -1737,7 +1745,8 @@ async function prepareTimeline(
         options.signal,
         async (startFrame, endFrame, destination, signal) => {
           estimate?.activate(startFrame);
-          return withRenderScratch(
+          const finishRange = timings?.beginRange(startFrame, endFrame);
+          await withRenderScratch(
             options,
             '.opencut-picture-',
             async (staging) => {
@@ -1758,7 +1767,11 @@ async function prepareTimeline(
                 },
                 'picture',
                 staging,
-                { samplePicture: rangeSampler, storeRgb: cacheBeforeScale },
+                {
+                  samplePicture: rangeSampler,
+                  storeRgb: cacheBeforeScale,
+                  timings,
+                },
               );
               await staging.stage(segment, signal);
               const count = endFrame - startFrame;
@@ -1776,6 +1789,7 @@ async function prepareTimeline(
               });
             },
           );
+          finishRange?.();
         },
         (range) => {
           estimate?.finish(range.startFrame, range.status);
@@ -1918,6 +1932,7 @@ async function prepareTimeline(
         audioMap = `${input++}:a:0`;
       }
     } else {
+      const finishAudio = timings?.beginAudio();
       const audio = await prepareTimelineAudio(options, geometry, {
         scratch: scratch?.open,
         filters,
@@ -1940,6 +1955,7 @@ async function prepareTimeline(
           return input++;
         },
       });
+      finishAudio?.();
       prepared.musicLoudness = audio.musicLoudness;
       if (audio.mastered) {
         prepared.audioMix = audio.mastered.report;
@@ -2201,7 +2217,9 @@ async function executeVideoTimeline(
   return withRenderScratch(options, '.opencut-render-', async (scratch) => {
     checkRenderSignal(options.signal);
     const startFrame = options.range?.startFrame ?? 0;
+    const timings = new RenderPerformance();
     const prepared = await prepareTimeline(options, 'mp4', scratch, {
+      timings,
       onCompositionRange: options.pictureFrom
         ? undefined
         : renderCompositionProgress(
@@ -2235,6 +2253,7 @@ async function executeVideoTimeline(
       ),
     ];
     const rendered = join(await scratch.open(), 'render.mp4');
+    timings.beginOutput();
     const progress = renderProgress(frameCount, options.onProgress, {
       stage: prepared.sourcePicture ? 'muxing' : 'encoding',
       ...(prepared.sourcePicture && { indeterminate: true }),
@@ -2265,6 +2284,7 @@ async function executeVideoTimeline(
     renderProgress(frameCount, options.onProgress, {
       stage: 'encoding-complete',
     }).update(frameCount);
+    timings.beginVerification();
     const verification = renderProgress(frameCount, options.onProgress, {
       stage: 'verification',
       indeterminate: true,
@@ -2361,6 +2381,7 @@ async function executeVideoTimeline(
       checkExternalSource(options.audioFrom, 'audio reuse');
     checkRenderSignal(options.signal);
     const result: VideoTimelineResult = {
+      performance: timings.report(),
       path,
       quality,
       codec,

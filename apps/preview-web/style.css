@@ -164,6 +164,7 @@ main {
 .picture[data-pending='true'] {
   border-color: #647e60;
 }
+#reference,
 .picture video,
 .picture img {
   position: absolute;
@@ -199,6 +200,7 @@ main {
   align-items: end;
   pointer-events: none;
 }
+#clear-range,
 #status:not(:empty),
 details {
   border: 1px solid #444a57;
@@ -209,6 +211,16 @@ details {
   max-width: min(90%, 560px);
   padding: 5px 9px;
   overflow-wrap: anywhere;
+}
+#clear-range {
+  pointer-events: auto;
+  margin-right: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.transport :is(#mark-in, #mark-out) {
+  width: 30px;
+  font-size: 14px;
+  font-weight: 600;
 }
 details {
   margin-inline-start: auto;
@@ -1164,4 +1176,33 @@ input[type='range'] {
   text-shadow:
     0 0 5px var(--motion-color),
     0 0 16px var(--motion-color);
+}
+
+#reference {
+  z-index: 2;
+  background: #090a10;
+  pointer-events: none;
+}
+#compare,
+#statistics {
+  position: absolute;
+  z-index: 3;
+  top: 8px;
+  padding: 5px 9px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  background: #181b22f5;
+  color: #f3f5fb;
+  border: 1px solid #444a57;
+  border-radius: 5px;
+}
+#compare {
+  left: 8px;
+}
+#compare[aria-pressed='true'] {
+  color: #ffc48e;
+}
+#statistics {
+  right: 8px;
+  pointer-events: none;
 }

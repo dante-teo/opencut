@@ -26,6 +26,7 @@ const retention = z
   );
 export const projectSchema = z.strictObject({
   name: z.string().trim().min(1),
+  cacheBudgetBytes: z.int().nonnegative().optional(),
   retired: z.array(z.string().min(1)).default([]),
   lifecycle: z
     .strictObject({

@@ -472,3 +472,27 @@ it('verifies a profiled export against the same target and profile', () => {
     'verified',
   );
 }, 30000);
+
+it('reports shared assets once and separates budget pressure from eligible savings', async () => {
+  const { root, put, path, voice, audio } = fixture();
+  const source = await importAsset(root, 'voice', 'audio', audio);
+  voice(edit, 'voice');
+  voice('sequences/other.sequence.ts', 'voice');
+  put('opencut.json', { name: 'Channel', cacheBudgetBytes: 4 });
+  mkdirSync(path('deliveries'));
+  put('deliveries/test.mp4', 'fixture');
+  put('.opencut/cache/unverified', 'abcdefgh');
+  const run = invokeCli(['project', 'storage', root, '--json']);
+  expect(run.status, run.stderr).toBe(0);
+  const result = JSON.parse(run.stdout);
+  expect(result.bytes.sources).toBe(readFileSync(path(source.path)).length);
+  expect(result.sharedAssets).toEqual([
+    { id: 'voice', consumers: ['sequences/other.sequence.ts', edit] },
+  ]);
+  expect(result.bytes.deliveries).toBe(7);
+  expect(result.overBudgetBytes).toBe(result.bytes.cache - 4);
+  expect(result.estimatedCacheSavingsBytes).toBe(0);
+  expect(readFileSync(path('.opencut/cache/unverified'), 'utf8')).toBe(
+    'abcdefgh',
+  );
+});

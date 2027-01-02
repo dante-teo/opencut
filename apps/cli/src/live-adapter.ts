@@ -26,9 +26,13 @@ import {
   type VideoInput,
   type VideoSourceProbes,
 } from '@opencut/core/video-live';
-import { readParams } from './json-argument.js';
+import { readJsonArgument, readParams } from './json-argument.js';
 import { readMixControls } from './mix-options.js';
-import type { LiveOptions } from './live-preview.js';
+import {
+  previewSettings,
+  type LiveOptions,
+  type PreviewSettings,
+} from './live-preview.js';
 
 const protocol = 1;
 const [options, outputDirectory] = process.argv.slice(2);
@@ -67,6 +71,7 @@ type Command = {
     }
 );
 type Handle = {
+  settings: PreviewSettings;
   inputs: Map<string, VideoInput>;
   snapshots: Set<string>;
   bindings: Map<string, string>;
@@ -85,12 +90,12 @@ type Handle = {
 const scrubGraphics = Media.previewGraphicsSession();
 const mixCache = liveMix(runtime, maxTemporaryBytes);
 let reviewAudio: { key: string; path: string; identity: string } | undefined;
-async function allowParallelRender() {
+async function allowParallelRender(size: number) {
   return (
     availableParallelism() >= 6 &&
     totalmem() >= 12 * 1024 ** 3 &&
     freemem() > 1024 ** 3 &&
-    config.size <= 1280 &&
+    size <= 1280 &&
     (await statfs(directory).then(
       (s) => s.bavail * s.bsize > 8 * 1024 ** 3,
       () => false,
@@ -187,6 +192,7 @@ function prepareSnapshot(path: string, identity: string, signal: AbortSignal) {
 
 async function evaluate(command: Command, signal: AbortSignal) {
   const handle: Handle = {
+    settings: config,
     inputs: new Map(),
     snapshots: new Set(),
     bindings: new Map(),
@@ -206,6 +212,12 @@ async function evaluate(command: Command, signal: AbortSignal) {
   };
   for (const file of config.watchFiles)
     record(identifyVideoInput(file, 'source'));
+  const path = config.values['preview-settings'];
+  if (path)
+    handle.settings = previewSettings(
+      config,
+      await readJsonArgument('preview-settings', path, signal, 4096),
+    );
   const params = await readParams(config.values.params, signal);
   const mix = await readMixControls(config.values, signal);
   handle.mix = mix;
@@ -326,6 +338,7 @@ async function execute(command: Command, signal: AbortSignal) {
   const handle = handles.get(command.generation);
   if (!handle?.evaluated || !handle.mix)
     throw new Error('Preview revision is unavailable.');
+  const { size, frameRateLimit } = handle.settings;
   if (command.op === 'resolve') {
     handle.signal = signal;
     handle.command = command;
@@ -357,8 +370,8 @@ async function execute(command: Command, signal: AbortSignal) {
     ]);
     const revision = hashJson([
       renderer,
-      config.size,
-      config.frameRateLimit,
+      size,
+      frameRateLimit,
       config.quality,
       audioComparison,
       plan,
@@ -376,12 +389,14 @@ async function execute(command: Command, signal: AbortSignal) {
           (path) => video.sourceIdentity(path),
           {
             ...config,
+            size,
+            frameRateLimit,
             review: config.values.review,
             ...(config.values.review && {
               subtitleRasters: await Media.previewSubtitleRasters({
                 ...plan,
                 previewAtSize: quick,
-                maxDimension: config.size,
+                maxDimension: size,
                 signal,
               }),
             }),
@@ -415,15 +430,16 @@ async function execute(command: Command, signal: AbortSignal) {
       playback,
     };
 
+    const scrub = scrubPictureKey(pinnedPlan, (path) =>
+      video.sourceIdentity(path),
+    );
     return {
       timeline: {
         ...timeline,
-        scrubKey: scrubPictureKey(pinnedPlan, (path) =>
-          video.sourceIdentity(path),
-        ),
+        scrubKey: scrub && hashJson([size, frameRateLimit, scrub]),
         frameCount: video.frameCount,
       },
-      parallel: !!playback && quick && (await allowParallelRender()),
+      parallel: !!playback && quick && (await allowParallelRender(size)),
       sections: playback?.sections ?? [],
       canJoin: playback?.canJoin ?? false,
       revision,
@@ -440,7 +456,7 @@ async function execute(command: Command, signal: AbortSignal) {
   );
   const controls = {
     signal,
-    maxDimension: config.size,
+    maxDimension: size,
     quality: config.quality,
     audioComparison,
     audioMixCacheDirectory,
@@ -462,7 +478,7 @@ async function execute(command: Command, signal: AbortSignal) {
   const playbackControls = {
     ...controls,
     quick,
-    maxFrameRate: config.frameRateLimit,
+    maxFrameRate: frameRateLimit,
   };
   const range = { startFrame: start, endFrame: end };
   async function render() {

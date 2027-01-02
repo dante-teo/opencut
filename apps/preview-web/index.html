@@ -25,9 +25,25 @@
       <section class="monitor" aria-label="Video preview">
         <div id="picture" class="picture">
           <canvas id="spill" width="16" height="10" aria-hidden="true"></canvas>
+          <canvas id="reference" hidden></canvas>
+          <button
+            type="button"
+            id="compare"
+            hidden
+            title="Toggle reference (B) · Clear pin (P)"
+            aria-pressed="false"
+          ></button>
+          <span id="statistics" hidden></span>
           <p id="placeholder">Waiting for the project…</p>
         </div>
         <div class="alerts">
+          <button
+            type="button"
+            id="clear-range"
+            title="Clear loop marks (X)"
+            aria-keyshortcuts="X"
+            hidden
+          ></button>
           <div id="status" role="status"></div>
           <details id="error" hidden>
             <summary>Preview error</summary>
@@ -70,10 +86,29 @@
               </svg>
             </button>
             <button
+              id="mark-in"
+              type="button"
+              title="Mark loop start (I)"
+              aria-label="Mark loop start"
+              aria-keyshortcuts="I"
+            >
+              I
+            </button>
+            <button
+              id="mark-out"
+              type="button"
+              title="Mark last loop frame (O)"
+              aria-label="Mark last loop frame"
+              aria-keyshortcuts="O"
+            >
+              O
+            </button>
+            <button
               id="loop"
               type="button"
               aria-label="Loop"
-              title="Loop playback"
+              title="Loop playback (L)"
+              aria-keyshortcuts="L"
               aria-pressed="false"
             >
               <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
@@ -141,14 +176,17 @@
           tabindex="0"
           aria-label="Project timeline"
           aria-describedby="timeline-help"
-          aria-keyshortcuts="ArrowUp ArrowDown Escape Home End Shift+ArrowLeft Shift+ArrowRight"
-          title="↑ ↓ Select active clip · Esc Clear · Shift+← → Jump to boundary"
+          aria-keyshortcuts="J P B D ArrowUp ArrowDown Escape Home End Shift+ArrowLeft Shift+ArrowRight"
+          title="J First change · P Pin frame · B Compare · D Playback stats · ↑ ↓ Select active clip · Esc Clear · Shift+← → Jump to boundary"
         >
           <div id="sheet" class="sheet"></div>
         </div>
         <div id="timeline-help" class="visually-hidden">
           Up and down select active clips. Escape clears selection. Shift and
-          left or right jump between boundaries.
+          left or right jump between boundaries. I and O mark the loop. L
+          toggles looping and X clears the marks. J jumps to the first change. P
+          pins or clears a paused frame. B toggles comparison. D shows playback
+          statistics.
         </div>
         <span
           id="selection-status"

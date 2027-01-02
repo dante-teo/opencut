@@ -240,3 +240,136 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
     });
   },
 );
+
+it('renders different delivery settings for the same authored cut and reuses compatible pictures', async () => {
+  const variants = join(directory, 'deliveries.json');
+  const params = { title: 'Same cut' };
+  await writeFile(
+    variants,
+    JSON.stringify([
+      { id: 'master', params, delivery: { codec: 'hevc', fps: 48 } },
+      { id: 'social', params, delivery: { codec: 'h264', fps: 24 } },
+      {
+        id: 'small',
+        params,
+        delivery: { outputSize: { width: 128, height: 72 } },
+      },
+    ]),
+  );
+  const result = invokeCli([
+    'batch',
+    file,
+    '--variants',
+    variants,
+    '--output-dir',
+    join(directory, 'out'),
+    '--picture-cache',
+    join(directory, 'cache'),
+    '--encoder',
+    'software',
+    '--json',
+  ]);
+  expect(result.status, result.stdout + result.stderr.slice(-800)).toBe(0);
+  const [master, social, small] = JSON.parse(result.stdout).variants;
+  expect(master.render).toMatchObject({
+    frameCount: 48,
+    encoder: { name: 'libx265' },
+  });
+  expect(social.render).toMatchObject({
+    frameCount: 24,
+    encoder: { name: 'libx264' },
+  });
+  expect(master.render.performance.detail.peakPictureWorkers).toBeGreaterThan(
+    0,
+  );
+  expect(
+    master.render.performance.detail.slowestPictureRanges[0].seconds,
+  ).toBeGreaterThan(0);
+  expect(social.render.performance.detail.peakPictureWorkers).toBe(0);
+  expect(social.render.performance.stages.outputPassSeconds).toBeGreaterThan(0);
+  expect(social.render.pictureRanges[0].status).toBe('reused');
+  expect(small.render).toMatchObject({ width: 128, height: 72 });
+  await expect(
+    batchRenderVideo(file, [{ id: 'invalid', delivery: { fps: 0 } }], {
+      outputDirectory: directory,
+    }),
+  ).rejects.toThrow(/delivery.fps/);
+});
+
+it('compares changed layers against a prior plan without fabricating causes for cold misses', async () => {
+  const params = join(directory, 'params.json');
+  const baseline = join(directory, 'baseline.json');
+  function plan(title: string, ...args: string[]) {
+    const r = invokeCli([
+      'render',
+      'plan',
+      file,
+      '--params',
+      params,
+      '-o',
+      join(directory, 'test.mp4'),
+      '--picture-cache',
+      join(directory, 'cache'),
+      '--skip-encoder-probe',
+      '--json',
+      ...args,
+    ]);
+    expect(r.status, title + r.stderr + r.stdout.slice(0, 300)).toBe(0);
+    return JSON.parse(r.stdout);
+  }
+  await writeFile(params, JSON.stringify({ title: 'First' }));
+  const original = plan('First');
+  await writeFile(baseline, JSON.stringify(original));
+  await writeFile(params, JSON.stringify({ title: 'Revised' }));
+  const revised = plan('Revised', '--against', baseline);
+  expect(revised.pictureCacheSummary).toMatchObject({
+    totalFrames: 24,
+    verifiedPercent: 0,
+    rebuildFrames: 24,
+  });
+  expect(revised.pictureChanges[0].clipIds).toContain(videoId('intro', 'card'));
+  expect(revised.pictureChanges[1].changes).toEqual([]);
+});
+
+it('disables source matching only for explicit variant settings', async () => {
+  const params = { title: 'No moving video' };
+  const outputSize = { width: 128, height: 72 };
+  const videoBitrateKbps = 800;
+  const { variants } = await batchRenderVideo(
+    file,
+    [
+      { id: 'custom', params, delivery: { outputSize, videoBitrateKbps } },
+      {
+        id: 'preset',
+        params,
+        delivery: { resolution: 'project', videoBitrateKbps },
+      },
+      { id: 'matchRate', params, delivery: { outputSize } },
+      { id: 'matchSize', params, delivery: { videoBitrateKbps } },
+    ],
+    {
+      outputDirectory: directory,
+      render: {
+        encoder: 'software',
+        sourceMatch: { resolution: true, bitrate: true },
+      },
+    },
+  );
+  expect(variants[0]).toMatchObject({
+    status: 'completed',
+    render: outputSize,
+  });
+  expect(variants[1]).toMatchObject({
+    status: 'completed',
+    render: { width: 160, height: 90 },
+  });
+  for (const variant of variants.slice(2))
+    expect(variant).toMatchObject({
+      status: 'failed',
+      error: {
+        message: expect.stringContaining(
+          'Source matching requires moving video',
+        ),
+      },
+    });
+});

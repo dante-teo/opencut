@@ -19,7 +19,8 @@ export async function runBatch(file: string, values: CommandOptions) {
     throw new UsageError(
       '--only requires a comma-separated list of variant IDs.',
     );
-  const render = parseRenderControls(values);
+  const pictureCacheDirectory = values['picture-cache'];
+  const render = { ...parseRenderControls(values), pictureCacheDirectory };
   const processing = parseProcessingControls(values);
   await withCommandCancellation(async (signal) => {
     const manifest = await readJsonArgument('variants', variants, signal);

@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { createTiming, retargetSpeech } from './semantic-timing.js';
 import { buildSpeechEdit, type PhrasePick } from './speech-edit.js';
 import { frameTime } from './time.js';
-import { resolveTiming, type TimingGraph } from './named-timing.js';
+import { resolveTiming, timingRef, type TimingGraph } from './named-timing.js';
 
 const sec = (numerator: number, denominator = 1) => ({
   numerator,
@@ -441,4 +441,32 @@ it('keeps new speech on the delivery grid after conversion', () => {
     ['lock', 119, 119],
     ['original', 120, 120],
   ]);
+});
+
+it('moves linked reactions and caption spans on the requested clocks', () => {
+  for (const frames of [30, 60]) {
+    const line = timingRef('line');
+    const hit = timingRef('payment', 'delivery');
+    const cut = resolveTiming({
+      authorRate: 30,
+      deliveryRate: 60,
+      entries: [
+        {
+          id: 'line',
+          start: { fixed: 0, clock: 'author' },
+          duration: { frames, clock: 'author' },
+        },
+        { id: 'payment', name: 'Payment', marker: line.end(12) },
+        { id: 'effect', start: hit.marker(-2), duration: length },
+        { id: 'reaction', start: line.start(), end: line.end() },
+      ],
+    });
+    expect(cut.span('line')).toEqual(cut.span('reaction'));
+    expect(cut.span('line').end).toEqual(sec(frames / 30));
+    expect(cut.markers[0]?.frame).toBe(frames * 2 + 24);
+    expect(
+      cut.timing.positions.find((p) => p.id === 'effect')?.startFrame,
+    ).toBe(frames * 2 + 22);
+    expect(() => cut.span('payment')).toThrow(/Unknown timed clip/);
+  }
 });

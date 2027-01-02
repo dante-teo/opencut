@@ -20,7 +20,13 @@ remain scheduled only.
 ## Authoring contract
 
 The [vertical definition](../examples/video/vertical.sequence.ts) places clips and
-markers with two frame clocks. Inspect the base revision with
+markers with two frame clocks. The [SDK example](SDK.md#named-timeline-events)
+shows how to reference a clip boundary with `timingRef` and use `span` for
+a caption. In the vertical example, `scene.start(15)` places the landing
+15 author frames after the scene starts. At 30 fps that is half a second.
+The hit uses `landing.marker(-2)` on the 60 fps delivery clock, so it
+leads the landing by two delivery frames. Changing the dialogue duration
+moves all three events together. Inspect the base revision with
 `opencut timeline inspect examples/video/vertical.sequence.ts --metadata-only --frame 88 --json`.
 The [resolver](https://github.com/dante-teo/opencut/blob/main/packages/core/src/named-timing.ts) defines the constraints.
 [Revision tests](https://github.com/dante-teo/opencut/blob/main/tests/integration/semantic-authoring.test.ts) exercise them.

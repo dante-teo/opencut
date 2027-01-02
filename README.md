@@ -132,6 +132,8 @@ The CLI and SDK use the same timeline evaluator and renderer.
 
 - **See exactly what changed.** Scrub the browser timeline with filmstrips and
   waveforms. Splits, trims, and clips moving after a cut animate on save.
+  Loop a reaction with **I**, **O** and **L**, or pin a paused
+  frame with **P** and compare it after a save with **B**.
   [Live Preview](docs/CLI.md#live-preview) · [Record an editing walkthrough](docs/CLI.md#record-a-live-preview-walkthrough)
 - **Build motion graphics into the edit.** Layer React or SVG over footage and
   drive animations with keyframes or Anime.js.
@@ -147,7 +149,8 @@ The CLI and SDK use the same timeline evaluator and renderer.
   render landscape, portrait, and square videos from the same source.
   [Batch rendering](docs/CLI.md#batch-rendering) · [Export progress](docs/CLI.md#whole-export-estimates)
 - **Resume a long export.** [Plan disk use and reuse completed picture ranges](docs/EXPORT.md#plan-and-resume-a-long-export)
-  with the same timeline and cache directory.
+  with the same timeline and cache directory. After an edit,
+  [compare plans](docs/CLI.md#reuse-picture-between-exports) to see which ranges need rebuilding.
 - **Compare two exports.** View them side by side, loop a cut and switch
   between mixes without losing your place.
   [Compare versions and mixes offline](docs/REVIEW.md#compare-versions-and-mixes-offline)

@@ -675,6 +675,50 @@ const retryIds = batch.variants
   .map(({ id }) => id);
 ```
 
+Use `params` to change the edit and `delivery` to change the output.
+For example, to export the same cut twice, reuse its parameters and give
+each variant its own ID and [delivery settings](CLI.md#batch-rendering).
+
+```ts
+import { batchRenderVideo } from '@opencut/sdk';
+
+const file = 'examples/video/short-batch.sequence.ts';
+const params = {
+  layout: 'wide',
+  title: 'Studio dispatch',
+  subtitle: 'From the studio',
+};
+const result = await batchRenderVideo(
+  file,
+  [
+    { id: 'master', params },
+    {
+      id: 'social',
+      params,
+      delivery: {
+        resolution: '1080p',
+        fps: 30,
+        codec: 'h264',
+        videoBitrateKbps: 8000,
+      },
+    },
+  ],
+  {
+    outputDirectory: './deliveries',
+    deliveryReports: true,
+    processing: { cacheDirectory: './recipe-cache' },
+    render: { sourceMatch: { resolution: true, bitrate: true } },
+  },
+);
+```
+
+Check `result.ok` and the status of each entry in `result.variants`.
+Here `master` uses the footage's size and bitrate. For `social`, either
+`resolution` or `outputSize` overrides source size matching, and
+`videoBitrateKbps` overrides bitrate matching independently. If you omit
+only the bitrate, OpenCut still reads it from the footage. For a text-only
+cut, turn off both source matches or override both in each variant.
+
 Fix a failed entry and pass its ID in `only` to retry it. Results are in
 manifest order. Each has an ID, output path, elapsed time, and status.
 Completed results contain the verified render and its build record in
@@ -816,6 +860,43 @@ External alignments can use the same version 1 transcript shape with
 Word `from` and exclusive `to` are UTF-16 indices in segment text. All
 start and end values are source seconds, including word times. These pure
 helpers read no media. Verify the fingerprint against the asset before reuse.
+
+## Named timeline events
+
+Use `timingRef` with `resolveTiming` to link clips and markers on the existing
+timing graph. Editing the line duration moves the payment and its effect.
+
+```ts
+import { resolveTiming, timingRef } from '@opencut/sdk';
+
+const line = timingRef('line');
+const payment = timingRef('payment', 'delivery');
+const cut = resolveTiming({
+  authorRate: 30,
+  deliveryRate: 60,
+  entries: [
+    {
+      id: 'line',
+      start: { fixed: 0, clock: 'author' },
+      duration: { frames: 30, clock: 'author' },
+    },
+    { id: 'payment', name: 'Payment', marker: line.end(12) },
+    {
+      id: 'effect',
+      start: payment.marker(-2),
+      duration: { frames: 8, clock: 'delivery' },
+    },
+  ],
+});
+const caption = { id: 'caption', ...cut.span('line'), text: 'Paid' };
+const effect = cut.clip('effect');
+```
+
+`start()`, `end()` and `marker()` take signed frame offsets. The default
+clock is `author`. Here the marker lands at delivery frame 84 and the
+effect starts at 82. `span` returns rational start and end times for a clip.
+Use `cut.graph` as the definition's `timing` and `cut.markers` as its
+`markers` when authoring the corresponding clips.
 
 ## Semantic timing
 

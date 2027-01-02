@@ -9,6 +9,9 @@ import {
   previewFailure,
   revisionLabel,
   nextPlaybackFrame,
+  loopRange,
+  setLoopMark,
+  type LoopMarks,
   type BuildProgress,
   type Media,
   type Position,
@@ -27,6 +30,9 @@ import { TimelineView } from './timeline.js';
 const byId = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
 const picture = byId('picture');
+const reference = byId<HTMLCanvasElement>('reference');
+const compare = byId<HTMLButtonElement>('compare');
+const statistics = byId('statistics');
 const spill = byId<HTMLCanvasElement>('spill');
 const light = spill.getContext('2d');
 const format = byId('format');
@@ -35,6 +41,9 @@ const placeholder = byId('placeholder');
 const status = byId('status');
 const error = byId<HTMLDetailsElement>('error');
 const play = byId<HTMLButtonElement>('play');
+const markIn = byId<HTMLButtonElement>('mark-in');
+const markOut = byId<HTMLButtonElement>('mark-out');
+const clearRange = byId<HTMLButtonElement>('clear-range');
 const loop = byId<HTMLButtonElement>('loop');
 const copyContext = byId<HTMLButtonElement>('copy-context');
 const previous = byId<HTMLButtonElement>('previous');
@@ -79,6 +88,12 @@ let pausedTime: number | null = null;
 let target: (Position & { loopRestart?: true; exact?: boolean }) | null = null;
 let playing = false;
 let looping = false;
+let marks: LoopMarks = { start: null, last: null };
+let rangeTimer: number | undefined;
+
+function activeRange(model: Timeline) {
+  return looping ? loopRange(marks, model) : null;
+}
 let message = '';
 let localError = '';
 type PreviewTask = {
@@ -318,7 +333,83 @@ function buffering(
   return `Buffering… ${stage} · frame ${frame}`;
 }
 
+function syncReference(requested = !reference.hidden) {
+  const ready = !!shown && !!actual && !!display && !activeSeek && !target;
+  compare.disabled = playing || !ready;
+  const visible = requested && !compare.hidden && !compare.disabled;
+  reference.hidden = !visible;
+  compare.setAttribute('aria-pressed', String(visible));
+  copyContext.disabled = visible || !ready;
+}
+
+function pinFrame() {
+  if (!compare.hidden) {
+    compare.hidden = true;
+    syncReference();
+    reference.width = reference.height = 0;
+    return;
+  }
+  if (compare.disabled || !display || !shown || !actual) return;
+  const { node, media } = display;
+  reference.width = media.width;
+  reference.height = media.height;
+  const context = reference.getContext('2d');
+  if (!context) return;
+  context.drawImage(node, 0, 0, media.width, media.height);
+  compare.textContent = 'Pin v' + shown.generation + ' · F' + actual.frame;
+  compare.hidden = false;
+}
+
+function jumpToChange() {
+  if (!shown || !shown.timeline.frameCount || shown.baseGeneration === null)
+    return;
+  const model = shown.timeline;
+  let first = Infinity;
+  for (const { before, after } of shown.diff.items)
+    first = Math.min(first, after?.start ?? before?.start ?? Infinity);
+  if (!Number.isFinite(first)) return;
+  jumpTo(first, model);
+}
+
+let statsVideo: HTMLVideoElement | null = null;
+let statsTimer: number | undefined;
+
+function syncStatistics() {
+  const video =
+    !statistics.hidden && playing && isPlaybackDisplay(display)
+      ? display.node
+      : null;
+  if (!video && !statistics.hidden)
+    statistics.textContent = playing ? 'Measuring…' : 'Paused';
+  if (video === statsVideo) return;
+  clearInterval(statsTimer);
+  statsVideo = video;
+  if (!video) return;
+  if (typeof video.getVideoPlaybackQuality !== 'function') {
+    statistics.textContent = 'Playback stats unavailable';
+    return;
+  }
+  statistics.textContent = 'Measuring…';
+  let sample = video.getVideoPlaybackQuality();
+  statsTimer = window.setInterval(() => {
+    const next = video.getVideoPlaybackQuality();
+    const elapsed = next.creationTime - sample.creationTime;
+    const dropped = next.droppedVideoFrames - sample.droppedVideoFrames;
+    const shownFrames =
+      next.totalVideoFrames - sample.totalVideoFrames - dropped;
+    if (elapsed > 0 && shownFrames >= 0 && dropped >= 0)
+      statistics.textContent =
+        ((1000 * shownFrames) / elapsed).toFixed(1) +
+        ' fps · ' +
+        dropped +
+        ' dropped';
+    sample = next;
+  }, 1000);
+}
+
 function renderState() {
+  syncReference();
+  syncStatistics();
   renderRevision();
   const view = previewState({
     snapshot,
@@ -343,9 +434,15 @@ function renderState() {
   picture.dataset.pending = String(view.updating);
   play.disabled = !canPlay;
   loop.disabled = !canPlay;
+  markIn.disabled = markOut.disabled = !canPlay || !actual || !!target;
+  const range = shown && loopRange(marks, shown.timeline);
+  clearRange.hidden = !range;
+  if (range) {
+    const label = 'F' + range.start + '–' + (range.end - 1);
+    clearRange.textContent = (looping ? 'Loop ' : 'Range ') + label + ' ×';
+    clearRange.setAttribute('aria-label', 'Clear loop marks ' + label);
+  }
   loop.setAttribute('aria-pressed', String(looping));
-  copyContext.disabled =
-    !shown || !actual || !display || activeSeek || !!target;
   previous.disabled = !canPlay;
   next.disabled = !canPlay;
   play.textContent = playing ? 'Ⅱ' : '▶';
@@ -616,6 +713,7 @@ function commit(
   next: Display | null,
   dragging = false,
 ) {
+  reference.hidden = true;
   const previous = display;
   display = next;
   failedLookahead = null;
@@ -959,8 +1057,38 @@ function syncVideoLoop() {
   if (isPlaybackDisplay(display))
     display.node.loop =
       looping &&
+      !!shown &&
+      !activeRange(shown.timeline) &&
       display.media.start === 0 &&
       display.media.end === shown?.timeline.frameCount;
+}
+
+function scheduleRangeEnd() {
+  clearTimeout(rangeTimer);
+  if (!shown || !playing || target || !isPlaybackDisplay(display)) return;
+  const model = shown.timeline;
+  const range = activeRange(model);
+  const { node, media } = display;
+  if (!range || node.paused || node.seeking || node.playbackRate <= 0) return;
+  const time = seconds(media.start, model.frameRate) + node.currentTime;
+  if (
+    time < seconds(range.start, model.frameRate) - 0.00001 ||
+    time >= seconds(range.end, model.frameRate) - 0.00001
+  ) {
+    if (contains(media, range.start)) {
+      node.currentTime = seconds(range.start - media.start, model.frameRate);
+    } else {
+      seek(range.start, model, true);
+    }
+    return;
+  }
+  if (range.end < media.end) {
+    const remaining = seconds(range.end, model.frameRate) - time;
+    rangeTimer = window.setTimeout(
+      scheduleRangeEnd,
+      Math.max(4, (remaining * 1000) / node.playbackRate),
+    );
+  }
 }
 
 async function startPlayback(video: HTMLVideoElement, signal?: AbortSignal) {
@@ -989,6 +1117,15 @@ function clearLookahead() {
   if (current.state.kind !== 'requesting') dispose(current.state.next);
 }
 
+function nextWindow(media: Media, version: Version) {
+  return nextPlaybackFrame(
+    media,
+    version.timeline,
+    looping,
+    activeRange(version.timeline),
+  );
+}
+
 function promoteLookahead(current: Lookahead) {
   const { owner, version, frame } = current;
   if (
@@ -999,7 +1136,7 @@ function promoteLookahead(current: Lookahead) {
     target ||
     display !== owner ||
     preferred()?.generation !== version.generation ||
-    nextPlaybackFrame(owner.media, version.timeline, looping) !== frame
+    nextWindow(owner.media, version) !== frame
   )
     return false;
   lookahead = null;
@@ -1026,7 +1163,7 @@ function prepareNextWindow(video: HTMLVideoElement) {
     owner.node.loop
   )
     return;
-  const frame = nextPlaybackFrame(owner.media, version.timeline, looping);
+  const frame = nextWindow(owner.media, version);
   if (frame === null) return;
   const { frameRate } = version.timeline;
   const current: Lookahead = {
@@ -1226,7 +1363,12 @@ function advancePlayback(video: HTMLVideoElement) {
   const { media } = display;
   const { frameRate: rate } = shown.timeline;
   actual = { frame: media.end - 1, rate };
-  const frame = nextPlaybackFrame(media, shown.timeline, looping);
+  const frame = nextWindow(media, shown);
+  const range = activeRange(shown.timeline);
+  if (frame === null && range) {
+    seek(range.start, shown.timeline, true);
+    return;
+  }
   if (frame !== null && lookahead?.owner === display) {
     if (!promoteLookahead(lookahead)) {
       message = buffering(
@@ -1324,6 +1466,8 @@ function watchPlayback(video: HTMLVideoElement) {
     },
     options,
   );
+  for (const event of ['playing', 'seeked', 'ratechange'])
+    video.addEventListener(event, scheduleRangeEnd, options);
   video.addEventListener('ended', () => advancePlayback(video), options);
   video.addEventListener(
     'error',
@@ -1358,6 +1502,12 @@ function seek(frame: number, model: Timeline, settled: boolean, exact = false) {
 function toggle() {
   const model = shown?.timeline ?? preferred()?.timeline;
   if (!model?.frameCount) return;
+  const range = activeRange(model);
+  const frame = clamp(target ?? actual, model);
+  if (!playing && range && (frame < range.start || frame >= range.end - 1)) {
+    pausedTime = null;
+    target = { frame: range.start, rate: model.frameRate };
+  }
   const resumeExisting =
     !playing &&
     !target &&
@@ -1407,23 +1557,42 @@ function toggle() {
 function step(delta: -1 | 1, boundary = false) {
   const model = shown?.timeline ?? preferred()?.timeline;
   if (!model) return;
-  playing = false;
   const current = clamp(target ?? actual, model);
   const frame = boundary
     ? adjacentBoundary(model, current, delta)
     : current + delta;
+  jumpTo(frame, model);
+}
+
+function jumpTo(frame: number, model: Timeline) {
+  if (!model.frameCount || (snapshot?.review && !shown?.full)) return;
+  playing = false;
   const destination = Math.max(0, Math.min(model.frameCount - 1, frame));
   timeline.reveal(destination, model);
   seek(destination, model, true, true);
 }
 
+function markRange(edge: keyof LoopMarks | null) {
+  if (!edge) marks = { start: null, last: null };
+  else if (actual) marks = setLoopMark(marks, edge, actual);
+  if (looping) refreshLoop();
+  else renderState();
+}
+
 function toggleLoop() {
   looping = !looping;
+  refreshLoop();
+}
+
+function refreshLoop() {
+  if (
+    lookahead &&
+    nextWindow(lookahead.owner.media, lookahead.version) !== lookahead.frame
+  )
+    clearLookahead();
   syncVideoLoop();
-  if (!looping) {
-    if (lookahead?.frame === 0) clearLookahead();
-    if (target?.loopRestart) target = null;
-  }
+  if (!looping && target?.loopRestart) target = null;
+  scheduleRangeEnd();
   if (isPlaybackDisplay(display) && playing) {
     if (display.node.ended && !target) {
       advancePlayback(display.node);
@@ -1452,8 +1621,12 @@ copyContext.addEventListener('click', async () => {
     copyContext.textContent = 'Copy context';
   }, 2000);
 });
+compare.addEventListener('click', () => syncReference(!!reference.hidden));
 play.addEventListener('click', toggle);
 loop.addEventListener('click', toggleLoop);
+markIn.addEventListener('click', () => markRange('start'));
+markOut.addEventListener('click', () => markRange('last'));
+clearRange.addEventListener('click', () => markRange(null));
 previous.addEventListener('click', () => step(-1));
 next.addEventListener('click', () => step(1));
 zoom.addEventListener('input', () => {
@@ -1465,6 +1638,21 @@ volume.addEventListener('input', () => {
     display.node.muted = display.node.volume === 0;
   }
 });
+const shortcuts: Record<string, () => void> = {
+  KeyJ: jumpToChange,
+  KeyP: pinFrame,
+  KeyB: () => {
+    if (!compare.hidden) compare.click();
+  },
+  KeyD: () => {
+    statistics.hidden = !statistics.hidden;
+    syncStatistics();
+  },
+  KeyI: () => markIn.click(),
+  KeyO: () => markOut.click(),
+  KeyX: () => clearRange.click(),
+  KeyL: () => loop.click(),
+};
 document.addEventListener('keydown', (event) => {
   if (
     event.defaultPrevented ||
@@ -1477,6 +1665,12 @@ document.addEventListener('keydown', (event) => {
     event.ctrlKey
   )
     return;
+  const shortcut = shortcuts[event.code];
+  if (!event.shiftKey && shortcut) {
+    event.preventDefault();
+    if (!event.repeat) shortcut();
+    return;
+  }
   if (
     event.target === byId('timeline') &&
     !event.shiftKey &&
@@ -1510,10 +1704,7 @@ document.addEventListener('keydown', (event) => {
     const model = shown?.timeline ?? preferred()?.timeline;
     if (!model?.frameCount) return;
     event.preventDefault();
-    playing = false;
-    const frame = event.code === 'Home' ? 0 : model.frameCount - 1;
-    timeline.reveal(frame, model);
-    seek(frame, model, true, true);
+    jumpTo(event.code === 'Home' ? 0 : model.frameCount - 1, model);
   } else if (event.code === 'ArrowLeft' || event.code === 'ArrowRight') {
     event.preventDefault();
     step(event.code === 'ArrowLeft' ? -1 : 1, event.shiftKey);

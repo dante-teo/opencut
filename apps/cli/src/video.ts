@@ -9,7 +9,7 @@ import { withCommandCancellation } from './cancellation.js';
 import { commandUsage, type CommandOptions } from './commands.js';
 import { parseProcessingControls } from './recipe-options.js';
 import { positiveIntegerOption, UsageError } from './usage.js';
-import { readParams } from './json-argument.js';
+import { readJsonArgument, readParams } from './json-argument.js';
 import { parseRenderControls, parseRenderQuality } from './render-options.js';
 
 import { readMixControls } from './mix-options.js';
@@ -55,8 +55,6 @@ export function runVideoCommand(
 
   const pictureCacheDirectory = values['picture-cache'];
   const pictureVersion = values['picture-version'];
-  if (pictureCacheDirectory !== undefined && !pictureCacheDirectory.trim())
-    throw new UsageError('--picture-cache requires a directory.');
   if (pictureVersion !== undefined && !pictureCacheDirectory)
     throw new UsageError('--picture-version requires --picture-cache.');
   const workers = values['picture-workers'];
@@ -188,7 +186,16 @@ async function executeVideoCommand(
           skipEncoderProbe: values['skip-encoder-probe'],
         }),
       );
-      console.log(formatJson(plan));
+      if (values.against !== undefined) {
+        const previous = await readJsonArgument(
+          'against',
+          values.against,
+          signal,
+          64 * 1024 * 1024,
+        );
+        const pictureChanges = Video.comparePicturePlans(previous, plan);
+        console.log(formatJson({ ...plan, pictureChanges }));
+      } else console.log(formatJson(plan));
       if (!plan.ok) process.exitCode = 1;
       return;
     }

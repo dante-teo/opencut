@@ -88,14 +88,28 @@ export type Snapshot = {
 };
 export type Position = { frame: number; rate: Rate };
 
+function frameTicks(frame: number, rate: Rate, target: Rate) {
+  return BigInt(frame) * BigInt(rate.denominator) * BigInt(target.numerator);
+}
+
+function mapBoundary(
+  { frame, rate }: Position,
+  target: Rate,
+  edge: 'start' | 'end',
+) {
+  const divisor = BigInt(rate.numerator) * BigInt(target.denominator);
+  if (edge === 'start')
+    return Number(frameTicks(frame, rate, target) / divisor);
+  const exclusive = frameTicks(frame + 1, rate, target);
+  return Number((exclusive + divisor - 1n) / divisor);
+}
+
 export function clamp(position: Position | null, timeline: Timeline) {
   if (!position || !timeline.frameCount) return 0;
-  const { frameRate } = timeline;
-  const { frame, rate } = position;
-  const mapped =
-    (BigInt(frame) * BigInt(rate.denominator) * BigInt(frameRate.numerator)) /
-    (BigInt(rate.numerator) * BigInt(frameRate.denominator));
-  return Math.min(timeline.frameCount - 1, Number(mapped));
+  return Math.min(
+    timeline.frameCount - 1,
+    mapBoundary(position, timeline.frameRate, 'start'),
+  );
 }
 
 export function seconds(frame: number, rate: Rate) {
@@ -207,11 +221,44 @@ export function previewFailure(
   ].join('\n');
 }
 
+export type LoopMarks = { start: Position | null; last: Position | null };
+
+export function setLoopMark(
+  marks: LoopMarks,
+  edge: keyof LoopMarks,
+  position: Position,
+): LoopMarks {
+  const start = edge === 'start' ? position : marks.start;
+  const last = edge === 'last' ? position : marks.last;
+  if (
+    start &&
+    last &&
+    frameTicks(start.frame, start.rate, last.rate) >
+      frameTicks(last.frame, last.rate, start.rate)
+  )
+    return edge === 'start' ? { start, last: null } : { start: null, last };
+  return { start, last };
+}
+
+export function loopRange(marks: LoopMarks, model: Timeline) {
+  if (!model.frameCount || (!marks.start && !marks.last)) return null;
+  const start = clamp(marks.start, model);
+  const end = marks.last
+    ? Math.min(
+        model.frameCount,
+        mapBoundary(marks.last, model.frameRate, 'end'),
+      )
+    : model.frameCount;
+  return { start, end };
+}
+
 export function nextPlaybackFrame(
   media: Pick<Media, 'end'>,
   timeline: Pick<Timeline, 'frameCount'>,
   looping: boolean,
+  range: ReturnType<typeof loopRange> = null,
 ) {
+  if (looping && range && media.end >= range.end) return null;
   if (media.end < timeline.frameCount) return media.end;
   return looping ? 0 : null;
 }

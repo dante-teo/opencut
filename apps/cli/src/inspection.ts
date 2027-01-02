@@ -8,7 +8,7 @@ import { withCommandCancellation } from './cancellation.js';
 import { readParams } from './json-argument.js';
 import { readMixControls } from './mix-options.js';
 import { writeRenderProgress } from './render-progress.js';
-import { runLivePreview } from './live-preview.js';
+import { previewSize, runLivePreview } from './live-preview.js';
 import { loadVideo, withDefinitionConsole } from './video.js';
 
 function printWatchStatus(
@@ -103,18 +103,23 @@ export async function runInspectionCommand(
       failUsage('--review requires --ui for Live Preview.');
     if (!values.ui && (values['no-open'] || values['watch-file']))
       failUsage('--no-open and --watch-file require --ui.');
+    if (
+      values['preview-settings'] !== undefined &&
+      (!values.ui || !values['preview-settings'].trim())
+    )
+      failUsage('--preview-settings requires --ui and a JSON path.');
     if (!values.ui && values.fps !== undefined)
       failUsage('--fps requires --ui for Live Preview.');
     if (!values.watch) failUsage(`Usage: ${commandUsage(command)}`);
   }
   if (command === 'preview' || command === 'preview record') {
-    const maxDimension = Number(values.size ?? 640);
-    if (
-      !/^\d+$/.test(values.size ?? '640') ||
-      maxDimension < 64 ||
-      maxDimension > 1920
-    )
-      failUsage('--size must be between 64 and 1920.');
+    const maxDimension = previewSize(
+      parseFrameIndex(
+        'size',
+        values.size ?? '640',
+        '--size must be between 64 and 1920.',
+      ),
+    );
     if (command === 'preview record') {
       const { runLiveRecording } = await import('./live-recording.js');
       return withCommandCancellation((signal) =>
@@ -288,9 +293,8 @@ export async function runInspectionCommand(
         .endsWith(command === 'preview clip' ? '.mp4' : '.png'))
   )
     failUsage(`Usage: ${commandUsage(command)}`);
-  const size = values.size === undefined ? undefined : integer('size');
-  if (size !== undefined && (size < 64 || size > 1920))
-    failUsage('--size must be between 64 and 1920.');
+  const size =
+    values.size === undefined ? undefined : previewSize(integer('size'));
   const range =
     command === 'preview clip'
       ? { startFrame: integer('from'), endFrame: integer('to') }
