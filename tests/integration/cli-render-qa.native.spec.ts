@@ -4607,6 +4607,8 @@ if (isMainThread) {
     const rebuilt = json(
       'render',
       first,
+      '--encoder',
+      'software',
       '--recipe-cache',
       cache,
       '--output',
