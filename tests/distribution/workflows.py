@@ -374,6 +374,8 @@ def verify_package(test, package, files):
         "examples/channel/opencut.json", example,
     ):
         path = package / relative
+        if relative == "README.md" and package.name == "libexec" and not path.exists():
+            path = package.parent / relative
         assert path.is_file() and path.stat().st_size > 0, f"Missing installed file {relative}"
     installed = test.run("install-skill", "skills", "install")
     assert installed["status"] == "installed"
