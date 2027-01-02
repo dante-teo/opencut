@@ -1,14 +1,14 @@
 {
-  "projects.md": "PROJECTS.md",
-  "editing.md": "EDITING.md",
-  "audio.md": "AUDIO_MIX.md",
-  "motion.md": "MOTION.md",
-  "recipes.md": "RECIPES.md",
-  "graphics.md": "GRAPHICS.md",
-  "review.md": "REVIEW.md",
-  "cli.md": "CLI.md",
-  "sdk.md": "SDK.md",
-  "workflow.md": "README.md",
-  "video-definitions.md": "VIDEO_DEFINITIONS.md",
-  "beauty.md": "BEAUTY.md"
+  "projects.md": ["PRODUCT.md", "A channel in one OpenCut project"],
+  "editing.md": ["PRODUCT.md", "From rushes to a first cut"],
+  "audio.md": ["DESIGNS.md", "Professional Dialogue Mix"],
+  "motion.md": ["DESIGNS.md", "Direct a shot"],
+  "recipes.md": ["DESIGNS.md", "Sample a movement"],
+  "graphics.md": ["DESIGNS.md", "Graphics"],
+  "review.md": ["PRODUCT.md", "Review the actual cut"],
+  "cli.md": ["PRODUCT.md", "OpenCut CLI"],
+  "sdk.md": ["ARCHITECTURE.md", "TypeScript SDK"],
+  "workflow.md": ["PRODUCT.md", "OpenCut quick start"],
+  "video-definitions.md": ["DESIGNS.md", "Video as code"],
+  "beauty.md": ["DESIGNS.md", "Beauty and body reshaping"]
 }

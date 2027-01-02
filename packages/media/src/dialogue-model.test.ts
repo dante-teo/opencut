@@ -16,6 +16,21 @@ import {
   removeDialogueModel,
 } from './dialogue-model.js';
 
+vi.mock('node:os', async (original) => ({
+  ...(await original<typeof import('node:os')>()),
+  homedir: () => home,
+}));
+
+vi.mock('node:child_process', async (original) => ({
+  ...(await original<typeof import('node:child_process')>()),
+  execFile: (
+    _file: string,
+    _args: string[],
+    _options: unknown,
+    done: (error: Error) => void,
+  ) => done(new Error('Python unavailable')),
+}));
+
 vi.mock('node:fs', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs')>();
   return { ...fs, createReadStream: vi.fn(fs.createReadStream) };
@@ -24,11 +39,8 @@ vi.mock('node:fs', async (importOriginal) => {
 let home: string;
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), 'opencut-model-test-'));
-  vi.stubEnv('HOME', home);
-  vi.stubEnv('OPENCUT_DIALOGUE_PYTHON', join(home, 'missing'));
 });
 afterEach(async () => {
-  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   await rm(home, { recursive: true, force: true });
 });

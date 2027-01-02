@@ -50,7 +50,7 @@ async function inspectExecutable(tool: 'ffmpeg' | 'ffprobe') {
 
 export async function inspectReactGraphics() {
   const hint =
-    'Install the matching Chromium Headless Shell using https://github.com/dante-teo/opencut/blob/main/docs/GRAPHICS.md#install-the-optional-react-browser.';
+    'Install the matching Chromium Headless Shell using https://github.com/dante-teo/opencut/blob/main/docs/DESIGNS.md#install-the-optional-react-browser.';
   try {
     const { installed, backend, path, adapters } =
       await inspectGraphicsRuntime();

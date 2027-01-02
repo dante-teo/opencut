@@ -1,4 +1,3 @@
-import skillReferences from '../../apps/cli/src/skill-references.json' with { type: 'json' };
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -16,7 +15,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import process from 'node:process';
 import { create as createTar } from 'tar';
 import { fileURLToPath, URL } from 'node:url';
@@ -92,21 +91,6 @@ async function createCliArchive() {
   stageRuntime(root, path, app, manifest);
   auditNative(path);
   stageRustLicenses(path);
-  writeFileSync(
-    join(path, 'README.md'),
-    '# OpenCut\n\n[Installation and requirements](docs/INSTALL.md)\n\n' +
-      '[Install the agent skill](docs/INSTALL.md#install-the-agent-skill-in-a-project)\n\n' +
-      '[CLI reference](docs/CLI.md) · [TypeScript SDK](docs/SDK.md)\n',
-  );
-  mkdirSync(join(path, 'docs'));
-  for (const name of [
-    ...Object.values(skillReferences),
-    'INSTALL.md',
-    'EXPORT.md',
-    'NAMED_TIMING.md',
-  ]) {
-    copyFileSync(join(root, 'docs', name), join(path, 'docs', name));
-  }
   for (const directory of [
     'examples/channel',
     'examples/video',
@@ -120,6 +104,7 @@ async function createCliArchive() {
           basename(source),
         ),
     });
+  stageGuides(path);
   writeManifest(path, {
     name: manifest.name,
     version,
@@ -145,6 +130,31 @@ async function createCliArchive() {
     files,
   );
   return candidate;
+}
+
+function stageGuides(path) {
+  const guides = [
+    'README.md',
+    ...readdirSync(join(root, 'docs'), { recursive: true })
+      .filter((name) => name.endsWith('.md'))
+      .map((name) => join('docs', name)),
+  ];
+  for (const guide of guides) {
+    const file = join(path, guide);
+    mkdirSync(dirname(file), { recursive: true });
+    const content = readFileSync(join(root, guide), 'utf8')
+      .replace('src="apps/preview-web/', 'src="dist/live-web/')
+      .replace(
+        /\]\((?!https?:|#)([^)#]+)(#[^)]*)?\)/g,
+        (link, target, anchor = '') => {
+          const local = join(dirname(file), target);
+          const source = relative(path, local);
+          if (guides.includes(source) || existsSync(local)) return link;
+          return `](https://github.com/dante-teo/opencut/blob/v${version}/${source}${anchor})`;
+        },
+      );
+    writeFileSync(file, content);
+  }
 }
 
 function stageRustLicenses(path) {

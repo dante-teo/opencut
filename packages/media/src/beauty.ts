@@ -26,7 +26,7 @@ export const beautyModels = [
 
 export const beautyBackend = 'mediapipe-cpu-v1';
 export const beautyRuntimeHint =
-  'See docs/BEAUTY.md. Set OPENCUT_BEAUTY_PYTHON to the isolated Python executable and OPENCUT_BEAUTY_MODELS to the directory containing the pinned local model files.';
+  'See docs/DESIGNS.md#beauty-and-body-reshaping. Set OPENCUT_BEAUTY_PYTHON to the isolated Python executable and OPENCUT_BEAUTY_MODELS to the directory containing the pinned local model files.';
 export const beautyWorkerFiles = [
   'worker.py',
   'analysis.py',

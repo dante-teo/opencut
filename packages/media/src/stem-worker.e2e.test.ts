@@ -1,16 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 import { stemWorker } from './stem-worker.js';
 import { separationCatalog } from './separation.js';
 
 it('runs the Python waveform adapter with simultaneous hard-panned speakers and reordered instruments', () => {
-  const python = [
-    '/opt/homebrew/bin/python3',
-    '/usr/local/bin/python3',
-    '/usr/bin/python3',
-  ].find(existsSync);
   const exporter = fileURLToPath(
     new URL('../../../scripts/export-separator.py', import.meta.url),
   );
@@ -18,7 +12,7 @@ it('runs the Python waveform adapter with simultaneous hard-panned speakers and 
     (item) => item.id === 'deformer-s',
   )!.roles;
   const result = execFileSync(
-    python ?? 'python3',
+    'python3',
     [
       '-I',
       '-B',

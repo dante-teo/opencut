@@ -19,10 +19,22 @@ const SKILL: &str = "video-editor";
 const ENTRY_POINT: &str = "SKILL.md";
 const SKILL_CONTENT: &str = include_str!("../../../skills/video-editor/SKILL.md");
 
+fn guide_section(document: &str, title: &str) -> io::Result<String> {
+    let heading = format!("\n## {title}\n");
+    let (_, body) = document.split_once(&heading).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Missing guide: {title}"),
+        )
+    })?;
+    let section = body.split("\n## ").next().unwrap_or_default();
+    Ok(format!("# {title}\n\n{}\n", section.trim()))
+}
+
 fn read_reference(reference: &OsStr) -> io::Result<(PathBuf, String)> {
-    let guides: BTreeMap<&str, &str> =
+    let guides: BTreeMap<&str, (&str, &str)> =
         serde_json::from_str(include_str!("../../../apps/cli/src/skill-references.json"))?;
-    let filename = reference
+    let &(filename, title) = reference
         .to_str()
         .and_then(|path| path.strip_prefix("references/"))
         .and_then(|name| guides.get(name))
@@ -41,7 +53,7 @@ fn read_reference(reference: &OsStr) -> io::Result<(PathBuf, String)> {
         if path.is_file() {
             let path = path.canonicalize()?;
             let content = fs::read_to_string(&path)?;
-            return Ok((path, content));
+            return Ok((path, guide_section(&content, title)?));
         }
     }
     Err(io::Error::new(

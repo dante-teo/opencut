@@ -1,15 +1,7 @@
 import { placeSequence } from '@opencut/sdk';
 import { placeSequence as sourcePlacement } from '../../packages/core/src/video-sequence.js';
-import { spawnSync } from 'node:child_process';
 import { fileWorkers } from '../../scripts/test-workers.js';
-import {
-  globSync,
-  readFileSync,
-  mkdirSync,
-  mkdtempSync,
-  writeFileSync,
-  rmSync,
-} from 'node:fs';
+import { globSync, readFileSync } from 'node:fs';
 import { matchesGlob, resolve } from 'node:path';
 import { expect, it } from 'vitest';
 import config from '../../vitest.config.js';
@@ -22,13 +14,16 @@ it('loads the workspace SDK from source with no external tools on PATH', () => {
 });
 
 it('selects each source test in exactly its intended mode', async () => {
-  const files = globSync(['packages/**/*.test.ts', 'tests/**/*.test.ts'], {
-    exclude: [
-      '**/node_modules/**',
-      '**/dist/**',
-      'tests/fixtures/generated/**',
-    ],
-  });
+  const files = globSync(
+    ['apps/**/*.test.ts', 'packages/**/*.test.ts', 'tests/**/*.test.ts'],
+    {
+      exclude: [
+        '**/node_modules/**',
+        '**/dist/**',
+        'tests/fixtures/generated/**',
+      ],
+    },
+  );
   for (const mode of ['test', 'e2e']) {
     if (typeof config !== 'function')
       throw new Error('Expected mode-aware config');
@@ -47,12 +42,13 @@ it('selects each source test in exactly its intended mode', async () => {
   }
 });
 
-it('runs the standalone media inventory exactly once across daily partitions', () => {
+it('runs the standalone media inventory exactly once in full acceptance', () => {
   const { scripts } = JSON.parse(readFileSync('package.json', 'utf8'));
   expect(scripts['test:media']).toBe(
-    'pnpm build:packages && pnpm --filter @opencut/cli build && node --import tsx scripts/test-media-remainder.ts --all',
+    'pnpm build && node --import tsx scripts/test-media-remainder.ts --all',
   );
-  const daily = readFileSync('.github/workflows/release.yml', 'utf8')
+  const release = readFileSync('.github/workflows/release.yml', 'utf8');
+  const acceptance = release
     .split('\n')
     .map((line) => line.trim())
     .filter(
@@ -62,7 +58,7 @@ it('runs the standalone media inventory exactly once across daily partitions', (
           line,
         ),
     );
-  expect(daily).toEqual([
+  expect(acceptance).toEqual([
     'node --import tsx scripts/test-media-remainder.ts',
     'node --import tsx scripts/conformance.ts',
   ]);
@@ -110,34 +106,16 @@ it.each([
   expect(fileWorkers('built', cpus)).toBe(built);
 });
 
-it.each([0, 1])(
-  'propagates remainder CLI status %i',
-  (status) => {
-    const cwd = mkdtempSync(resolve('.runner-'));
-    try {
-      const dir = resolve(cwd, 'tests/integration');
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(
-        resolve(dir, 'sample.native.spec.ts'),
-        `console.log('ran sample'); process.exitCode = ${status};`,
-      );
-      writeFileSync(
-        resolve(dir, 'video-definition.native.spec.ts'),
-        `throw new Error('unexpected conformance');`,
-      );
-      const result = spawnSync(
-        process.execPath,
-        ['--import', 'tsx', resolve('scripts/test-media-remainder.ts')],
-        { cwd, encoding: 'utf8', timeout: 15000 },
-      );
-      if (result.error) throw result.error;
-      const output = result.stdout + result.stderr;
-      expect(output).toContain('ran sample');
-      expect(output).not.toContain('unexpected conformance');
-      expect(result.status, output).toBe(status);
-    } finally {
-      rmSync(cwd, { recursive: true, force: true });
-    }
-  },
-  20000,
-);
+it('keeps acceptance and benchmarks out of routine CI', () => {
+  const linux = readFileSync('.github/workflows/linux.yml', 'utf8');
+  const release = readFileSync('.github/workflows/release.yml', 'utf8');
+  expect(release).not.toMatch(/^\s*schedule:/m);
+  const manual = release.split(/^[ ]{6}- /m);
+  const acceptance =
+    /--mode e2e|pnpm (test:|fixtures:)|test-brew|test-media-remainder|conformance\.ts|playwright-core install/;
+  expect(linux).not.toMatch(acceptance);
+  expect(linux + release).not.toMatch(/scripts\/[^\s]*benchmark/);
+  for (const step of manual.filter((step) => acceptance.test(step))) {
+    expect(step).toMatch(/^\s*if: inputs\.full$/m);
+  }
+});

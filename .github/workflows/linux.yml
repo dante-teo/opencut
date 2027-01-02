@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   pull_request:
   push:
-    branches: [main]
+    branches: ['**']
 
 permissions:
   contents: read
@@ -43,10 +43,11 @@ jobs:
           test -z "$other_lockfiles"
           test -z "$(git ls-files -- tests/fixtures/generated/)"
           git check-ignore -q tests/fixtures/generated/fixture-check.mp4
+          cargo fetch --locked
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets --locked -- -D warnings
-          cargo test --workspace --locked
-          node --test tests/comments.native.spec.ts
+          cargo test --workspace --frozen
+          python3 -B tests/reference-motion/test_fixtures.py
           pnpm lint
           pnpm format:check
       - name: Check types and run unit and internal integration tests
@@ -54,5 +55,6 @@ jobs:
         env:
           CARGO_PROFILE_RELEASE_OPT_LEVEL: '0'
         run: |
+          cargo fetch --locked
           pnpm typecheck
           pnpm test

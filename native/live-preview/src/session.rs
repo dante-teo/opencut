@@ -2195,13 +2195,23 @@ mod tests {
             directory: temp.path().into(),
         }
     }
+
+    #[test]
+    fn adapter_reader() {
+        if std::env::args_os()
+            .nth(3)
+            .is_some_and(|arg| PathBuf::from(arg).join("adapter").is_dir())
+        {
+            io::copy(&mut io::stdin(), &mut io::sink()).unwrap();
+        }
+    }
+
     fn reader_launch(temp: &tempfile::TempDir) -> Launch {
-        let script = temp.path().join("reader.sh");
-        fs::write(&script, "exec /bin/cat >/dev/null\n").unwrap();
         Launch {
-            node: "/bin/sh".into(),
-            script,
-            ..test_launch(temp)
+            node: std::env::current_exe().unwrap(),
+            script: "--exact".into(),
+            settings: "session::tests::adapter_reader".into(),
+            directory: temp.path().into(),
         }
     }
     fn preview(request_id: u64, generation: u64, kind: Kind, frame: u64) -> PreviewRequest {

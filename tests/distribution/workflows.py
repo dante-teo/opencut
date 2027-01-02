@@ -370,8 +370,8 @@ def verify_package(test, package, files):
     for directory in (package / "examples").rglob(".opencut"):
         raise AssertionError(f"Packaged runtime state: {directory}")
     for relative in (
-        "docs/INSTALL.md", "docs/CLI.md", "docs/SDK.md",
-        "docs/VIDEO_DEFINITIONS.md", "docs/PROJECTS.md", "examples/channel/opencut.json", example,
+        "README.md", "docs/PRODUCT.md", "docs/ARCHITECTURE.md", "docs/DESIGNS.md",
+        "examples/channel/opencut.json", example,
     ):
         path = package / relative
         assert path.is_file() and path.stat().st_size > 0, f"Missing installed file {relative}"

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { it, expect, vi, afterEach } from 'vitest';
+import { it, expect, vi, afterEach, beforeAll } from 'vitest';
 import {
   localSeparatorAdapters,
   selectSeparator,
@@ -19,6 +19,17 @@ import {
 } from './stem-assets.js';
 import * as processTools from './process.js';
 import { discoverAudioBackends } from './audio-discovery.js';
+
+let home: string;
+beforeAll(async () => {
+  home = await mkdtemp(join(tmpdir(), 'separation-'));
+  await writeFile(join(home, 'backend'), 'test executable', { mode: 0o700 });
+  return () => rm(home, { recursive: true, force: true });
+});
+vi.mock('node:os', async (original) => ({
+  ...(await original<typeof import('node:os')>()),
+  homedir: () => home,
+}));
 
 vi.mock('./stem-io.js', async (original) => ({
   ...(await original<typeof import('./stem-io.js')>()),
@@ -132,8 +143,8 @@ it.each([
 ])(
   'identifies the reported DeepFilterNet executable %s',
   async (version, state) => {
-    vi.stubEnv('OPENCUT_DEEPFILTER', process.execPath);
-    vi.stubEnv('OPENCUT_AUDIO_PYTHON', process.execPath);
+    vi.stubEnv('OPENCUT_DEEPFILTER', join(home, 'backend'));
+    vi.stubEnv('OPENCUT_AUDIO_PYTHON', join(home, 'backend'));
     const probe = vi
       .spyOn(processTools, 'runMediaTool')
       .mockResolvedValue(Buffer.from(version));
@@ -149,12 +160,7 @@ it.each([
     }
   },
 );
-it('reports candidates without permitting automatic use', async ({
-  onTestFinished,
-}) => {
-  const home = await mkdtemp(join(tmpdir(), 'discovery-'));
-  onTestFinished(() => rm(home, { recursive: true, force: true }));
-  vi.stubEnv('HOME', home);
+it('reports candidates without permitting automatic use', async () => {
   for (const name of [
     'PATH',
     'OPENCUT_AUDIO_PYTHON',

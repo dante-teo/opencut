@@ -238,21 +238,21 @@ describe('bundled agent skill', () => {
   });
 
   it.each([
-    ['audio', 'AUDIO_MIX'],
-    ['cli', 'CLI'],
-    ['sdk', 'SDK'],
-    ['workflow', 'README'],
-    ['projects', 'PROJECTS'],
-    ['video-definitions', 'VIDEO_DEFINITIONS'],
-    ['beauty', 'BEAUTY'],
-    ['motion', 'MOTION'],
-    ['recipes', 'RECIPES'],
-    ['graphics', 'GRAPHICS'],
-    ['editing', 'EDITING'],
-    ['review', 'REVIEW'],
-  ])('shows the bundled %s guide as JSON', (reference, filename) => {
+    ['projects', 'PRODUCT.md', 'A channel in one OpenCut project'],
+    ['editing', 'PRODUCT.md', 'From rushes to a first cut'],
+    ['audio', 'DESIGNS.md', 'Professional Dialogue Mix'],
+    ['motion', 'DESIGNS.md', 'Direct a shot'],
+    ['recipes', 'DESIGNS.md', 'Sample a movement'],
+    ['graphics', 'DESIGNS.md', 'Graphics'],
+    ['review', 'PRODUCT.md', 'Review the actual cut'],
+    ['cli', 'PRODUCT.md', 'OpenCut CLI'],
+    ['sdk', 'ARCHITECTURE.md', 'TypeScript SDK'],
+    ['workflow', 'PRODUCT.md', 'OpenCut quick start'],
+    ['video-definitions', 'DESIGNS.md', 'Video as code'],
+    ['beauty', 'DESIGNS.md', 'Beauty and body reshaping'],
+  ])('shows the bundled %s guide as JSON', (reference, filename, title) => {
     const path = fileURLToPath(
-      new URL(`../../docs/${filename}.md`, import.meta.url),
+      new URL(`../../docs/${filename}`, import.meta.url),
     );
     const result = runIn(
       project,
@@ -267,8 +267,12 @@ describe('bundled agent skill', () => {
       ok: true,
       name: 'video-editor',
       path: realpathSync(path),
-      content: readFileSync(path, 'utf8'),
+      content: expect.stringContaining(`# ${title}\n`),
     });
+    const { content } = JSON.parse(result.stdout);
+    expect(content.startsWith(`# ${title}\n`)).toBe(true);
+    expect(content).not.toMatch(/^## /m);
+    expect(readFileSync(path, 'utf8')).toContain(`#${content.trimEnd()}`);
     expect(readdirSync(project)).toEqual([]);
   });
 
@@ -278,7 +282,7 @@ describe('bundled agent skill', () => {
       'skills',
       'show',
       '--reference',
-      'references/../../../docs/INSTALL.md',
+      'references/../../../docs/PRODUCT.md',
     );
     expect(result.status).toBe(1);
     expect(result.stdout).toBe('');
@@ -301,7 +305,7 @@ describe('bundled agent skill', () => {
     );
     expect(skill).toContain('`opencut --help`');
     expect(skill).toContain(
-      '](https://github.com/dante-teo/opencut/blob/main/docs/VIDEO_DEFINITIONS.md)',
+      '](https://github.com/dante-teo/opencut/blob/main/docs/DESIGNS.md#video-as-code)',
     );
     expect(runIn(project, '--help').status).toBe(0);
     const repeat = runIn(project, 'skills', 'install', '--json');

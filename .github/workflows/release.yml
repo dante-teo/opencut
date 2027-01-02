@@ -1,8 +1,6 @@
 name: OpenCut release
 
 on:
-  schedule:
-    - cron: '27 18 * * *'
   workflow_dispatch:
     inputs:
       publish:
@@ -28,7 +26,6 @@ concurrency:
   group: release-${{ github.event_name }}-${{ github.ref }}
 
 env:
-  FULL: ${{ github.event_name == 'schedule' || inputs.full }}
   HOMEBREW_NO_AUTO_UPDATE: '1'
 
 jobs:
@@ -60,7 +57,6 @@ jobs:
         run: |
           corepack enable pnpm
           pnpm install --frozen-lockfile
-          brew install ffmpeg
           rustup toolchain install stable --profile minimal --component clippy --component rustfmt
           rustup override set stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
@@ -73,47 +69,51 @@ jobs:
           pnpm build
           test -x packages/media/dist/video-interpolate
           test -x packages/media/dist/video-enhance
-      - name: Install pinned graphics browser
-        if: env.FULL == 'true'
+      - name: Run routine tests against the build
         run: |
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --frozen
+          python3 -B tests/reference-motion/test_fixtures.py
+          pnpm exec vitest run
+      - name: Install acceptance tools
+        if: inputs.full
+        run: |
+          brew install ffmpeg
           export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/opencut-playwright"
           echo "PLAYWRIGHT_BROWSERS_PATH=$PLAYWRIGHT_BROWSERS_PATH" >> "$GITHUB_ENV"
           pnpm --filter @opencut/graphics exec playwright-core install chromium
       - name: Run macOS regression tests against the existing build
-        if: env.FULL == 'true'
+        if: inputs.full
         env:
           OPENCUT_TEST_MACOS_TRASH: '1'
         run: |
           OPENCUT_LIVE_BROWSER_PATH="$(node --input-type=module -e 'import { chromium } from "playwright-core"; console.log(chromium.executablePath())')"
           export OPENCUT_LIVE_BROWSER_PATH
           test -x "$OPENCUT_LIVE_BROWSER_PATH"
-          cargo clippy --workspace --all-targets --locked -- -D warnings
-          cargo test --workspace --locked
+          pnpm test:tools
           python3 tests/reference-motion/fixtures.py --adapters-only
           pnpm fixtures:generate
           pnpm fixtures:validate
           pnpm test:fixtures
-          pnpm exec vitest run
           pnpm exec vitest run --mode e2e
           node --import tsx scripts/test-media-remainder.ts
           node --import tsx scripts/conformance.ts
       - name: Package once
         run: pnpm release:pack
       - name: Test packaged Live Preview
-        if: env.FULL == 'true'
+        if: inputs.full
         run: |
           package_dir=$(mktemp -d "$RUNNER_TEMP/opencut-preview.XXXXXX")
           tar -xf dist/release/opencut-cli-*.tgz -C "$package_dir"
           OPENCUT_LIVE_CLI="$package_dir/package/dist/index.js" pnpm test:live-preview
       - name: Install from the formula and verify a rendered video
-        env:
-          OPENCUT_BREW_SMOKE: ${{ env.FULL != 'true' && '1' || '0' }}
+        if: inputs.full
         run: |
           bash scripts/release/test-brew.sh dist/release/opencut-cli-*.tgz dist/release/opencut.rb
-          cd dist/release
-          shasum -a 256 -c SHA256SUMS
+      - name: Verify checksums
+        working-directory: dist/release
+        run: shasum -a 256 -c SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: github.event_name == 'workflow_dispatch'
         with:
           name: distribution
           path: dist/release/
@@ -121,7 +121,7 @@ jobs:
           compression-level: 0
 
   linux-ci:
-    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    if: inputs.publish
     needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -146,7 +146,7 @@ jobs:
           done
 
   publish:
-    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    if: inputs.publish
     needs: [prepare, linux-ci]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -171,6 +171,6 @@ jobs:
             echo "Release already exists. Choose a new version." >&2
             exit 1
           fi
-          echo "Install with \`brew install dante-teo/tap/opencut\`. See the [installation guide](https://github.com/$GH_REPO/blob/$GITHUB_REF_NAME/docs/INSTALL.md) and verify the downloads with SHA256SUMS." > "$RUNNER_TEMP/release-notes"
+          echo "Install with \`brew install dante-teo/tap/opencut\`. See the [installation guide](https://github.com/$GH_REPO/blob/$GITHUB_REF_NAME/README.md#install-opencut) and verify the downloads with SHA256SUMS." > "$RUNNER_TEMP/release-notes"
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "OpenCut $GITHUB_REF_NAME" \
             --notes-file "$RUNNER_TEMP/release-notes" SHA256SUMS opencut.rb ./*.tgz

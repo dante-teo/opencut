@@ -67,7 +67,7 @@ export function defaultSuperResolutionBackend(
 export async function swiftVRVersion(signal: AbortSignal) {
   if (!swiftVRInstalled())
     throw new MediaError(
-      `SwiftVR requires Apple Silicon, 24 GiB of memory, mlx-gen==${mlxGenVersion} and the pinned weights. See docs/INSTALL.md or select backend "videotoolbox".`,
+      `SwiftVR requires Apple Silicon, 24 GiB of memory, mlx-gen==${mlxGenVersion} and the pinned weights. See README.md#install-opencut or select backend "videotoolbox".`,
     );
   return [
     revision,

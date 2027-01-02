@@ -33,8 +33,12 @@ export default defineConfig(({ mode }) => {
         ...(e2e ? [] : [e2ePattern]),
       ],
       include: e2e
-        ? ['packages/**/*.e2e.test.ts', 'tests/**/*.e2e.test.ts']
-        : ['packages/**/*.test.ts', 'tests/**/*.test.ts'],
+        ? [
+            'apps/**/*.e2e.test.ts',
+            'packages/**/*.e2e.test.ts',
+            'tests/**/*.e2e.test.ts',
+          ]
+        : ['apps/**/*.test.ts', 'packages/**/*.test.ts', 'tests/**/*.test.ts'],
       testTimeout: e2e ? 30000 : 10000,
     },
   };

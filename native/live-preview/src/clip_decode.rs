@@ -236,6 +236,26 @@ mod tests {
     use tokio::sync::oneshot;
     use tokio::time::timeout;
 
+    fn codec() -> Command {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.args([
+            "--exact",
+            "clip_decode::tests::codec_fixture",
+            "--nocapture",
+        ]);
+        command
+    }
+
+    #[test]
+    fn codec_fixture() {
+        if std::env::var_os("OPENCUT_TEST_BLOCK_CODEC").is_some() {
+            println!("\npid={}", std::process::id());
+            std::thread::park();
+        } else {
+            println!("jpeg");
+        }
+    }
+
     #[tokio::test]
     async fn clip_demand_waits_for_an_active_full_playback_to_stop() {
         let slots = Semaphore::new(1);
@@ -251,9 +271,7 @@ mod tests {
             shutdown,
             cancelled,
         };
-        let mut codec = Command::new("/bin/sh");
-        codec.args(["-c", "printf jpeg"]);
-        let decode = job.capture(codec, 4);
+        let decode = job.capture(codec(), 4096);
         tokio::pin!(decode);
         tokio::select! {
             biased;
@@ -262,7 +280,13 @@ mod tests {
         }
         assert!(admission.clips_requested());
         drop(full);
-        assert_eq!(decode.await.unwrap(), b"jpeg");
+        assert!(
+            decode
+                .await
+                .unwrap()
+                .windows(4)
+                .any(|bytes| bytes == b"jpeg")
+        );
         assert!(!admission.clips_requested());
     }
 
@@ -291,9 +315,14 @@ mod tests {
             _ = std::future::ready(()) => {}
         }
 
-        let mut codec = Command::new("/bin/sh");
-        codec.args(["-c", "printf jpeg"]);
-        assert_eq!(make_job().capture(codec, 4).await.unwrap(), b"jpeg");
+        assert!(
+            make_job()
+                .capture(codec(), 4096)
+                .await
+                .unwrap()
+                .windows(4)
+                .any(|bytes| bytes == b"jpeg")
+        );
         assert_eq!(slots.available_permits(), 1);
     }
 
@@ -315,12 +344,16 @@ mod tests {
                     shutdown,
                     cancelled,
                 };
-                let mut command = Command::new("/bin/sh");
-                command.args(["-c", "printf '%s\\n' \"$$\"; exec sleep 20"]);
+                let mut command = codec();
+                command.env("OPENCUT_TEST_BLOCK_CODEC", "1");
                 job.read(command, |stdout| async move {
                     let mut lines = BufReader::new(stdout).lines();
-                    let pid: i32 = lines.next_line().await?.unwrap().parse().unwrap();
-                    running.send(pid).unwrap();
+                    while let Some(line) = lines.next_line().await? {
+                        if let Some(pid) = line.strip_prefix("pid=") {
+                            running.send(pid.parse::<i32>().unwrap()).unwrap();
+                            break;
+                        }
+                    }
                     lines.next_line().await
                 })
                 .await
