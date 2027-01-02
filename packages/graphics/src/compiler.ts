@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { context, version, type BuildFailure, type Loader } from 'esbuild';
 import { templateEntry } from './template-entry.js';
-import type { GraphicScene, ThreeScene } from '@opencut/shared';
+import type { GraphicScene } from '@opencut/shared';
 import type { IntrinsicRange } from './intrinsic-time.js';
 import type { LottieClock } from './lottie-adapter.js';
 import { bundleDependencyNotices } from './bundle-dependencies.js';
@@ -60,7 +60,6 @@ const mime: Record<string, string> = {
   '.woff': 'font/woff',
   '.woff2': 'font/woff2',
   '.json': 'application/json',
-  '.glb': 'model/gltf-binary',
 };
 
 const loaders: Record<string, Loader> = {
@@ -80,7 +79,7 @@ const loaders: Record<string, Loader> = {
 export interface ReactGraphicBundle {
   version: 1 | 2;
   template?: GraphicTemplate | undefined;
-  adapter?: 'provider' | 'scene' | 'lottie' | 'three' | undefined;
+  adapter?: 'provider' | 'scene' | 'lottie' | undefined;
   backend: string;
   key: string;
   js: string;
@@ -94,8 +93,7 @@ export type BuiltinGraphic =
   | { kind: 'provider'; path: string }
   | { kind: 'template'; name: GraphicTemplate }
   | { kind: 'scene'; scene: GraphicScene }
-  | { kind: 'lottie'; clock: LottieClock; range: IntrinsicRange }
-  | { kind: 'three'; scene: ThreeScene };
+  | { kind: 'lottie'; clock: LottieClock; range: IntrinsicRange };
 
 function builtinEntry(graphic: BuiltinGraphic) {
   if (graphic.kind === 'provider')
@@ -111,21 +109,9 @@ function builtinEntry(graphic: BuiltinGraphic) {
       import {SceneGraphic} from ${runtimeFile('./scene.js')};
       import {useGraphicResources} from ${JSON.stringify(reactHooks)};
       installGraphic(() => createElement(SceneGraphic, { scene: ${JSON.stringify(graphic.scene)}, resources: useGraphicResources() }), true);`;
-  const source =
-    graphic.kind === 'lottie'
-      ? {
-          entry: './lottie-adapter.js',
-          factory: 'lottieFrameAdapter',
-          args: [graphic.clock, graphic.range],
-        }
-      : {
-          entry: './three-adapter.js',
-          factory: 'threeFrameAdapter',
-          args: [graphic.scene],
-        };
   return `import { installFrameAdapter } from ${runtimeFile('./frame-adapter.js')};
-    import { ${source.factory} as makeAdapter } from ${runtimeFile(source.entry)};
-    installFrameAdapter(makeAdapter(${source.args.map((item) => JSON.stringify(item)).join(',')}));`;
+    import { lottieFrameAdapter } from ${runtimeFile('./lottie-adapter.js')};
+    installFrameAdapter(lottieFrameAdapter(${JSON.stringify(graphic.clock)}, ${JSON.stringify(graphic.range)}));`;
 }
 
 export async function compileReactGraphic(
@@ -199,8 +185,7 @@ export async function compileReactGraphic(
         : templateEntry(path, (await snapshot(path)).toString('utf8'));
   const adapter =
     builtin && builtin.kind !== 'template' ? builtin.kind : undefined;
-  if (adapter === 'three' || adapter === 'lottie')
-    assertAdapterInstalled(adapter);
+  if (adapter === 'lottie') assertAdapterInstalled(adapter);
   const directory = dirname(path);
   const outdir = join(directory, '.opencut-graphic');
   const compile = await context({
@@ -402,7 +387,6 @@ export async function compileReactGraphic(
 
 const adapters = {
   lottie: ['lottie-web', '5.13.0'],
-  three: ['three', '0.184.0'],
 } as const;
 
 export function adapterVersions() {

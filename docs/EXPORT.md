@@ -1,7 +1,9 @@
 # Export
 
 Render a definition to MP4 with the CLI or SDK. The default uses the
-definition's canvas and rate, H.264 video and stereo AAC.
+definition's canvas and rate, H.264 video and stereo AAC. On Apple Silicon,
+eligible timelines use the [Metal compositor](RENDERING.md) shared with
+Live Preview. Encoder selection is independent of picture composition.
 
 ```sh
 opencut render edit.video.ts --output final.mp4

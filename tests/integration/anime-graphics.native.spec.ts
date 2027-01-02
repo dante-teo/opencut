@@ -216,6 +216,7 @@ test(
       assert.equal(rgba[3], 0);
       assert(rgba.some((alpha, i) => i % 4 === 3 && alpha === 255));
       await assert.rejects(sample(renderer, 24), /outside the composition/);
+      assert.deepEqual(await sample(renderer, 0), expected.get(0));
 
       const split = editMotionDefinition(
         video,

@@ -236,9 +236,7 @@ export function create4K60Delivery(
   }
   for (const asset of Object.values(assets)) {
     if (asset.kind !== 'graphic') continue;
-    const constrained =
-      asset.renderer === 'three' ||
-      ('motionBlur' in asset && !!asset.motionBlur);
+    const constrained = 'motionBlur' in asset && !!asset.motionBlur;
     if (constrained) {
       asset.width ??= canvas.width;
       asset.height ??= canvas.height;

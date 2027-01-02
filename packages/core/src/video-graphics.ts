@@ -21,11 +21,7 @@ import type { VideoInput, RecordVideoInput } from './video-input.js';
 import { authoredFrameRate, frameTime, type FrameRate } from './time.js';
 import { createPresetScene } from './scene-presets.js';
 import { validateSceneResources, walkScene } from './graphic-scene-schema.js';
-import {
-  readLottieClock,
-  validateGlb,
-  validateThreeResources,
-} from './graphic-adapter-inputs.js';
+import { readLottieClock } from './graphic-adapter-inputs.js';
 import { hashJson } from './video-integrity.js';
 import type { MediaAsset, ProjectSettings } from './project.js';
 import {
@@ -417,29 +413,6 @@ export async function compileGraphic(
         };
         break;
       }
-      case 'three': {
-        validateThreeResources(definition.scene, !!definition.path, declared);
-        const aliases = Object.keys(definition.mediaFrames ?? {});
-        const input = definition.scene.shader?.input;
-        if (
-          aliases.length !== (input ? 1 : 0) ||
-          (input && aliases[0] !== input)
-        )
-          throw new Error(
-            'The shader input must match the single declared media-frame alias.',
-          );
-        if (definition.path) {
-          if (Object.hasOwn(resources, '__opencut_asset'))
-            throw new Error('Reserved resource ID __opencut_asset.');
-          resources.__opencut_asset = path;
-          validateGlb(
-            await read(path),
-            definition.scene.model?.animation?.name,
-          );
-        }
-        builtin = { kind: 'three', scene: definition.scene };
-        break;
-      }
     }
     const bundle = await Media.compileReactGraphic(
       path,
@@ -469,13 +442,10 @@ export async function compileGraphic(
       definition.renderer === 'external' ||
       definition.renderer === 'provider' ||
       definition.renderer === 'scene' ||
-      definition.renderer === 'three' ||
       definition.renderer === 'lottie' ||
       (definition.renderer === 'react' && definition.sampling === 'exact');
     const motionBlur =
       'motionBlur' in definition ? definition.motionBlur : undefined;
-    if (definition.renderer === 'three' && width * height > 1920 * 1080)
-      throw new Error('Three.js surfaces are limited to 2,073,600 pixels.');
     if (motionBlur && (!exact || width * height > 1920 * 1080))
       throw new Error(
         'Motion blur requires exact sampling on a surface of at most 2,073,600 pixels.',

@@ -279,7 +279,7 @@ archive, Homebrew formula, and `SHA256SUMS`.
 
 The staging tool bundles the SDK, core, media runtime, native addons, Noto
 fonts, the Rust media engine and Node addon, the Live Preview service and
-browser assets, VideoToolbox workers and the macOS RSS helper.
+browser assets, the Metal compositor, VideoToolbox workers and the macOS RSS helper.
 The media package ships `dist/kernel-bindings.d.ts`, generated from the Rust
 addon. The installed SDK also includes the Node and React types used by its
 declarations. The full Homebrew test links the installed SDK into a separate

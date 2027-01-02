@@ -7,7 +7,6 @@ export const maxTimelineClips = 128;
 export const maxRenderedSubtitleCues = 512;
 export * from './visual-group.js';
 export * from './graphic-scene.js';
-export type * from './three-scene.js';
 export type * from './reactive-audio.js';
 export * from './color-grade.js';
 

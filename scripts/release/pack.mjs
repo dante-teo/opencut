@@ -222,6 +222,7 @@ function auditNative(path) {
     ...[
       'opencut-media-engine',
       'process-memory',
+      'picture-metal',
       'video-enhance',
       'video-interpolate',
     ].map((name) => join(path, 'node_modules/@opencut/media/dist', name)),

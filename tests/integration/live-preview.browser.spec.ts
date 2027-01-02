@@ -3801,3 +3801,67 @@ test(
     assert.match(detail, /replacement failed/);
   },
 );
+
+test(
+  'an uncached drag starts an exact frame and reuses the pending request on release',
+  { timeout: 30000 },
+  async (t) => {
+    const directory = await makeFixtureDirectory('drag-frame-');
+    const edit = join(directory, 'drag.video.ts');
+    await writeVideo(edit, {
+      canvas: testCanvas(640, 360, 30, 90),
+      tracks: [
+        {
+          type: 'text',
+          clips: [
+            { id: 'card', at: 0, duration: 90, text: { content: 'Drag' } },
+          ],
+        },
+      ],
+    });
+    const { url } = await startFpsPreview(
+      t,
+      directory,
+      edit,
+      '30',
+      false,
+      '640',
+    );
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage();
+    await hideFullPlayback(page);
+    await page.goto(url);
+    await page.locator(liveFrame).waitFor();
+    const box = (await page
+      .locator('.clip[data-item="clip:card"]')
+      .boundingBox())!;
+    const frames: number[] = [];
+    const release = gate();
+    t.after(release.open);
+    await page.route('**/preview', async (route) => {
+      const request = route.request().postDataJSON();
+      if (request.kind === 'frame') {
+        frames.push(request.frame);
+        await release.promise;
+      }
+      await route.continue();
+    });
+    await page.evaluate(() => {
+      const timers: Window = window;
+      const schedule = timers.setTimeout;
+      timers.setTimeout = (handler, delay, ...args) =>
+        delay === 85 ? 0 : schedule(handler, delay, ...args);
+    });
+    const requested = page.waitForRequest('**/preview', { timeout: 5000 });
+    await page.mouse.move(box.x + 82, box.y + 10);
+    await page.mouse.down();
+    const frame = (await requested).postDataJSON().frame;
+    assert.equal(frame, 30);
+    await page.mouse.up();
+    release.open();
+    await page
+      .locator(liveFrame + '[data-frame="30"]')
+      .waitFor({ timeout: 6000 });
+    assert.deepEqual(frames, [30]);
+  },
+);

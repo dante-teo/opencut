@@ -6,6 +6,9 @@ A graphic is a surface with optional transparency on an ordinary video
 track. Place it above or below any other visual track and use the existing
 fit, crop, position, scale, rotation, opacity, and outer keyframes.
 
+For 3D shots, render in ASD3D and import the result. See [Migrate 3D
+projects](#migrate-3d-projects) for existing definitions and portable bundles.
+
 ## Install the optional React browser
 
 React graphics require the pinned Chromium Headless Shell. Install it under
@@ -465,7 +468,7 @@ and optional orientation along the tangent. The SDK also exports
 
 ## Sampling and capture
 
-Scenes, Lottie and Three.js use the exact graphic source clock. A trusted
+Scenes and Lottie use the exact graphic source clock. A trusted
 React asset can opt in with `sampling: 'exact'` and read
 `useGraphicExactTiming()`, an exact seconds fraction. Existing
 `useGraphicFrame()` and `useGraphicTiming().seconds` keep their floored
@@ -494,9 +497,9 @@ images. A frame timeout, crash or cancellation closes the owned browser.
 Adapters dispose their surface when it is replaced or the render ends.
 See [ReadinessDial.tsx](../examples/motion/ReadinessDial.tsx).
 
-## Lottie and Three.js
+## Lottie
 
-The optional runtimes are Lottie Web 5.13.0 and Three.js 0.184.0. Use the
+The optional runtime is Lottie Web 5.13.0. Use the
 matching pinned Chromium installation and check `doctor --json`.
 A portable package carries validated inputs and captured executable
 bundles, and its notices inventory records bundled dependency terms.
@@ -508,24 +511,11 @@ bundles, and its notices inventory records bundled dependency terms.
   masks, mattes, effects, layer parenting, dashed strokes and time-remapping
   are outside this subset. The adapter applies the authored intrinsic
   `fr`, `ip` and `op`, with `outOfRange: 'hold' | 'loop' | 'error'`.
-- `renderer: 'three'` takes a `scene: { version: 1, camera, lights, ... }`.
-  Use a perspective camera, ambient or directional lights, local box and
-  sphere meshes, standard materials, captured textures and animated
-  transforms. An optional local `.glb` adds self-contained GLB 2.0 triangle
-  geometry and can seek a named animation. GLB files allow up to 16 MiB
-  and 200,000 triangles. The adapter rejects GLB extensions, external URIs,
-  skins, sparse accessors, morph targets and embedded GLB textures.
-  Procedural meshes accept declared local raster textures. The optional
-  animation uses its actual duration and explicit `hold`, `loop` or
-  `error` behavior. The WebGL2 renderer waits for shader preparation and
-  graphics completion before capture and releases its context on disposal.
-  The logical surface limit is 2,073,600 pixels.
-
-For compiled assets, `opencut timeline inspect ... --frame N --json`
-reports source sample times, dependency key, renderer and logical
-dimensions. Declarative text boxes are sampled in their parent scene space.
-`opencut doctor --json` lists graphics versions, prerequisites
-and limits, with JSON Schemas in the `graphicsSchemas` object.
+  For compiled assets, `opencut timeline inspect ... --frame N --json`
+  reports source sample times, dependency key, renderer and logical
+  dimensions. Declarative text boxes are sampled in their parent scene space.
+  `opencut doctor --json` lists graphics versions, prerequisites
+  and limits, with JSON Schemas in the `graphicsSchemas` object.
 
 ## Audio-dependent graphics
 
@@ -590,65 +580,26 @@ pixels and compare the first and final hold frames with normal sampling.
 JSON render reports include `graphicSampling` with the hold fills and
 subsequent reuses performed during the render.
 
-## Full-frame shaders
+## Migrate 3D projects
 
-A Three.js asset can run a GLSL fragment function over a single video input
-or generate a procedural image. This example expects a video asset named
-`camera` with at least 48 project frames. Place the graphic on a video track
-with `sourceOut: 48`. Place any wanted audio separately.
+The Three.js renderer, its scene types and full-frame GLSL passes have been
+removed. Existing `renderer: 'three'` definitions and portable bundles using
+that adapter require migration. Keep a copy of the original project and its
+matching OpenCut version until you have verified the replacement.
 
-```ts
-const effect = {
-  kind: 'graphic',
-  renderer: 'three',
-  durationFrames: 48,
-  mediaFrames: { shot: { asset: 'camera' } },
-  scene: {
-    version: 1,
-    camera: { position: [0, 0, 5], target: [0, 0, 0] },
-    lights: [{ type: 'ambient', color: '#ffffff', intensity: 1 }],
-    shader: {
-      input: 'shot',
-      parameters: [
-        {
-          keys: [
-            { at: 0, value: 0 },
-            { at: 47, value: 1 },
-          ],
-        },
-      ],
-      fragment: `
-        vec4 effect(vec2 uv) {
-          vec4 c = texture2D(uSource, uv);
-          float gray = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
-          return vec4(mix(c.rgb, vec3(gray), uParams[0]), c.a);
-        }`,
-    },
-  },
-};
-```
-
-Return straight RGBA in display space. UV coordinates run from bottom left
-to top right. The adapter clamps channels and premultiplies alpha. Use
-`uResolution` (vec2), `uSeconds`, `uFrame` (fractional source clock) and
-`uParams[0..7]` (float slots, zero by default). Omit both `input` and
-`mediaFrames` for a procedural shader. The optional frame-source offset
-uses rational seconds. A shader occupies its own surface, without meshes
-or a GLB. Camera and lights remain required by the Three scene schema.
-
-Use trusted, bounded code with defined arithmetic. The adapter limits
-fragment source to 16,384 characters, disallows preprocessor directives,
-and uses the existing WebGL2 capture and resource limits. Keep loops short.
-A source-length cap cannot bound arbitrary shader execution. Chromium runs
-the same software WebGL path for preview and export. Keep the runtime pinned
-for repeatability. GPU driver and browser changes can affect floating-point
-results.
-
-Add up to seven more fragment bodies in `shader.passes`. Each implements
-the same `vec4 effect(vec2 uv)` function and reads the preceding pass from
-`texture2D(uSource, uv)`. Passes share the animated parameters and clock.
-Intermediate colors use straight RGBA in at most two reusable render targets.
-Only the final pass premultiplies alpha. Each body has the same length limit.
+1. Render the camera, model, lighting and effects in ASD3D. Match the source
+   canvas, rational frame rate, first frame and duration, including transition
+   handles. For transparency, supply straight-alpha RGBA frames through an
+   [external frame renderer](#external-frame-renderers). For opaque shots,
+   export a BT.709 SDR movie.
+2. Replace the asset under the same ID with a video asset such as
+   `{ kind: 'video', path: 'shot.mp4' }` or the external renderer. Remove
+   the old scene, shader, resource and sampling fields. Bake any effects
+   that depended on source footage, or port them to a 2D frame provider.
+   Keep trims, transforms, audio and timeline timing in OpenCut.
+3. Rebuild packages from the edited definitions. Check first, last, cut
+   and transition frames, alpha edges and sync against the prior render.
+   Recreate cached pictures and delivery reports for the new sources.
 
 ## Frame-driven SVG projects
 

@@ -14,7 +14,6 @@ SCENES = {
     "waterline": ("Waterline", 1920, 1080, 600, [0, 50, 100, 180, 250, 300, 355, 390, 470, 599]),
     "signal": ("Signal", 1920, 1080, 450, [0, 14, 15, 44, 45, 75, 134, 135, 255, 449]),
     "relay": ("Relay", 1920, 1080, 300, [0, 24, 74, 148, 149, 150, 189, 224, 274, 299]),
-    "parallax": ("Parallax", 1920, 1080, 300, [0, 30, 65, 100, 150, 200, 230, 265, 299]),
 }
 
 
@@ -149,32 +148,6 @@ def prism_wipe(path, start_frame=0):
     return {"wipeEdgesQuarterSize": edges}
 
 
-def parallax_occlusion(path):
-    def edges(frame, row):
-        teal, gold = [], []
-        for x in range(100, 351):
-            start = (row * 480 + x) * 3
-            r, g, b = frame[start:start + 3]
-            if 55 < r < 133 and g > 138 and 120 < b < 225 and g - r > 48:
-                teal.append(x)
-            if r > 165 and g > 120 and r - g > 25 and g - b > 24:
-                gold.append(x)
-        return teal, gold
-
-    landmarks = []
-    for frame in samples(path, [0, 200, 299]):
-        upper, _ = edges(frame, 90)
-        lower, gold = edges(frame, 135)
-        assert upper and gold, (path, "Missing foreground or background mesh")
-        landmarks.append([upper[-1], lower[-1] if lower else None, gold[0], gold[-1]])
-    initial, crossing, final = landmarks
-    assert initial[2] - initial[1] > 20, (path, landmarks)
-    assert crossing[0] - crossing[1] > 20, (path, landmarks)
-    assert 0 <= crossing[2] - crossing[1] <= 3, (path, landmarks)
-    assert final[1] is None and final[2] < final[0] < final[3], (path, landmarks)
-    return {"occlusionEdgesQuarterSize": landmarks}
-
-
 def sheet(path, target, indices):
     select = "+".join(f"eq(n\\,{i})" for i in indices)
     run("ffmpeg","-v","error","-y","-i",path,"-vf",
@@ -205,7 +178,6 @@ def main():
                 "relay": relay_motion,
                 "waterline": bars,
                 "prism": prism_motion,
-                "parallax": parallax_occlusion,
             }.get(scene)
             if check:
                 finding.update(check(path, variant) if variant is not None else check(path))

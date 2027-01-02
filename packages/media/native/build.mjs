@@ -41,9 +41,24 @@ if (process.platform === 'darwin') {
     );
   buildMacTool(sdk, 'process-memory', ['native/process-memory.c']);
   if (process.arch !== 'arm64') {
-    removeUnavailable(workers);
+    removeUnavailable([...workers, 'picture-metal']);
     process.exit(0);
   }
+  buildMacTool(
+    sdk,
+    'picture-metal',
+    ['-std=c++17', '-lc++', 'native/picture-metal.mm'],
+    [
+      'Foundation',
+      'AVFoundation',
+      'Accelerate',
+      'CoreMedia',
+      'CoreVideo',
+      'VideoToolbox',
+      'Metal',
+      'MetalPerformanceShaders',
+    ],
+  );
   if (
     !existsSync(
       `${sdk}/System/Library/Frameworks/VideoToolbox.framework/Headers/VTFrameProcessor_LowLatencyFrameInterpolation.h`,
@@ -61,4 +76,4 @@ if (process.platform === 'darwin') {
       );
     }
   }
-} else removeUnavailable([...workers, 'process-memory']);
+} else removeUnavailable([...workers, 'process-memory', 'picture-metal']);

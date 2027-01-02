@@ -195,7 +195,7 @@ test('an isolated track group applies opacity once and applies a matte and blend
   }
 });
 
-test('Lottie and GLB round-trip through the public CLI with shuffled and repeated samples', async () => {
+test('Lottie round-trips through the public CLI with shuffled and repeated samples', async () => {
   requireTool('ffmpeg');
   requireTool('ffprobe');
   const directory = await mkdtemp(join(fixtureDirectory, 'adapter-seek-'));
@@ -204,105 +204,63 @@ test('Lottie and GLB round-trip through the public CLI with shuffled and repeate
       join(directory, 'relay.json'),
       await readFile(join(adapterFixtures, 'relay.json')),
     );
-    await writeFile(
-      join(directory, 'parallax.glb'),
-      await readFile(join(adapterFixtures, 'parallax.glb')),
-    );
-    const files = [
-      ['lottie', 'relay.json'],
-      ['three', 'parallax.glb'],
-    ] as const;
-    for (const [renderer, source] of files) {
-      const definition = {
-        version: 3,
-        canvas: {
-          width: 384,
-          height: 216,
-          frameRate: fraction(30000, 1001),
-          backgroundColor: '#1a2330',
+    const renderer = 'lottie',
+      source = 'relay.json';
+    const definition = {
+      version: 3,
+      canvas: {
+        width: 384,
+        height: 216,
+        frameRate: fraction(30000, 1001),
+        backgroundColor: '#1a2330',
+      },
+      assets: {
+        overlay: {
+          kind: 'graphic',
+          renderer,
+          path: source,
+          durationFrames: 300,
         },
-        assets: {
-          overlay: {
-            kind: 'graphic',
-            renderer,
-            path: source,
-            durationFrames: 300,
-            ...(renderer === 'three' && {
-              scene: {
-                version: 1,
-                camera: {
-                  position: [
-                    {
-                      keys: [
-                        { at: 0, value: -2 },
-                        { at: 150, value: 2 },
-                      ],
-                    },
-                    1.7,
-                    5,
-                  ],
-                  target: [0, 0, 0],
-                },
-                lights: [{ type: 'ambient', color: '#ffffff', intensity: 2 }],
-              },
-            }),
-          },
-        },
-        tracks: [
-          testTrack('video', {
-            asset: 'overlay',
-            at: 0,
-            sourceIn: 15,
-            sourceOut: 135,
-            speed: fraction(3, 2),
-          }),
-        ],
-      };
-      const file = join(directory, `${renderer}.video.ts`);
-      await writeDefinition(file, definition);
-      const packagePath = join(directory, `relocatable-${renderer}`);
-      const { entry } = run('package', file, '--output', packagePath);
-      run('package', 'verify', packagePath);
-      const captures = [];
-      for (const [i, frame] of [42, 3, 75, 42].entries()) {
-        const output = join(directory, `${renderer}-${i}.png`);
-        run(
-          ...previewFrame(entry, String(frame)),
-          '--quality',
-          'quality',
-          '--output',
-          output,
-        );
-        captures.push(await readFile(output));
-      }
-      assert.deepEqual(captures[0], captures[3]);
-      assert.notDeepEqual(captures[0], captures[1]);
-      assert.notDeepEqual(captures[0], captures[2]);
+      },
+      tracks: [
+        testTrack('video', {
+          asset: 'overlay',
+          at: 0,
+          sourceIn: 15,
+          sourceOut: 135,
+          speed: fraction(3, 2),
+        }),
+      ],
+    };
+    const file = join(directory, `${renderer}.video.ts`);
+    await writeDefinition(file, definition);
+    const packagePath = join(directory, `relocatable-${renderer}`);
+    const { entry } = run('package', file, '--output', packagePath);
+    run('package', 'verify', packagePath);
+    const captures = [];
+    for (const [i, frame] of [42, 3, 75, 42].entries()) {
+      const output = join(directory, `${renderer}-${i}.png`);
+      run(
+        ...previewFrame(entry, String(frame)),
+        '--quality',
+        'quality',
+        '--output',
+        output,
+      );
+      captures.push(await readFile(output));
     }
+    assert.deepEqual(captures[0], captures[3]);
+    assert.notDeepEqual(captures[0], captures[1]);
+    assert.notDeepEqual(captures[0], captures[2]);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
 });
 
-test('adapter validation rejects Lottie expressions and unsupported GLB extensions before opening Chromium', async () => {
+test('adapter validation rejects Lottie expressions before opening Chromium', async () => {
   const directory = await mkdtemp(
     join(fixtureDirectory, 'adapter-unsupported-'),
   );
-  const source = await readFile(join(adapterFixtures, 'parallax.glb'));
-  const end = 20 + source.readUInt32LE(12);
-  const model = JSON.parse(source.toString('utf8', 20, end));
-  model.extensionsUsed = ['KHR_draco_mesh_compression'];
-  const json = JSON.stringify(model);
-  const payload = Buffer.from(
-    json.padEnd(Math.ceil(Buffer.byteLength(json) / 4) * 4, ' '),
-  );
-  const glb = Buffer.concat([
-    source.subarray(0, 20),
-    payload,
-    source.subarray(end),
-  ]);
-  glb.writeUInt32LE(glb.length, 8);
-  glb.writeUInt32LE(payload.length, 12);
   try {
     const file = join(directory, 'negative.video.ts');
     const lottie = JSON.parse(
@@ -310,7 +268,6 @@ test('adapter validation rejects Lottie expressions and unsupported GLB extensio
     );
     lottie.layers[0].ks.p.x = 'time * 10';
     await writeFile(join(directory, 'negative.json'), JSON.stringify(lottie));
-    await writeFile(join(directory, 'negative.glb'), glb);
     const base = {
       version: 3,
       canvas: { width: 384, height: 216, frameRate: 30 },
@@ -332,26 +289,6 @@ test('adapter validation rejects Lottie expressions and unsupported GLB extensio
     await assert.rejects(
       compileVideo(file),
       /assets\.bad\.lottie.*Lottie expressions/,
-    );
-    await writeDefinition(file, {
-      ...base,
-      assets: {
-        bad: {
-          kind: 'graphic',
-          renderer: 'three',
-          path: 'negative.glb',
-          durationFrames: 120,
-          scene: {
-            version: 1,
-            camera: { position: [0, 2, 5], target: [0, 0, 0] },
-            lights: [{ type: 'ambient', color: '#ffffff', intensity: 1 }],
-          },
-        },
-      },
-    });
-    await assert.rejects(
-      compileVideo(file),
-      /assets\.bad\.three.*KHR_draco_mesh_compression/,
     );
   } finally {
     await rm(directory, { recursive: true, force: true });

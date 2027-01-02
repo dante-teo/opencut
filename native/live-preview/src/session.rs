@@ -860,8 +860,8 @@ impl Session {
         } else if let Some((generation, key)) = self.warm.take() {
             (Job::Render(RenderJob::Warm(key)), generation, None)
         } else if let Some((generation, key)) = self.next_section() {
-            if self.revisions[&generation].plan.attempted.is_empty()
-                && self.revisions[&generation].plan.focus == 0
+            let plan = &self.revisions[&generation].plan;
+            if (self.background.is_some() || !plan.parallel || plan.attempted.is_empty())
                 && Instant::now() < self.background_after
             {
                 return Ok(());
@@ -1753,6 +1753,9 @@ impl Session {
             false
         };
         let now = Instant::now();
+        if request.kind == Kind::Frame && segmented && !self.snapshot.review {
+            self.background_after = self.background_after.max(now + CLIP_BURST_GRACE);
+        }
         let pending = Pending {
             client: request.client_id,
             id: request.request_id,
@@ -1802,7 +1805,11 @@ impl Session {
                                 .full_deadline(active.generation, full)
                                 .is_none_or(|deadline| deadline <= now))
                 }
-                Job::Render(RenderJob::Warm(key)) => !segmented && !cached && key != &pending.key,
+                Job::Render(RenderJob::Warm(key)) => {
+                    !cached
+                        && key != &pending.key
+                        && (!segmented || pending.key.kind == Kind::Frame)
+                }
                 Job::Render(RenderJob::Interactive(current))
                     if segmented && current.key.kind == Kind::Window =>
                 {
@@ -2831,6 +2838,23 @@ mod tests {
                 .to_string()
                 .contains("did not cancel")
         );
+        stop_running(session).await;
+    }
+
+    #[tokio::test]
+    async fn uncached_frames_preempt_speculative_sections_and_keep_one_background_lane() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut session = running_session(&temp);
+        resolve_revision(&mut session, 1);
+        test_sections(&mut session, 4, true);
+        session.dispatch().await.unwrap();
+        let _response = enqueue(&mut session, preview(1, 1, Kind::Frame, 43)).await;
+        assert!(session.active.as_ref().unwrap().cancelled.is_some());
+        assert!(session.background.as_ref().unwrap().cancelled.is_none());
+        let warm = session.active.take().unwrap();
+        session.discard(&warm);
+        session.dispatch().await.unwrap();
+        assert_eq!(session.active.as_ref().unwrap().job.op(), Op::Frame);
         stop_running(session).await;
     }
 

@@ -610,7 +610,12 @@ function retireDisplay(
   } else dispose(previous);
 }
 
-function commit(version: Version, frame: number, next: Display | null) {
+function commit(
+  version: Version,
+  frame: number,
+  next: Display | null,
+  dragging = false,
+) {
   const previous = display;
   display = next;
   failedLookahead = null;
@@ -619,7 +624,7 @@ function commit(version: Version, frame: number, next: Display | null) {
     ? { frame, rate: version.timeline.frameRate }
     : null;
   if (isPlaybackDisplay(next) || !actual) pausedTime = null;
-  target = null;
+  if (!dragging) target = null;
   message = '';
   if (next?.media.kind === 'window') {
     watched.delete(next.media.resource);
@@ -684,9 +689,14 @@ function waitFor(
   });
 }
 
-async function showFrame(version: Version, frame: number, signal: AbortSignal) {
+async function showFrame(
+  version: Version,
+  frame: number,
+  signal: AbortSignal,
+  dragging = false,
+) {
   const cached = takeFrame(version, frame);
-  if (cached) return commit(version, frame, cached);
+  if (cached) return commit(version, frame, cached, dragging);
   const media = await request(version, frame, 'frame', signal);
   const image = stage(new Image());
   image.alt = '';
@@ -703,7 +713,13 @@ async function showFrame(version: Version, frame: number, signal: AbortSignal) {
     await ready;
     if (image.decode) await image.decode();
     signal.throwIfAborted();
-    commit(version, frame, next);
+    const transient = dragging && task?.abort.signal !== signal;
+    if (
+      transient &&
+      (!activeSeek || preferred()?.generation !== version.generation || !target)
+    )
+      return;
+    commit(version, frame, next, transient);
     committed = true;
   } finally {
     if (!committed) dispose(next);
@@ -780,6 +796,59 @@ function scrubMedia(version: Version, frame: number) {
   return latest;
 }
 
+let dragRequest: PreviewTask | undefined;
+
+function stopDragRequest() {
+  dragRequest?.abort.abort();
+  dragRequest = undefined;
+}
+
+function requestDragFrame(version: Version, frame: number) {
+  if (
+    dragRequest ||
+    snapshot?.review ||
+    task ||
+    (display?.media.kind === 'frame' && display.media.start === frame)
+  )
+    return;
+  const current = {
+    generation: version.generation,
+    frame,
+    abort: new AbortController(),
+  };
+  dragRequest = current;
+  void showFrame(version, frame, current.abort.signal, true)
+    .catch(() => {})
+    .finally(() => {
+      if (task === current) {
+        task = null;
+        if (target) update();
+        return;
+      }
+      if (dragRequest !== current) return;
+      dragRequest = undefined;
+      if (activeSeek && target && clamp(target, version.timeline) !== frame)
+        previewDrag();
+    });
+}
+
+function settleSeek() {
+  activeSeek = false;
+  hideScrub();
+  const version = preferred();
+  if (
+    !playing &&
+    version &&
+    dragRequest?.generation === version.generation &&
+    target &&
+    dragRequest.frame === clamp(target, version.timeline)
+  ) {
+    task = dragRequest;
+    dragRequest = undefined;
+  } else stopDragRequest();
+  update();
+}
+
 function previewDrag() {
   const version = preferred();
   if (
@@ -797,8 +866,10 @@ function previewDrag() {
     (media === scrub?.media ? canScrub(shown) : matchesVersion(media, shown));
   if (!media || !valid || !contains(media, frame)) {
     hideScrub();
+    requestDragFrame(version, frame);
     return;
   }
+  stopDragRequest();
   if (scrub && scrub.media.resource !== media.resource) releaseScrub();
   if (!scrub) {
     if (scrubLease) return;
@@ -1276,17 +1347,11 @@ function seek(frame: number, model: Timeline, settled: boolean, exact = false) {
   invalidateTask();
   stopAtCurrentFrame();
   clearTimeout(seekTimer);
-  if (settled) {
-    hideScrub();
-    update();
-  } else {
+  if (settled) settleSeek();
+  else {
     previewDrag();
     renderState();
-    seekTimer = window.setTimeout(() => {
-      activeSeek = false;
-      hideScrub();
-      update();
-    }, 85);
+    seekTimer = window.setTimeout(settleSeek, 85);
   }
 }
 

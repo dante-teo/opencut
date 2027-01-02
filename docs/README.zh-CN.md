@@ -16,13 +16,7 @@ OpenCut 是一款在本地运行的开源视频剪辑和渲染工具。剪素材
 
 _《程序猿进化史》从 60 个片段的粗剪开始，逐步扩展到 16 条轨道、128 个片段。配乐调整时长，对白拆开再合并，撞击声移到新的节拍上。批量添加片段时加速展示，单次编辑按原速播放。_
 
-[回看 Astra 的 3D 网球演示](media/live-preview-demo.webp)
-
-## Foundry · 3D 机械动画
-
-![齿轮转动，液压滑台分批锁紧。镜头拉远，露出启动后的反应炉全景。](media/foundry.webp)
-
-OpenCut 先用 Three.js 渲染机械模型和动画，再叠加蒸汽、火花和辉光。[查看镜头运动代码](../examples/motion/foundry/camera.ts)，或[在本地渲染带立体声音效的 9 秒短片](../examples/motion/README.md#foundry)。
+3D 镜头请用 ASD3D 渲染后再导入 OpenCut。[迁移说明](GRAPHICS.md#migrate-3d-projects)
 
 ## 用 OpenCut 做的动画
 
@@ -143,7 +137,7 @@ export default defineVideo({
 - [批量短视频](../examples/video/short-batch.video.ts)根据[版本清单](../examples/video/short-batch.variants.json)，从同一份剪辑生成多种宽高比的视频。
 - [图片序列超分](CLI.md#upscale-an-image-sequence)可在支持的 Mac 上将连续编号的 JPEG 或 PNG 画面放大到两倍宽高，再合成人物和字幕。中断后重复运行原命令即可复用已校验的帧。
 - [外部动画分镜示例](../examples/external-animation/README.md)用同一份镜头表切换审片源和正式源，只重做中间一镜，再逐帧核对画面和声音。交付前可用 [render plan 检查画面放大倍率](CLI.md#video-resolution-and-enlargement)。
-- [动态图形示例集](../examples/motion/README.md)包含可参数化的作品，以及使用 Lottie 和 Three.js 的示例。
+- [动态图形示例集](../examples/motion/README.md)包含可参数化的作品，以及使用 Lottie 的示例。
 
 ## 从源码构建
 

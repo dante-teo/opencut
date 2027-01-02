@@ -8,7 +8,7 @@ opencut_bin="$1"
 relocated="$2"
 out="$3"
 mkdir "$out"
-for scene in field-notes prism waterline signal relay parallax; do
+for scene in field-notes prism waterline signal relay; do
   bundle="$relocated/$scene"
   "$opencut_bin" package verify "$bundle" --json > "$out/$scene.verify.json"
   "$opencut_bin" render "$bundle/opencut.bundle.video.ts" --output "$out/$scene.mp4" --json > "$out/$scene.render.json"

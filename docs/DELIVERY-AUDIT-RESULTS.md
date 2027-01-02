@@ -236,9 +236,7 @@ Compare the delivery estimate, every component and peak scratch bytes for
 cached, uncached and fully reused plans.
 
 For the synthetic [motion examples](../examples/motion/README.md), compare
-Bloom at 120 frames, Kinetic studies at 144 frames and Foundry at 216 frames.
-Check the frame-70 crossing separately from the encoded outputs. Foundry
-retains its two render passes and seeded 48 kHz stereo score. These frame
+Bloom at 120 frames and Kinetic studies at 144 frames. These frame
 counts are expected values derived from the definitions. No new render or
 pixel comparison was performed in the isolated worker.
 
@@ -445,7 +443,6 @@ can miss short peaks and count shared pages more than once.
 
 The audit checks technical evidence. It cannot judge speech or aesthetics,
 infer the meaning of arbitrary animation, or prove segment order from a
-visual jump. Browser subrenderers share capture timing. This benchmark
-does not measure a full-length Three.js workload. For usage, thresholds,
+visual jump. Browser subrenderers share capture timing. For usage, thresholds,
 coverage limits and exit codes see [CLI](CLI.md#delivery-audit) and
 [review workflow](REVIEW.md#audit-a-delivery-and-retest-a-finding).

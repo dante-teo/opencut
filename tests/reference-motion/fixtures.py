@@ -142,69 +142,9 @@ def lottie():
     }
 
 
-def glb():
-    positions, normals, indices = [], [], []
-    faces = [
-        ((1, 0, 0), (0, 1, 0), (0, 0, 1)),
-        ((-1, 0, 0), (0, 0, 1), (0, 1, 0)),
-        ((0, 1, 0), (0, 0, 1), (1, 0, 0)),
-        ((0, -1, 0), (1, 0, 0), (0, 0, 1)),
-        ((0, 0, 1), (1, 0, 0), (0, 1, 0)),
-        ((0, 0, -1), (0, 1, 0), (1, 0, 0)),
-    ]
-    for normal, u, v in faces:
-        start = len(positions) // 3
-        for offset_u, offset_v in [(-1, -1), (1, -1), (1, 1), (-1, 1)]:
-            positions.extend(
-                (normal[i] + offset_u * u[i] + offset_v * v[i]) / 2 for i in range(3)
-            )
-            normals.extend(normal)
-        indices.extend(start + i for i in (0, 1, 2, 0, 2, 3))
-    chunks = [
-        struct.pack("<72f", *positions),
-        struct.pack("<72f", *normals),
-        struct.pack("<36H", *indices),
-    ]
-    box = {"attributes": {"POSITION": 0, "NORMAL": 1}, "indices": 2}
-    config = {
-        "asset": {"version": "2.0", "generator": "OpenCut Parallax fixture"},
-        "scene": 0, "scenes": [{"nodes": [0, 1, 2]}],
-        "nodes": [
-            {"mesh": 0, "translation": [-0.65, 0.12, -0.7], "scale": [1, 1.85, 0.5]},
-            {"mesh": 1, "translation": [0.42, -0.17, 0.35], "scale": [1.05, 1.25, 0.48]},
-            {"mesh": 2, "translation": [0.0, -0.91, 0], "scale": [2.8, 0.12, 1.95]},
-        ],
-        "meshes": [{"primitives": [{**box, "material": i}]} for i in range(3)],
-        "materials": [
-            {"pbrMetallicRoughness": {"baseColorFactor": color, "metallicFactor": 0.24,
-                                      "roughnessFactor": 0.35}}
-            for color in ([0.16, 0.83, 0.80, 1], [0.99, 0.5, 0.18, 1], [0.15, 0.21, 0.27, 1])
-        ],
-        "buffers": [{"byteLength": sum(len(chunk) for chunk in chunks)}],
-        "bufferViews": [
-            {"buffer": 0, "byteOffset": sum(len(chunk) for chunk in chunks[:i]),
-             "byteLength": len(data), "target": 34962 if i < 2 else 34963}
-            for i, data in enumerate(chunks)
-        ],
-        "accessors": [
-            {"bufferView": 0, "componentType": 5126, "count": 24, "type": "VEC3",
-             "min": [-0.5, -0.5, -0.5], "max": [0.5, 0.5, 0.5]},
-            {"bufferView": 1, "componentType": 5126, "count": 24, "type": "VEC3"},
-            {"bufferView": 2, "componentType": 5123, "count": 36, "type": "SCALAR"},
-        ],
-    }
-    json_bytes = json.dumps(config, separators=(",", ":")).encode()
-    json_bytes += b" " * (-len(json_bytes) % 4)
-    binary = b"".join(chunks)
-    body = struct.pack("<I4s", len(json_bytes), b"JSON") + json_bytes
-    body += struct.pack("<I4s", len(binary), b"BIN\0") + binary
-    return struct.pack("<4sII", b"glTF", 2, len(body) + 12) + body
-
-
 def prepare_adapters():
     fixtures = {
         "relay.json": (json.dumps(lottie(), indent=2) + "\n").encode(),
-        "parallax.glb": glb(),
     }
     for name, payload in fixtures.items():
         target = OUT / name

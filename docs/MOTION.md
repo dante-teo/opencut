@@ -2,7 +2,7 @@
 
 **Default animation direction**
 
-The animation should feel like a beautifully crafted, interactive digital toy coming to life. Bright, friendly, tactile, and full of magical little surprises. Every movement should feel intentional, every interaction satisfying, and every transition effortless. Combine premium UI motion design, playful spring physics, expressive micro-interactions, dynamic infographics, and stylized 3D animation into a seamless visual storytelling experience. Keep the animation density consistently high, while maintaining exceptional clarity and comfortable readability.
+The animation should feel like a beautifully crafted, interactive digital toy coming to life. Bright, friendly, tactile, and full of magical little surprises. Every movement should feel intentional, every interaction satisfying, and every transition effortless. Combine premium UI motion design, playful spring physics, expressive micro-interactions, dynamic infographics, and layered animation into a seamless visual storytelling experience. Keep the animation density consistently high, while maintaining exceptional clarity and comfortable readability.
 
 ## Make the toy feel alive
 
@@ -29,10 +29,10 @@ For a 48-frame reveal at 24 fps, try frames 0–5 for a small pullback, 6–18 f
 - **Organization.** Match identities with `reflow`. Paint the lead last and bend other paths away from it.
 - **Impact.** Pair `pulse` and a short `burst`. Aim the spray along the gesture.
 - **Transformation.** Draw an SVG path and morph matching points with Anime.js. Check winding and starting points if the midpoint twists.
-- **Scale.** Pull back from a detail to reveal its context. For real depth, move the Three camera around a steady target.
-- **Sound.** Map bounded RMS to one property or trigger an accent on a declared beat. A shader can ripple just the reflection. Check silence, peaks and mask edges.
+- **Scale.** Pull back from a detail to reveal its context. For real depth, import a camera move rendered in ASD3D.
+- **Sound.** Map bounded RMS to one property or trigger an accent on a declared beat. Check silence, peaks and mask edges.
 
-For sampled poses and editable examples run `opencut skills show --reference references/recipes.md`. For Anime.js, scenes, audio, Three or shaders, use `references/graphics.md` with the same command and read the relevant heading. Reuse the mechanism and draw artwork specific to this story.
+For sampled poses and editable examples run `opencut skills show --reference references/recipes.md`. For Anime.js, scenes or audio, use `references/graphics.md` with the same command and read the relevant heading. Reuse the mechanism and draw artwork specific to this story.
 
 ## Review the motion
 

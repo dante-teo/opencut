@@ -2300,8 +2300,10 @@ rebuilds. Copy context and the viewer's `displayedFrame.selection` report
 that ID, even if the playhead has moved away.
 
 While dragging, **Scrubbing** marks a muted sample from a ready playback
-file. That sample can be approximate, especially with an FPS cap. In
-streaming mode, pause and release for an exact native preview. In review
+file. That sample can be approximate, especially with an FPS cap. Without a
+ready file, streaming mode requests individual [composited frames](RENDERING.md)
+during the drag. Only one drag request runs at a time. Further moves update
+the next target. Pause or release for an exact native preview. In review
 mode, releasing the pointer seeks the prepared video. Step with the arrow
 keys for exact project frames. Viewer evidence identifies the media used.
 
@@ -2462,8 +2464,10 @@ shows a single picture. Frame stepping uses the project frame rate, and
 exports use their own render settings. `--quality`, recipe processing
 options, and audio mix options also apply to Live Preview.
 
-For animation or 3D scenes, try `--size 540 --fps 15` to reduce the
-preview rendering workload without affecting final export quality.
+For layered footage or animated graphics, try `--size 540 --fps 15` to
+reduce playback work without changing export settings. To check timing at
+a cut, pause and step through the project frames. See [how Live Preview
+reuses frames and workers](RENDERING.md#live-preview-workers).
 
 ### Preview cache storage
 

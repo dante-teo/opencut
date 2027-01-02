@@ -83,6 +83,7 @@ type Handle = {
   command: Command;
 };
 
+const scrubGraphics = Media.previewGraphicsSession();
 const mixCache = liveMix(runtime, maxTemporaryBytes);
 let reviewAudio: { key: string; path: string; identity: string } | undefined;
 async function allowParallelRender() {
@@ -346,8 +347,13 @@ async function execute(command: Command, signal: AbortSignal) {
       clipPreviewSources(pinnedPlan),
     );
     const { audioComparison } = handle.mix;
+    const renderer = hashJson([
+      'live-preview-v2',
+      videoInputIdentity(process.argv[1]!),
+      process.env.OPENCUT_PICTURE_BACKEND,
+    ]);
     const revision = hashJson([
-      'live-preview-v1',
+      renderer,
       config.size,
       config.frameRateLimit,
       config.quality,
@@ -376,7 +382,7 @@ async function execute(command: Command, signal: AbortSignal) {
                 signal,
               }),
             }),
-            renderer: videoInputIdentity(process.argv[1]!),
+            renderer,
             audioComparison,
             quick,
           },
@@ -499,9 +505,13 @@ async function execute(command: Command, signal: AbortSignal) {
   }
   try {
     await mkdir(runtime, { recursive: true, mode: 0o700 });
-    const result = await Media.withDefaultRenderBudget(signal, render, {
-      maxTemporaryBytes,
-    });
+    const result = await Media.withDefaultRenderBudget(
+      signal,
+      op === 'frame' ? () => scrubGraphics.run(render) : render,
+      {
+        maxTemporaryBytes,
+      },
+    );
     signal.throwIfAborted();
     if (key && !review) await disk.store(key, output, result);
     return {
@@ -524,7 +534,7 @@ function close() {
   process.stdin.destroy();
   for (const job of running.values()) job.abort.abort();
   void Promise.allSettled([...running.values()].map((job) => job.task)).finally(
-    () => process.exit(0),
+    () => scrubGraphics.close().finally(() => process.exit(0)),
   );
 }
 input.on('line', (line) => {

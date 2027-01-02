@@ -5,7 +5,6 @@ import { frameTime } from './time.js';
 import { transitionStyleSchema } from './transitions.js';
 import { z } from 'zod';
 import { audioAnalysisSchema } from './graphic-audio-schema.js';
-import { threeSceneSchema } from './graphic-adapter-inputs.js';
 import { visualGroupsSchema } from './visual-groups.js';
 import { graphicSceneSchema, sceneLimits } from './graphic-scene-schema.js';
 import { graphicScenePresets, presetSceneSchema } from './scene-presets.js';
@@ -55,17 +54,6 @@ export const videoGraphicsCapabilities = {
       requirements: ['pinned Chromium Headless Shell', 'lottie-web 5.13.0'],
       maxInputBytes: 4194304,
     },
-    three: {
-      version: 1,
-      requirements: [
-        'pinned Chromium Headless Shell',
-        'Three.js 0.184.0',
-        'WebGL2',
-      ],
-      maxInputBytes: 16777216,
-      maxSurfacePixels: 2073600,
-      glbExtensions: [],
-    },
   },
   motionBlur: {
     scope: 'graphic',
@@ -110,7 +98,6 @@ export function videoGraphicsSchemas() {
     staticRanges: z.toJSONSchema(graphicStaticRangesSchema, options),
     scene: z.toJSONSchema(graphicSceneSchema, options),
     preset: z.toJSONSchema(presetSceneSchema, options),
-    three: z.toJSONSchema(threeSceneSchema, options),
     audioAnalysis: z.toJSONSchema(audioAnalysisSchema, options),
     visualGroups: z.toJSONSchema(visualGroupsSchema.unwrap(), options),
     transitionStyle: z.toJSONSchema(transitionStyleSchema, options),

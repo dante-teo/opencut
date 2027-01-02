@@ -23,14 +23,6 @@ import {
   visualizeAudioWaveform,
 } from '@remotion/media-utils';
 import lottie from 'lottie-web/build/player/lottie_light.js';
-import {
-  AmbientLight,
-  DirectionalLight,
-  PerspectiveCamera,
-  Scene,
-  WebGLRenderer,
-} from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import captions from './field-captions.json';
 import './reference.css';
 
@@ -636,79 +628,6 @@ function Relay() {
   );
 }
 
-function Model() {
-  const frame = useCurrentFrame();
-  const { width, height } = useVideoConfig();
-  const host = useRef(null);
-  const runtime = useRef(null);
-  const current = useRef(frame);
-  current.current = frame;
-  const [handle] = useState(() => delayRender('Load Parallax GLB'));
-  function draw(t) {
-    const { renderer, scene, camera } = runtime.current;
-    const angle = interpolate(t, [0, 299], [-0.61, 0.74]);
-    camera.position.set(5.4 * Math.sin(angle), 1.7, 5.4 * Math.cos(angle));
-    camera.lookAt(0, -0.02, 0);
-    renderer.render(scene, camera);
-    renderer.getContext().finish();
-  }
-  useLayoutEffect(() => {
-    let active = true;
-    let renderer;
-    try {
-      renderer = new WebGLRenderer({
-        alpha: true,
-        antialias: true,
-        preserveDrawingBuffer: true,
-      });
-      renderer.setSize(width, height);
-      renderer.setClearAlpha(0);
-      host.current.appendChild(renderer.domElement);
-      const scene = new Scene();
-      const key = new DirectionalLight('#fff2df', 2.6);
-      key.position.set(2, 4, 5);
-      scene.add(key, new AmbientLight('#c4e9ff', 2.0));
-      const camera = new PerspectiveCamera(40, width / height, 0.1, 50);
-      new GLTFLoader()
-        .loadAsync(file('parallax.glb'))
-        .then(({ scene: mesh }) => {
-          if (!active) return;
-          scene.add(mesh);
-          runtime.current = { renderer, scene, camera };
-          draw(current.current);
-          continueRender(handle);
-        })
-        .catch(cancelRender);
-    } catch (error) {
-      cancelRender(error);
-    }
-    return () => {
-      active = false;
-      renderer?.dispose();
-      renderer?.forceContextLoss();
-      renderer?.domElement.remove();
-      runtime.current = null;
-    };
-  }, [width, height, handle]);
-  useLayoutEffect(() => {
-    if (runtime.current) draw(frame);
-  }, [frame]);
-  return <div ref={host} style={fill} />;
-}
-
-function Parallax() {
-  return (
-    <AbsoluteFill style={{ background: midnight, color: ink }}>
-      <Water start={240} style={{ filter: 'brightness(.47)' }} />
-      <Model />
-      <div style={{ position: 'absolute', left: 133, top: 106 }}>
-        <div style={label}>VOLUME STUDIES / 01</div>
-        <div style={{ fontSize: 82, fontWeight: 850 }}>Parallax</div>
-      </div>
-    </AbsoluteFill>
-  );
-}
-
 function Root() {
   return (
     <>
@@ -747,14 +666,6 @@ function Root() {
       <Composition
         id="Relay"
         component={Relay}
-        fps={30}
-        width={1920}
-        height={1080}
-        durationInFrames={300}
-      />
-      <Composition
-        id="Parallax"
-        component={Parallax}
         fps={30}
         width={1920}
         height={1080}

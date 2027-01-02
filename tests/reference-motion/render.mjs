@@ -21,7 +21,6 @@ const targets = {
   Waterline: [0, 50, 100, 180, 250, 300, 355, 390, 470, 599],
   Signal: [0, 14, 15, 44, 45, 75, 134, 135, 255, 449],
   Relay: [0, 24, 74, 148, 149, 150, 189, 224, 274, 299],
-  Parallax: [0, 30, 65, 100, 150, 200, 230, 265, 299],
 };
 const variants = {
   WaterlineAlt: ['Waterline', { values: [35, 55, 65, 80] }],
@@ -43,13 +42,11 @@ const serveUrl = await bundle({
 });
 for (const name of names) {
   const [id, inputProps] = variants[name] ?? [name, {}];
-  const chromiumOptions = { gl: id === 'Parallax' ? 'angle' : undefined };
   const composition = await selectComposition({
     serveUrl,
     id,
     inputProps,
     browserExecutable,
-    chromiumOptions,
   });
   const outputLocation = join(dist, name + '.mp4');
   if (!(await stat(outputLocation).catch(() => false))) {
@@ -66,7 +63,6 @@ for (const name of names) {
       inputProps,
       outputLocation,
       browserExecutable,
-      chromiumOptions,
       overwrite: false,
       onProgress: ({ progress }) => {
         const checkpoint = Math.floor(progress * 10) * 10;

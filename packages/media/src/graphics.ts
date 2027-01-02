@@ -1,3 +1,5 @@
+import { warmMetalWorker } from './metal-picture.js';
+import { previewWorkers, currentPreviewWorkers } from './preview-workers.js';
 import {
   openExternalProviders,
   type ExternalBundle,
@@ -87,16 +89,33 @@ const frames = new LRUCache<string, Buffer>({
   sizeCalculation: (frame) => frame.length,
 });
 
+type BrowserRenderer = ReturnType<
+  typeof import('@opencut/graphics/renderer').openReactGraphics
+>;
+export function previewGraphicsSession() {
+  return previewWorkers(warmMetalWorker());
+}
+
 export function openGraphicsRenderer() {
   const external = openExternalProviders();
-  let font: Promise<Buffer> | undefined;
-  let react:
-    | Promise<
-        ReturnType<
-          typeof import('@opencut/graphics/renderer').openReactGraphics
-        >
-      >
-    | undefined;
+  const slot = currentPreviewWorkers()?.browser;
+  let react: Promise<BrowserRenderer> | undefined;
+  async function acquire() {
+    const cached = slot?.take();
+    if (cached) {
+      if (await cached.resume()) return cached;
+      await cached.close();
+    }
+    const adapter = await graphicsAdapter();
+    let font: Promise<Buffer> | undefined;
+    return adapter.openReactGraphics(
+      () =>
+        (font ??= readFile(
+          new URL('../fonts/NotoSansSC.ttf', import.meta.url),
+        )),
+      (pid, stop) => trackRenderProcess(pid, stop, true),
+    );
+  }
   return {
     async frame(
       bundle: GraphicBundle,
@@ -120,9 +139,7 @@ export function openGraphicsRenderer() {
         ? `${exact.numerator}/${exact.denominator}`
         : frame;
       const density =
-        bundle.renderer === 'react' && bundle.adapter !== 'three'
-          ? (graphic.previewDensity ?? 1)
-          : 1;
+        bundle.renderer === 'react' ? (graphic.previewDensity ?? 1) : 1;
       const raster = graphic.raster ?? {
         width: Math.round(graphic.width * density),
         height: Math.round(graphic.height * density),
@@ -158,15 +175,7 @@ export function openGraphicsRenderer() {
       } else {
         if (durationFrames === undefined)
           failMedia('Missing React graphics duration.');
-        const worker = await (react ??= graphicsAdapter().then((adapter) =>
-          adapter.openReactGraphics(
-            () =>
-              (font ??= readFile(
-                new URL('../fonts/NotoSansSC.ttf', import.meta.url),
-              )),
-            (pid, stop) => trackRenderProcess(pid, stop, true),
-          ),
-        ));
+        const worker = await (react ??= acquire());
         png = await worker.frame(
           bundle,
           {
@@ -204,7 +213,8 @@ export function openGraphicsRenderer() {
     async close() {
       await external.close();
       const worker = await react?.catch(() => undefined);
-      await worker?.close();
+      if (worker && !(slot && worker.detach() && slot.release(worker)))
+        await worker.close();
     },
   };
 }

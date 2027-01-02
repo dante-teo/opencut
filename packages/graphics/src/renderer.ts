@@ -68,8 +68,16 @@ export function openReactGraphics(
   const profile = process.env.OPENCUT_GRAPHICS_BENCHMARK === '1';
   let worker:
     Promise<{ server: BrowserServer; browser: Promise<Browser> }> | undefined;
+  const surfaces = new Map<string, Surface>();
   let view: Surface | undefined;
-  let webgl = false;
+  let untrack: (() => void) | undefined;
+  function attach(server: BrowserServer) {
+    untrack?.();
+    untrack = track(server.process().pid, (error) => {
+      budgetError = error;
+      void close().catch(() => {});
+    });
+  }
   let closePromise: Promise<void> | undefined;
   let budgetError: Error | undefined;
   let active = false;
@@ -80,7 +88,14 @@ export function openReactGraphics(
       const running = await worker?.catch(() => undefined);
       if (!running) return;
       try {
-        if (view && (!active || view.provider)) await disposeSurface(view);
+        await Promise.all(
+          [...surfaces.values()]
+            .filter(
+              (surface) => surface !== view || !active || surface.provider,
+            )
+            .map(disposeSurface),
+        );
+        surfaces.clear();
       } finally {
         await running.server.kill();
       }
@@ -99,14 +114,8 @@ export function openReactGraphics(
     });
   }
 
-  async function browser(needsWebgl: boolean) {
+  async function browser() {
     if (closePromise) throw new Error('The graphics renderer is closed.');
-    if (worker && needsWebgl && !webgl) {
-      const previous = await worker;
-      await previous.server.kill();
-      worker = undefined;
-    }
-    webgl = webgl || needsWebgl;
     const running = await (worker ??= chromium
       .launchServer({
         host: '127.0.0.1',
@@ -117,24 +126,15 @@ export function openReactGraphics(
         channel: browserChannel,
         headless: true,
         timeout: startTimeout,
-        args: [
-          '--force-color-profile=srgb',
-          '--disable-background-networking',
-          ...(webgl
-            ? [
-                '--use-gl=angle',
-                '--use-angle=swiftshader',
-                '--enable-unsafe-swiftshader',
-              ]
-            : []),
-        ],
+        args: ['--force-color-profile=srgb', '--disable-background-networking'],
       })
-      .then((server) => {
-        const untrack = track(server.process().pid, (error) => {
-          budgetError = error;
-          void close().catch(() => {});
-        });
-        server.once('close', untrack);
+      .then(async (server) => {
+        if (closePromise) {
+          await server.kill();
+          throw new Error('The graphics renderer is closed.');
+        }
+        attach(server);
+        server.once('close', () => untrack?.());
         return {
           server,
           browser: chromium.connect(server.wsEndpoint(), {
@@ -156,15 +156,21 @@ export function openReactGraphics(
         `Graphics bundle requires '${bundle.backend}'. Install the matching OpenCut runtime.`,
       );
     if (view?.key === key) return view;
-    const previous = view;
+    const cached = surfaces.get(key);
+    if (cached) {
+      surfaces.delete(key);
+      surfaces.set(key, cached);
+      return (view = cached);
+    }
     view = undefined;
-    try {
-      if (previous) await disposeSurface(previous);
-    } finally {
-      await previous?.context.close();
+    if (surfaces.size >= 4) {
+      const oldest = surfaces.values().next().value!;
+      surfaces.delete(oldest.key);
+      await disposeSurface(oldest);
+      await oldest.context.close();
     }
     const context = await (
-      await browser(bundle.adapter === 'three')
+      await browser()
     ).newContext({
       viewport: raster ?? { width, height },
       deviceScaleFactor: density,
@@ -185,6 +191,7 @@ export function openReactGraphics(
     };
     const diagnostic = graphicsDiagnostics(bundle.sourceMap);
     view = next;
+    surfaces.set(key, next);
     await context.routeWebSocket('**/*', (socket) => socket.close());
     const files: Record<string, [string, string | (() => Promise<Buffer>)]> = {
       [origin + '/cjk.ttf']: ['font/ttf', cjkFont],
@@ -249,6 +256,18 @@ export function openReactGraphics(
 
   return {
     close,
+    detach() {
+      untrack?.();
+      untrack = undefined;
+      return !closePromise && !budgetError && !active && !view?.error;
+    },
+    async resume() {
+      const running = await worker;
+      if (!running || closePromise || !(await running.browser).isConnected())
+        return false;
+      attach(running.server);
+      return true;
+    },
     async frame(
       bundle: ReactGraphicBundle,
       request: GraphicFrame,
@@ -260,7 +279,11 @@ export function openReactGraphics(
       if (closePromise) throw new Error('The graphics renderer is closed.');
       if (active)
         throw new Error('The graphics renderer already has a pending frame.');
-      const { width, height } = request.timing;
+      const { width, height, frame, durationFrames } = request.timing;
+      if (frame < 0 || frame >= durationFrames)
+        throw new RangeError(
+          'Requested source frame is outside the composition.',
+        );
       const started = profile ? performance.now() : 0;
       const key = JSON.stringify([
         bundle.key,
@@ -272,7 +295,7 @@ export function openReactGraphics(
       ]);
       const keyReady = profile ? performance.now() : 0;
       const limit = AbortSignal.timeout(
-        view?.key === key ? frameTimeout : 2 * startTimeout + frameTimeout,
+        surfaces.has(key) ? frameTimeout : 2 * startTimeout + frameTimeout,
       );
       const controller = signal ? AbortSignal.any([signal, limit]) : limit;
       controller.throwIfAborted();
@@ -283,7 +306,7 @@ export function openReactGraphics(
       };
       controller.addEventListener('abort', abort, { once: true });
       try {
-        const reusedSurface = view?.key === key;
+        const reusedSurface = surfaces.has(key);
         const current = await surface(bundle, request, key, density);
         const { page } = current;
         controller.throwIfAborted();
@@ -336,7 +359,7 @@ export function openReactGraphics(
           );
         return png;
       } catch (cause) {
-        if (bundle.adapter === 'provider') await close().catch(() => {});
+        await close().catch(() => {});
         if (budgetError) throw budgetError;
         signal?.throwIfAborted();
         if (limit.aborted)

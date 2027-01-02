@@ -489,57 +489,6 @@ const Relay = video(
   ],
 );
 
-function orbit(axis) {
-  return {
-    keys: Array.from({ length: 17 }, (_, i) => {
-      const angle = -0.61 + (1.35 * i) / 16;
-      return { at: (299 * i) / 16, value: 5.4 * Math[axis](angle) };
-    }),
-  };
-}
-const Parallax = video(
-  'Parallax',
-  300,
-  {
-    scenery: media('water.mp4'),
-    model: {
-      kind: 'graphic',
-      renderer: 'three',
-      path: source + 'parallax.glb',
-      durationFrames: 300,
-      scene: {
-        version: 1,
-        camera: {
-          position: [orbit('sin'), 1.7, orbit('cos')],
-          target: [0, -0.02, 0],
-          fov: 40,
-        },
-        lights: [
-          {
-            type: 'directional',
-            color: '#fff2df',
-            intensity: 2.6,
-            position: [2, 4, 5],
-          },
-          { type: 'ambient', color: '#c4e9ff', intensity: 2 },
-        ],
-      },
-    },
-    titles: scene(300, [
-      rect('parallax-grade', 0, 0, 1920, 1080, '#101d2b75'),
-      label('parallax-tag', 'VOLUME STUDIES / 01', 133, 106),
-      text('parallax-title', 'Parallax', 133, 147, 82, 910, 128, {
-        weight: 850,
-      }),
-    ]),
-  },
-  [
-    track('background', [clip('water', 'scenery', 0, 540, 240)]),
-    track('titles-track', [clip('parallax-labels', 'titles', 0, 300)]),
-    track('depth', [clip('model-3d', 'model', 0, 300)]),
-  ],
-);
-
 async function writeDefinition(name, code) {
   const filepath = fileURLToPath(new URL(name + '.video.ts', project));
   const config = await resolveConfig(filepath);
@@ -607,7 +556,6 @@ await writeDefinition(
 
 for (const [name, composition] of Object.entries({
   relay: Relay,
-  parallax: Parallax,
 }))
   await writeDefinition(
     name,

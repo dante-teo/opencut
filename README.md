@@ -19,15 +19,7 @@ timeline in your browser and export an MP4 from the terminal.
 
 _Follow **Programmer Evolution** from a 60-clip rough cut to 128 clips across 16 tracks. Watch the music change length, a voice line split and rejoin, and an impact land on a new beat as the scene takes shape. Group additions are sped up. Individual edits play at normal speed._
 
-[Watch the earlier Astra demo with 3D tennis](docs/media/live-preview-demo.webp)
-
-## Foundry · 3D animation
-
-![Gears turn and hydraulic arms lock into place as the camera pulls back to reveal a glowing reactor.](docs/media/foundry.webp)
-
-OpenCut renders the animated 3D model with Three.js, then adds steam, sparks
-and bloom in a second pass. [Explore the camera moves](examples/motion/foundry/camera.ts)
-or [render the nine-second film with stereo sound](examples/motion/README.md#foundry).
+For 3D shots, [render in ASD3D and import the result](docs/GRAPHICS.md#migrate-3d-projects).
 
 ## Motion graphics made with OpenCut
 
@@ -126,6 +118,7 @@ export default defineVideo({
 Run `opencut preview hello.video.ts --watch --ui` to see it. The same definition
 can add timed footage, audio fades, subtitles, transitions, and keyframes.
 The CLI and SDK use the same timeline evaluator and renderer.
+[How Metal composition works and what it speeds up](docs/RENDERING.md)
 [Video-as-Code reference](docs/VIDEO_DEFINITIONS.md) · [TypeScript SDK](docs/SDK.md)
 
 ## What you can do with it
@@ -193,7 +186,7 @@ the `.video.ts` file and the browser updates on save.
 - [Batch shorts](examples/video/short-batch.video.ts) generates multiple aspect ratios from one edit using a [variant manifest](examples/video/short-batch.variants.json).
 - [Image sequence upscaling](docs/CLI.md#upscale-an-image-sequence) doubles the width and height of numbered JPEG or PNG frames before compositing. On supported Macs, you can resume interrupted jobs.
 - [External animation](examples/external-animation/README.md) uses one shot list for review and delivery, replaces a single shot and checks frame order and audio sync.
-- [Motion gallery](examples/motion/README.md) includes parameterized compositions and examples using Lottie and Three.js.
+- [Motion gallery](examples/motion/README.md) includes parameterized compositions and examples using Lottie.
 
 ## Build from source
 

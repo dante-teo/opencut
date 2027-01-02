@@ -113,7 +113,7 @@ const reactBundle = z.strictObject({
   template: z
     .enum(['LowerThird', 'StatisticCard', 'BarChart', 'Callout', 'SectionCard'])
     .optional(),
-  adapter: z.enum(['scene', 'lottie', 'three', 'provider']).optional(),
+  adapter: z.enum(['scene', 'lottie', 'provider']).optional(),
   renderer: z.literal('react'),
   backend: z.string(),
   key: z.string().regex(/^[a-f0-9]{64}$/),

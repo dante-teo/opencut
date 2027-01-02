@@ -1,3 +1,10 @@
+import {
+  MetalFailure,
+  MetalPicture,
+  metalEligible,
+  runMetalPicture,
+  writeMetalFrame,
+} from './metal-picture.js';
 import { createHash } from 'node:crypto';
 import { inspectMixFile } from './mix-inspection.js';
 import { estimates } from './export-estimate.js';
@@ -35,6 +42,7 @@ import {
   link,
   lstat,
   mkdtemp,
+  readFile,
   realpath,
   rename,
   rm,
@@ -699,6 +707,7 @@ async function prepareTimeline(
       : [],
   );
   const prepared = {
+    metal: undefined as MetalPicture | undefined,
     args,
     path,
     quality,
@@ -797,10 +806,50 @@ async function prepareTimeline(
       warnings.push(diagnostic);
     }
   }
-  const bounded = boundPictureInputs(visibleClips, transitions, {
-    startFrame,
-    endFrame,
-  });
+  const activeClips = visibleClips.filter(overlapsRange);
+  const metal =
+    scratch?.allowMetal &&
+    !inspect &&
+    mode !== 'picture' &&
+    !copyVideo &&
+    (playbackStride === 1 ||
+      (rangeFrameCount === playbackStride * outputFrameCount &&
+        numerator * outputRate.denominator ===
+          outputRate.numerator * denominator * playbackStride)) &&
+    !options.pictureCache &&
+    !options.visualGroups?.length &&
+    !transitions.length &&
+    width === outputWidth &&
+    height === outputHeight &&
+    metalEligible(
+      activeClips,
+      sources,
+      frameRate,
+      width * height,
+      !!options.previewAtSize || !!options.indexedPictureSeek,
+    )
+      ? new MetalPicture(
+          width,
+          height,
+          {
+            start: startFrame,
+            end: endFrame,
+            numerator,
+            denominator,
+            stride: playbackStride,
+          },
+          Shared.opaqueCanvasColor(options.backgroundColor ?? '#000000'),
+          png ? undefined : join(await scratch.open(), 'picture.yuv'),
+          options.onProgress,
+        )
+      : undefined;
+  prepared.metal = metal;
+  const bounded = metal
+    ? []
+    : boundPictureInputs(visibleClips, transitions, {
+        startFrame,
+        endFrame,
+      });
   let scratchBytes = 0;
   let segmentId = 0;
   const pictureScratch = mode === 'mp4' && !copyVideo ? scratch : undefined;
@@ -867,7 +916,7 @@ async function prepareTimeline(
   if (options.pictureCache) encoders.add('ffv1');
   const clock = { start: startFrame, end: endFrame, numerator, denominator };
   const compositor = openPictureCompositor(filters, width, height, clock);
-  if (!pictureCache && !copyVideo)
+  if (!metal && !pictureCache && !copyVideo)
     compositor.background(
       Shared.opaqueCanvasColor(options.backgroundColor ?? '#000000'),
     );
@@ -1010,6 +1059,10 @@ async function prepareTimeline(
     const layerFrames = inRange ? last - first : clip.frameCount;
     const transform = (source: TransformLayerOptions['source']) => {
       if (!inRange) return;
+      if (metal && source.kind === 'graphic') {
+        metal.layers.push({ clip, source });
+        return;
+      }
       const hold =
         !ramp &&
         !clip.animation &&
@@ -1130,6 +1183,19 @@ async function prepareTimeline(
           );
         return png;
       };
+      if (metal) {
+        metal.layers.push({
+          clip,
+          source: {
+            kind: 'text',
+            x,
+            y,
+            still: true,
+            rasterize: readRaster,
+          },
+        });
+        return;
+      }
       if (transformed)
         return transform({ kind: 'text', rasterize: readRaster, x, y });
       const textInput = registerInput(`${label}.png`, async (destination) => {
@@ -1300,6 +1366,25 @@ async function prepareTimeline(
       );
     const { retiming } = clip;
     const inputPath = held?.path ?? (await inputPathFor(source.path));
+    if (metal) {
+      metal.layers.push({
+        clip,
+        source: still
+          ? {
+              kind: 'image',
+              still: true,
+              rasterize: (_frame, signal) => readFile(inputPath, { signal }),
+            }
+          : {
+              kind: 'video',
+              path: inputPath,
+              width: physical.width,
+              height: physical.height,
+              matrix,
+            },
+      });
+      return;
+    }
     const sampling = await samplePicture(
       inputPath,
       stream,
@@ -1445,7 +1530,8 @@ async function prepareTimeline(
       const { startFrame: from, endFrame: to } = layers[0]!.ramp;
       return from < endFrame && startFrame < to ? count + layers.length : count;
     }, 0);
-  const inlineClips = pictureCache || copyVideo ? [] : visibleClips;
+  const inlineClips =
+    pictureCache || copyVideo ? [] : metal ? activeClips : visibleClips;
   const groupInputs = new Map<number, number>();
   for (const clip of groups.size ? inlineClips : []) {
     const id = groups.get(clip.trackId ?? '')?.id;
@@ -1518,7 +1604,24 @@ async function prepareTimeline(
   };
   if (!pictureCache) estimate?.plan(costPlan, [], 1, geometry);
   let videoMap = '[video]';
-  if (sections && scratch) {
+  if (metal) {
+    if (!metal.pipe) return prepared;
+    const ticks = playbackStride === 1 ? frameRate : outputRate;
+    args.push(
+      '-f',
+      'rawvideo',
+      '-pixel_format',
+      'yuv420p',
+      '-video_size',
+      width + 'x' + height,
+      '-framerate',
+      ticks.numerator + '/' + ticks.denominator,
+      '-i',
+      metal.pipe,
+    );
+    picture = `[${input++}:v]settb=1/${ticks.numerator},setpts=N*${ticks.denominator}`;
+    pictureFormat = deliveryColorFilter;
+  } else if (sections && scratch) {
     let cursor = 0;
     const position = (frame: number) =>
       (playbackBoundary(frame, frameRate, outputRate) *
@@ -1716,7 +1819,9 @@ async function prepareTimeline(
   if (!prepared.sourcePicture)
     filters.push(
       `${picture},` +
-        (resamplePlayback ? `${resample},` : '') +
+        (resamplePlayback && !(metal && playbackStride > 1)
+          ? `${resample},`
+          : '') +
         pictureFormat +
         (options.outputFrameRate ? `,${resample}` : '') +
         '[video]',
@@ -1987,6 +2092,7 @@ export async function validateVideoTimeline(options: VideoTimelineOptions) {
 }
 
 interface RenderScratch {
+  allowMetal: boolean;
   open(): Promise<string>;
   stage(
     pass: { args: string[]; stagedInputs: StagedInput[] },
@@ -1995,37 +2101,62 @@ interface RenderScratch {
 }
 
 async function withRenderScratch<T>(
-  { output, scratchDirectory: directory }: VideoTimelineOptions,
+  options: VideoTimelineOptions,
   prefix: string,
   run: (scratch: RenderScratch) => Promise<T>,
 ): Promise<T> {
-  let temporary: Promise<string> | undefined;
-  const open = () =>
-    (temporary ??= directory
-      ? mkdtemp(join(directory, prefix))
-      : createOutputScratch(dirname(resolve(output)), prefix));
-  try {
-    return await run({
-      open,
-      async stage({ args, stagedInputs }, signal) {
-        for (const { filename, argumentIndex, write } of stagedInputs) {
-          checkRenderSignal(signal);
-          const destination = join(await open(), filename);
-          try {
-            await write(destination);
-          } catch (error) {
+  const { output, scratchDirectory: directory } = options;
+  let allowMetal = true;
+  for (;;) {
+    let temporary: Promise<string> | undefined;
+    const open = () =>
+      (temporary ??= directory
+        ? mkdtemp(join(directory, prefix))
+        : createOutputScratch(dirname(resolve(output)), prefix));
+    try {
+      return await run({
+        open,
+        allowMetal,
+        async stage({ args, stagedInputs }, signal) {
+          for (const { filename, argumentIndex, write } of stagedInputs) {
             checkRenderSignal(signal);
-            throw error;
+            const destination = join(await open(), filename);
+            try {
+              await write(destination);
+            } catch (error) {
+              checkRenderSignal(signal);
+              throw error;
+            }
+            args[argumentIndex] = destination;
           }
-          args[argumentIndex] = destination;
-        }
-        checkRenderSignal(signal);
-      },
-    });
-  } finally {
-    const path = await temporary?.catch(() => undefined);
-    if (path) await rm(path, { recursive: true, force: true });
+          checkRenderSignal(signal);
+        },
+      });
+    } catch (error) {
+      if (
+        !allowMetal ||
+        !(error instanceof MetalFailure) ||
+        process.env.OPENCUT_PICTURE_BACKEND === 'metal'
+      )
+        throw error;
+      checkRenderSignal(options.signal);
+      checkRenderBudget();
+      allowMetal = false;
+    } finally {
+      const path = await temporary?.catch(() => undefined);
+      if (path) await rm(path, { recursive: true, force: true });
+    }
   }
+}
+
+async function encodePicture(
+  { metal, args }: { metal: MetalPicture | undefined; args: string[] },
+  destination: string,
+  control: Parameters<typeof runPictureCommand>[1],
+) {
+  const command = [...args, destination];
+  if (metal) await runMetalPicture(metal, command, control);
+  else await runPictureCommand(command, control);
 }
 
 export function renderReviewSection(options: VideoTimelineOptions) {
@@ -2036,7 +2167,7 @@ export function renderReviewSection(options: VideoTimelineOptions) {
     await scratch.stage(prepared, options.signal);
     const file = join(await scratch.open(), 'picture.mp4');
     const progress = renderProgress(prepared.frameCount);
-    await runPictureCommand([...prepared.args, file], {
+    await encodePicture(prepared, file, {
       signal: options.signal,
       onStdout: progress.chunk,
       videoToolboxEncoder: prepared.encoder?.selected === 'videotoolbox',
@@ -2081,7 +2212,6 @@ async function executeVideoTimeline(
     });
     await scratch.stage(prepared, options.signal);
     const {
-      args,
       path,
       quality,
       resolution,
@@ -2105,14 +2235,13 @@ async function executeVideoTimeline(
       ),
     ];
     const rendered = join(await scratch.open(), 'render.mp4');
-    args.push(rendered);
     const progress = renderProgress(frameCount, options.onProgress, {
       stage: prepared.sourcePicture ? 'muxing' : 'encoding',
       ...(prepared.sourcePicture && { indeterminate: true }),
     });
     progress.start();
     checkRenderSignal(options.signal);
-    await runPictureCommand(args, {
+    await encodePicture(prepared, rendered, {
       signal: options.signal,
       ...(prepared.sourcePicture ? {} : { onStdout: progress.chunk }),
       videoToolboxEncoder: prepared.encoder?.selected === 'videotoolbox',
@@ -2465,10 +2594,14 @@ export async function renderTimelineFrame(options: VideoTimelineOptions) {
     const prepared = await prepareTimeline(options, 'png', scratch);
     await scratch.stage(prepared, options.signal);
     const rendered = join(await scratch.open(), 'frame.png');
-    await runPictureCommand([...prepared.args, '-update', '1', rendered], {
-      signal: options.signal,
-      writesFile: true,
-    });
+    const control = { signal: options.signal, writesFile: true };
+    if (prepared.metal)
+      await writeMetalFrame(prepared.metal, rendered, control);
+    else
+      await runPictureCommand(
+        [...prepared.args, '-update', '1', rendered],
+        control,
+      );
     const png = sharp(rendered, {
       failOn: 'warning',
       limitInputPixels: prepared.outputWidth * prepared.outputHeight,

@@ -86,13 +86,6 @@ export function installGraphic(
     const readiness: Promise<unknown>[] = [];
     const animation =
       seed === undefined ? undefined : { seed, prepare: [] as (() => void)[] };
-    if (
-      animation &&
-      (timing.frame < 0 || timing.frame >= timing.durationFrames)
-    )
-      throw new RangeError(
-        'Requested source frame is outside the composition.',
-      );
     root?.unmount();
     const errors: unknown[] = [];
     root = createRoot(host, {

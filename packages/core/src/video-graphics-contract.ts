@@ -3,10 +3,7 @@ import { timeSchema, type FrameRate, type RationalTime } from './time.js';
 import { audioAnalysisSchema } from './graphic-audio-schema.js';
 import { presetSceneSchema } from './scene-presets.js';
 import { graphicSceneSchema } from './graphic-scene-schema.js';
-import {
-  intrinsicRangeSchema,
-  threeSceneSchema,
-} from './graphic-adapter-inputs.js';
+import { intrinsicRangeSchema } from './graphic-adapter-inputs.js';
 import {
   entityIdSchema,
   entityNameSchema,
@@ -178,16 +175,6 @@ export const graphicAssetSchema = z.discriminatedUnion('renderer', [
     renderer: z.literal('lottie'),
     path: graphicPath(/\.json$/i, 'Expected a Lottie JSON file.'),
     outOfRange: intrinsicRangeSchema.optional(),
-    ...fixedSampling,
-  }),
-  animatedGraphic.extend({
-    renderer: z.literal('three'),
-    path: graphicPath(
-      /\.glb$/i,
-      'Expected a self-contained GLB file.',
-    ).optional(),
-    scene: threeSceneSchema,
-    mediaFrames,
     ...fixedSampling,
   }),
 ]);

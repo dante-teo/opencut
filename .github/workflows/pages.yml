@@ -8,7 +8,7 @@ on:
       - .github/workflows/pages.yml
       - site/**
       - apps/preview-web/opencut-icon.png
-      - docs/media/live-preview-demo.webp
+      - docs/media/programmer-evolution.webp
       - examples/video/agent-edit/**
 
 permissions:
@@ -37,7 +37,7 @@ jobs:
           INDEXNOW_KEY: ${{ secrets.OPENCUT_INDEXNOW_KEY }}
         run: |
           cp -R site _site
-          cp apps/preview-web/opencut-icon.png docs/media/live-preview-demo.webp _site/assets/
+          cp apps/preview-web/opencut-icon.png docs/media/programmer-evolution.webp _site/assets/
           cp examples/video/agent-edit/{edit.video.ts,source.mp4} _site/agent-edit/
           if [[ "$INDEXNOW_KEY" =~ ^[a-f0-9]{32}$ ]]; then
             printf "%s" "$INDEXNOW_KEY" > "_site/$INDEXNOW_KEY.txt"

@@ -139,7 +139,6 @@ export type {
   SceneMask,
   ScenePaint,
 } from '@opencut/shared';
-export type { AnimatedVector, ThreeScene } from '@opencut/shared';
 export { graphicTemplates } from './video-graphics-contract.js';
 export { createPresetScene, graphicScenePresets } from './scene-presets.js';
 export type { ScenePreset } from './scene-presets.js';

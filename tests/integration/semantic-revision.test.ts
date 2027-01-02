@@ -95,18 +95,21 @@ async function fixture() {
         ...(sample && {
           overlay: {
             kind: 'graphic',
-            renderer: 'three',
+            renderer: 'scene',
             durationFrames: 8,
             mediaFrames: { footage: { asset: 'ending' } },
             scene: {
               version: 1,
-              camera: { position: [0, 0, 5], target: [0, 0, 0] },
-              lights: [{ type: 'ambient', color: '#ffffff', intensity: 1 }],
-              shader: {
-                input: 'footage',
-                fragment: 'vec4 effect(vec2 uv){return texture2D(uSource,uv);}',
-                parameters: [0.75],
-              },
+              units: 'px',
+              children: [
+                {
+                  id: 'sample',
+                  type: 'media-frame',
+                  resource: 'footage',
+                  width: 2160,
+                  height: 3840,
+                },
+              ],
             },
           },
         }),

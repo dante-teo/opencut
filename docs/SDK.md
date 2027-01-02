@@ -416,7 +416,7 @@ The CLI writes `master.mp4.render.json` beside the MP4. Pass it to
 of timeline cuts when comparing the master with the approved preview.
 
 Graphics components should lay out against the supplied canvas and use time
-for motion. Three.js and motion-blurred graphics retain their original surface
+for motion. Motion-blurred graphics retain their original surface
 dimensions to fit their backend limits. Visual group `blur` and `backdropBlur`
 scale with the canvas, so 40 px on a 1080 × 1920 canvas becomes 80 px on a
 2160 × 3840 canvas. If a scaled blur exceeds the renderer's 1024 px limit,
